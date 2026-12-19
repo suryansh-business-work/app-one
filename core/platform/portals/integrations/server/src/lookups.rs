@@ -3,13 +3,14 @@
 //! so the portal that asked does not know which one it was.
 
 use crate::http::{Ctx, provider_message, truncate};
+use crate::services;
 use crate::store::Conn;
 use portal_engine::lookups::{EMAIL, PLACES, WEB};
 use serde_json::{Value, json};
 
 #[cfg(test)]
 pub fn supported(id: &str) -> bool {
-    matches!(id, "serper" | "serpapi" | "reacher" | "zerobounce")
+    matches!(id, "serper" | "serpapi" | "reacher" | "zerobounce") || services::supported(id)
 }
 
 /// The slot whose connection answers a kind of question, and how the log names it.
@@ -18,7 +19,10 @@ pub fn slot(kind: &str) -> Option<(&'static str, &'static str)> {
         PLACES => Some(("search", "Places search")),
         WEB => Some(("search", "Web search")),
         EMAIL => Some(("verify", "Email check")),
-        _ => None,
+        _ => services::KINDS
+            .iter()
+            .find(|(k, _, _)| *k == kind)
+            .map(|(_, slot, name)| (*slot, *name)),
     }
 }
 
@@ -40,7 +44,7 @@ impl From<String> for Fault {
 }
 
 /// The JSON body, or the provider's reason with its status.
-async fn read(who: &str, req: crate::http::Req) -> Result<Value, Fault> {
+pub async fn read(who: &str, req: crate::http::Req) -> Result<Value, Fault> {
     // Two of these providers take the key in the address, so an error must not show the address.
     let res = req
         .send()
@@ -248,6 +252,9 @@ pub async fn run(
                 });
             }
             Ok(from_zerobounce(&v))
+        }
+        _ if services::KINDS.iter().any(|(k, _, _)| *k == kind) => {
+            services::run(ctx, conn, kind, query, limit).await
         }
         _ => Err(format!("{} does not answer this.", conn.provider.name).into()),
     }

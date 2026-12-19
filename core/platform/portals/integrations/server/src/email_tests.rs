@@ -298,6 +298,8 @@ fn reads_the_options_of_a_request() {
 
 #[tokio::test]
 async fn attaches_only_files_of_the_platform() {
+    // The first portal of a process decides what the addresses of portals look like, so it starts before they are read.
+    let portal = crate::inbound_tests::harness(crate::http::Ctx::local()).await;
     let (ctx, _) = mock(vec![
         (
             "/api/f/a",
@@ -337,4 +339,5 @@ async fn attaches_only_files_of_the_platform() {
         let e = read(&ctx, &links).await.unwrap_err();
         assert!(e.contains(why), "{e}");
     }
+    portal.drop().await;
 }

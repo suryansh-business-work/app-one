@@ -18,6 +18,16 @@ const FLOWS = [
     how: 'Set a post to Queued. It is published to the chosen network and the post link is saved on it.',
   },
   {
+    portal: 'Any portal',
+    what: 'Incoming email',
+    how: 'Switch on Read incoming email on a Gmail or Microsoft 365 connection and authorize it again. Portals then hear of each new mail in its inbox.',
+  },
+  {
+    portal: 'Any portal',
+    what: 'Parcels',
+    how: 'A portal with orders asks the courier connection for prices, a booking and a label. Parcels shows where each one is, and the portal hears of every change.',
+  },
+  {
     portal: 'Marketing',
     what: 'App and browser notifications',
     how: 'A notification for a customer goes to each of their registered devices through App push (Firebase) or Browser push.',

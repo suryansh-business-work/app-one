@@ -3,11 +3,16 @@
 
 mod adapters;
 mod ai;
+mod ai_catalogue;
+#[cfg(test)]
+mod ai_catalogue_tests;
+mod ai_defaults;
 mod ai_limits;
 #[cfg(test)]
 mod ai_limits_tests;
 #[cfg(test)]
 mod ai_tests;
+mod ai_tools;
 mod analytics;
 mod attachments;
 mod calls;
@@ -31,6 +36,9 @@ mod inbound_tests;
 mod lookups;
 #[cfg(test)]
 mod lookups_tests;
+mod mailbox;
+#[cfg(test)]
+mod mailbox_tests;
 mod maps;
 mod messaging;
 #[cfg(test)]
@@ -59,8 +67,20 @@ mod routes_tests;
 mod sends;
 #[cfg(test)]
 mod sends_tests;
+mod services;
+#[cfg(test)]
+mod services_tests;
+mod services_tools;
+mod shipping;
+#[cfg(test)]
+mod shipping_tests;
+mod shipping_tools;
+mod shiprocket;
 mod signatures;
 mod slack;
+mod social;
+#[cfg(test)]
+mod social_tests;
 mod storage;
 mod store;
 mod stores;
@@ -116,6 +136,8 @@ impl Extension for Integrations {
             push::init(db).await.map_err(|e| e.to_string())?;
             ai_limits::init(db).await.map_err(|e| e.to_string())?;
             reconcile::init(db).await.map_err(|e| e.to_string())?;
+            shipping::init(db).await.map_err(|e| e.to_string())?;
+            mailbox::init(db).await.map_err(|e| e.to_string())?;
             sends::init(db).await.map_err(|e| e.to_string())
         })
     }
@@ -136,8 +158,7 @@ impl Extension for Integrations {
     ) -> BoxFuture<'a, Result<(), String>> {
         Box::pin(async move {
             if ev.kind == inbound::SNAPSHOT {
-                inbound::on_snapshot(self, records, ev).await?;
-                return templates::on_snapshot(records, ev).await;
+                return inbound::on_snapshot(self, records, ev).await;
             }
             if ev.kind == requests::ANSWER {
                 return requests::answer(records, ev).await;
@@ -169,6 +190,19 @@ impl Extension for Integrations {
                 });
                 return Ok(());
             }
+            if ev.kind == social::REMOVALS {
+                return social::on_removal(self, records, ev).await;
+            }
+            if shipping::is_request(ev) {
+                // Booking takes the courier several calls.
+                let (ext, records, ev) = (self.clone(), records.clone(), ev.clone());
+                tokio::spawn(async move {
+                    if let Err(e) = shipping::on_request(&ext, &records, &ev).await {
+                        tracing::error!(org = %ev.org_id, request = %ev.id, error = %e, "answering a courier request failed");
+                    }
+                });
+                return Ok(());
+            }
             dispatch::handle(self, records, ev).await
         })
     }
@@ -187,8 +221,12 @@ impl Extension for Integrations {
             .merge(carrier::routes(self.clone()))
             .merge(slack::routes(self.clone()))
             .merge(models::routes(self.clone()))
+            .merge(ai_catalogue::routes(self.clone()))
+            .merge(ai_defaults::routes(self.clone()))
             .merge(whatsapp::routes(self.clone()))
             .merge(reconcile::routes(self.clone()))
+            .merge(shipping::routes(self.clone()))
+            .merge(mailbox::routes(self.clone()))
             .merge(portals_map::routes())
             .merge(health::routes(self))
     }
@@ -203,7 +241,15 @@ impl Extension for Integrations {
     }
 
     fn schedules(self: Arc<Self>) -> Vec<Schedule> {
-        let (sending, reading, asking, testing) = (self.clone(), self.clone(), self.clone(), self);
+        let (sending, reading, asking, listing, following, opening, testing) = (
+            self.clone(),
+            self.clone(),
+            self.clone(),
+            self.clone(),
+            self.clone(),
+            self.clone(),
+            self,
+        );
         vec![
             Schedule::every("sends.retry", Duration::from_secs(20), move |records| {
                 let ext = sending.clone();
@@ -221,6 +267,25 @@ impl Extension for Integrations {
                     async move { reconcile::sweep(&ext, &records).await }
                 },
             ),
+            Schedule::every("models.sync", Duration::from_secs(900), move |records| {
+                let ext = listing.clone();
+                async move { ai_catalogue::sweep(&ext, &records).await }
+            })
+            .lease(Duration::from_secs(1800)),
+            Schedule::every("mailboxes.read", Duration::from_secs(60), move |records| {
+                let ext = opening.clone();
+                async move { mailbox::sweep(&ext, &records).await }
+            })
+            .lease(Duration::from_secs(900)),
+            Schedule::every(
+                "shipments.track",
+                Duration::from_secs(900),
+                move |records| {
+                    let ext = following.clone();
+                    async move { shipping::sweep(&ext, &records).await }
+                },
+            )
+            .lease(Duration::from_secs(1800)),
             Schedule::every(
                 "connections.retest",
                 Duration::from_secs(600),

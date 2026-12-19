@@ -1,5 +1,5 @@
 import { orgApi, request, uploadFile } from '@dashapp/platform-ui';
-import type { Check, Connection, ConnectionList, MapConfig, MessageCost, WebhookEntry, WebhookResult } from './types.ts';
+import type { AiCatalogue, Check, Connection, ConnectionList, MapConfig, MessageCost, ParcelNews, ShippingRates, WebhookEntry, WebhookResult } from './types.ts';
 
 export type ConnectionInput = {
   provider?: string;
@@ -90,6 +90,8 @@ export const replayWebhook = (org: string, id: string) => request<WebhookEntry>(
 export const readBalance = (org: string, id: string) => request<{ balance: { amount: number; currency: string }; low: boolean }>(`${one(org, id)}/balance`);
 /** Reads the approved templates from the provider now; `busy`: it is already being done. */
 export const syncTemplates = (org: string, id: string) => request<{ count: number | null; busy: boolean }>(`${one(org, id)}/templates/sync`, { method: 'POST' });
+/** Reads the inbox now. `started`: it was the first time, which only says from when on mails are told. */
+export const readMail = (org: string, id: string) => request<{ told: number | null; busy: boolean; started: boolean }>(`${one(org, id)}/mail`, { method: 'POST' });
 /** Asks the provider about what is still "sent"; `news`: how many it had an answer for. */
 export const askStatus = (org: string, id: string) => request<{ asked: number; news: number }>(`${one(org, id)}/reconcile`, { method: 'POST' });
 
@@ -98,6 +100,14 @@ export const joinChannel = (org: string, id: string, channel: string) => request
 export const setDefaultChannel = (org: string, id: string, channel: string) => request<Connection>(`${slackPath(org, id)}/channel`, { method: 'PUT', body: { channel } });
 export const modelsPath = (org: string, id: string) => `${one(org, id)}/models`;
 export const setModel = (org: string, id: string, model: string) => request<Connection>(`${one(org, id)}/model`, { method: 'PUT', body: { model } });
+export const shippingRates = (org: string, id: string, body: { toPostcode: string; weightKg: string; cod: string }) => request<ShippingRates>(`${one(org, id)}/rates`, { method: 'POST', body });
+export const parcelAction = (org: string, id: string, action: 'track' | 'label' | 'cancel') => request<ParcelNews>(`${orgApi(org)}/shipments/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: {} });
+export const aiModelsPath = (org: string) => `${orgApi(org)}/ai-models`;
+export const syncAiModels = (org: string) => request<{ results: { name: string; count?: number | null; busy?: boolean; error?: string }[] }>(`${aiModelsPath(org)}/sync`, { method: 'POST', body: {} });
+/** The organization's own price and end of a model; what is left out is what was read. */
+export const setAiPrice = (org: string, id: string, body: { input: number | null; output: number | null; ends: string }) => request<AiCatalogue>(`${aiModelsPath(org)}/${encodeURIComponent(id)}/price`, { method: 'PUT', body });
+export const setAiLimits = (org: string, body: AiCatalogue['limits']) => request<AiCatalogue>(`${orgApi(org)}/ai-model-limits`, { method: 'PUT', body });
+export const setAiDefault = (org: string, body: { task: string; connection: string; model: string; features?: string[] }) => request<AiCatalogue>(`${orgApi(org)}/ai-defaults`, { method: 'PUT', body });
 export const numberPath = (org: string, id: string) => `${one(org, id)}/number`;
 export const costPath = (org: string, category: string, to: string, count: number) => `${orgApi(org)}/whatsapp-cost?${new URLSearchParams({ category, to, count: String(count) })}`;
 

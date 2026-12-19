@@ -23,7 +23,7 @@ import {
   type Theme,
 } from '@mui/material';
 import { useEffect, useMemo, useState } from 'react';
-import { askStatus, attentionPath, authorize, connectionsPath, deleteConnection, makeDefault, readBalance, setActive, syncTemplates, testConnection } from './api.ts';
+import { askStatus, attentionPath, authorize, connectionsPath, deleteConnection, makeDefault, readBalance, readMail, setActive, syncTemplates, testConnection } from './api.ts';
 import { CostDialog, ModelsDialog, NumberDialog, SlackDialog } from './AccountDialogs.tsx';
 import { Attention } from './Attention.tsx';
 import { ConnectDialog } from './ConnectDialog.tsx';
@@ -31,6 +31,7 @@ import { creditText, type RowAction } from './ConnectionRow.tsx';
 import { CallRecordsDialog, CallsDialog, DiagnosticsDialog, WebhookLogDialog } from './LogDialogs.tsx';
 import { MapPreview } from './MapPreview.tsx';
 import { Overview } from './Overview.tsx';
+import { RatesDialog } from './RatesDialog.tsx';
 import { ReceiveDialog } from './ReceiveDialog.tsx';
 import { RequestDialog } from './RequestDialog.tsx';
 import { SendTestDialog } from './SendTestDialog.tsx';
@@ -54,6 +55,7 @@ const LISTS = {
   number: NumberDialog,
   costs: CostDialog,
   models: ModelsDialog,
+  rates: RatesDialog,
 };
 
 type Dialogs =
@@ -239,6 +241,12 @@ export function Connections({ title }: Readonly<{ title: string }>) {
           const { count, busy: already } = await syncTemplates(org.slug, c.id);
           return { ok: true, text: already ? 'The templates are being read already.' : `${count} ${count === 1 ? 'template' : 'templates'} read from ${provider.name}.` };
         });
+      case 'mail':
+        return void run(c.id, async () => {
+          const { told, busy: already, started } = await readMail(org.slug, c.id);
+          if (already) return { ok: true, text: 'The inbox is being read already.' };
+          return { ok: true, text: started ? 'From now on new mails are told to the portals.' : `${told} new ${told === 1 ? 'mail' : 'mails'}.` };
+        });
       case 'status':
         return void run(c.id, async () => {
           const { asked, news } = await askStatus(org.slug, c.id);
@@ -254,6 +262,7 @@ export function Connections({ title }: Readonly<{ title: string }>) {
       case 'number':
       case 'costs':
       case 'models':
+      case 'rates':
         return setDialog({ kind: action, connection: c });
       case 'download':
         return setDialog({ kind: 'export', only: c });

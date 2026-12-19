@@ -10,7 +10,10 @@ use crate::inbound;
 use crate::providers::{self, AuthKind, Category};
 use crate::routes::{Ext, TESTS, find, manager};
 use crate::store::{self, Conn, Status};
-use crate::{Integrations, ai_limits, receipts, sends, signatures, templates, webhooks};
+use crate::{
+    Integrations, ai_catalogue, ai_defaults, ai_limits, receipts, sends, signatures, templates,
+    webhooks,
+};
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::routing::get;
@@ -200,7 +203,7 @@ async fn log(
 }
 
 /// An alert about a connection that needs somebody, or no longer does: kept here, and heard by the other portals.
-async fn alert(
+pub async fn alert(
     ext: &Integrations,
     records: &Records,
     conn: &Conn,
@@ -224,9 +227,9 @@ async fn alert(
     Ok(())
 }
 
-/// Providers whose test costs money: only people run it.
+/// Providers whose test may cost money: only people run it.
 fn costs(provider: &str) -> bool {
-    provider == "reacher"
+    matches!(provider, "reacher" | "surepass" | "cashfree")
 }
 
 /// The schedule: every switched-on connection not tested for a day.
@@ -334,9 +337,22 @@ pub async fn attention(ext: &Integrations, records: &Records, org: &str) -> ApiR
         .await?
         .try_collect()
         .await?;
+    let opened: Vec<Conn> = docs
+        .iter()
+        .filter_map(|d| store::open(&ext.vault, d).ok())
+        .collect();
+    let used = ai_defaults::in_use(&records.db, org, &opened).await?;
+    let endings = if used.is_empty() {
+        Vec::new()
+    } else {
+        ai_catalogue::endings(records, org, &used).await?
+    };
     let mut out: Vec<(u8, Value)> = Vec::new();
     for d in &docs {
-        let Ok(conn) = store::open(&ext.vault, d) else {
+        let Some(conn) = opened
+            .iter()
+            .find(|c| d.get_str("_id") == Ok(c.id.as_str()))
+        else {
             continue;
         };
         let active = d.get_bool("active").unwrap_or(true);
@@ -374,7 +390,7 @@ pub async fn attention(ext: &Integrations, records: &Records, org: &str) -> ApiR
             add(u8::from(!default), "failed", why.to_owned(), "test");
             continue;
         }
-        if let Some(at) = ends(d, &conn) {
+        if let Some(at) = ends(d, conn) {
             add(
                 2,
                 "expiring",
@@ -394,8 +410,30 @@ pub async fn attention(ext: &Integrations, records: &Records, org: &str) -> ApiR
                 "balance",
             );
         }
+        for (_, _, status, say) in endings.iter().filter(|(c, ..)| *c == conn.id) {
+            let rank = if status == "ending" { 2 } else { 1 };
+            add(rank, "model", say.clone(), "models");
+        }
         if d.get_document("lastTest").is_err() {
             add(3, "untested", "It was never tested.".into(), "test");
+        }
+        let unread = d
+            .get_document("mail")
+            .ok()
+            .and_then(|m| m.get_str("error").ok())
+            .filter(|e| !e.is_empty());
+        if let Some(why) = unread {
+            let action = if why.starts_with("Press Authorize") {
+                "authorize"
+            } else {
+                "diagnostics"
+            };
+            add(
+                2,
+                "mail",
+                format!("Its inbox could not be read: {why}"),
+                action,
+            );
         }
         let failed = d
             .get_document("templates")
@@ -403,7 +441,7 @@ pub async fn attention(ext: &Integrations, records: &Records, org: &str) -> ApiR
             .and_then(|t| t.get_str("error").ok())
             .filter(|e| !e.is_empty());
         if let Some(why) = failed
-            && templates::readable(&conn).is_ok()
+            && templates::readable(conn).is_ok()
         {
             add(
                 3,

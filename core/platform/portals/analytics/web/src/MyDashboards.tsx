@@ -94,7 +94,7 @@ function DashboardList({ title, onOpen }: Readonly<{ title: string; onOpen: (id:
                 <Box sx={cards}>
                   {d.templates.map((t) => (
                     <Item key={t.key} title={t.name} text={t.description} about={figures(t.widgets.length)}>
-                      <Button size="small" variant="outlined" color="inherit" aria-label={`Use ${t.name}`} disabled={busy} onClick={() => void use(t)}>Use it</Button>
+                      <Button size="small" variant="outlined" color="inherit" aria-label={`Use it: ${t.name}`} disabled={busy} onClick={() => void use(t)}>Use it</Button>
                     </Item>
                   ))}
                 </Box>

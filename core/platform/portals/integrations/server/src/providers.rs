@@ -34,6 +34,16 @@ pub enum Category {
     Verify,
     /// Notifications to phones and browsers.
     Push,
+    /// Couriers: rates, bookings, labels and where a parcel is.
+    Shipping,
+    /// Visitors signing in with an account they have.
+    Login,
+    /// Recordings to text.
+    Speech,
+    /// Photos, videos and music free to use.
+    Stock,
+    /// Checks of tax numbers and who they belong to.
+    Kyc,
 }
 
 impl Category {
@@ -56,6 +66,11 @@ impl Category {
             Self::Search => "search",
             Self::Verify => "verify",
             Self::Push => "push",
+            Self::Shipping => "shipping",
+            Self::Login => "login",
+            Self::Speech => "speech",
+            Self::Stock => "stock",
+            Self::Kyc => "kyc",
         }
     }
 }

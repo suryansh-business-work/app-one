@@ -30,7 +30,7 @@ describe('the list of dashboards', () => {
     const api = mockApi({ [`GET ${LIST}`]: { dashboards: [], templates: [template] }, [`POST ${LIST}`]: { status: 201, body: saved() }, [`GET ${ONE}/data`]: opened() });
     show(<MyDashboards title="Dashboards" />);
     expect(await screen.findByText(/No dashboards yet/)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Use Sales starter' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Use it: Sales starter' }));
     expect(await screen.findByRole('heading', { name: 'Deals won' })).toBeInTheDocument();
     expect(api.to(`POST ${LIST}`)[0]!.body).toEqual({ ...EMPTY, name: 'Sales starter', description: 'Leads and deals', widgets: template.widgets });
     await userEvent.click(screen.getByRole('button', { name: 'All dashboards' }));
@@ -105,8 +105,8 @@ describe('an open dashboard', () => {
     const api = mockApi({ [`GET ${ONE}/data`]: opened({ dashboard: mailed, widgets: [widgetReading(), hidden] }) });
     openOne(member);
     expect(await screen.findByText(/a portal that is not open to you/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'What is behind Deals won' })).toBeInTheDocument();
-    for (const name of ['Add a figure', 'Share and settings', 'Mail it now', 'Export', 'Change Deals won', 'Take off Deals won', 'What is behind Not for you to see']) {
+    expect(screen.getByRole('button', { name: 'Behind it: Deals won' })).toBeInTheDocument();
+    for (const name of ['Add a figure', 'Share and settings', 'Mail it now', 'Export', 'Change Deals won', 'Take off Deals won', 'Behind it: Not for you to see']) {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
     }
     api.set(`GET ${ONE}/data`, opened({ dashboard: mailed, widgets: [] }));
@@ -160,7 +160,7 @@ describe('an open dashboard', () => {
     const api = mockApi({ [`GET ${ONE}/data`]: opened({ widgets: [widgetReading(), ready] }), [`POST ${API}/metrics/behind`]: { window: window2, reading: reading(), splits: [] }, [`POST ${M}/alerts`]: { id: 'a1' } });
     openOne();
     for (const [name, watched] of [['Deals won', { tile: 'dashboard-figure', figure: 'd1/won' }], ['Cash', { tile: 'revenue-collected' }]] as const) {
-      await userEvent.click(await screen.findByRole('button', { name: `What is behind ${name}` }));
+      await userEvent.click(await screen.findByRole('button', { name: `Behind it: ${name}` }));
       await userEvent.click(screen.getByRole('button', { name: 'Watch it' }));
       await userEvent.type(screen.getByLabelText('Line'), '5');
       await userEvent.click(screen.getByRole('button', { name: 'Save alert' }));

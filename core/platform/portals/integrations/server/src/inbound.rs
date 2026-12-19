@@ -18,7 +18,7 @@ use mongodb::bson::{DateTime, Document, doc};
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::events::{Envelope, OUTBOX};
 use portal_engine::http::AppState;
-use portal_engine::records::Records;
+use portal_engine::records::{RecordView, Records};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -29,6 +29,15 @@ pub const SNAPSHOT: &str = "platform.snapshot.requested";
 const MESSAGE: &str = "integrations.inbound-messages.created";
 /// The portals that keep the organization's numbers.
 const NUMBER_PORTALS: [&str; 1] = ["agents"];
+/// The modules other portals keep a copy of, and which portals do.
+const KEPT: [(&str, &[&str]); 3] = [
+    (
+        "templates",
+        &["communications", "marketing", "workflows", "agents"],
+    ),
+    ("message-rates", &["marketing"]),
+    ("ai-models", &["ai"]),
+];
 
 pub fn routes(ext: Arc<Integrations>) -> Router<AppState> {
     Router::new()
@@ -524,6 +533,11 @@ pub async fn on_snapshot(
     records: &Records,
     ev: &Envelope,
 ) -> Result<(), String> {
+    for (module, portals) in KEPT {
+        if portals.contains(&ev.source.as_str()) && records.events {
+            resend(records, module).await?;
+        }
+    }
     if !NUMBER_PORTALS.contains(&ev.source.as_str()) {
         return Ok(());
     }
@@ -540,6 +554,29 @@ pub async fn on_snapshot(
         .map_err(|e| e.to_string())?;
     while let Some(d) = rows.try_next().await.map_err(|e| e.to_string())? {
         tell_number(ext, records, &d, "updated").await;
+    }
+    Ok(())
+}
+
+/// Tells every organization's records of a module again, as `.updated`.
+async fn resend(records: &Records, module: &str) -> Result<(), String> {
+    let mut all = records
+        .coll(module)
+        .find(doc! { "deletedAt": mongodb::bson::Bson::Null })
+        .await
+        .map_err(|e| e.to_string())?;
+    while let Some(d) = all.try_next().await.map_err(|e| e.to_string())? {
+        let r = RecordView::from_doc(&d);
+        let ev = Envelope::new(
+            &format!("integrations.{module}.updated"),
+            "integrations",
+            d.get_str("orgId").unwrap_or_default(),
+            "integrations@events",
+            0,
+            json!({ "id": r.id, "title": r.values.get("name"), "values": records.shareable(module, &r.values),
+                "changed": [], "source": null }),
+        );
+        queue(records, &ev).await.map_err(|e| e.message)?;
     }
     Ok(())
 }

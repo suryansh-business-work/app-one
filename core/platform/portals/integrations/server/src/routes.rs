@@ -7,7 +7,7 @@ use crate::inbound;
 use crate::oauth;
 use crate::providers::{self, AuthKind, Category, SOURCE};
 use crate::store::{self, Conn, Status};
-use crate::{health, receipts, requests, sends, templates, transfer, vault};
+use crate::{ai_catalogue, health, receipts, requests, sends, templates, transfer, vault};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
@@ -134,6 +134,11 @@ fn can(id: &str) -> Vec<&'static str> {
         (
             "models",
             providers::provider(id).is_some_and(|p| p.category == Category::Ai),
+        ),
+        ("mail", crate::mailbox::supported(id)),
+        (
+            "rates",
+            providers::provider(id).is_some_and(|p| p.category == Category::Shipping),
         ),
     ]
     .into_iter()
@@ -328,10 +333,15 @@ async fn update(
         .seal(&secrets, &Conn::aad(&org, &id, &previous.provider.id))
         .map_err(|e| ApiError::internal(&e))?;
     set.insert("secret", store::binary(sealed));
+    let mut change = doc! { "$set": set, "$inc": { "version": 1 } };
+    if config.get("read_mail").is_none_or(|v| v != "yes") {
+        // Switched on again, only what comes from then on is told.
+        change.insert("$unset", doc! { "mail": "" });
+    }
     let res = store::coll(&state.records.db)
         .find_one_and_update(
             doc! { "_id": &id, "org": &org, "version": body.version },
-            doc! { "$set": set, "$inc": { "version": 1 } },
+            change,
         )
         .return_document(mongodb::options::ReturnDocument::After)
         .await?;
@@ -360,6 +370,7 @@ async fn remove(
         .await?;
     inbound::tell_number(&ext, &state.records, &d, "deleted").await;
     templates::forget(&state.records, &org, &id).await?;
+    ai_catalogue::forget(&state.records, &org, &id).await?;
     if d.get_bool("isDefault").unwrap_or(false) {
         // The slot's oldest active connection takes over, so the slot keeps working.
         settle_default(&state, &org, &slot_of(&d), &id, false).await?;
@@ -558,6 +569,7 @@ pub fn test_outbound(
                 title: b.title.clone(),
                 media_url: opt(&b.media_url),
                 link: opt(&b.link),
+                extra: Box::default(),
             },
             provider.name.clone(),
         ),
@@ -594,7 +606,12 @@ pub fn test_outbound(
         | Category::Domains
         | Category::Analytics
         | Category::Search
-        | Category::Verify => {
+        | Category::Verify
+        | Category::Shipping
+        | Category::Login
+        | Category::Speech
+        | Category::Stock
+        | Category::Kyc => {
             return Err(ApiError::bad_request(
                 "This connection does not send anything: use Test.",
             ));
@@ -712,7 +729,23 @@ async fn upload(
     Json(b): Json<UploadBody>,
 ) -> ApiResult<Json<Value>> {
     let (user, _) = manager(&state, &headers, &org).await?;
-    let d = find(&state, &org, &id).await?;
+    let by = &user.email;
+    store_file(&ext, &state, &org, by, &id, &b.file_id, &b.folder)
+        .await
+        .map(Json)
+}
+
+/// Puts a file of the portal into a storage connection, and says where it is.
+pub async fn store_file(
+    ext: &Integrations,
+    state: &AppState,
+    org: &str,
+    by: &str,
+    id: &str,
+    file: &str,
+    folder: &str,
+) -> ApiResult<Value> {
+    let d = find(state, org, id).await?;
     let mut conn = store::open(&ext.vault, &d).map_err(ApiError::bad_request)?;
     if conn.provider.category != Category::Storage {
         return Err(ApiError::bad_request(
@@ -720,9 +753,9 @@ async fn upload(
         ));
     }
     let db = &state.records.db;
-    let meta = portal_engine::files::lookup(db, &org, std::slice::from_ref(&b.file_id))
+    let meta = portal_engine::files::lookup(db, org, &[file.to_owned()])
         .await?
-        .remove(&b.file_id)
+        .remove(file)
         .ok_or_else(|| ApiError::not_found("Upload the file first."))?;
     let mut stream = portal_engine::files::bucket(db)
         .open_download_stream(Bson::String(meta.id.clone()))
@@ -731,7 +764,7 @@ async fn upload(
     futures::AsyncReadExt::read_to_end(&mut stream, &mut bytes)
         .await
         .map_err(|e| ApiError::internal(&e))?;
-    let folder = b.folder.trim().trim_matches('/');
+    let folder = folder.trim().trim_matches('/');
     let path = if folder.is_empty() {
         meta.name.clone()
     } else {
@@ -752,13 +785,13 @@ async fn upload(
         link: Some(u.url.clone()),
         ..adapters::Sent::new(u.path, "uploaded")
     });
-    log_delivery(&state, &org, &user.email, delivery, &sent).await?;
-    Ok(Json(match sent {
+    log_delivery(state, org, by, delivery, &sent).await?;
+    Ok(match sent {
         Ok(s) => {
             json!({ "ok": true, "message": "Uploaded.", "url": s.link, "path": s.reference })
         }
         Err(e) => json!({ "ok": false, "message": e }),
-    }))
+    })
 }
 
 /// Starts OAuth: remembers a hashed state (and the PKCE verifier, sealed) and returns the consent URL.

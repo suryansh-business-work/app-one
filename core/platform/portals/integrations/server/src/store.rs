@@ -346,6 +346,7 @@ pub fn view(vault: &Vault, d: &Document) -> Value {
         v
     };
     let templates = last("templates");
+    let mail = last("mail");
     let provider = d.get_str("provider").unwrap_or_default();
     let slot = d.get_str("slot").ok().map_or_else(
         || providers::provider(provider).map_or_else(String::new, |p| p.slot().to_owned()),
@@ -375,6 +376,9 @@ pub fn view(vault: &Vault, d: &Document) -> Value {
         "balance": last("balance"),
         "templates": if templates.is_null() { Value::Null } else {
             json!({ "count": templates["count"], "at": templates["at"], "error": templates["error"] })
+        },
+        "mail": if mail.is_null() { Value::Null } else {
+            json!({ "at": mail["at"], "told": mail["told"], "error": mail["error"] })
         },
         "createdBy": d.get_str("createdBy").unwrap_or_default(),
         "createdAt": date("createdAt"),

@@ -10,7 +10,7 @@ vi.mock('react-chartjs-2', () => ({ Line: () => null, Bar: () => null, Doughnut:
 
 const metric: Metric = { source: 'records', portal: 'crm', module: 'deals', measure: 'created' };
 const answer = { window: window2, reading: reading(), splits: [{ key: 'stage', label: 'Stage', format: 'number', parts: [{ key: 'won', label: 'Won', value: 9, previous: 2 }] }] };
-const open = () => userEvent.click(screen.getByRole('button', { name: 'What is behind Deals' }));
+const open = () => userEvent.click(screen.getByRole('button', { name: 'Behind it: Deals' }));
 
 describe('Behind', () => {
   it('takes a figure apart and lets the AI put it into words', async () => {
@@ -107,6 +107,6 @@ describe('TileBehind', () => {
   it('is only on figures that can be picked', () => {
     show(<><TileBehind tile={tile('revenue-collected', 'Collected', 1, 1)} query="" /><TileBehind tile={tile('odd', 'Odd', 1, 1)} query="" /><TileBehind tile={tile('testing-coverage', 'Coverage', 1, 1)} query="" /></>);
     expect(screen.getAllByRole('button')).toHaveLength(1);
-    expect(screen.getByRole('button', { name: 'What is behind Collected' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Behind it: Collected' })).toBeInTheDocument();
   });
 });

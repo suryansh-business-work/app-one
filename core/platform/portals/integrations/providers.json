@@ -6,7 +6,8 @@
       "name": "Storage",
       "summary": "Where uploaded files, images and videos are kept.",
       "slots": [
-        "storage"
+        "storage",
+        "drive"
       ]
     },
     {
@@ -96,6 +97,35 @@
         "search",
         "verify"
       ]
+    },
+    {
+      "id": "shipping",
+      "name": "Shipping",
+      "summary": "Couriers that take parcels to customers.",
+      "slots": [
+        "shipping"
+      ]
+    },
+    {
+      "id": "identity",
+      "name": "Sign-in and identity",
+      "summary": "How visitors sign in with an account they have, and checks of tax numbers.",
+      "slots": [
+        "login-google",
+        "login-apple",
+        "login-facebook",
+        "kyc"
+      ]
+    },
+    {
+      "id": "media",
+      "name": "Speech and stock media",
+      "summary": "Recordings to text, and photos, videos and music free to use.",
+      "slots": [
+        "speech",
+        "stock-media",
+        "stock-music"
+      ]
     }
   ],
   "slots": [
@@ -103,6 +133,11 @@
       "id": "storage",
       "name": "File storage",
       "summary": "Uploads go to the default storage."
+    },
+    {
+      "id": "drive",
+      "name": "Google Drive",
+      "summary": "Files that stay private, for people with access to the Drive."
     },
     {
       "id": "app-store",
@@ -228,6 +263,46 @@
       "id": "verify",
       "name": "Email checks",
       "summary": "Checks whether an email address can receive mail."
+    },
+    {
+      "id": "shipping",
+      "name": "Courier",
+      "summary": "Asked for rates; books, labels and follows parcels."
+    },
+    {
+      "id": "login-google",
+      "name": "Sign-in with Google",
+      "summary": "Visitors sign in with their Google account."
+    },
+    {
+      "id": "login-apple",
+      "name": "Sign-in with Apple",
+      "summary": "Visitors sign in with their Apple account."
+    },
+    {
+      "id": "login-facebook",
+      "name": "Sign-in with Facebook",
+      "summary": "Visitors sign in with their Facebook account."
+    },
+    {
+      "id": "kyc",
+      "name": "Tax number checks",
+      "summary": "Checks a PAN or GSTIN and whose it is."
+    },
+    {
+      "id": "speech",
+      "name": "Speech",
+      "summary": "Writes down what is said in a recording."
+    },
+    {
+      "id": "stock-media",
+      "name": "Stock photos and videos",
+      "summary": "Pictures and clips free to use."
+    },
+    {
+      "id": "stock-music",
+      "name": "Stock music",
+      "summary": "Songs under a Creative Commons licence."
     }
   ],
   "providers": [
@@ -399,6 +474,63 @@
       ],
       "setup": [
         "Uploads use path-style addresses (endpoint/bucket/key), which every S3-compatible service accepts."
+      ]
+    },
+    {
+      "id": "google-drive",
+      "name": "Google Drive",
+      "category": "storage",
+      "slot": "drive",
+      "color": "#1FA463",
+      "icon": "googledrive",
+      "auth": "oauth",
+      "summary": "Put files into a Google Drive. They stay private there.",
+      "docs": "https://developers.google.com/workspace/drive/api/guides/about-files",
+      "oauth": {
+        "authorize": "https://accounts.google.com/o/oauth2/v2/auth",
+        "token": "https://oauth2.googleapis.com/token",
+        "scopes": [
+          "openid",
+          "email",
+          "https://www.googleapis.com/auth/drive.file"
+        ],
+        "params": {
+          "access_type": "offline",
+          "prompt": "consent",
+          "include_granted_scopes": "true"
+        },
+        "pkce": false,
+        "tokenAuth": "post",
+        "scopeSeparator": " "
+      },
+      "fields": [
+        {
+          "key": "client_id",
+          "label": "OAuth client ID",
+          "secret": false,
+          "required": true,
+          "help": "Google Cloud Console → APIs & Services → Credentials → Create OAuth client ID (Web application). Enable the Google Drive API in the same project."
+        },
+        {
+          "key": "client_secret",
+          "label": "OAuth client secret",
+          "secret": true,
+          "required": true,
+          "help": "Shown with the client ID."
+        },
+        {
+          "key": "folder",
+          "label": "Folder",
+          "secret": false,
+          "required": false,
+          "help": "Files go into this folder at the top of the Drive. It is made when it is not there.",
+          "default": "DashApp"
+        }
+      ],
+      "setup": [
+        "Create a Web application OAuth client and add the redirect URI below.",
+        "Enable the Google Drive API.",
+        "The permission drive.file covers only files and folders made through this connection: nothing else in the Drive can be read."
       ]
     },
     {
@@ -790,12 +922,26 @@
           "required": false,
           "type": "email",
           "help": "Where answers go when the message names no other address."
+        },
+        {
+          "key": "read_mail",
+          "label": "Read incoming email",
+          "secret": false,
+          "required": false,
+          "type": "select",
+          "options": [
+            "no",
+            "yes"
+          ],
+          "default": "no",
+          "help": "New mail in the inbox is told to the portals that answer it. Press Authorize again after switching it on."
         }
       ],
       "setup": [
         "Create a Web application OAuth client and add the redirect URI below.",
         "Enable the Gmail API.",
-        "gmail.send is a sensitive scope: while the consent screen is in Testing, refresh tokens expire after 7 days; publish and verify it for production."
+        "gmail.send is a sensitive scope: while the consent screen is in Testing, refresh tokens expire after 7 days; publish and verify it for production.",
+        "To read incoming email, add the scope gmail.readonly to the consent screen. It is a restricted scope: Google checks apps that people outside your Workspace use."
       ]
     },
     {
@@ -856,11 +1002,25 @@
           "required": false,
           "type": "email",
           "help": "Where answers go when the message names no other address."
+        },
+        {
+          "key": "read_mail",
+          "label": "Read incoming email",
+          "secret": false,
+          "required": false,
+          "type": "select",
+          "options": [
+            "no",
+            "yes"
+          ],
+          "default": "no",
+          "help": "New mail in the inbox is told to the portals that answer it. Press Authorize again after switching it on."
         }
       ],
       "setup": [
         "Register an app, platform \"Web\", with the redirect URI below.",
-        "API permissions: Microsoft Graph delegated Mail.Send, User.Read, offline_access."
+        "API permissions: Microsoft Graph delegated Mail.Send, User.Read, offline_access.",
+        "To read incoming email, add the delegated permission Mail.Read."
       ]
     },
     {
@@ -2304,7 +2464,7 @@
       "color": "#0866FF",
       "icon": "facebook",
       "auth": "oauth",
-      "summary": "Publish posts to a Facebook Page.",
+      "summary": "Publish posts, pictures, videos, carousels, reels and stories to a Facebook Page.",
       "docs": "https://developers.facebook.com/docs/pages-api/posts",
       "oauth": {
         "authorize": "https://www.facebook.com/v27.0/dialog/oauth",
@@ -2340,6 +2500,19 @@
           "secret": false,
           "required": false,
           "help": "Leave empty to use the first Page you can post to."
+        },
+        {
+          "key": "manage_posts",
+          "label": "Comment on posts",
+          "secret": false,
+          "required": false,
+          "type": "select",
+          "options": [
+            "no",
+            "yes"
+          ],
+          "default": "no",
+          "help": "For first comments under posts. Asks for pages_manage_engagement. Press Authorize again after switching it on."
         }
       ],
       "setup": [
@@ -2355,7 +2528,7 @@
       "color": "#E4405F",
       "icon": "instagram",
       "auth": "oauth",
-      "summary": "Publish image posts to an Instagram professional account.",
+      "summary": "Publish pictures, carousels, reels and stories to an Instagram professional account.",
       "docs": "https://developers.facebook.com/docs/instagram-platform/content-publishing",
       "oauth": {
         "authorize": "https://www.instagram.com/oauth/authorize",
@@ -2383,6 +2556,19 @@
           "secret": true,
           "required": true,
           "help": "Same screen."
+        },
+        {
+          "key": "manage_posts",
+          "label": "Comment on posts",
+          "secret": false,
+          "required": false,
+          "type": "select",
+          "options": [
+            "no",
+            "yes"
+          ],
+          "default": "no",
+          "help": "For first comments under posts. Asks for instagram_business_manage_comments. Press Authorize again after switching it on."
         }
       ],
       "setup": [
@@ -2399,7 +2585,7 @@
       "color": "#000000",
       "icon": "threads",
       "auth": "oauth",
-      "summary": "Publish text and image posts to Threads.",
+      "summary": "Publish texts, pictures, videos and carousels to Threads.",
       "docs": "https://developers.facebook.com/docs/threads/posts",
       "oauth": {
         "authorize": "https://threads.com/oauth/authorize",
@@ -2427,6 +2613,19 @@
           "secret": true,
           "required": true,
           "help": "The Threads app secret."
+        },
+        {
+          "key": "manage_posts",
+          "label": "Comment on and delete posts",
+          "secret": false,
+          "required": false,
+          "type": "select",
+          "options": [
+            "no",
+            "yes"
+          ],
+          "default": "no",
+          "help": "For first comments and for deleting posts. Asks for threads_manage_replies and threads_delete. Press Authorize again after switching it on."
         }
       ],
       "setup": [
@@ -2443,7 +2642,7 @@
       "icon": null,
       "monogram": "in",
       "auth": "oauth",
-      "summary": "Share posts as a LinkedIn member.",
+      "summary": "Share texts and pictures as a LinkedIn member.",
       "docs": "https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api",
       "oauth": {
         "authorize": "https://www.linkedin.com/oauth/v2/authorization",
@@ -2525,6 +2724,19 @@
           "secret": true,
           "required": true,
           "help": "Same OAuth client."
+        },
+        {
+          "key": "manage_posts",
+          "label": "Delete videos",
+          "secret": false,
+          "required": false,
+          "type": "select",
+          "options": [
+            "no",
+            "yes"
+          ],
+          "default": "no",
+          "help": "For deleting videos. Asks for youtube.force-ssl. Press Authorize again after switching it on."
         }
       ],
       "setup": [
@@ -3371,6 +3583,411 @@
       ],
       "setup": [
         "The browser gets a push without content: your service worker then shows the newest notification of the customer from the Marketing portal."
+      ]
+    },
+    {
+      "id": "shiprocket",
+      "name": "Shiprocket",
+      "category": "shipping",
+      "color": "#735AE5",
+      "icon": null,
+      "monogram": "SR",
+      "auth": "key",
+      "summary": "Many carriers in India through one account.",
+      "docs": "https://apidocs.shiprocket.in/",
+      "fields": [
+        {
+          "key": "email",
+          "label": "API user email",
+          "secret": false,
+          "required": true,
+          "type": "email",
+          "help": "Shiprocket → Settings → API → Configure → Create an API user. It is not your own login."
+        },
+        {
+          "key": "password",
+          "label": "API user password",
+          "secret": true,
+          "required": true
+        },
+        {
+          "key": "pickup_location",
+          "label": "Pickup address name",
+          "secret": false,
+          "required": false,
+          "help": "The name of the address parcels are fetched from, as written at Shiprocket. Blank for the first one."
+        },
+        {
+          "key": "environment",
+          "label": "Environment",
+          "secret": false,
+          "required": true,
+          "type": "select",
+          "options": [
+            "live",
+            "sandbox"
+          ],
+          "default": "live"
+        }
+      ],
+      "setup": [
+        "Add and verify a pickup address at Shiprocket, and fill its wallet: every booking is paid from it.",
+        "Prices are in Indian rupees.",
+        "After a few wrong passwords Shiprocket blocks the API user. A refused sign-in is not tried again here until a test passes."
+      ]
+    },
+    {
+      "id": "google-login",
+      "name": "Google sign-in",
+      "category": "login",
+      "slot": "login-google",
+      "color": "#4285F4",
+      "icon": "google",
+      "auth": "key",
+      "summary": "Visitors sign in with their Google account.",
+      "docs": "https://developers.google.com/identity/openid-connect/openid-connect",
+      "fields": [
+        {
+          "key": "client_id",
+          "label": "OAuth client ID",
+          "secret": false,
+          "required": true,
+          "help": "Google Cloud Console → APIs & Services → Credentials → Create OAuth client ID (Web application)."
+        },
+        {
+          "key": "client_secret",
+          "label": "OAuth client secret",
+          "secret": true,
+          "required": true,
+          "help": "Shown with the client ID."
+        }
+      ],
+      "setup": [
+        "The portal that shows the button tells which address visitors come back to: add it at the provider.",
+        "Publish the consent screen: while it is in Testing only test users can sign in."
+      ]
+    },
+    {
+      "id": "apple-login",
+      "name": "Apple sign-in",
+      "category": "login",
+      "slot": "login-apple",
+      "color": "#000000",
+      "icon": "apple",
+      "auth": "key",
+      "summary": "Visitors sign in with their Apple account.",
+      "docs": "https://developer.apple.com/documentation/signinwithapplerestapi",
+      "fields": [
+        {
+          "key": "client_id",
+          "label": "Services ID",
+          "secret": false,
+          "required": true,
+          "help": "Certificates, Identifiers & Profiles → Identifiers → Services IDs, with Sign in with Apple switched on."
+        },
+        {
+          "key": "team_id",
+          "label": "Team ID",
+          "secret": false,
+          "required": true,
+          "help": "Ten letters and digits, top right in the developer account."
+        },
+        {
+          "key": "key_id",
+          "label": "Key ID",
+          "secret": false,
+          "required": true,
+          "help": "Keys → a key with Sign in with Apple."
+        },
+        {
+          "key": "private_key",
+          "label": "Private key (.p8)",
+          "secret": true,
+          "required": true,
+          "help": "Open the .p8 file and paste all of it. Apple lets you download it only once."
+        }
+      ],
+      "setup": [
+        "The portal that shows the button tells which address visitors come back to: add it at the provider.",
+        "Apple tells the name only at the first sign-in, to the page itself."
+      ]
+    },
+    {
+      "id": "facebook-login",
+      "name": "Facebook sign-in",
+      "category": "login",
+      "slot": "login-facebook",
+      "color": "#0866FF",
+      "icon": "facebook",
+      "auth": "key",
+      "summary": "Visitors sign in with their Facebook account.",
+      "docs": "https://developers.facebook.com/docs/facebook-login/guides/advanced/manual-flow",
+      "fields": [
+        {
+          "key": "client_id",
+          "label": "Meta App ID",
+          "secret": false,
+          "required": true,
+          "help": "developers.facebook.com → your app → App settings → Basic."
+        },
+        {
+          "key": "client_secret",
+          "label": "Meta App Secret",
+          "secret": true,
+          "required": true,
+          "help": "App settings → Basic → App Secret."
+        }
+      ],
+      "setup": [
+        "The portal that shows the button tells which address visitors come back to: add it at the provider.",
+        "The permission email needs Advanced Access before everybody can sign in."
+      ]
+    },
+    {
+      "id": "surepass",
+      "name": "Surepass",
+      "category": "kyc",
+      "color": "#2F5BEA",
+      "icon": null,
+      "monogram": "SP",
+      "auth": "key",
+      "summary": "Checks an Indian PAN or GSTIN.",
+      "docs": "https://surepass.io/",
+      "fields": [
+        {
+          "key": "api_token",
+          "label": "API token",
+          "secret": true,
+          "required": true,
+          "help": "From your Surepass account. Live and sandbox tokens differ."
+        },
+        {
+          "key": "mode",
+          "label": "Mode",
+          "secret": false,
+          "required": false,
+          "help": "Test uses the sandbox, with its own token.",
+          "type": "select",
+          "options": [
+            "live",
+            "test"
+          ],
+          "default": "live"
+        }
+      ],
+      "setup": [
+        "Each check costs money and needs the consent of the person or business."
+      ]
+    },
+    {
+      "id": "cashfree",
+      "name": "Cashfree Secure ID",
+      "category": "kyc",
+      "color": "#6933D3",
+      "icon": null,
+      "monogram": "CF",
+      "auth": "key",
+      "summary": "Checks an Indian PAN or GSTIN.",
+      "docs": "https://www.cashfree.com/docs/secure-id",
+      "fields": [
+        {
+          "key": "client_id",
+          "label": "Client ID",
+          "secret": false,
+          "required": true,
+          "help": "Cashfree dashboard → Secure ID → Developers → API keys."
+        },
+        {
+          "key": "client_secret",
+          "label": "Client secret",
+          "secret": true,
+          "required": true,
+          "help": "Shown with the client ID."
+        },
+        {
+          "key": "mode",
+          "label": "Mode",
+          "secret": false,
+          "required": false,
+          "help": "Test uses the sandbox, with its own keys.",
+          "type": "select",
+          "options": [
+            "live",
+            "test"
+          ],
+          "default": "live"
+        }
+      ],
+      "setup": [
+        "Add the address of this server to the IP whitelist there.",
+        "Each check costs money and needs the consent of the person or business."
+      ]
+    },
+    {
+      "id": "deepgram",
+      "name": "Deepgram",
+      "category": "speech",
+      "color": "#101014",
+      "icon": "deepgram",
+      "auth": "key",
+      "summary": "Writes down recordings, in many languages.",
+      "docs": "https://developers.deepgram.com/docs/pre-recorded-audio",
+      "fields": [
+        {
+          "key": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true,
+          "help": "console.deepgram.com → API Keys."
+        },
+        {
+          "key": "model",
+          "label": "Model",
+          "secret": false,
+          "required": false,
+          "help": "The model that listens.",
+          "default": "nova-3"
+        },
+        {
+          "key": "language",
+          "label": "Language",
+          "secret": false,
+          "required": false,
+          "help": "Like en or hi. Leave empty to find out by itself."
+        }
+      ],
+      "setup": [
+        "The provider fetches a recording from its address: give one it can open without signing in."
+      ]
+    },
+    {
+      "id": "elevenlabs",
+      "name": "ElevenLabs",
+      "category": "speech",
+      "color": "#000000",
+      "icon": "elevenlabs",
+      "auth": "key",
+      "summary": "Writes down recordings with Scribe.",
+      "docs": "https://elevenlabs.io/docs/api-reference/speech-to-text/convert",
+      "fields": [
+        {
+          "key": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true,
+          "help": "elevenlabs.io → Developers → API Keys, with access to Speech to Text and Models."
+        },
+        {
+          "key": "model",
+          "label": "Model",
+          "secret": false,
+          "required": false,
+          "help": "The model that listens.",
+          "default": "scribe_v1"
+        },
+        {
+          "key": "language",
+          "label": "Language",
+          "secret": false,
+          "required": false,
+          "help": "Like en or hi. Leave empty to find out by itself."
+        }
+      ],
+      "setup": [
+        "The provider fetches a recording from its address: give one it can open without signing in."
+      ]
+    },
+    {
+      "id": "pexels",
+      "name": "Pexels",
+      "category": "stock",
+      "slot": "stock-media",
+      "color": "#05A081",
+      "icon": "pexels",
+      "auth": "key",
+      "summary": "Free photos and videos.",
+      "docs": "https://www.pexels.com/api/documentation/",
+      "fields": [
+        {
+          "key": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true,
+          "help": "pexels.com/api → Your API key. It is free."
+        }
+      ],
+      "setup": [
+        "Show a link to Pexels and the name of the photographer."
+      ]
+    },
+    {
+      "id": "unsplash",
+      "name": "Unsplash",
+      "category": "stock",
+      "slot": "stock-media",
+      "color": "#000000",
+      "icon": "unsplash",
+      "auth": "key",
+      "summary": "Free photos.",
+      "docs": "https://unsplash.com/documentation",
+      "fields": [
+        {
+          "key": "api_key",
+          "label": "Access key",
+          "secret": true,
+          "required": true,
+          "help": "unsplash.com/oauth/applications → your app → Access Key."
+        }
+      ],
+      "setup": [
+        "Photos only. Show a link to Unsplash and the name of the photographer."
+      ]
+    },
+    {
+      "id": "pixabay",
+      "name": "Pixabay",
+      "category": "stock",
+      "slot": "stock-media",
+      "color": "#191B26",
+      "icon": "pixabay",
+      "auth": "key",
+      "summary": "Free photos and videos.",
+      "docs": "https://pixabay.com/api/docs/",
+      "fields": [
+        {
+          "key": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true,
+          "help": "Shown in pixabay.com/api/docs when signed in. It is free."
+        }
+      ],
+      "setup": [
+        "Save a picture to your own storage before you use it: its address ends after a day."
+      ]
+    },
+    {
+      "id": "jamendo",
+      "name": "Jamendo",
+      "category": "stock",
+      "slot": "stock-music",
+      "color": "#E60A4D",
+      "icon": null,
+      "monogram": "JA",
+      "auth": "key",
+      "summary": "Music under Creative Commons licences.",
+      "docs": "https://developer.jamendo.com/v3.0/tracks",
+      "fields": [
+        {
+          "key": "client_id",
+          "label": "Client ID",
+          "secret": false,
+          "required": true,
+          "help": "devportal.jamendo.com → your app."
+        }
+      ],
+      "setup": [
+        "Read the licence of each song: some may not be used in advertising."
       ]
     }
   ]

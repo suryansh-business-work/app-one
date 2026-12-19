@@ -38,13 +38,16 @@ pub fn authorize_url(
     verifier: Option<&str>,
 ) -> Result<String, String> {
     let o = spec(conn)?;
+    let mut scopes = o.scopes.clone();
+    scopes.extend(crate::mailbox::scope(conn).map(str::to_owned));
+    scopes.extend(crate::social::scopes(conn).iter().map(|s| (*s).to_owned()));
     let mut url = url::Url::parse(&with_tenant(&o.authorize, conn)).map_err(|e| e.to_string())?;
     {
         let mut q = url.query_pairs_mut();
         q.append_pair("client_id", &conn.cfg("client_id"))
             .append_pair("redirect_uri", redirect)
             .append_pair("response_type", "code")
-            .append_pair("scope", &o.scopes.join(&o.scope_separator))
+            .append_pair("scope", &scopes.join(&o.scope_separator))
             .append_pair("state", state);
         for (k, v) in &o.params {
             q.append_pair(k, v);

@@ -4,6 +4,7 @@
 
 use crate::Integrations;
 use crate::ai;
+use crate::ai_catalogue::{judge, known, limits, price_list};
 use crate::calls::logged;
 use crate::health::{TESTING, testing};
 use crate::http::{Ctx, truncate};
@@ -22,10 +23,13 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-/// Dollars for a million tokens of answer from which a model counts as dear.
-const DEAR: f64 = 25.0;
-/// Warn this long before a model is switched off.
-const SOON_DAYS: i64 = 90;
+/// The day in "2027-01-15T12:00:00Z" or "2027-01-15", when it is one.
+pub fn date_of(text: &str) -> Option<String> {
+    let day: String = text.chars().take(10).collect();
+    DateTime::parse_rfc3339_str(format!("{day}T00:00:00Z"))
+        .ok()
+        .map(|_| day)
+}
 
 pub fn routes(ext: Arc<Integrations>) -> Router<AppState> {
     Router::new()
@@ -35,7 +39,7 @@ pub fn routes(ext: Arc<Integrations>) -> Router<AppState> {
 }
 
 /// One model in one shape. Providers leave out what they do not tell.
-fn model(v: &Value, now: i64) -> Option<Value> {
+fn model(v: &Value) -> Option<Value> {
     let id = value_str(&v["id"]);
     let id = if id.is_empty() {
         // Gemini: "models/gemini-3".
@@ -67,38 +71,20 @@ fn model(v: &Value, now: i64) -> Option<Value> {
         let one: f64 = value_str(&v["pricing"][k]).parse().ok()?;
         (one >= 0.0).then(|| (one * 1e6 * 1e4).round() / 1e4)
     };
-    let (input, output) = (price("prompt"), price("completion"));
-    let ends: String = any(&["deprecation", "expiration_date", "deprecation_date"])
-        .map(value_str)
-        .unwrap_or_default()
-        .chars()
-        .take(10)
-        .collect();
-    let left = DateTime::parse_rfc3339_str(format!("{ends}T00:00:00Z"))
-        .ok()
-        .map(|t| (t.timestamp_millis() - now).div_euclid(86_400_000));
-    let warning = match (left, output) {
-        (Some(d), _) if d < 0 => format!("Switched off since {ends}."),
-        (Some(d), _) if d <= SOON_DAYS => format!("Will be switched off on {ends}."),
-        (_, Some(p)) if p >= DEAR => {
-            format!("Dear: ${p:.0} for a million tokens of answer.")
-        }
-        _ => String::new(),
-    };
-    let ends = left.map(|_| ends);
+    let ends = any(&["deprecation", "expiration_date", "deprecation_date"])
+        .and_then(|d| date_of(&value_str(d)));
     Some(
-        json!({ "id": id, "name": name, "reads": reads, "input": input, "output": output, "ends": ends,
-        "warning": warning }),
+        json!({ "id": id, "name": name, "reads": reads, "input": price("prompt"), "output": price("completion"),
+        "ends": ends }),
     )
 }
 
 /// Every model the connection's key can use, by id.
 pub async fn fetch(ctx: &Ctx, conn: &Conn) -> Result<Vec<Value>, String> {
-    let now = DateTime::now().timestamp_millis();
     let mut all: Vec<Value> = ai::models(ctx, conn)
         .await?
         .iter()
-        .filter_map(|v| model(v, now))
+        .filter_map(model)
         .collect();
     all.sort_by_key(|m| value_str(&m["id"]));
     all.dedup_by(|a, b| a["id"] == b["id"]);
@@ -117,9 +103,23 @@ async fn opened(state: &AppState, ext: &Integrations, org: &str, id: &str) -> Ap
 /// The list, the model in use, and whether the provider still has it.
 pub async fn list(ext: &Integrations, state: &AppState, org: &str, id: &str) -> ApiResult<Value> {
     let conn = opened(state, ext, org, id).await?;
-    let all = logged(&state.records, &conn, "models", fetch(&ext.ctx, &conn))
+    let mut all = logged(&state.records, &conn, "models", fetch(&ext.ctx, &conn))
         .await
         .map_err(|e| ApiError::bad_request(truncate(&e, 300)))?;
+    let (l, prices) = (
+        limits(&state.records.db, org).await?,
+        price_list(&ext.ctx, &state.records.db).await,
+    );
+    for m in &mut all {
+        let more = known(&prices, &conn.provider.id, &value_str(&m["id"])).clone();
+        for k in ["reads", "input", "output", "ends"] {
+            if m[k].is_null() {
+                m[k] = more[k].clone();
+            }
+        }
+        let ends = value_str(&m["ends"]);
+        m["warning"] = json!(judge(&ends, m["input"].as_f64(), m["output"].as_f64(), &l).2);
+    }
     let current = conn.cfg("model");
     let known = all.iter().any(|m| m["id"] == json!(current));
     Ok(json!({ "models": all, "current": current, "known": known }))
@@ -182,10 +182,7 @@ mod tests {
 
     #[test]
     fn reads_what_each_provider_tells() {
-        let now = DateTime::parse_rfc3339_str("2026-12-01T00:00:00Z")
-            .unwrap()
-            .timestamp_millis();
-        let m = |v: Value| model(&v, now).unwrap();
+        let m = |v: Value| model(&v).unwrap();
         let gemini =
             m(json!({ "name": "models/g-3", "displayName": "G 3", "inputTokenLimit": 1000 }));
         assert_eq!(
@@ -202,26 +199,22 @@ mod tests {
             (&router["input"], &router["output"]),
             (&json!(15.0), &json!(75.0))
         );
-        assert_eq!(
-            router["warning"],
-            "Dear: $75 for a million tokens of answer."
-        );
         assert_eq!(router["name"], "A: B");
         let soon = m(json!({ "id": "m", "deprecation": "2027-01-15T12:00:00Z" }));
-        assert_eq!(soon["warning"], "Will be switched off on 2027-01-15.");
-        let gone = m(json!({ "id": "m", "expiration_date": "2026-11-30" }));
-        assert_eq!(gone["warning"], "Switched off since 2026-11-30.");
+        assert_eq!(soon["ends"], "2027-01-15");
+        let never = m(json!({ "id": "m", "expiration_date": "some day" }));
+        assert_eq!(never["ends"], Value::Null);
         let later =
             m(json!({ "id": "m", "deprecation": "2028-01-15", "pricing": { "completion": "-1" } }));
         assert_eq!(
-            (&later["warning"], &later["ends"], &later["output"]),
-            (&json!(""), &json!("2028-01-15"), &Value::Null)
+            (&later["ends"], &later["output"]),
+            (&json!("2028-01-15"), &Value::Null)
         );
         let bare = m(json!({ "id": "gpt", "object": "model", "deprecation": null }));
         assert_eq!(
             (&bare["name"], &bare["ends"]),
             (&json!("gpt"), &Value::Null)
         );
-        assert_eq!(model(&json!({ "object": "model" }), now), None);
+        assert_eq!(model(&json!({ "object": "model" })), None);
     }
 }

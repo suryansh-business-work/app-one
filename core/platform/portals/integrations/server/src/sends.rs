@@ -333,6 +333,10 @@ async fn run(ext: &Integrations, records: &Records, job: &Job) -> Result<(), Str
                     put("reference", json!(sent.reference));
                     put("sentAt", json!(now_iso()));
                     put("link", json!(sent.link));
+                    if p.channel == "post" {
+                        // The post is out, its first comment is not.
+                        put("error", json!(sent.detail.unwrap_or_default()));
+                    }
                 }
                 Err(e) => {
                     again = next_try(
@@ -385,7 +389,9 @@ async fn settle(
         }
         put("nextTryAt", Value::Null);
     }
-    put("error", json!(crate::http::truncate(reason, 400)));
+    if !reason.is_empty() || !delivery.contains_key("error") {
+        delivery.insert("error".into(), json!(crate::http::truncate(reason, 400)));
+    }
     if !reason.is_empty() {
         tracing::warn!(org = %job.org, source = %job.source, attempt = job.attempt, retry = again.is_some(), error = %reason, "send failed");
     }

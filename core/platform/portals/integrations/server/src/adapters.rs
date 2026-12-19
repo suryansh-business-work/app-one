@@ -10,8 +10,8 @@ use crate::providers::Category;
 use crate::providers::Provider;
 use crate::store::Conn;
 use crate::{
-    ai, analytics, chat, code, domains, email, lookups, maps, messaging, push, slack, storage,
-    stores,
+    ai, analytics, chat, code, domains, email, lookups, maps, messaging, push, services,
+    shiprocket, slack, social, storage, stores,
 };
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -63,6 +63,17 @@ pub fn plain(title: &str, text: &str, link: &str) -> String {
     parts.join("\n")
 }
 
+/// What a post may be beyond a text with a picture.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PostExtra {
+    /// post | carousel | reel | story; empty for a post.
+    pub format: String,
+    /// Every picture and video, in order.
+    pub media: Vec<String>,
+    /// Written under the post once it is out.
+    pub first_comment: String,
+}
+
 /// What a portal asked to send.
 #[derive(Debug, Clone)]
 pub enum Outbound {
@@ -94,6 +105,7 @@ pub enum Outbound {
         title: String,
         media_url: Option<String>,
         link: Option<String>,
+        extra: Box<PostExtra>,
     },
     /// A question to a language model; the answer comes back in [`Sent::detail`].
     Prompt { prompt: String },
@@ -149,6 +161,7 @@ pub fn supported(p: &Provider) -> bool {
             | "leaflet"
             | "mapbox"
             | "slack"
+            | "shiprocket"
     ) || messaging::supported(&p.id)
         || chat::supported(&p.id)
         || email::supported(&p.id)
@@ -202,6 +215,13 @@ pub async fn identify(ctx: &Ctx, conn: &mut Conn) -> Result<(), String> {
             };
             (mail.clone(), mail)
         }
+        "google-drive" => {
+            let url =
+                "https://www.googleapis.com/drive/v3/about?fields=user(displayName,emailAddress)";
+            let me = get(ctx, url, &token).await?;
+            let mail = value_str(&me["user"]["emailAddress"]);
+            (mail.clone(), mail)
+        }
         "linkedin" => {
             let me = get(ctx, "https://api.linkedin.com/v2/userinfo", &token).await?;
             (value_str(&me["sub"]), value_str(&me["name"]))
@@ -241,11 +261,15 @@ pub async fn test(ctx: &Ctx, conn: &mut Conn) -> Result<String, String> {
         Category::Storage => return storage::test(ctx, conn).await,
         Category::Ai => return ai::test(ctx, conn).await,
         Category::Push => return push::test(ctx, conn).await,
+        Category::Shipping => return shiprocket::test(ctx, conn).await,
         Category::Store => return stores::test(ctx, conn).await,
         Category::Code => return code::test(ctx, conn).await,
         Category::Domains => return domains::test(ctx, conn).await,
         Category::Analytics => return analytics::test(ctx, conn).await,
         Category::Search | Category::Verify => return lookups::test(ctx, conn).await,
+        Category::Login | Category::Speech | Category::Stock | Category::Kyc => {
+            return services::test(ctx, conn).await;
+        }
         Category::Chat if chat::supported(&conn.provider.id) => {
             return chat::test(ctx, conn).await;
         }
@@ -587,10 +611,7 @@ pub async fn send(ctx: &Ctx, conn: &mut Conn, out: &Outbound) -> Result<Sent, St
             }
             _ => Err("Email connections only send messages.".into()),
         },
-        Category::Social => match out {
-            Outbound::Post { .. } => publish(ctx, conn, out).await,
-            _ => Err("Social connections only publish posts.".into()),
-        },
+        Category::Social => social::publish(ctx, conn, out).await,
         Category::Push => match out {
             Outbound::Message {
                 to, subject, body, ..
@@ -619,10 +640,19 @@ pub async fn send(ctx: &Ctx, conn: &mut Conn, out: &Outbound) -> Result<Sent, St
             _ => Err("AI connections only answer prompts.".into()),
         },
         Category::Storage => Err("Storage connections take uploads, not messages.".into()),
-        Category::Search | Category::Verify => {
+        Category::Search
+        | Category::Verify
+        | Category::Login
+        | Category::Speech
+        | Category::Stock
+        | Category::Kyc => {
             Err("Search and checking connections answer questions, they send nothing.".into())
         }
-        Category::Store | Category::Code | Category::Domains | Category::Analytics => Err(format!(
+        Category::Store
+        | Category::Code
+        | Category::Domains
+        | Category::Analytics
+        | Category::Shipping => Err(format!(
             "{} connections are tested, not sent through.",
             conn.provider.name
         )),
@@ -781,247 +811,6 @@ async fn send_email(ctx: &Ctx, conn: &mut Conn, mail: &Mail<'_>) -> Result<Sent,
             Ok(Sent::new(value_str(&res["id"]), "sent"))
         }
         other => Err(format!("{other} cannot send email.")),
-    }
-}
-
-async fn wait_ready(ctx: &Ctx, url: &str, token: &str, field: &str) -> Result<(), String> {
-    for attempt in 0..20 {
-        let s = get(ctx, url, token).await?;
-        match s[field].as_str() {
-            Some("FINISHED" | "PUBLISHED") | None => return Ok(()),
-            Some("ERROR" | "EXPIRED") => {
-                return Err(format!(
-                    "The media could not be processed: {}",
-                    value_str(&s["error_message"])
-                ));
-            }
-            _ => {}
-        }
-        tokio::time::sleep(Duration::from_millis(if attempt == 0 { 500 } else { 3000 })).await;
-    }
-    Err("The media was still processing after a minute.".into())
-}
-
-async fn publish(ctx: &Ctx, conn: &mut Conn, out: &Outbound) -> Result<Sent, String> {
-    let Outbound::Post {
-        text,
-        title,
-        media_url,
-        link,
-    } = out
-    else {
-        unreachable!()
-    };
-    let with_link = |t: &str| match link {
-        Some(l) if !t.contains(l.as_str()) => format!("{t}\n\n{l}"),
-        _ => t.to_owned(),
-    };
-    match conn.provider.id.as_str() {
-        "facebook" => {
-            let page = conn.account("id");
-            let mut form = vec![
-                ("message", text.clone()),
-                ("access_token", conn.secret("page_token")),
-            ];
-            if let Some(l) = link {
-                form.push(("link", l.clone()));
-            }
-            let res = json_or_error(
-                ctx.http
-                    .post(ctx.url(&format!("https://graph.facebook.com/{META}/{page}/feed")))
-                    .form(&form)
-                    .send()
-                    .await
-                    .map_err(|e| e.to_string())?,
-            )
-            .await?;
-            let id = value_str(&res["id"]);
-            Ok(Sent {
-                link: Some(format!("https://www.facebook.com/{id}")),
-                ..Sent::new(id, "published")
-            })
-        }
-        "instagram" => {
-            let image = media_url
-                .as_deref()
-                .ok_or("Instagram needs an image URL (public JPEG).")?;
-            let (token, _) = oauth::access_token(ctx, conn).await?;
-            let user = conn.account("id");
-            let base = format!("https://graph.instagram.com/{META}");
-            let c = json_or_error(
-                ctx.http
-                    .post(ctx.url(&format!("{base}/{user}/media")))
-                    .form(&[
-                        ("image_url", image),
-                        ("caption", &with_link(text)),
-                        ("access_token", &token),
-                    ])
-                    .send()
-                    .await
-                    .map_err(|e| e.to_string())?,
-            )
-            .await?;
-            let container = value_str(&c["id"]);
-            wait_ready(
-                ctx,
-                &format!("{base}/{container}?fields=status_code"),
-                &token,
-                "status_code",
-            )
-            .await?;
-            let p = json_or_error(
-                ctx.http
-                    .post(ctx.url(&format!("{base}/{user}/media_publish")))
-                    .form(&[
-                        ("creation_id", container.as_str()),
-                        ("access_token", &token),
-                    ])
-                    .send()
-                    .await
-                    .map_err(|e| e.to_string())?,
-            )
-            .await?;
-            Ok(Sent::new(value_str(&p["id"]), "published"))
-        }
-        "threads" => {
-            let (token, _) = oauth::access_token(ctx, conn).await?;
-            let user = conn.account("id");
-            let base = "https://graph.threads.com/v1.0";
-            let body = with_link(text);
-            if body.chars().count() > 500 {
-                return Err("Threads posts are at most 500 characters.".into());
-            }
-            let mut form = vec![("text", body), ("access_token", token.clone())];
-            match media_url {
-                Some(m) => {
-                    form.push(("media_type", "IMAGE".into()));
-                    form.push(("image_url", m.clone()));
-                }
-                None => form.push(("media_type", "TEXT".into())),
-            }
-            let c = json_or_error(
-                ctx.http
-                    .post(ctx.url(&format!("{base}/{user}/threads")))
-                    .form(&form)
-                    .send()
-                    .await
-                    .map_err(|e| e.to_string())?,
-            )
-            .await?;
-            let container = value_str(&c["id"]);
-            wait_ready(
-                ctx,
-                &format!("{base}/{container}?fields=status"),
-                &token,
-                "status",
-            )
-            .await?;
-            let p = json_or_error(
-                ctx.http
-                    .post(ctx.url(&format!("{base}/{user}/threads_publish")))
-                    .form(&[
-                        ("creation_id", container.as_str()),
-                        ("access_token", &token),
-                    ])
-                    .send()
-                    .await
-                    .map_err(|e| e.to_string())?,
-            )
-            .await?;
-            Ok(Sent::new(value_str(&p["id"]), "published"))
-        }
-        "linkedin" => {
-            let (token, _) = oauth::access_token(ctx, conn).await?;
-            let version = conn.cfg("linkedin_version");
-            let res = ctx.http.post(ctx.url("https://api.linkedin.com/rest/posts")).bearer_auth(token)
-                .header("Linkedin-Version", version).header("X-Restli-Protocol-Version", "2.0.0")
-                .json(&json!({
-                    "author": format!("urn:li:person:{}", conn.account("id")), "commentary": with_link(text), "visibility": "PUBLIC",
-                    "distribution": { "feedDistribution": "MAIN_FEED", "targetEntities": [], "thirdPartyDistributionChannels": [] },
-                    "lifecycleState": "PUBLISHED", "isReshareDisabledByAuthor": false
-                })).send().await.map_err(|e| e.to_string())?;
-            let urn = res
-                .headers()
-                .get("x-restli-id")
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or_default()
-                .to_owned();
-            json_or_error(res).await?;
-            Ok(Sent {
-                link: (!urn.is_empty())
-                    .then(|| format!("https://www.linkedin.com/feed/update/{urn}/")),
-                ..Sent::new(urn, "published")
-            })
-        }
-        "x" => {
-            let (token, _) = oauth::access_token(ctx, conn).await?;
-            let res = json_or_error(
-                ctx.http
-                    .post(ctx.url("https://api.x.com/2/tweets"))
-                    .bearer_auth(token)
-                    .json(&json!({ "text": with_link(text) }))
-                    .send()
-                    .await
-                    .map_err(|e| e.to_string())?,
-            )
-            .await?;
-            let id = value_str(&res["data"]["id"]);
-            Ok(Sent {
-                link: Some(format!("https://x.com/i/web/status/{id}")),
-                ..Sent::new(id, "published")
-            })
-        }
-        "youtube" => {
-            let video = media_url.as_deref().ok_or("YouTube needs a video URL.")?;
-            let (token, _) = oauth::access_token(ctx, conn).await?;
-            let src = ctx
-                .http
-                .get(video)
-                .send()
-                .await
-                .map_err(|e| e.to_string())?;
-            if !src.status().is_success() {
-                return Err(format!("Could not download the video ({}).", src.status()));
-            }
-            let len = src
-                .content_length()
-                .ok_or("The video URL must report its size (Content-Length).")?;
-            let kind = src
-                .headers()
-                .get("content-type")
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or("application/octet-stream")
-                .to_owned();
-            let init = ctx.http.post(ctx.url("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status"))
-                .bearer_auth(&token).header("X-Upload-Content-Length", len.to_string()).header("X-Upload-Content-Type", &kind)
-                .json(&json!({ "snippet": { "title": if title.is_empty() { truncate(text, 90) } else { title.clone() }, "description": with_link(text), "categoryId": "22" }, "status": { "privacyStatus": "private" } }))
-                .send().await.map_err(|e| e.to_string())?;
-            let session = init
-                .headers()
-                .get("location")
-                .and_then(|v| v.to_str().ok())
-                .map(str::to_owned);
-            json_or_error(init).await?;
-            let session = session.ok_or("YouTube did not open an upload session.")?;
-            let up = json_or_error(
-                ctx.http
-                    .put(session)
-                    .header("Content-Type", kind)
-                    .header("Content-Length", len.to_string())
-                    .body(reqwest::Body::wrap_stream(src.bytes_stream()))
-                    .timeout(Duration::from_secs(3600))
-                    .send()
-                    .await
-                    .map_err(|e| e.to_string())?,
-            )
-            .await?;
-            let id = value_str(&up["id"]);
-            Ok(Sent {
-                link: Some(format!("https://youtu.be/{id}")),
-                ..Sent::new(id, "published")
-            })
-        }
-        other => Err(format!("{other} cannot publish posts.")),
     }
 }
 

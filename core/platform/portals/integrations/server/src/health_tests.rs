@@ -422,7 +422,7 @@ async fn only_managers_of_the_organization_see_the_logs() {
     h.drop().await;
 }
 
-const TOOLS: [&str; 25] = [
+const TOOLS: [&str; 40] = [
     "list_providers",
     "list_connections",
     "list_connections_needing_attention",
@@ -448,6 +448,21 @@ const TOOLS: [&str; 25] = [
     "set_slack_default_channel",
     "set_ai_model",
     "refresh_delivery_status",
+    "list_ai_catalogue",
+    "sync_ai_models",
+    "set_ai_model_price",
+    "set_ai_default",
+    "set_ai_cost_limits",
+    "get_shipping_rates",
+    "track_shipment",
+    "get_shipping_label",
+    "cancel_shipment",
+    "read_mailbox",
+    "remove_published_post",
+    "search_stock_media",
+    "transcribe_recording",
+    "check_tax_number",
+    "upload_file_to_storage",
 ];
 
 #[tokio::test]

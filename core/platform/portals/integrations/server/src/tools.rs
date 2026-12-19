@@ -8,7 +8,10 @@ use crate::providers;
 use crate::routes::{SendBody, activate, choose_default, find, views};
 use crate::store::{self, Conn};
 use crate::webhooks::{self, LogQuery};
-use crate::{health, models, portals_map, reconcile, slack, templates, whatsapp};
+use crate::{
+    ai_tools, health, mailbox, models, portals_map, reconcile, services_tools, shipping_tools,
+    slack, social, templates, whatsapp,
+};
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::mcp::schemars::JsonSchema;
 use portal_engine::mcp::{McpTool, ToolCall};
@@ -27,6 +30,14 @@ struct NoArgs {}
 struct IdArgs {
     /// The connection's id, from `list_connections`.
     connection: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[schemars(crate = "portal_engine::mcp::schemars")]
+#[serde(deny_unknown_fields)]
+struct DeliveryArgs {
+    /// The delivery's id, from the records of the module `deliveries`.
+    delivery: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -359,6 +370,9 @@ pub fn tools(ext: &Arc<Integrations>) -> Vec<McpTool> {
     ];
     all.extend(looking(ext));
     all.extend(changing(ext));
+    all.extend(ai_tools::tools(ext));
+    all.extend(shipping_tools::tools(ext));
+    all.extend(services_tools::tools(ext));
     all
 }
 
@@ -459,7 +473,14 @@ fn looking(ext: &Arc<Integrations>) -> Vec<McpTool> {
 
 /// The tools that change what connections do.
 fn changing(ext: &Arc<Integrations>) -> Vec<McpTool> {
-    let (e1, e2, e3, e4) = (ext.clone(), ext.clone(), ext.clone(), ext.clone());
+    let (e1, e2, e3, e4, e5, e6) = (
+        ext.clone(),
+        ext.clone(),
+        ext.clone(),
+        ext.clone(),
+        ext.clone(),
+        ext.clone(),
+    );
     vec![
         McpTool::write(
             "assign_portal_connection",
@@ -507,6 +528,27 @@ fn changing(ext: &Arc<Integrations>) -> Vec<McpTool> {
             },
         )
         .confirmed(),
+        McpTool::write(
+            "remove_published_post",
+            "Delete a published social post at its network. The delivery becomes \"removed\" and the portal that \
+             published it hears of it. Instagram allows this only in its app.",
+            move |call: ToolCall, a: DeliveryArgs| {
+                let ext = e6.clone();
+                async move {
+                    social::remove_by_hand(&ext, &call.state.records, &call.org, &a.delivery).await
+                }
+            },
+        )
+        .confirmed(),
+        McpTool::write(
+            "read_mailbox",
+            "Read the inbox of a Gmail or Microsoft 365 connection now and tell the portals of new mails. It happens \
+             every two minutes anyway while \"Read incoming email\" is on.",
+            move |call: ToolCall, a: IdArgs| {
+                let ext = e5.clone();
+                async move { mailbox::by_hand(&ext, &call.state, &call.org, &a.connection).await }
+            },
+        ),
         McpTool::write(
             "refresh_delivery_status",
             "Ask the provider what became of messages and calls that are still \"sent\" or \"started\" (Twilio, Plivo \

@@ -35,7 +35,7 @@ describe('Insights', () => {
     show(<Insights title="Insights" />);
     const card = await screen.findByRole('article', { name: 'Collected' });
     expect(within(card).getByText('From 40 to 60 (+50%).')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'What is behind Deals created' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Behind it: Deals created' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Sum it up' }));
     expect(await screen.findByText('Deals are up.')).toBeInTheDocument();
   });

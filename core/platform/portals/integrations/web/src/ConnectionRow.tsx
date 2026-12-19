@@ -29,17 +29,21 @@ export type RowAction =
   | 'number'
   | 'costs'
   | 'status'
-  | 'models';
+  | 'models'
+  | 'rates'
+  | 'mail';
 
 /** The menu's extra lines, each for providers that can do it. */
 const EXTRAS: { action: RowAction; label: string; needs: Ability[] }[] = [
   { action: 'slack', label: 'Channels and permissions', needs: ['slack'] },
   { action: 'models', label: 'Models', needs: ['models'] },
+  { action: 'rates', label: 'What a parcel costs', needs: ['rates'] },
   { action: 'number', label: 'Check the number', needs: ['number'] },
   { action: 'costs', label: 'What messages cost', needs: ['costs'] },
   { action: 'templates', label: 'Read templates now', needs: ['templates'] },
   { action: 'balance', label: 'Check credit', needs: ['balance'] },
   { action: 'records', label: 'Call records', needs: ['records'] },
+  { action: 'mail', label: 'Read new mail now', needs: ['mail'] },
   { action: 'status', label: 'Ask what was delivered', needs: ['status'] },
   { action: 'webhooks', label: 'Webhook log', needs: ['messages', 'reports'] },
 ];
@@ -51,9 +55,9 @@ const STATUS: Record<Connection['status'], { label: string; color: 'success' | '
 };
 
 /** Kinds of connection that only answer a test: nothing is sent through them from here. */
-const TEST_ONLY = new Set<Provider['category']>(['maps', 'store', 'code', 'domains', 'analytics', 'search', 'verify']);
+const TEST_ONLY = new Set<Provider['category']>(['maps', 'store', 'code', 'domains', 'analytics', 'search', 'verify', 'shipping', 'login', 'speech', 'stock', 'kyc']);
 
-/** The one thing a connection can do besides a test: send, ask or upload. Maps, stores, code, DNS, analytics, search and email checks only test. */
+/** The one thing a connection can do besides a test: send, ask or upload. Maps, stores, code, DNS, analytics, couriers and the services portals ask only test. */
 export function primaryAction(provider: Provider): { action: RowAction; label: string } | null {
   if (provider.category === 'storage') return { action: 'upload', label: 'Upload' };
   if (provider.category === 'ai') return { action: 'send', label: 'Try a prompt' };
@@ -116,6 +120,7 @@ export function ConnectionRow({ c, provider, canManage, busy, act }: Readonly<{ 
           {account && ` · ${account}`}
           {c.portals.length > 0 ? ` · ${count(c.portals.length, 'portal')}` : ' · every portal'}
           {c.templates && ` · ${count(c.templates.count, 'template')}`}
+          {c.mail && (c.mail.error ? ' · inbox not read' : ' · inbox read every 2 minutes')}
           {c.balance && ` · ${creditText(c.balance)} left`}
           {detail && c.status !== 'connected' && ` · ${detail}`}
         </Typography>
@@ -158,7 +163,7 @@ export function ConnectionRow({ c, provider, canManage, busy, act }: Readonly<{ 
             {!c.isDefault && <MenuItem onClick={pick('default')}>Make default</MenuItem>}
             {primary && <MenuItem onClick={pick(primary.action)}>{primary.label}</MenuItem>}
             {can('messages', 'reports') && <MenuItem onClick={pick('receive')}>{can('messages') ? 'Receive messages and reports' : 'Receive reports'}</MenuItem>}
-            {EXTRAS.filter((e) => can(...e.needs)).map((e) => (
+            {EXTRAS.filter((e) => can(...e.needs) && (e.action !== 'mail' || c.config.read_mail === 'yes')).map((e) => (
               <MenuItem key={e.action} onClick={pick(e.action)}>
                 {e.label}
               </MenuItem>

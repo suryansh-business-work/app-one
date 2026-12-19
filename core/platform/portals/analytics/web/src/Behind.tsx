@@ -57,7 +57,7 @@ export function BehindButton({ title, ...rest }: Omit<Props, 'onClose'>) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button size="small" color="inherit" aria-label={`What is behind ${title}`} onClick={() => setOpen(true)} sx={{ whiteSpace: 'nowrap' }}>Behind it</Button>
+      <Button size="small" color="inherit" aria-label={`Behind it: ${title}`} onClick={() => setOpen(true)} sx={{ whiteSpace: 'nowrap' }}>Behind it</Button>
       {open && <Behind title={title} {...rest} onClose={() => setOpen(false)} />}
     </>
   );

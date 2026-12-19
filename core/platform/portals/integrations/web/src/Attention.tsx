@@ -4,7 +4,7 @@ import { Box, Button, Card, Stack, Typography } from '@mui/material';
 import type { RowAction } from './ConnectionRow.tsx';
 import type { AttentionItem, Connection } from './types.ts';
 
-const LABEL: Record<AttentionItem['action'], string> = { on: 'Switch on', authorize: 'Authorize', test: 'Test', balance: 'Check credit', diagnostics: 'Diagnostics' };
+const LABEL: Record<AttentionItem['action'], string> = { on: 'Switch on', authorize: 'Authorize', test: 'Test', balance: 'Check credit', diagnostics: 'Diagnostics', models: 'Models' };
 
 type Props = Readonly<{ items: AttentionItem[]; connections: Connection[]; canManage: boolean; busy: string | null; act: (c: Connection, action: RowAction) => void }>;
 
@@ -20,7 +20,7 @@ export function Attention({ items, connections, canManage, busy, act }: Props) {
         {items.map((item) => {
           const c = connections.find((x) => x.id === item.connection);
           return (
-            <Stack key={`${item.connection}-${item.reason}`} direction="row" sx={{ alignItems: 'center', gap: 1.25, px: 1.5, py: 1, '& + &': { borderTop: 1, borderColor: 'divider' } }}>
+            <Stack key={`${item.connection}-${item.reason}-${item.text}`} direction="row" sx={{ alignItems: 'center', gap: 1.25, px: 1.5, py: 1, '& + &': { borderTop: 1, borderColor: 'divider' } }}>
               {item.level === 'error' ? <CancelIcon color="error" fontSize="small" titleAccess="Not working" /> : <WarningAmberIcon color="warning" fontSize="small" titleAccess="Soon a problem" />}
               <Box sx={{ flexGrow: 1, minWidth: 0 }}>
                 <Typography variant="subtitle2">{item.name}</Typography>

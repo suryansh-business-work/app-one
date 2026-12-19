@@ -1,0 +1,848 @@
+//! Social networks: publishing a post, a carousel, a reel or a story, its first comment, and taking a post down again.
+//!
+//! What a network cannot do is refused before anything is sent. A first comment is written after the post is out: when
+//! that fails, the post stays published and the reason is told with it.
+
+use crate::adapters::{Outbound, PostExtra, Sent};
+use crate::dispatch::MODULE;
+use crate::http::{Ctx, json_or_error, truncate};
+use crate::oauth::{self, META, value_str};
+use crate::providers::Category;
+use crate::store::{self, Conn};
+use crate::{Integrations, calls, dispatch};
+use futures::StreamExt;
+use mongodb::bson::doc;
+use portal_engine::error::{ApiError, ApiResult};
+use portal_engine::events::Envelope;
+use portal_engine::reactions::source_ref;
+use portal_engine::records::{Actor, RecordView, Records};
+use serde_json::{Map, Value, json};
+use std::time::Duration;
+
+/// Marketing asks to take a published post down.
+pub const REMOVALS: &str = "marketing.post-removals.created";
+pub const REMOVAL_ANSWER: &str = "integrations.post-removal-answers.created";
+/// The setting that asks for the permission to comment on and delete posts.
+const SETTING: &str = "manage_posts";
+/// LinkedIn takes pictures as files.
+const PICTURE_BYTES: usize = 10 * 1024 * 1024;
+
+/// The permissions a connection needs for comments and removals, when that is switched on.
+pub fn scopes(conn: &Conn) -> &'static [&'static str] {
+    if conn.cfg(SETTING) != "yes" {
+        return &[];
+    }
+    match conn.provider.id.as_str() {
+        "facebook" => &["pages_manage_engagement"],
+        "instagram" => &["instagram_business_manage_comments"],
+        "threads" => &["threads_manage_replies", "threads_delete"],
+        "youtube" => &["https://www.googleapis.com/auth/youtube.force-ssl"],
+        _ => &[],
+    }
+}
+
+/* ----------------------------------- calls --------------------------------- */
+
+async fn sent(req: crate::http::Req) -> Result<Value, String> {
+    json_or_error(req.send().await.map_err(|e| e.to_string())?).await
+}
+
+/// A form to one of Meta's networks.
+async fn form(
+    ctx: &Ctx,
+    url: &str,
+    token: &str,
+    fields: &[(&str, String)],
+) -> Result<Value, String> {
+    let mut all = fields.to_vec();
+    all.push(("access_token", token.to_owned()));
+    sent(ctx.http.post(ctx.url(url)).form(&all)).await
+}
+
+/// Polls a container until the network has read the picture or the video.
+async fn wait_ready(
+    ctx: &Ctx,
+    url: &str,
+    token: &str,
+    field: &str,
+    tries: u32,
+) -> Result<(), String> {
+    for attempt in 0..tries {
+        let s = sent(ctx.http.get(ctx.url(url)).bearer_auth(token)).await?;
+        match s[field].as_str() {
+            Some("FINISHED" | "PUBLISHED") | None => return Ok(()),
+            Some("ERROR" | "EXPIRED") => {
+                return Err(format!(
+                    "The media could not be processed: {}",
+                    value_str(&s["error_message"])
+                ));
+            }
+            _ => {}
+        }
+        tokio::time::sleep(Duration::from_millis(if attempt == 0 { 500 } else { 3000 })).await;
+    }
+    Err("The media was still processing after some minutes.".into())
+}
+
+/* ----------------------------------- media --------------------------------- */
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Picture,
+    Video,
+    Unknown,
+}
+
+/// What an address leads to, by its name.
+fn kind(address: &str) -> Kind {
+    let path = url::Url::parse(address).map_or_else(|_| String::new(), |u| u.path().to_owned());
+    let ending = path
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ending.as_str() {
+        "jpg" | "jpeg" | "png" | "webp" | "gif" => Kind::Picture,
+        "mp4" | "mov" | "m4v" | "webm" => Kind::Video,
+        _ => Kind::Unknown,
+    }
+}
+
+/// Does a post carry a video, which a network takes minutes to read?
+pub fn slow(values: &Map<String, Value>) -> bool {
+    let s = |k: &str| values.get(k).map(value_str).unwrap_or_default();
+    let many = values
+        .get("mediaUrls")
+        .is_some_and(|m| !matches!(value_str(m).as_str(), "" | "[]") || m.is_array());
+    many || !matches!(s("format").as_str(), "" | "post")
+        || s("network") == "youtube"
+        || kind(&s("mediaUrl")) == Kind::Video
+}
+
+struct Post<'a> {
+    text: &'a str,
+    title: &'a str,
+    media: Vec<&'a str>,
+    link: Option<&'a str>,
+    format: &'a str,
+}
+
+impl Post<'_> {
+    /// The text with the link under it, for networks without a field for it.
+    fn words(&self) -> String {
+        match self.link {
+            Some(l) if !self.text.contains(l) => format!("{}\n\n{l}", self.text),
+            _ => self.text.to_owned(),
+        }
+    }
+
+    fn first(&self) -> Option<&str> {
+        self.media.first().copied()
+    }
+
+    fn video(&self) -> bool {
+        self.first().is_some_and(|m| kind(m) == Kind::Video)
+    }
+}
+
+/// The formats a network takes from here.
+fn takes(network: &str) -> &'static [&'static str] {
+    match network {
+        "facebook" | "instagram" => &["post", "carousel", "reel", "story"],
+        "threads" | "linkedin" => &["post", "carousel"],
+        "youtube" => &["post", "reel"],
+        _ => &["post"],
+    }
+}
+
+/// Can the network take it? Asked before anything is sent.
+fn check(network: &str, name: &str, p: &Post<'_>, comment: &str) -> Result<(), String> {
+    let takes = takes(network);
+    if !["post", "carousel", "reel", "story"].contains(&p.format) {
+        return Err(format!("Unknown format \"{}\".", p.format));
+    }
+    if !takes.contains(&p.format) {
+        return Err(format!("{name} takes no {} from here.", p.format));
+    }
+    let most = if matches!(network, "threads" | "linkedin") {
+        20
+    } else {
+        10
+    };
+    match p.format {
+        "carousel" if !(2..=most).contains(&p.media.len()) => {
+            return Err(format!("A carousel has 2 to {most} pictures."));
+        }
+        "carousel"
+            if matches!(network, "facebook" | "linkedin")
+                && p.media.iter().any(|m| kind(m) == Kind::Video) =>
+        {
+            return Err(format!("A carousel on {name} takes pictures only."));
+        }
+        "reel" if p.media.is_empty() || kind(p.media[0]) == Kind::Picture => {
+            return Err("A reel needs the address of a video.".into());
+        }
+        "story" if p.media.is_empty() => {
+            return Err("A story needs a picture or a video.".into());
+        }
+        "story" if !comment.is_empty() => {
+            return Err("A story has no comments: leave the first comment out.".into());
+        }
+        _ => {}
+    }
+    if p.media.iter().any(|m| !m.starts_with("http")) {
+        return Err("Pictures and videos are given by their https address.".into());
+    }
+    match network {
+        "instagram" if p.media.is_empty() => {
+            Err("Instagram needs an image URL (public JPEG).".into())
+        }
+        "youtube" if p.media.is_empty() => Err("YouTube needs a video URL.".into()),
+        "threads" if p.words().chars().count() > 500 => {
+            Err("Threads posts are at most 500 characters.".into())
+        }
+        _ => Ok(()),
+    }
+}
+
+/* --------------------------------- publishing ------------------------------- */
+
+pub async fn publish(ctx: &Ctx, conn: &mut Conn, out: &Outbound) -> Result<Sent, String> {
+    let Outbound::Post {
+        text,
+        title,
+        media_url,
+        link,
+        extra,
+    } = out
+    else {
+        return Err("Social connections only publish posts.".into());
+    };
+    let PostExtra {
+        format,
+        media,
+        first_comment,
+    } = extra.as_ref();
+    let mut all: Vec<&str> = media.iter().map(String::as_str).collect();
+    // The picture of the post leads, unless it is in the list already.
+    if let Some(m) = media_url.as_deref()
+        && !all.contains(&m)
+    {
+        all.insert(0, m);
+    }
+    let network = conn.provider.id.clone();
+    let several = all.len() > 1 && takes(&network).contains(&"carousel");
+    let post = Post {
+        text,
+        title,
+        media: all,
+        link: link.as_deref(),
+        format: match format.as_str() {
+            "" if several => "carousel",
+            "" => "post",
+            f => f,
+        },
+    };
+    let comment = first_comment.trim();
+    check(&network, &conn.provider.name, &post, comment)?;
+    let mut sent = match network.as_str() {
+        "facebook" => facebook(ctx, conn, &post).await,
+        "instagram" => instagram(ctx, conn, &post).await,
+        "threads" => {
+            let (token, _) = oauth::access_token(ctx, conn).await?;
+            threads(ctx, conn, &token, &post).await
+        }
+        "linkedin" => linkedin(ctx, conn, &post).await,
+        "x" => tweet(ctx, conn, &json!({ "text": post.words() })).await,
+        "youtube" => youtube(ctx, conn, &post).await,
+        other => Err(format!("{other} cannot publish posts.")),
+    }?;
+    let mut notes = Vec::new();
+    if network == "x" && !post.media.is_empty() || network == "linkedin" && post.video() {
+        notes.push("The post is out without its picture or video, which this network takes only in its app.".to_owned());
+    }
+    if !comment.is_empty()
+        && let Err(e) = say_first(ctx, conn, &sent.reference, comment).await
+    {
+        notes.push(format!(
+            "The post is out, its first comment is not: {}",
+            truncate(&e, 250)
+        ));
+    }
+    if !notes.is_empty() {
+        sent.detail = Some(notes.join(" "));
+    }
+    Ok(sent)
+}
+
+fn published(reference: String, link: Option<String>) -> Sent {
+    Sent {
+        link,
+        ..Sent::new(reference, "published")
+    }
+}
+
+async fn facebook(ctx: &Ctx, conn: &Conn, p: &Post<'_>) -> Result<Sent, String> {
+    let token = conn.secret("page_token");
+    let page = format!("https://graph.facebook.com/{META}/{}", conn.account("id"));
+    let open = |id: &str| Some(format!("https://www.facebook.com/{id}"));
+    let hidden = async |picture: &str| {
+        let fields = [
+            ("url", picture.to_owned()),
+            ("published", "false".to_owned()),
+        ];
+        let v = form(ctx, &format!("{page}/photos"), &token, &fields).await?;
+        Ok::<_, String>(value_str(&v["id"]))
+    };
+    // The id of the post, where the answer has one beside the picture's.
+    let of = |v: &Value| {
+        let post = value_str(&v["post_id"]);
+        if post.is_empty() {
+            value_str(&v["id"])
+        } else {
+            post
+        }
+    };
+    if p.format == "reel" || (p.format == "story" && p.video()) {
+        let edge = if p.format == "reel" {
+            format!("{page}/video_reels")
+        } else {
+            format!("{page}/video_stories")
+        };
+        let start = [("upload_phase", "start".to_owned())];
+        let opened = form(ctx, &edge, &token, &start).await?;
+        let (id, to) = (
+            value_str(&opened["video_id"]),
+            value_str(&opened["upload_url"]),
+        );
+        if !to.starts_with("https://rupload.facebook.com/") {
+            return Err("Facebook did not open an upload.".into());
+        }
+        let load = ctx
+            .http
+            .post(ctx.url(&to))
+            .header("Authorization", format!("OAuth {token}"))
+            .header("file_url", p.media[0]);
+        sent(load).await?;
+        let end = [
+            ("upload_phase", "finish".to_owned()),
+            ("video_id", id.clone()),
+            ("video_state", "PUBLISHED".to_owned()),
+            ("description", p.words()),
+        ];
+        let v = form(ctx, &edge, &token, &end).await?;
+        let post = of(&v);
+        let link = (p.format == "reel").then(|| format!("https://www.facebook.com/reel/{id}"));
+        return Ok(published(if post.is_empty() { id } else { post }, link));
+    }
+    if p.format == "story" {
+        let photo = [("photo_id", hidden(p.media[0]).await?)];
+        let v = form(ctx, &format!("{page}/photo_stories"), &token, &photo).await?;
+        return Ok(published(of(&v), None));
+    }
+    let mut fields = vec![("message", p.text.to_owned())];
+    if p.format == "carousel" {
+        fields[0].1 = p.words();
+        let mut pictures = Vec::new();
+        for m in &p.media {
+            pictures.push(json!({ "media_fbid": hidden(m).await? }));
+        }
+        fields.push(("attached_media", json!(pictures).to_string()));
+    } else if p.link.is_none() && !p.media.is_empty() {
+        let (edge, at, words) = if p.video() {
+            ("videos", "file_url", "description")
+        } else {
+            ("photos", "url", "message")
+        };
+        let fields = [(words, p.text.to_owned()), (at, p.media[0].to_owned())];
+        let id = of(&form(ctx, &format!("{page}/{edge}"), &token, &fields).await?);
+        let link = open(&id);
+        return Ok(published(id, link));
+    }
+    if let Some(l) = p.link.filter(|_| p.format != "carousel") {
+        fields.push(("link", l.to_owned()));
+    }
+    let v = form(ctx, &format!("{page}/feed"), &token, &fields).await?;
+    let id = value_str(&v["id"]);
+    let link = open(&id);
+    Ok(published(id, link))
+}
+
+async fn instagram(ctx: &Ctx, conn: &mut Conn, p: &Post<'_>) -> Result<Sent, String> {
+    let (token, _) = oauth::access_token(ctx, conn).await?;
+    let base = format!("https://graph.instagram.com/{META}");
+    let user = format!("{base}/{}", conn.account("id"));
+    let ready = async |id: &str, video: bool| {
+        let url = format!("{base}/{id}?fields=status_code");
+        wait_ready(ctx, &url, &token, "status_code", tries(video)).await
+    };
+    let make = async |fields: &[(&str, String)]| {
+        let v = form(ctx, &format!("{user}/media"), &token, fields).await?;
+        Ok::<_, String>(value_str(&v["id"]))
+    };
+    let at = |m: &str| {
+        if kind(m) == Kind::Video {
+            ("video_url", m.to_owned())
+        } else {
+            ("image_url", m.to_owned())
+        }
+    };
+    let caption = ("caption", p.words());
+    let container = match p.format {
+        "carousel" => {
+            let mut children = Vec::new();
+            for m in &p.media {
+                let mut fields = vec![at(m), ("is_carousel_item", "true".to_owned())];
+                if kind(m) == Kind::Video {
+                    fields.push(("media_type", "VIDEO".to_owned()));
+                }
+                let id = make(&fields).await?;
+                ready(&id, kind(m) == Kind::Video).await?;
+                children.push(id);
+            }
+            make(&[
+                ("media_type", "CAROUSEL".to_owned()),
+                ("children", children.join(",")),
+                caption,
+            ])
+            .await?
+        }
+        "story" => make(&[("media_type", "STORIES".to_owned()), at(p.media[0])]).await?,
+        _ if p.format == "reel" || p.video() => {
+            make(&[
+                ("media_type", "REELS".to_owned()),
+                ("video_url", p.media[0].to_owned()),
+                caption,
+            ])
+            .await?
+        }
+        _ => make(&[at(p.media[0]), caption]).await?,
+    };
+    ready(&container, p.format == "reel" || p.video()).await?;
+    let done = [("creation_id", container)];
+    let v = form(ctx, &format!("{user}/media_publish"), &token, &done).await?;
+    Ok(published(value_str(&v["id"]), None))
+}
+
+/// How often a container is asked: a minute for pictures, four for videos.
+fn tries(video: bool) -> u32 {
+    if video { 80 } else { 20 }
+}
+
+const THREADS: &str = "https://graph.threads.com/v1.0";
+
+/// Publishes one container of Threads.
+async fn thread(
+    ctx: &Ctx,
+    conn: &Conn,
+    token: &str,
+    fields: &[(&str, String)],
+    video: bool,
+) -> Result<String, String> {
+    let user = format!("{THREADS}/{}", conn.account("id"));
+    let made = form(ctx, &format!("{user}/threads"), token, fields).await?;
+    let id = value_str(&made["id"]);
+    let status = format!("{THREADS}/{id}?fields=status");
+    wait_ready(ctx, &status, token, "status", tries(video)).await?;
+    if fields.iter().any(|(k, _)| *k == "is_carousel_item") {
+        return Ok(id);
+    }
+    let done = [("creation_id", id)];
+    let v = form(ctx, &format!("{user}/threads_publish"), token, &done).await?;
+    Ok(value_str(&v["id"]))
+}
+
+async fn threads(ctx: &Ctx, conn: &Conn, token: &str, p: &Post<'_>) -> Result<Sent, String> {
+    let of = |m: &str| {
+        if kind(m) == Kind::Video {
+            [
+                ("media_type", "VIDEO".to_owned()),
+                ("video_url", m.to_owned()),
+            ]
+        } else {
+            [
+                ("media_type", "IMAGE".to_owned()),
+                ("image_url", m.to_owned()),
+            ]
+        }
+    };
+    let mut fields = vec![("text", p.words())];
+    if p.format == "carousel" {
+        let mut children = Vec::new();
+        for m in &p.media {
+            let mut one = of(m).to_vec();
+            one.push(("is_carousel_item", "true".to_owned()));
+            children.push(thread(ctx, conn, token, &one, kind(m) == Kind::Video).await?);
+        }
+        fields.push(("media_type", "CAROUSEL".to_owned()));
+        fields.push(("children", children.join(",")));
+    } else {
+        match p.first() {
+            Some(m) => fields.extend(of(m)),
+            None => fields.push(("media_type", "TEXT".to_owned())),
+        }
+    }
+    let id = thread(ctx, conn, token, &fields, p.video()).await?;
+    Ok(published(id, None))
+}
+
+fn linked(conn: &Conn, req: crate::http::Req, token: &str) -> crate::http::Req {
+    req.bearer_auth(token)
+        .header("Linkedin-Version", conn.cfg("linkedin_version"))
+        .header("X-Restli-Protocol-Version", "2.0.0")
+}
+
+/// Hands LinkedIn a picture as a file: its id there.
+async fn linkedin_picture(
+    ctx: &Ctx,
+    conn: &Conn,
+    token: &str,
+    picture: &str,
+) -> Result<String, String> {
+    let res = ctx
+        .http
+        .get(picture)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !res.status().is_success() {
+        return Err(format!(
+            "Could not download the picture ({}).",
+            res.status()
+        ));
+    }
+    let mut bytes = Vec::new();
+    let mut body = res.bytes_stream();
+    while let Some(chunk) = body.next().await {
+        bytes.extend_from_slice(&chunk.map_err(|_| "The picture broke off while it was read.")?);
+        if bytes.len() > PICTURE_BYTES {
+            return Err("The picture is larger than 10 MB.".into());
+        }
+    }
+    let ask = json!({ "initializeUploadRequest": { "owner": format!("urn:li:person:{}", conn.account("id")) } });
+    let url = ctx.url("https://api.linkedin.com/rest/images?action=initializeUpload");
+    let v = sent(linked(conn, ctx.http.post(url), token).json(&ask)).await?;
+    let to = value_str(&v["value"]["uploadUrl"]);
+    if !to.starts_with("https://www.linkedin.com/") {
+        return Err("LinkedIn did not open an upload.".into());
+    }
+    let put = ctx.http.put(ctx.url(&to)).bearer_auth(token).body(bytes);
+    let done = put.send().await.map_err(|e| e.to_string())?;
+    if !done.status().is_success() {
+        return Err(format!(
+            "LinkedIn did not take the picture ({}).",
+            done.status()
+        ));
+    }
+    Ok(value_str(&v["value"]["image"]))
+}
+
+async fn linkedin(ctx: &Ctx, conn: &mut Conn, p: &Post<'_>) -> Result<Sent, String> {
+    let (token, _) = oauth::access_token(ctx, conn).await?;
+    let mut body = json!({
+        "author": format!("urn:li:person:{}", conn.account("id")), "commentary": p.words(), "visibility": "PUBLIC",
+        "distribution": { "feedDistribution": "MAIN_FEED", "targetEntities": [], "thirdPartyDistributionChannels": [] },
+        "lifecycleState": "PUBLISHED", "isReshareDisabledByAuthor": false
+    });
+    if p.format == "carousel" {
+        let mut pictures = Vec::new();
+        for m in &p.media {
+            pictures.push(json!({ "id": linkedin_picture(ctx, conn, &token, m).await? }));
+        }
+        body["content"] = json!({ "multiImage": { "images": pictures } });
+    } else if let Some(m) = p.first().filter(|m| kind(m) != Kind::Video) {
+        let id = linkedin_picture(ctx, conn, &token, m).await?;
+        body["content"] = json!({ "media": { "id": id } });
+    }
+    let url = ctx.url("https://api.linkedin.com/rest/posts");
+    let res = linked(conn, ctx.http.post(url), &token)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    let urn = res
+        .headers()
+        .get("x-restli-id")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    json_or_error(res).await?;
+    let link = (!urn.is_empty()).then(|| format!("https://www.linkedin.com/feed/update/{urn}/"));
+    Ok(published(urn, link))
+}
+
+async fn tweet(ctx: &Ctx, conn: &mut Conn, body: &Value) -> Result<Sent, String> {
+    let (token, _) = oauth::access_token(ctx, conn).await?;
+    let url = ctx.url("https://api.x.com/2/tweets");
+    let v = sent(ctx.http.post(url).bearer_auth(token).json(body)).await?;
+    let id = value_str(&v["data"]["id"]);
+    let link = Some(format!("https://x.com/i/web/status/{id}"));
+    Ok(published(id, link))
+}
+
+async fn youtube(ctx: &Ctx, conn: &mut Conn, p: &Post<'_>) -> Result<Sent, String> {
+    let video = p.media[0];
+    let (token, _) = oauth::access_token(ctx, conn).await?;
+    let src = ctx
+        .http
+        .get(video)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !src.status().is_success() {
+        return Err(format!("Could not download the video ({}).", src.status()));
+    }
+    let len = src
+        .content_length()
+        .ok_or("The video URL must report its size (Content-Length).")?;
+    let mime = src
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("application/octet-stream")
+        .to_owned();
+    let title = if p.title.is_empty() {
+        truncate(p.text, 90)
+    } else {
+        p.title.to_owned()
+    };
+    let init = ctx.http.post(ctx.url("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status"))
+        .bearer_auth(&token).header("X-Upload-Content-Length", len.to_string()).header("X-Upload-Content-Type", &mime)
+        .json(&json!({ "snippet": { "title": title, "description": p.words(), "categoryId": "22" }, "status": { "privacyStatus": "private" } }))
+        .send().await.map_err(|e| e.to_string())?;
+    let session = init
+        .headers()
+        .get("location")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    json_or_error(init).await?;
+    let session = session.ok_or("YouTube did not open an upload session.")?;
+    let put = ctx
+        .http
+        .put(session)
+        .header("Content-Type", mime)
+        .header("Content-Length", len.to_string())
+        .body(reqwest::Body::wrap_stream(src.bytes_stream()))
+        .timeout(Duration::from_secs(3600));
+    let id = value_str(&sent(put).await?["id"]);
+    let link = Some(format!("https://youtu.be/{id}"));
+    Ok(published(id, link))
+}
+
+/* ------------------------------- first comment ------------------------------ */
+
+async fn say_first(ctx: &Ctx, conn: &mut Conn, post: &str, text: &str) -> Result<(), String> {
+    let message = [("message", text.to_owned())];
+    match conn.provider.id.clone().as_str() {
+        "facebook" => {
+            let url = format!("https://graph.facebook.com/{META}/{post}/comments");
+            form(ctx, &url, &conn.secret("page_token"), &message).await?;
+        }
+        "instagram" => {
+            let (token, _) = oauth::access_token(ctx, conn).await?;
+            let url = format!("https://graph.instagram.com/{META}/{post}/comments");
+            form(ctx, &url, &token, &message).await?;
+        }
+        "threads" => {
+            let (token, _) = oauth::access_token(ctx, conn).await?;
+            let fields = [
+                ("media_type", "TEXT".to_owned()),
+                ("text", text.to_owned()),
+                ("reply_to_id", post.to_owned()),
+            ];
+            thread(ctx, conn, &token, &fields, false).await?;
+        }
+        "linkedin" => {
+            let (token, _) = oauth::access_token(ctx, conn).await?;
+            let url = format!(
+                "https://api.linkedin.com/rest/socialActions/{}/comments",
+                crate::storage::encode(post)
+            );
+            let body = json!({ "actor": format!("urn:li:person:{}", conn.account("id")), "object": post, "message": { "text": text } });
+            sent(linked(conn, ctx.http.post(ctx.url(&url)), &token).json(&body)).await?;
+        }
+        "x" => {
+            let body = json!({ "text": text, "reply": { "in_reply_to_tweet_id": post } });
+            tweet(ctx, conn, &body).await?;
+        }
+        _ => return Err("a private video takes no comments.".into()),
+    }
+    Ok(())
+}
+
+/* ---------------------------------- removal --------------------------------- */
+
+/// Deletes a post at its network. One that is gone already counts as deleted.
+async fn delete(ctx: &Ctx, conn: &mut Conn, post: &str) -> Result<(), String> {
+    let http = &ctx.http;
+    let id = crate::storage::encode(post);
+    let req = match conn.provider.id.clone().as_str() {
+        "facebook" => http
+            .delete(ctx.url(&format!("https://graph.facebook.com/{META}/{id}")))
+            .bearer_auth(conn.secret("page_token")),
+        "threads" => {
+            let (token, _) = oauth::access_token(ctx, conn).await?;
+            http.delete(ctx.url(&format!("{THREADS}/{id}")))
+                .bearer_auth(token)
+        }
+        "linkedin" => {
+            let (token, _) = oauth::access_token(ctx, conn).await?;
+            let url = ctx.url(&format!("https://api.linkedin.com/rest/posts/{id}"));
+            linked(conn, http.delete(url), &token)
+        }
+        "x" => {
+            let (token, _) = oauth::access_token(ctx, conn).await?;
+            http.delete(ctx.url(&format!("https://api.x.com/2/tweets/{id}")))
+                .bearer_auth(token)
+        }
+        "youtube" => {
+            let (token, _) = oauth::access_token(ctx, conn).await?;
+            let url = ctx.url("https://youtube.googleapis.com/youtube/v3/videos");
+            http.delete(url).query(&[("id", post)]).bearer_auth(token)
+        }
+        _ => {
+            return Err(format!(
+                "{} lets nobody delete a post from outside: delete it in its app.",
+                conn.provider.name
+            ));
+        }
+    };
+    let res = req.send().await.map_err(|e| e.to_string())?;
+    if res.status().as_u16() == 404 {
+        return Ok(());
+    }
+    json_or_error(res).await.map(|_| ())
+}
+
+/// Takes a published post down, by its delivery. The portal that published it hears of it from the delivery.
+pub async fn remove(
+    ext: &Integrations,
+    records: &Records,
+    org: &str,
+    d: &RecordView,
+) -> Result<RecordView, String> {
+    let s = |k: &str| d.values.get(k).map(value_str).unwrap_or_default();
+    match (s("channel").as_str(), s("status").as_str()) {
+        ("post", "removed") => return Ok(d.clone()),
+        ("post", "published") => {}
+        _ => return Err("This is not a published post.".into()),
+    }
+    let (post, at) = (s("reference"), s("connectionId"));
+    if post.is_empty() {
+        return Err("The network gave this post no id, so it cannot be deleted from here.".into());
+    }
+    let doc = store::coll(&records.db)
+        .find_one(doc! { "_id": &at, "org": org })
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or("The connection that published it is no longer in Integrations.")?;
+    let mut conn = store::open(&ext.vault, &doc)?;
+    if conn.provider.category != Category::Social {
+        return Err("This is not a published post.".into());
+    }
+    let before = conn.secrets.clone();
+    let shadow = conn.clone();
+    let done = calls::logged(
+        records,
+        &shadow,
+        "remove",
+        delete(&ext.ctx, &mut conn, &post),
+    )
+    .await;
+    if conn.secrets != before {
+        store::save_secrets(&records.db, &ext.vault, &conn)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    let mut v = d.values.clone();
+    let said = match &done {
+        Ok(()) => {
+            v.insert("status".into(), json!("removed"));
+            String::new()
+        }
+        Err(e) => format!("The post could not be deleted: {}", truncate(e, 300)),
+    };
+    v.insert("error".into(), json!(said));
+    let by = Actor::person("integrations@events");
+    records
+        .update(org, MODULE, &d.id, &v, d.version, &by)
+        .await
+        .map_err(|e| e.message)?;
+    if done.is_err() {
+        return Err(said);
+    }
+    let now = records.get(org, MODULE, &d.id).await;
+    now.map_err(|e| e.message)?
+        .ok_or_else(|| "The delivery is gone.".into())
+}
+
+/// The same for an agent, by the delivery's id.
+pub async fn remove_by_hand(
+    ext: &Integrations,
+    records: &Records,
+    org: &str,
+    id: &str,
+) -> ApiResult<Value> {
+    let d = records
+        .get(org, MODULE, id)
+        .await?
+        .filter(|r| r.deleted_at.is_none())
+        .ok_or_else(|| ApiError::not_found("No such delivery."))?;
+    let now = remove(ext, records, org, &d)
+        .await
+        .map_err(ApiError::bad_request)?;
+    Ok(
+        json!({ "id": now.id, "status": now.values.get("status"), "summary": now.values.get("summary") }),
+    )
+}
+
+/// `{ "status": "queued", "post": "<id of the marketing post>" }`
+pub async fn on_removal(
+    ext: &Integrations,
+    records: &Records,
+    ev: &Envelope,
+) -> Result<(), String> {
+    let values = &ev.data["values"];
+    if values["status"] != "queued" {
+        return Ok(());
+    }
+    let source = source_ref(ev).ok_or("the event has no record id")?;
+    let post = value_str(&values["post"]);
+    let outcome = async {
+        let d = records
+            .find_by_source(&ev.org_id, MODULE, &format!("marketing.posts:{post}"))
+            .await
+            .map_err(|e| e.message)?
+            .ok_or("Integrations did not publish this post.")?;
+        remove(ext, records, &ev.org_id, &d).await
+    }
+    .await;
+    let done = if outcome.is_ok() {
+        "completed"
+    } else {
+        "failed"
+    };
+    let back = json!({ "status": done, "post": post, "error": outcome.err() });
+    dispatch::reply(records, ev, REMOVAL_ANSWER, &source, &post, back).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn addresses_tell_what_they_lead_to() {
+        assert_eq!(kind("https://x.example/a.JPG?sig=1"), Kind::Picture);
+        assert_eq!(kind("https://x.example/a.mp4"), Kind::Video);
+        assert_eq!(kind("https://x.example/a"), Kind::Unknown);
+        assert_eq!(kind("a.mp4"), Kind::Unknown);
+        let v = |x: Value| x.as_object().unwrap().clone();
+        assert!(!slow(&v(json!({ "mediaUrl": "https://x.example/a.jpg" }))));
+        assert!(slow(&v(json!({ "mediaUrl": "https://x.example/a.mov" }))));
+        assert!(slow(&v(json!({ "format": "story" }))));
+        assert!(slow(&v(json!({ "network": "youtube" }))));
+        assert!(slow(&v(
+            json!({ "mediaUrls": ["https://x.example/a.jpg"] })
+        )));
+        assert!(!slow(&v(json!({ "format": "post", "mediaUrls": "" }))));
+    }
+}

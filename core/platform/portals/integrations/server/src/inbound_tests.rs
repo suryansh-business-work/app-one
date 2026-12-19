@@ -422,6 +422,38 @@ async fn a_message_reaches_the_portals_once() {
     h.drop().await;
 }
 
+/// Marketing and the AI portal keep copies: they hear their list again when they start.
+#[tokio::test]
+async fn a_portal_that_starts_hears_the_message_prices_again() {
+    let (ctx, _) = mock(vec![]).await;
+    let h = harness(ctx).await;
+    let values =
+        json!({ "name": "India", "category": "marketing", "countryCode": "+91", "price": 0.8 });
+    let path = "/api/o/demo/m/message-rates";
+    let (s, _) = h.post(path, json!({ "values": values })).await;
+    assert_eq!(s, StatusCode::CREATED);
+    let kind = "integrations.message-rates.updated";
+    for (portal, more) in [("hr", 0), ("communications", 0), ("marketing", 1)] {
+        let before = sent(&h, kind).await.len();
+        let ask = json!({ "portal": portal });
+        h.send(Envelope::new(
+            "platform.snapshot.requested",
+            portal,
+            "",
+            "",
+            0,
+            ask,
+        ))
+        .await;
+        let now = sent(&h, kind).await;
+        assert_eq!(now.len(), before + more, "{portal}");
+        if let Some(last) = now.last().filter(|_| more == 1) {
+            assert_eq!(last["data"]["values"]["price"], 0.8);
+        }
+    }
+    h.drop().await;
+}
+
 #[tokio::test]
 async fn only_whatsapp_connections_receive() {
     let (ctx, _) = mock(vec![]).await;

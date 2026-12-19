@@ -2,7 +2,7 @@
 //! portal's event to the answer event, against MongoDB and a local mock provider.
 
 use crate::Integrations;
-use crate::ai::{Ask, ask};
+use crate::ai::{Ask, Picture, ask};
 use crate::dispatch;
 use crate::mock_tests::{Reply, Seen, conn, mock, ok};
 use crate::vault::Vault;
@@ -19,6 +19,7 @@ fn question(system: &str, max_tokens: Option<u32>) -> Ask {
         prompt: "Score Cafe Blue.".into(),
         model: String::new(),
         max_tokens,
+        pictures: Vec::new(),
     }
 }
 
@@ -131,6 +132,79 @@ async fn every_provider_gets_the_rules_and_counts_its_tokens() {
         ),
         (&json!("system"), &json!("Be strict."), &json!("user"))
     );
+}
+
+#[tokio::test]
+async fn every_provider_sees_the_pictures() {
+    let answer = json!({ "id": "x", "stop_reason": "end_turn", "content": [{ "type": "text", "text": "A cup" }],
+        "candidates": [{ "content": { "parts": [{ "text": "A cup" }] } }],
+        "output": [{ "type": "message", "content": [{ "type": "output_text", "text": "A cup" }] }],
+        "choices": [{ "finish_reason": "stop", "message": { "content": "A cup" } }] });
+    let link = "data:image/png;base64,aGk=";
+    for (provider, path, at, sees) in [
+        (
+            "anthropic",
+            "/v1/messages",
+            "/messages/0/content",
+            json!([{ "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "aGk=" } },
+                { "type": "text", "text": "Score Cafe Blue." }]),
+        ),
+        (
+            "gemini",
+            "/v1beta/models/m:generateContent",
+            "/contents/0/parts",
+            json!([{ "inlineData": { "mimeType": "image/png", "data": "aGk=" } }, { "text": "Score Cafe Blue." }]),
+        ),
+        (
+            "openai",
+            "/v1/responses",
+            "/input/0/content",
+            json!([{ "type": "input_image", "image_url": link }, { "type": "input_text", "text": "Score Cafe Blue." }]),
+        ),
+        (
+            "groq",
+            "/openai/v1/chat/completions",
+            "/messages/0/content",
+            json!([{ "type": "image_url", "image_url": { "url": link } }, { "type": "text", "text": "Score Cafe Blue." }]),
+        ),
+    ] {
+        let (ctx, seen) = mock(vec![(path, ok(answer.clone()))]).await;
+        let c = conn(provider, json!({ "model": "m" }), json!({ "api_key": "k" }));
+        let mut q = question("", None);
+        q.pictures = vec![Picture {
+            mime: "image/png".into(),
+            data: "aGk=".into(),
+        }];
+        assert_eq!(ask(&ctx, &c, &q).await.unwrap().text, "A cup", "{provider}");
+        assert_eq!(sent(&seen).pointer(at), Some(&sees), "{provider}");
+    }
+}
+
+#[test]
+fn a_question_with_pictures_holds_its_text_next_to_them() {
+    let read = |v: Value| dispatch::question(v.as_object().unwrap());
+    let picture = json!({ "mime": "image/png", "data": "aGk=" });
+    let q = read(
+        json!({ "prompt": "", "ask": { "prompt": "Hi", "model": null, "images": [picture] } }),
+    )
+    .unwrap();
+    assert_eq!(
+        (q.prompt.as_str(), q.model.as_str(), q.pictures.len()),
+        ("Hi", "", 1)
+    );
+    for (v, why) in [
+        (json!({ "prompt": "" }), "The question is empty."),
+        (
+            json!({ "prompt": "Hi", "ask": { "prompt": "", "images": [] } }),
+            "The question is empty.",
+        ),
+        (
+            json!({ "ask": { "prompt": "Hi", "images": ["x"] } }),
+            "The pictures could not be read.",
+        ),
+    ] {
+        assert_eq!(read(v).unwrap_err(), why);
+    }
 }
 
 #[tokio::test]

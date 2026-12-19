@@ -1,5 +1,6 @@
 //! File storage: Bunny Storage, ImageKit, Cloudinary and any S3-compatible bucket (AWS S3, Cloudflare R2,
-//! DigitalOcean Spaces, Backblaze B2, Wasabi). A test lists one item; an upload returns the file's public URL.
+//! DigitalOcean Spaces, Backblaze B2, Wasabi). A test lists one item; an upload returns the file's public URL. Google
+//! Drive is one too: its files stay private, and the address is their page there.
 
 use crate::http::{Ctx, json_or_error, truncate};
 use crate::oauth::value_str;
@@ -10,7 +11,10 @@ use sha2::{Digest, Sha256};
 
 #[cfg(test)]
 pub fn supported(id: &str) -> bool {
-    matches!(id, "bunny-storage" | "imagekit" | "cloudinary" | "s3")
+    matches!(
+        id,
+        "bunny-storage" | "imagekit" | "cloudinary" | "s3" | "google-drive"
+    )
 }
 
 /// Where an uploaded file ended up.
@@ -27,7 +31,7 @@ const UNRESERVED: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'_')
     .remove(b'~');
 
-fn encode(s: &str) -> String {
+pub fn encode(s: &str) -> String {
     utf8_percent_encode(s, UNRESERVED).to_string()
 }
 
@@ -54,10 +58,7 @@ pub fn multipart(
     mime: &str,
     bytes: &[u8],
 ) -> (String, Vec<u8>) {
-    let boundary = format!(
-        "dashapp{}",
-        crate::vault::token(18).replace(['-', '_'], "x")
-    );
+    let boundary = boundary();
     let mut body = Vec::with_capacity(bytes.len() + 512);
     for (k, v) in fields {
         body.extend_from_slice(
@@ -75,6 +76,90 @@ pub fn multipart(
     body.extend_from_slice(bytes);
     body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
     (format!("multipart/form-data; boundary={boundary}"), body)
+}
+
+/// Text fields only, as a form with parts.
+pub fn form_data(fields: &[(&str, &str)]) -> (String, Vec<u8>) {
+    let boundary = boundary();
+    let mut body = String::new();
+    for (k, v) in fields {
+        body +=
+            &format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n");
+    }
+    body += &format!("--{boundary}--\r\n");
+    let kind = format!("multipart/form-data; boundary={boundary}");
+    (kind, body.into_bytes())
+}
+
+fn boundary() -> String {
+    let word = crate::vault::token(18).replace(['-', '_'], "x");
+    format!("dashapp{word}")
+}
+
+// ---- Google Drive ----
+
+const DRIVE: &str = "https://www.googleapis.com/drive/v3/files";
+const DRIVE_FOLDER: &str = "application/vnd.google-apps.folder";
+
+async fn drive(req: crate::http::Req) -> Result<serde_json::Value, String> {
+    let said = |e: String| format!("Google Drive: {e}");
+    let res = req.send().await.map_err(|e| said(e.to_string()))?;
+    json_or_error(res).await.map_err(said)
+}
+
+/// The folder of this name that the app made, or a new one. The permission covers only what the app made itself.
+async fn drive_folder(ctx: &Ctx, token: &str, name: &str, under: &str) -> Result<String, String> {
+    let quoted = name.replace('\\', "\\\\").replace('\'', "\\'");
+    let q = format!(
+        "name = '{quoted}' and mimeType = '{DRIVE_FOLDER}' and trashed = false and '{under}' in parents"
+    );
+    let ask = [
+        ("q", q.as_str()),
+        ("fields", "files(id)"),
+        ("pageSize", "1"),
+    ];
+    let found = ctx.http.get(ctx.url(DRIVE)).query(&ask).bearer_auth(token);
+    let id = value_str(&drive(found).await?["files"][0]["id"]);
+    if !id.is_empty() {
+        return Ok(id);
+    }
+    let about = serde_json::json!({ "name": name, "mimeType": DRIVE_FOLDER, "parents": [under] });
+    let make = ctx.http.post(ctx.url(DRIVE)).bearer_auth(token);
+    Ok(value_str(&drive(make.json(&about)).await?["id"]))
+}
+
+async fn drive_upload(
+    ctx: &Ctx,
+    conn: &mut Conn,
+    path: &str,
+    mime: &str,
+    bytes: &[u8],
+) -> Result<Uploaded, String> {
+    let (token, _) = crate::oauth::access_token(ctx, conn).await?;
+    let top = conn.cfg("folder");
+    let (folder, name) = split_path(path);
+    let mut under = "root".to_owned();
+    for part in std::iter::once(top.as_str()).chain(folder.split('/')) {
+        if !part.trim().is_empty() {
+            under = drive_folder(ctx, &token, part.trim(), &under).await?;
+        }
+    }
+    let boundary = boundary();
+    let about = serde_json::json!({ "name": name, "parents": [under] });
+    let mut body = format!(
+        "--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{about}\r\n--{boundary}\r\nContent-Type: {mime}\r\n\r\n"
+    )
+    .into_bytes();
+    body.extend_from_slice(bytes);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    let url = "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink";
+    let kind = format!("multipart/related; boundary={boundary}");
+    let req = ctx.http.post(ctx.url(url)).bearer_auth(token);
+    let v = drive(req.header("content-type", kind).body(body)).await?;
+    Ok(Uploaded {
+        url: value_str(&v["webViewLink"]),
+        path: value_str(&v["id"]),
+    })
 }
 
 // ---- Bunny ----
@@ -348,6 +433,10 @@ pub async fn test(ctx: &Ctx, conn: &mut Conn) -> Result<String, String> {
             }
             Ok(format!("Can list the bucket {}.", conn.cfg("bucket")))
         }
+        "google-drive" => {
+            crate::adapters::identify(ctx, conn).await?;
+            Ok(format!("Connected as {}.", conn.account("name")))
+        }
         other => Err(format!("{other} is not a storage provider.")),
     }
 }
@@ -365,6 +454,7 @@ pub async fn upload(
         (!base.is_empty()).then(|| format!("{base}/{}", encode_path(path)))
     };
     match conn.provider.id.as_str() {
+        "google-drive" => drive_upload(ctx, conn, path, mime, &bytes).await,
         "bunny-storage" => {
             let checksum = sha256_hex(&bytes).to_uppercase();
             let res = ctx

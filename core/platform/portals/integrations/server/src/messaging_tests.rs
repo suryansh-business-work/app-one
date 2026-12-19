@@ -420,6 +420,7 @@ async fn nothing_goes_out_through_the_wrong_connection() {
             title: String::new(),
             media_url: None,
             link: None,
+            extra: Box::default(),
         },
         Outbound::Prompt {
             prompt: "Hi".into(),
@@ -804,6 +805,7 @@ fn post(media: Option<&str>, link: Option<&str>) -> Outbound {
         title: String::new(),
         media_url: media.map(str::to_owned),
         link: link.map(str::to_owned),
+        extra: Box::default(),
     }
 }
 
@@ -932,6 +934,7 @@ async fn a_post_that_cannot_work_is_not_sent() {
         title: String::new(),
         media_url: None,
         link: None,
+        extra: Box::default(),
     };
     for (id, out, says) in [
         ("instagram", post(None, None), "image URL"),

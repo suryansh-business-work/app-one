@@ -16,8 +16,10 @@ A portal saves a request record with status `queued`. Integrations listens for t
 | `crm.calls` | call | A calling connection: the agent's phone rings first, then the customer. It is recorded when the connection's **Record calls** is yes (Twilio, Plivo, Vobiz, Exotel); tell people that it is. |
 | `marketing.posts` | post | The connection of the post's network. |
 | `marketing.customer-notifications` | push | App push (`fcm`) for device tokens, Browser push (`web-push`) for browser subscriptions. |
-| `<portal>.ai-requests` | ai | The default AI connection usable by the portal (OpenAI, Claude, Gemini and the others in `ai.rs`). |
-| `<portal>.lookup-requests` | lookup | The default web search (Serper, SerpApi) or email check (Reacher, ZeroBounce) connection usable by the portal (`lookups.rs`). |
+| `marketing.post-removals` | post | The connection that published the post. |
+| `<portal>.ai-requests` | ai | The model chosen for the kind of question, else the default AI connection usable by the portal (OpenAI, Claude, Gemini and the others in `ai.rs`). With `values.ask` (`prompt`, `model`, `images`) a person picked the model, which must be one the connection offers, or sent pictures along. |
+| `<portal>.lookup-requests` | lookup | The default connection of the kind's slot usable by the portal (`lookups.rs`, `services.rs`). |
+| `<portal>.shipping-requests` | shipping | The default courier connection usable by the portal (`shipping.rs`). |
 
 An AI request is answered with the event `integrations.ai-answers.created` (the text, model and tokens, or why it
 failed). The `deliveries` record keeps the feature, model, tokens and outcome, never the prompt or the answer. Answers
@@ -26,6 +28,18 @@ run outside the event loop, a few at a time, so a slow model does not hold up em
 A lookup is answered the same way, with `integrations.lookup-answers.created`: every provider's answer in one shape
 (`portal_engine::lookups`), or why it failed with the provider's HTTP status. Its delivery keeps who asked and how it
 ended, never what was looked up. The kind `status` says which lookups the portal may use, and is not logged.
+
+| Kind | `query` | `data` | Providers |
+| --- | --- | --- | --- |
+| `places`, `web`, `email` | words, or one address | see `portal_engine::lookups` | Serper, SerpApi; Reacher, ZeroBounce |
+| `sign-in-options` | anything | `items: [{ provider, clientId }]`: the buttons to show; not logged | Google, Apple, Facebook sign-in |
+| `sign-in-google`, `sign-in-apple`, `sign-in-facebook` | JSON `{ code, redirectUri, verifier }` from the provider's page | `{ provider, id, email, emailVerified, name, nonce }`; compare `nonce` with yours. Tokens stay here | the same |
+| `transcript` | https address of a recording the provider can open | `{ text, language, seconds }` | Deepgram, ElevenLabs |
+| `stock-photos`, `stock-videos`, `stock-music` | words | `items: [{ title, link, url, thumb, width, height, seconds, author, authorLink, license, source }]` | Pexels, Pixabay, Unsplash (photos); Jamendo (music) |
+| `kyc-pan`, `kyc-gstin` | the number | `{ valid, name, tradeName, state, reason }` | Surepass, Cashfree Secure ID |
+
+A number that is not written like a PAN or GSTIN is refused before anybody is paid. The number is in the asking portal's own
+event, so ask only with the person's consent, and never store it there.
 
 Every send writes a `deliveries` record whose `source` is the request; the requesting portal's reactions copy the
 result back. `deliveries` is `"writes": "extension"`: only the dispatcher writes it, the generic records API and MCP
@@ -45,6 +59,32 @@ Every field is optional and read from the request record's values:
 | `templateLanguage` | whatsapp | Its language; blank is the connection's own, then the one the template has. |
 | `mediaUrl` | whatsapp | The picture, video or document on top of the template (or of a plain message). |
 | `variables` | whatsapp | Values by name or number, as an object or JSON text. Without it, each line of `body` fills the next one. |
+| `format` | post | `post`, `carousel`, `reel` or `story`. Blank is a post, or a carousel when there are several media and the network takes one. |
+| `mediaUrls` | post | The pictures and videos in order, as a list, JSON text or one address per line. `mediaUrl` alone still works and leads when it is not in the list. |
+| `firstComment` | post | Written under the post once it is out. |
+
+What each network takes (`social.rs`); anything else fails with the reason before something is sent:
+
+| Network | Formats | First comment | Delete |
+| --- | --- | --- | --- |
+| Facebook Page | post (text, picture, video), carousel of 2 to 10 pictures, reel, story | yes | yes |
+| Instagram | post, carousel of 2 to 10, reel, story | yes | no: only in its app |
+| Threads | post, carousel of 2 to 20 | yes, as a reply | yes |
+| LinkedIn | post with a picture, carousel of 2 to 20 pictures | yes | yes |
+| X | text | yes, as a reply | yes |
+| YouTube | a video, uploaded as private | no | yes |
+
+Comments (Facebook, Instagram, Threads) and deleting (Threads, YouTube) need more permissions: set the connection's field
+**Comment on posts** (or **Delete videos**) to yes and authorize again. Videos, carousels, reels and stories are published on
+the side, as the network reads them for minutes. When only the first comment fails, or X and LinkedIn leave a picture or video
+out, the delivery is `published` and `error` says so.
+
+### Taking a post down
+
+`marketing.post-removals.created` with `{ "status": "queued", "post": "<id of the marketing.posts record>" }` deletes the post at
+its network. The delivery becomes `removed` (the asking portal hears `integrations.deliveries.updated`), or stays `published` with
+the reason in `error`; either way `integrations.post-removal-answers.created` says `{ status: completed|failed, post, error }`. A
+post that is already gone counts as deleted, and it may be asked again after a failure.
 
 Microsoft 365 lets no app set `List-Unsubscribe`: the email goes out without it, so keep a link in the text. Mailflare
 takes no CC, BCC or files (such an email fails with that reason) and no reply-to or unsubscribe header. An HTML body goes out as HTML, except through Mailflare.
@@ -56,6 +96,15 @@ sends twice. When the provider surely took nothing (not reached, busy, "too many
 15, 60 and 180 minutes (a sign-in code after 20 and 60 seconds, a call never). The delivery is `retrying` meanwhile, and
 `cancelled` when the request was withdrawn. With no clear answer the provider may have taken it: the delivery fails,
 says so, and is not repeated.
+
+### Which model answers
+
+The models of every AI connection are read once a day (`models.sync`) into the module `ai-models`, with price, size and end date.
+Where the provider tells no price it comes from a public price list, and the organization may write its own. The page warns of
+models above the organization's price limit, of retired ones, and of ones that end soon (alert kind `model-ending`).
+
+A question may carry `task`: `chat`, `quick` or `reasoning`. Each kind has a model of its own under **AI models**, and patterns
+of features (`crm.score.*`) that belong to it although the question names none. A question that names a `model` keeps it.
 
 ### AI calls that are stopped
 
@@ -71,6 +120,48 @@ and the AI portal says them again, one `ai.rules.snapshot` per organization; a r
 
 A server address, webhook or picture somebody enters is asked only if it is public: names that lead to this machine or a
 private network are refused, also after a redirect, for HTTP and for SMTP (`http.rs`).
+
+## Parcels
+
+A portal that holds orders asks a courier with an event; it never sees the courier's keys. The connection is Shiprocket
+(`shiprocket.rs`); another courier is one more adapter behind the same events.
+
+**Ask**: `<portal>.shipping-requests.created`, with `status: "queued"`, a `kind` and the `order` (your number of it):
+
+| `kind` | Also needed | Optional |
+| --- | --- | --- |
+| `rates` | `toPostcode`, `weightKg` | `fromPostcode` (else the pickup address), `lengthCm`, `widthCm`, `heightCm` (10 each), `cod` |
+| `book` | `order`, `weightKg`, `to` `{ name, phone, email, line1, line2, city, state, postcode, country }`, `items` `[{ name, sku, hsn, quantity, price, tax }]` | `value` (else the sum of the items), the sizes, `cod` (what is collected at the door), `orderDate`, `courier` (an id from the rates), `pickup` (the name of the pickup address) |
+| `cancel`, `label`, `track` | `order` | |
+
+`to` and `items` may be objects or JSON text. A request older than 15 minutes is refused, not carried out.
+
+**Answer**: `integrations.shipping-answers.created`, whose `source` is `<portal>.shipping-requests:<id>`:
+`{ kind, status: "completed"|"failed", order, data, error }`.
+
+- `rates`: `{ currency, fromPostcode, toPostcode, rates: [{ courier, name, price, days, cod, recommended }] }`
+- the others: the parcel `{ shipment, order, status, statusText, courier, awb, trackingUrl, labelUrl, pickupAt, eta, price, currency,
+  deliveredAt, error }`, and for `track` also `steps`
+
+**News**: every parcel is a record of `shipments` whose `source` is the booking request. It is asked about every three hours until it
+is delivered, returned, lost or cancelled (at most 45 days); each change is `integrations.shipments.updated`. `status` is one of
+`created`, `booked`, `picked-up`, `in-transit`, `out-for-delivery`, `failed-delivery`, `delivered`, `returning`, `returned`, `lost`,
+`cancelled`; old news never sets it back.
+
+An order is booked once, however often it is asked; a booking that broke off goes on from where it was. After a cancel the same
+order can be booked again. A parcel that was picked up cannot be cancelled. The customer's name, phone and address go to the
+courier and are not kept here. Shiprocket counts in rupees: `currency` says so, so compare it with the organization's own.
+
+## Incoming email
+
+With **Read incoming email** on, the inbox of a Gmail or Microsoft 365 connection is read every two minutes (`mailbox.rs`), and
+each new mail is one `integrations.inbound-emails.created`. Its id stays the same however often the mail is read. Values:
+`channel` (`email`), `connection`, `mailbox`, `from`, `name`, `to`, `cc`, `replyTo`, `subject`, `text` (at most 20,000 characters; `cut` says
+whether it was longer), `messageId`, `threadId`, `inReplyTo`, `references`, `automated` (a newsletter, bounce or auto-reply: never
+answer one by itself), `attachments` (`name`, `type`, `size`; not their content) and `at`.
+
+Nothing in the mailbox is changed, and no mail is kept here. Mails that were there before, that the mailbox sent itself, and
+drafts, spam and trash are not told. SMTP connections cannot be read: IMAP would need a new library.
 
 ## Delivery reports and incoming messages
 
@@ -106,6 +197,9 @@ Plivo (SMS), Exotel and Resend, once after two hours and once after a day (`reco
 | --- | --- | --- |
 | `integrations.templates.created`, `.updated`, `.deleted` | The provider's WhatsApp templates changed; all again (as `.updated`) on `platform.snapshot.requested` from communications, marketing, workflows or agents | `name`, `templateId`, `language`, `category` (marketing, utility, authentication, other), `status` (approved, pending, rejected, paused, disabled, other), `reason`, `header` (none, text, image, video, document, location), `headerText`, `body`, `footer`, `buttons`, `variables` (how many), `variableNames`, `provider`, `connection`, `connectionName` |
 | `integrations.alerts.created` (the module `alerts`, kept as a list) | A working connection stopped working or works again, its sign-in ends within days, or its credit is low | `kind`, `title`, `message`, `connection`, `connectionName`, `provider`, `slot`, `isDefault`, `link` |
+| `integrations.ai-models.created`, `.updated`, `.deleted` | The models the AI connections can use; all again for the AI portal on `platform.snapshot.requested` | The fields of the module `ai-models` |
+| `integrations.message-rates.*` | The organization's message prices; all again (as `.updated`) for marketing on `platform.snapshot.requested` | `name`, `category`, `countryCode`, `price` |
+| `integrations.inbound-emails.created`, `integrations.shipping-answers.created`, `integrations.shipments.*`, `integrations.post-removal-answers.created` | See above | See above |
 | `integrations.push-tokens.expired` | A push service no longer knows a device | `device`, `reason`; `source` is `marketing.push-devices:<id>` |
 
 Templates are read every 6 hours, when Meta says one changed, and on **Read templates now**. A message naming a template
@@ -150,6 +244,10 @@ Reading connections and `attention` is open to members; everything else asks for
 | `POST /connections/{id}/reconcile` | Ask what became of messages without news; `{asked, news}` |
 | `GET /connections/{id}/slack`, `POST …/slack/join`, `PUT …/slack/channel` | Permissions and channels; `{"channel"}` to join or to use by default |
 | `GET /connections/{id}/models`, `PUT /connections/{id}/model` | The models of an AI key; `{"model"}` chooses one |
+| `GET /ai-models`, `POST /ai-models/sync` | The catalogue with the defaults and limits (members may read); read it from the providers now |
+| `PUT /ai-models/{id}/price`, `PUT /ai-model-limits`, `PUT /ai-defaults` | An own price or end date; when a model counts as dear and how early its end is told; the model per kind of question |
+| `POST /connections/{id}/rates`, `POST /shipments/{id}/{track,label,cancel}` | What a courier asks; where a parcel is, its label, calling it back |
+| `POST /connections/{id}/mail` | Read the inbox now; `{told, busy, started}` |
 | `GET /connections/{id}/number`, `POST /connections/{id}/preflight` | How a WhatsApp number stands; check a message (the body of `/send`) |
 | `GET /whatsapp-cost?category=&to=&count=` | What messages cost by the price list (members) |
 | `GET, PUT /portals` | Which connection each portal uses (members may read); `{"portal", "slot", "connection"}`, empty for the default |
@@ -162,9 +260,12 @@ Reading connections and `attention` is open to members; everything else asks for
 `set_default_connection`, `switch_connection`, `list_webhook_posts`, `replay_webhook_post`, `list_provider_calls`,
 `sync_whatsapp_templates`, `get_carrier_balance`, `list_carrier_calls`, `get_carrier_call`, `list_portal_connections`,
 `assign_portal_connection`, `get_slack_workspace`, `join_slack_channel`, `set_slack_default_channel`, `check_whatsapp_number`,
-`check_whatsapp_message`, `estimate_whatsapp_cost`, `list_ai_models`, `set_ai_model` and `refresh_delivery_status`, for owners and
-admins. No tool takes or shows a key. Making another connection the default, switching one on or off, giving a portal another
-one, joining a channel, and choosing a default channel or a model ask for a confirmation.
+`check_whatsapp_message`, `estimate_whatsapp_cost`, `list_ai_models`, `set_ai_model`, `list_ai_catalogue`, `sync_ai_models`,
+`set_ai_model_price`, `set_ai_default`, `set_ai_cost_limits`, `get_shipping_rates`, `track_shipment`, `get_shipping_label`,
+`cancel_shipment`, `read_mailbox`, `remove_published_post`, `search_stock_media`, `transcribe_recording`, `check_tax_number`,
+`upload_file_to_storage` and `refresh_delivery_status`, for owners and admins. No tool takes or shows a key. Making another connection the default, switching one on or off, giving a portal another
+one, joining a channel, choosing a default channel or a model, cancelling a parcel, deleting a post and checking a tax number ask
+for a confirmation.
 
 ## Providers added for Communications
 
@@ -173,12 +274,19 @@ one, joining a channel, and choosing a default channel or a model ask for a conf
 | Slack (`slack`) | chat | `auth.test` with the bot token | `chat.postMessage`, then `chat.getPermalink` for the link |
 | MSG91 OTP (`msg91-otp`) | sms | Today's widget analytics report | Widget `sendOtp` (MSG91 makes and checks the code; the request id is the reference) |
 
-Both answer refusals with HTTP 200 (`ok: false`, `type: "error"`, `status: "fail"`); those are failures with the
+The two answer refusals with HTTP 200 (`ok: false`, `type: "error"`, `status: "fail"`); those are failures with the
 provider's reason. Adapters run against a local mock in `mock_tests.rs`.
+
+## Files
+
+Storage connections take uploads: **Upload** on the connection, or `upload_file_to_storage`. Google Drive is one too, in its own slot: files go
+into the connection's folder, stay private, and the link is their page in the Drive. Its permission (`drive.file`) covers only
+what was made through the connection.
 
 ## Web (`web/src`)
 
 Connections with what needs attention, the connect form, Send a test (`SendTestDialog.tsx`: a channel for Slack, a phone
 and then the code for an OTP widget, a token for push), where to enter the address for reports (`ReceiveDialog.tsx`) and the
 logs of one connection (`LogDialogs.tsx`: diagnostics, webhook log, provider calls, call records), what its account has
-(`AccountDialogs.tsx`) and what each portal uses (`PortalsPage.tsx`). Run the tests with `npx vitest run --root portals/integrations/web` from `core/platform`.
+(`AccountDialogs.tsx`), what each portal uses (`PortalsPage.tsx`), the AI models with their prices and defaults (`ModelsPage.tsx`) and
+the parcels (`ShipmentsPage.tsx`; `RatesDialog.tsx` asks a courier for its prices). Run the tests with `npx vitest run --root portals/integrations/web` from `core/platform`.

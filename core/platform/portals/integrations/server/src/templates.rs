@@ -5,7 +5,6 @@
 use crate::Integrations;
 use crate::adapters::Outbound;
 use crate::http::{Ctx, json_or_error};
-use crate::inbound;
 use crate::oauth::value_str;
 use crate::providers::Category;
 use crate::routes::{Ext, find, manager};
@@ -18,7 +17,6 @@ use axum::{Extension, Json, Router};
 use futures::TryStreamExt;
 use mongodb::bson::{Bson, DateTime, Document, doc};
 use portal_engine::error::{ApiError, ApiResult};
-use portal_engine::events::Envelope;
 use portal_engine::http::AppState;
 use portal_engine::records::{Actor, RecordView, Records};
 use serde_json::{Map, Value, json};
@@ -27,8 +25,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub const MODULE: &str = "templates";
-/// The portals that keep the organization's templates.
-pub const PORTALS: [&str; 4] = ["communications", "marketing", "workflows", "agents"];
 const EVERY: Duration = Duration::from_secs(6 * 3600);
 const AFTER_ERROR: Duration = Duration::from_secs(3600);
 const PAGES: usize = 20;
@@ -179,7 +175,7 @@ async fn kept(records: &Records, org: &str, conn: &str) -> ApiResult<Vec<RecordV
     Ok(docs.iter().map(RecordView::from_doc).collect())
 }
 
-fn differs(old: &Map<String, Value>, new: &Map<String, Value>) -> bool {
+pub fn differs(old: &Map<String, Value>, new: &Map<String, Value>) -> bool {
     let nothing = |v: &Value| v.is_null() || v.as_str() == Some("");
     new.iter().any(|(k, v)| {
         let was = old.get(k).unwrap_or(&Value::Null);
@@ -379,31 +375,6 @@ pub async fn on_post(records: &Records, conn: &Conn, v: &Value) -> ApiResult<boo
         due(records, &conn.id).await;
     }
     Ok(news)
-}
-
-/// A portal that keeps templates started: tell it every organization's.
-pub async fn on_snapshot(records: &Records, ev: &Envelope) -> Result<(), String> {
-    if !PORTALS.contains(&ev.source.as_str()) || !records.events {
-        return Ok(());
-    }
-    let mut all = records
-        .coll(MODULE)
-        .find(doc! { "deletedAt": Bson::Null })
-        .await
-        .map_err(|e| e.to_string())?;
-    while let Some(d) = all.try_next().await.map_err(|e| e.to_string())? {
-        let r = RecordView::from_doc(&d);
-        let ev = Envelope::new(
-            "integrations.templates.updated",
-            "integrations",
-            d.get_str("orgId").unwrap_or_default(),
-            "integrations@events",
-            0,
-            json!({ "id": r.id, "title": r.values.get("name"), "values": r.values, "changed": [], "source": null }),
-        );
-        inbound::queue(records, &ev).await.map_err(|e| e.message)?;
-    }
-    Ok(())
 }
 
 /// What is known of a template, by its name or the provider's id.

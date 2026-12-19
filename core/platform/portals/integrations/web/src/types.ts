@@ -16,7 +16,12 @@ export type CategoryId =
   | 'ai'
   | 'search'
   | 'verify'
-  | 'push';
+  | 'push'
+  | 'shipping'
+  | 'login'
+  | 'speech'
+  | 'stock'
+  | 'kyc';
 export type AuthKind = 'key' | 'oauth' | 'none';
 
 /** A tab: related slots, like Communications (team chat, email, SMS, WhatsApp, calls). */
@@ -38,8 +43,8 @@ export type ProviderField = {
 };
 
 /** What a provider can do besides sending: take incoming messages, report deliveries, list templates, tell its credit or calls, check codes, show its
- * Slack workspace, WhatsApp number or models, price messages, and say what became of one when asked. */
-export type Ability = 'messages' | 'reports' | 'templates' | 'balance' | 'records' | 'code' | 'slack' | 'number' | 'costs' | 'status' | 'models';
+ * Slack workspace, WhatsApp number or models, price messages and parcels, read an inbox, and say what became of one when asked. */
+export type Ability = 'messages' | 'reports' | 'templates' | 'balance' | 'records' | 'code' | 'slack' | 'number' | 'costs' | 'status' | 'models' | 'rates' | 'mail';
 
 export type Provider = {
   id: string;
@@ -77,6 +82,8 @@ export type Connection = {
   balance?: { amount: number; currency: string; low: boolean; at: number | null } | null;
   /** The WhatsApp templates last read from the provider. */
   templates?: { count: number; at: number | null; error: string | null } | null;
+  /** How its inbox was last read; nothing while reading is off. */
+  mail?: { at: number | null; told: number | null; error: string | null } | null;
   isDefault: boolean;
   /** Switched off, nothing sends through it, even as the default. */
   active: boolean;
@@ -110,9 +117,20 @@ export type AttentionItem = {
   reason: string;
   level: 'error' | 'warning';
   text: string;
-  action: 'on' | 'authorize' | 'test' | 'balance' | 'diagnostics';
+  action: 'on' | 'authorize' | 'test' | 'balance' | 'diagnostics' | 'models';
   isDefault: boolean;
 };
+
+/** What carriers ask for a parcel. */
+export type ShippingRates = {
+  currency: string;
+  fromPostcode: string;
+  toPostcode: string;
+  rates: { courier: string; name: string; price: number; days: number | null; cod: boolean; recommended: boolean }[];
+};
+
+/** What the courier just said of a parcel; `steps`, newest first, only when it was asked where it is. */
+export type ParcelNews = Record<string, unknown> & { steps?: { at: string; text: string; place: string }[] };
 
 export type Check = { id: string; state: 'ok' | 'warn' | 'bad' | 'info'; label: string; detail: string; at?: string | null };
 
@@ -176,6 +194,40 @@ export type SlackWorkspace = {
 
 /** A model a key can use. Prices are dollars for a million tokens, where the provider tells them. */
 export type AiModel = { id: string; name: string; reads: number | null; input: number | null; output: number | null; ends: string | null; warning: string };
+
+/** A model kept in the catalogue, read once a day. Prices are dollars for a million tokens. */
+export type CatalogueModel = {
+  id: string;
+  name: string;
+  model: string;
+  provider: string;
+  connection: string;
+  connectionName: string;
+  kind: 'text' | 'image' | 'audio' | 'video' | 'embedding' | 'moderation' | 'other';
+  status: 'available' | 'ending' | 'ended' | 'gone';
+  warning: string | null;
+  dear: boolean | null;
+  priceIn: number | null;
+  priceOut: number | null;
+  priceSource: 'provider' | 'list' | 'own' | null;
+  ends: string | null;
+  replacement: string | null;
+  contextTokens: number | null;
+  vision: boolean | null;
+  reasoning: boolean | null;
+  ownPriceIn: number | null;
+  ownPriceOut: number | null;
+  ownEnds: string | null;
+};
+/** A kind of question with the model that answers it; none is the one of chat, or of the default connection. */
+export type AiTask = { task: string; name: string; help: string; connection: string; model: string; features: string[]; warning: string };
+export type AiCatalogue = {
+  models: CatalogueModel[];
+  connections: { id: string; name: string; provider: string; model: string; isDefault: boolean; active: boolean; status: ConnectionStatus; at: string | null; count: number; error: string }[];
+  limits: { dearInput: number | null; dearOutput: number | null; warnDays: number };
+  defaults: AiTask[];
+  canManage: boolean;
+};
 
 export type MessageCost = { category: string; price: number; count: number; total: number; currency: string; rate: string };
 

@@ -6,7 +6,9 @@ import { creditText, primaryAction } from './ConnectionRow.tsx';
 import { Connections } from './Connections.tsx';
 import { custom } from './custom.tsx';
 import { Guide } from './Guide.tsx';
+import { ModelsPage } from './ModelsPage.tsx';
 import { PortalsPage } from './PortalsPage.tsx';
+import { ShipmentsPage } from './ShipmentsPage.tsx';
 import type { AttentionItem, Connection, Provider, Registry } from './types.ts';
 
 const REGISTRY = 'GET /api/integrations/providers';
@@ -568,6 +570,32 @@ describe('Connections: what a provider can do', () => {
     expect(await screen.findByText('Phone has 900 credits left.')).toBeInTheDocument();
   });
 
+  it('reads an inbox now, when reading is on', async () => {
+    const gmail = provider({ id: 'gmail', name: 'Gmail', category: 'email', slot: 'sms', can: ['mail'] });
+    const mail = { at: 1, told: 0, error: '' };
+    const on = conn({ id: 'g1', provider: 'gmail', slot: 'sms', name: 'Help desk', config: { read_mail: 'yes' }, mail });
+    const bad = conn({ id: 'g2', provider: 'gmail', slot: 'sms', name: 'Broken', config: { read_mail: 'yes' }, mail: { ...mail, error: '403' } });
+    const off = conn({ id: 'g3', provider: 'gmail', slot: 'sms', name: 'Sales', config: {} });
+    const READ = `POST ${one('g1', '/mail')}`;
+    const api = setup({ ['GET /api/integrations/providers']: { ...registry, providers: [...registry.providers, gmail] }, [LIST]: { connections: [on, bad, off], canManage: true }, [READ]: { told: null, busy: false, started: true } });
+    renderPage(<Connections title="Connections" />);
+    await openGroup(/^Communications/, /^SMS/);
+    expect(screen.getByText(/inbox read every 2 minutes/)).toBeInTheDocument();
+    expect(screen.getByText(/inbox not read/)).toBeInTheDocument();
+    for (const [answer, said] of [
+      [null, 'From now on new mails are told to the portals.'],
+      [{ told: 1, busy: false, started: false }, '1 new mail.'],
+      [{ told: 3, busy: false, started: false }, '3 new mails.'],
+      [{ told: null, busy: true, started: false }, 'The inbox is being read already.'],
+    ] as const) {
+      if (answer) api.set(READ, answer);
+      await choose('Help desk', 'Read new mail now');
+      expect(await screen.findByText(said)).toBeInTheDocument();
+    }
+    await userEvent.click(screen.getByRole('button', { name: 'More for Sales' }));
+    expect(screen.queryByRole('menuitem', { name: 'Read new mail now' })).not.toBeInTheDocument();
+  });
+
   it('asks the provider what became of messages', async () => {
     const ASK = `POST ${one('t1', '/reconcile')}`;
     const api = setup({ [ASK]: { asked: 3, news: 2 } });
@@ -786,6 +814,6 @@ describe('Guide', () => {
   });
 
   it('is one of the custom pages, with Connections', () => {
-    expect(custom).toEqual({ connections: Connections, guide: Guide, portals: PortalsPage });
+    expect(custom).toEqual({ 'ai-models': ModelsPage, connections: Connections, guide: Guide, portals: PortalsPage, shipments: ShipmentsPage });
   });
 });

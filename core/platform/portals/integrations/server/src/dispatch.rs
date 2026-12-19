@@ -3,16 +3,18 @@
 //! delivery whose `source` is the request; the requesting portal's reaction copies the result back.
 
 use crate::Integrations;
-use crate::adapters::{Choice, Options, Outbound};
+use crate::adapters::{Choice, Options, Outbound, PostExtra};
 use crate::ai::{self, Answer, Ask};
+use crate::ai_catalogue;
+use crate::ai_defaults;
 use crate::ai_limits;
 use crate::lookups::{self, Fault};
 use crate::oauth::value_str;
 use crate::providers;
 use crate::push;
-use crate::sends;
 use crate::store::{self, Status};
 use crate::template_shape::given;
+use crate::{sends, services, services_tools};
 use mongodb::bson::{Document, doc};
 use portal_engine::catalog::catalog;
 use portal_engine::events::{Envelope, OUTBOX};
@@ -54,6 +56,8 @@ pub fn bindings() -> Vec<String> {
         .chain([
             AI_REQUESTS.to_owned(),
             LOOKUPS.to_owned(),
+            crate::shipping::REQUESTS.to_owned(),
+            crate::social::REMOVALS.to_owned(),
             crate::inbound::SNAPSHOT.to_owned(),
         ])
         .collect()
@@ -365,6 +369,11 @@ pub fn plan(portal: &str, module: &str, values: &Map<String, Value>) -> Result<P
                     title: s(values, "title"),
                     media_url: opt("mediaUrl"),
                     link: opt("link"),
+                    extra: Box::new(PostExtra {
+                        format: s(values, "format"),
+                        media: links(values.get("mediaUrls")),
+                        first_comment: s(values, "firstComment"),
+                    }),
                 },
             })
         }
@@ -522,14 +531,15 @@ pub async fn handle(ext: &Integrations, records: &Records, ev: &Envelope) -> Res
         values,
         attempt: 1,
     };
-    if push {
+    // A network reads a video for minutes: nothing else waits for it.
+    if push || (module == "posts" && crate::social::slow(&job.values)) {
         return sends::aside(ext, records, job).await;
     }
     sends::first(ext, records, job).await
 }
 
 /// Sends an answer back to the portal that asked: `source` is its question.
-async fn reply(
+pub async fn reply(
     records: &Records,
     ev: &Envelope,
     kind: &str,
@@ -561,15 +571,22 @@ pub fn is_ai_request(ev: &Envelope) -> bool {
 }
 
 /// The question in the request's values.
+/// `values.ask` is there when a person picked the model or sent pictures along; it then holds the text too.
 pub fn question(values: &Map<String, Value>) -> Result<Ask, String> {
+    let own = values.get("ask").and_then(Value::as_object);
+    let pictures = own.and_then(|a| a.get("images")).cloned();
     let ask = Ask {
         system: s(values, "system"),
-        prompt: s(values, "prompt"),
+        prompt: s(own.unwrap_or(values), "prompt"),
         model: s(values, "model"),
         max_tokens: values
             .get("maxTokens")
             .and_then(Value::as_u64)
             .and_then(|n| u32::try_from(n).ok()),
+        pictures: pictures.map_or_else(
+            || Ok(Vec::new()),
+            |v| serde_json::from_value(v).map_err(|_| "The pictures could not be read."),
+        )?,
     };
     if ask.prompt.is_empty() {
         return Err("The question is empty.".into());
@@ -577,13 +594,28 @@ pub fn question(values: &Map<String, Value>) -> Result<Ask, String> {
     Ok(ask)
 }
 
-fn age_ms(ev: &Envelope) -> i64 {
+pub fn age_ms(ev: &Envelope) -> i64 {
     mongodb::bson::DateTime::parse_rfc3339_str(&ev.occurred_at).map_or(0, |at| {
         mongodb::bson::DateTime::now().timestamp_millis() - at.timestamp_millis()
     })
 }
 
-/// Answers one question on the organization's default AI connection, unless the AI portal switched its feature off or
+/// The model a person picked for one question: the connection's own, or one its list says can be used.
+async fn chosen(records: &Records, conn: &store::Conn, model: &str) -> Result<(), String> {
+    if conn.cfg("model") == model {
+        return Ok(());
+    }
+    let found = ai_catalogue::one(records, &conn.org, &conn.id, model)
+        .await
+        .map_err(|e| e.message)?;
+    found
+        .filter(|v| !["ended", "gone"].contains(&s(v, "status").as_str()))
+        .map(|_| ())
+        .ok_or_else(|| "This model is not one your organization's AI connection offers.".into())
+}
+
+/// Answers one question on the connection and the model the organization chose for its kind (`ai_defaults.rs`), or on
+/// the default AI connection, unless the AI portal switched its feature off or
 /// an allowance is used up. The answer goes back in its own event and is
 /// not stored here; the delivery keeps who asked, which model answered and the tokens it took.
 pub async fn answer(ext: &Integrations, records: &Records, ev: &Envelope) -> Result<(), String> {
@@ -618,7 +650,7 @@ pub async fn answer(ext: &Integrations, records: &Records, ev: &Envelope) -> Res
         if age_ms(ev) > AI_STALE_MS {
             return Err("the question waited too long and was not asked. Try again.".into());
         }
-        let ask = question(&values)?;
+        let mut ask = question(&values)?;
         let call = ai_limits::Call {
             org,
             portal: &ev.source,
@@ -634,8 +666,24 @@ pub async fn answer(ext: &Integrations, records: &Records, ev: &Envelope) -> Res
             stopped = Some(no.by);
             return Err(no.message);
         }
-        let doc = pick(records, org, &ev.source, &requester, "ai").await?;
+        let wanted = values.get("ask").and_then(Value::as_object);
+        let wanted = wanted.map(|a| s(a, "model")).unwrap_or_default();
+        let doc = if !wanted.is_empty() {
+            ask.model.clone_from(&wanted);
+            pick(records, org, &ev.source, &requester, "ai").await?
+        } else if ask.model.is_empty() {
+            let task = s(&values, "task");
+            let (doc, model) =
+                ai_defaults::pick(records, org, &ev.source, &requester, &task, &feature).await?;
+            ask.model = model;
+            doc
+        } else {
+            pick(records, org, &ev.source, &requester, "ai").await?
+        };
         let conn = store::open(&ext.vault, &doc)?;
+        if !wanted.is_empty() {
+            chosen(records, &conn, &wanted).await?;
+        }
         via = (conn.provider.name.clone(), conn.name.clone());
         ai::ask(&ext.ctx, &conn, &ask).await
     }
@@ -725,19 +773,26 @@ pub async fn look_up(ext: &Integrations, records: &Records, ev: &Envelope) -> Re
             portal_engine::lookups::PLACES,
             portal_engine::lookups::WEB,
             portal_engine::lookups::EMAIL,
-        ] {
+        ]
+        .into_iter()
+        .chain(services::KINDS.map(|(k, _, _)| k))
+        {
             let Some((slot, _)) = lookups::slot(k) else {
                 continue;
             };
-            if pick(records, org, &ev.source, &requester, slot)
-                .await
-                .is_ok()
+            let found = pick(records, org, &ev.source, &requester, slot).await;
+            if found.is_ok_and(|d| services::answers(d.get_str("provider").unwrap_or_default(), k))
             {
                 kinds.push(k);
             }
         }
         let back =
             json!({ "channel": "lookup", "status": "completed", "data": { "kinds": kinds } });
+        return reply(records, ev, LOOKUP_ANSWER, &source, &kind, back).await;
+    }
+    if kind == services::SIGN_IN_OPTIONS {
+        let data = services_tools::sign_in_options(ext, records, org, &ev.source, &requester).await;
+        let back = json!({ "channel": "lookup", "status": "completed", "data": data });
         return reply(records, ev, LOOKUP_ANSWER, &source, &kind, back).await;
     }
     let _turn = ext.asking.clone().acquire_owned().await;
@@ -862,7 +917,8 @@ mod tests {
                 text: "Hello".into(),
                 title: String::new(),
                 media_url: None,
-                link: None
+                link: None,
+                extra: Box::default(),
             }
         );
         let slack = plan(
@@ -947,6 +1003,6 @@ mod tests {
         assert_eq!((otp.channel, otp.slot), ("otp", "otp"));
         assert_eq!(otp.recipient, "+91 98765 43210");
         assert!(plan("communications", "otp-logs", &v(json!({}))).is_err());
-        assert_eq!(bindings().len(), 24);
+        assert_eq!(bindings().len(), 26);
     }
 }

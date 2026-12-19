@@ -28,7 +28,7 @@ describe('Revenue', () => {
     expect(screen.getByText('Asha')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Payments' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Set target: Collected' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'What is behind Collected' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Behind it: Collected' })).toBeInTheDocument();
     for (const frame of ['Day by day', 'By method']) expect(screen.getByRole('button', { name: `${frame} options` })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Customise' })).toBeInTheDocument();
     expect(await screen.findByText(/New prices/)).toBeInTheDocument();

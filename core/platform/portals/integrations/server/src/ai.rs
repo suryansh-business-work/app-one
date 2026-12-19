@@ -10,6 +10,7 @@ use crate::http::{Ctx, json_or_error, truncate};
 use crate::oauth::value_str;
 use crate::store::Conn;
 use reqwest::Method;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -275,6 +276,26 @@ pub async fn models(ctx: &Ctx, conn: &Conn) -> Result<Vec<Value>, String> {
     Ok(all.into_iter().filter(writes).collect())
 }
 
+/// A picture sent along with a question: its media type and its bytes in base64.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Picture {
+    pub mime: String,
+    pub data: String,
+}
+
+impl Picture {
+    fn url(&self) -> String {
+        format!("data:{};base64,{}", self.mime, self.data)
+    }
+}
+
+/// The question as a provider takes it: its text alone, or the pictures first and then the text.
+fn with_pictures(ask: &Ask, text: Value, picture: impl Fn(&Picture) -> Value) -> Value {
+    let mut parts: Vec<Value> = ask.pictures.iter().map(picture).collect();
+    parts.push(text);
+    Value::Array(parts)
+}
+
 /// One question to a model.
 #[derive(Debug, Clone, Default)]
 pub struct Ask {
@@ -285,6 +306,8 @@ pub struct Ask {
     pub model: String,
     /// The longest answer wanted, in tokens.
     pub max_tokens: Option<u32>,
+    /// Pictures the model looks at. One that cannot read them says so; they are never left out.
+    pub pictures: Vec<Picture>,
 }
 
 /// What the model answered and what it took.
@@ -332,14 +355,24 @@ pub async fn ask(ctx: &Ctx, conn: &Conn, ask: &Ask) -> Result<Answer, String> {
     let name = &conn.provider.name;
     let fail = |e: String| format!("{name}: {e}");
     let call = |req: crate::http::Req| call(req.timeout(ASK_TIMEOUT));
+    let plain = ask.pictures.is_empty();
     let (reference, answer, tokens_in, tokens_out) = match conn.provider.id.as_str() {
         "anthropic" => {
+            let content = if plain {
+                json!(prompt)
+            } else {
+                with_pictures(
+                    ask,
+                    json!({ "type": "text", "text": prompt }),
+                    |p| json!({ "type": "image", "source": { "type": "base64", "media_type": p.mime, "data": p.data } }),
+                )
+            };
             let mut body = json!({
                 "model": model,
                 "max_tokens": ask.max_tokens.map_or(ANTHROPIC_MAX_TOKENS, |n| {
                     n.saturating_add(THINKING_ROOM).max(ANTHROPIC_MAX_TOKENS)
                 }),
-                "messages": [{ "role": "user", "content": prompt }],
+                "messages": [{ "role": "user", "content": content }],
             });
             if !system.is_empty() {
                 body["system"] = json!(system);
@@ -373,8 +406,12 @@ pub async fn ask(ctx: &Ctx, conn: &Conn, ask: &Ask) -> Result<Answer, String> {
             )
         }
         "gemini" => {
-            let mut body =
-                json!({ "contents": [{ "role": "user", "parts": [{ "text": prompt }] }] });
+            let parts = with_pictures(
+                ask,
+                json!({ "text": prompt }),
+                |p| json!({ "inlineData": { "mimeType": p.mime, "data": p.data } }),
+            );
+            let mut body = json!({ "contents": [{ "role": "user", "parts": parts }] });
             if !system.is_empty() {
                 body["systemInstruction"] = json!({ "parts": [{ "text": system }] });
             }
@@ -420,7 +457,18 @@ pub async fn ask(ctx: &Ctx, conn: &Conn, ask: &Ask) -> Result<Answer, String> {
                 .ok_or_else(|| format!("{} is not an AI provider.", conn.provider.id))?;
             let v = match shape {
                 Shape::Responses => {
-                    let mut body = json!({ "model": model, "input": prompt });
+                    let input = if plain {
+                        json!(prompt)
+                    } else {
+                        let text = json!({ "type": "input_text", "text": prompt });
+                        let content = with_pictures(
+                            ask,
+                            text,
+                            |p| json!({ "type": "input_image", "image_url": p.url() }),
+                        );
+                        json!([{ "role": "user", "content": content }])
+                    };
+                    let mut body = json!({ "model": model, "input": input });
                     if !system.is_empty() {
                         body["instructions"] = json!(system);
                     }
@@ -443,7 +491,16 @@ pub async fn ask(ctx: &Ctx, conn: &Conn, ask: &Ask) -> Result<Answer, String> {
                     .await
                 }
                 Shape::Chat => {
-                    let mut messages = vec![json!({ "role": "user", "content": prompt })];
+                    let content = if plain {
+                        json!(prompt)
+                    } else {
+                        with_pictures(
+                            ask,
+                            json!({ "type": "text", "text": prompt }),
+                            |p| json!({ "type": "image_url", "image_url": { "url": p.url() } }),
+                        )
+                    };
+                    let mut messages = vec![json!({ "role": "user", "content": content })];
                     if !system.is_empty() {
                         messages.insert(0, json!({ "role": "system", "content": system }));
                     }
