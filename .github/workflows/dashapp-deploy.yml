@@ -236,11 +236,15 @@ jobs:
           cache-all-crates: true
       - uses: taiki-e/install-action@cargo-llvm-cov
       - name: "Tests of: ${{ matrix.units }}"
+        timeout-minutes: 25
         run: |
           set -o pipefail
           mkdir -p "$REPORT_DIR"
           crates=(); for unit in $UNITS; do crates+=(-p "portal-$unit"); done
           cargo llvm-cov --no-report --locked --no-fail-fast "${crates[@]}" 2>&1 | tee "$RUNNER_TEMP/tests.log"
+      - name: How the database is doing
+        if: failure() || cancelled()
+        run: free -m; docker stats --no-stream; docker exec mongo df -h /data/db; docker logs --tail 40 mongo
       - name: Coverage never falls
         run: |
           cargo llvm-cov report --json --summary-only --output-path "$RUNNER_TEMP/coverage.json"
