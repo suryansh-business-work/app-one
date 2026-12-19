@@ -28,7 +28,12 @@ portals() {
 # The server and the web app out of one portal image, without starting it.
 unpack() {
   local id=$1 image=${PORTAL_IMAGES//'{id}'/$1} box
-  docker pull --quiet "$image" >/dev/null
+  # The registry answers with a 502 now and then: that says nothing about the portals.
+  for wait in 5 15 45 0; do
+    docker pull --quiet "$image" >/dev/null && break
+    [ "$wait" != 0 ] || return 1
+    sleep "$wait"
+  done
   box=$(docker create "$image")
   mkdir -p "$WORK/$id"
   docker cp --quiet "$box:/app/portal" "$WORK/$id/portal"
