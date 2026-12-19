@@ -2874,6 +2874,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "hickory-resolver",
+ "mongodb",
  "portal-engine",
  "serde",
  "serde_json",

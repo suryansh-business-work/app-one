@@ -1,6 +1,7 @@
 //! Who writes the plain lists, the zones places serve, and what a website reads without signing in.
 
 use super::*;
+use mongodb::bson::doc;
 
 impl World {
     /// The generic API of a module, as its pages use it.
@@ -361,5 +362,49 @@ async fn a_website_shows_the_plans_and_takes_sign_ups() {
             .0;
     }
     assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
+    w.h.drop().await;
+}
+
+/// The Website portal draws the plans: it hears the whole list after a change and when it starts.
+#[tokio::test]
+async fn the_website_hears_the_plans() {
+    let w = world_with(true).await;
+    let outbox = w.h.records.coll("_outbox");
+    let said = async |ev: Envelope| {
+        outbox.delete_many(doc! {}).await.unwrap();
+        w.h.send(ev).await;
+        let row = outbox
+            .find_one(doc! { "routingKey": crate::plans::PRICING })
+            .await
+            .unwrap();
+        row.map(|r| serde_json::from_str::<Envelope>(r.get_str("body").unwrap()).unwrap())
+    };
+    let starts = |who: &str| Envelope::new(setup::SNAPSHOT_REQUEST, who, "", "", 0, json!({}));
+    assert!(
+        said(starts("website")).await.is_none(),
+        "there are no plans"
+    );
+    let plan = json!({ "key": "gold", "name": "Gold", "price": 499, "billing": "monthly", "active": true });
+    let (id, _) = w.seed("membership-plans", "owner@acme.com", plan).await;
+    assert!(said(starts("crm")).await.is_none());
+    let changed = Envelope::new(
+        "admin.membership-plans.updated",
+        "admin",
+        ORG,
+        "owner@acme.com",
+        0,
+        json!({ "id": id, "title": "Gold", "values": {}, "changed": [], "source": null }),
+    );
+    for ev in [starts("website"), changed] {
+        let heard = said(ev).await.unwrap();
+        assert_eq!(
+            (
+                heard.org_id.as_str(),
+                &heard.data["org"],
+                &heard.data["plans"][0]["name"]
+            ),
+            ("", &json!(ORG), &json!("Gold"))
+        );
+    }
     w.h.drop().await;
 }

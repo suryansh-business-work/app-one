@@ -588,3 +588,45 @@ fn code_that_swallows_the_page_is_found_with_its_line() {
     assert_eq!(css_problem("a{color:red}"), None);
     assert!(css_problem("a{\ncontent:\"x;\n}").is_some());
 }
+
+#[tokio::test]
+async fn the_plans_of_admin_are_shown_as_it_said_them_last() {
+    let w = world().await;
+    let s = w.site().await;
+    let said = |org: &str, at: &str, name: &str| {
+        let plan = json!({ "key": "gold", "name": name, "price": 499, "billing": "monthly" });
+        let data = json!({ "org": org, "at": at, "plans": [plan], "benefits": [{ "label": "Help", "cells": { "gold": true } }] });
+        Envelope::new(crate::pricing::EVENT, "admin", "", "", 0, data)
+    };
+    let block = tag(
+        "plans",
+        json!({ "url": "/contact", "table": true, "empty": "Soon" }),
+    );
+    w.publish("pages", &s.home, &block).await;
+    assert!(
+        w.html_at("/")
+            .await
+            .contains("<p class=\"cms-empty\">Soon</p>")
+    );
+    for ev in [
+        said(ORG, "2026-12-19T10:00:00.5Z", "Gold"),
+        said(ORG, "2026-12-19T10:00:00.25Z", "Older"),
+        said(ORG, "not a time", "Odd"),
+        said("", "2026-12-19T11:00:00Z", "Nobody"),
+        said("other", "2026-12-19T11:00:00Z", "Others"),
+    ] {
+        w.h.send(ev).await;
+    }
+    let html = w.html_at("/").await;
+    assert!(
+        html.contains("<h3>Gold</h3>")
+            && html.contains("a month")
+            && html.contains("href=\"/contact\""),
+        "{html}"
+    );
+    assert!(html.contains("<th scope=\"row\">Help</th><td>Yes</td>"));
+    w.h.send(said(ORG, "2026-12-19T10:00:01Z", "Platinum"))
+        .await;
+    assert!(w.html_at("/").await.contains("<h3>Platinum</h3>"));
+    w.h.drop().await;
+}

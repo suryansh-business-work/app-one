@@ -7,7 +7,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { post, type Rec, txt } from '../api.ts';
 import { useSite } from '../common.tsx';
 
-export type LiveKind = 'posts' | 'jobs' | 'offers' | 'videos' | 'video' | 'form' | 'items' | 'pager' | 'categories' | 'field';
+export type LiveKind = 'posts' | 'jobs' | 'offers' | 'plans' | 'videos' | 'video' | 'form' | 'items' | 'pager' | 'categories' | 'field';
 export type Options = Record<string, string | number | boolean>;
 
 type Choices = ReadonlyArray<readonly [string, string]>;
@@ -48,6 +48,12 @@ export const LIVE_FIELDS: Record<LiveKind, readonly OptionField[]> = {
   offers: [
     { key: 'count', label: 'How many', type: 'number', normal: 3, max: 12 }, columns(3),
     { key: 'empty', label: 'Words between two offers', type: 'text', help: 'Blank shows nothing at all' },
+  ],
+  plans: [
+    { key: 'url', label: 'Where the buttons go', type: 'text', help: 'Like /contact. Blank shows no buttons.' }, columns(3),
+    { key: 'benefits', label: 'Show what each plan gets', type: 'switch', normal: true },
+    { key: 'table', label: 'Add a table to compare them', type: 'switch', normal: false },
+    empty,
   ],
   videos: [
     { key: 'kind', label: 'Which', type: 'choice', normal: 'video', options: [['video', 'Videos'], ['reel', 'Short upright videos']] },

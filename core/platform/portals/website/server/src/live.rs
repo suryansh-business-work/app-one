@@ -1,9 +1,10 @@
 //! Live blocks: parts of a design that fill themselves when the page is served. The designer writes
 //! `<cms-live data-kind="posts" data-options="{…}"></cms-live>`; this server swaps it for ready HTML: the latest posts,
-//! open jobs, offers, videos, a form, and on a collection's own pages its items, its pager and the fields of one item.
+//! open jobs, offers, plans, videos, a form, and on a collection's own pages its items, its pager and the fields of one item.
 //! Everything people wrote is escaped here, and a text with formatting holds no scripts.
 
 use crate::items::{Shelf, label, published};
+use crate::pricing::{self, Look};
 use crate::routes::{live, member};
 use crate::rules::{self, text};
 use crate::settings;
@@ -113,6 +114,7 @@ async fn one(place: &Place<'_>, kind: &str, o: &Options, size: usize) -> ApiResu
         "posts" => posts(place, o).await?,
         "jobs" => jobs(place, o).await?,
         "offers" => offers(place, o).await?,
+        "plans" => plans(place, o).await?,
         "videos" => videos(place, o).await?,
         "video" => video(o),
         "form" => form(place, o).await?,
@@ -395,6 +397,20 @@ async fn offers(p: &Place<'_>, o: &Options) -> ApiResult<String> {
         return Ok(text(o, "empty").map(|_| empty(o)).unwrap_or_default());
     }
     Ok(format!("{}{out}</ul>", cards(o, 3)))
+}
+
+/// The plans of the organization, as Admin keeps them.
+async fn plans(p: &Place<'_>, o: &Options) -> ApiResult<String> {
+    let url = text(o, "url").map(|u| href(&u));
+    let look = Look {
+        columns: count(o, "columns", 3, 4),
+        url: url.as_deref(),
+        benefits: on(o, "benefits"),
+        table: o.get("table").and_then(Value::as_bool) == Some(true),
+    };
+    let list = pricing::list(p.records, p.org).await?;
+    let currency = p.records.currency(p.org);
+    Ok(pricing::draw(&list, &currency, &look).unwrap_or_else(|| empty(o)))
 }
 
 // ---- Videos ----
@@ -948,6 +964,7 @@ pub fn catalogue() -> Value {
             "posts": "Newest items. source: blog, newsroom, case-studies, newsletter, solutions or products; count; category; tag; layout: grid, list or slider; columns 1 to 4; picture, summary, date: false to hide; empty: words while there are none.",
             "jobs": "Roles open now. count; category: a department; layout; columns; summary: false to hide; empty.",
             "offers": "Offers that run now. count; columns; empty.",
+            "plans": "The membership plans kept in Admin, with their prices. url: where the buttons go; columns; benefits: false to hide what each plan gets; table: true to compare them; empty.",
             "videos": "The video library. kind: video or reel; topic; count; layout; columns; summary; empty.",
             "video": "One video. url: YouTube, Vimeo or an https video file; title; poster; upright: true for 9:16.",
             "form": "A form. form: contact, newsletter or application; button; thanks; for contact: formType (contact, demo, quote, other), phone, company: true to ask; for newsletter: name: true to ask; for application: job, the slug of the role, outside a job's own page.",

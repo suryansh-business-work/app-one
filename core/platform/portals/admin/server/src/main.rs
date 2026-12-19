@@ -70,7 +70,9 @@ impl Extension for Admin {
 
     /// A portal that starts asks what it missed: Admin answers with the organizations' currencies.
     fn bindings(&self) -> Vec<String> {
-        vec![setup::SNAPSHOT_REQUEST.to_owned()]
+        let mut all = vec![setup::SNAPSHOT_REQUEST.to_owned()];
+        all.extend(plans::bindings());
+        all
     }
 
     fn on_event<'a>(
@@ -81,6 +83,13 @@ impl Extension for Admin {
         Box::pin(async move {
             if ev.kind == setup::SNAPSHOT_REQUEST {
                 setup::send_settings(records).await?;
+                if ev.source == plans::READER {
+                    plans::tell_all(records).await.map_err(|e| e.message)?;
+                }
+            } else if ev.kind.starts_with("admin.membership-") {
+                return plans::tell(records, &ev.org_id)
+                    .await
+                    .map_err(|e| e.message);
             }
             people::on_event(records, ev).await
         })

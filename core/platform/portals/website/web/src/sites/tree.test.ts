@@ -98,6 +98,7 @@ describe('live blocks', () => {
     expect(keptOptions('form', { form: 'newsletter', phone: true, name: true, button: '' })).toEqual({ form: 'newsletter', name: true });
     expect(shownFields('form', {}).map((f) => f.key)).toEqual(['form', 'formType', 'phone', 'company', 'button', 'thanks']);
     expect(shownFields('offers', {}).map((f) => f.key)).toContain('columns');
+    expect(shownFields('plans', {}).map((f) => f.key)).toEqual(['url', 'columns', 'benefits', 'table', 'empty']);
     expect(blockHtml({ id: 'x', type: 'pager' })).toBe('<cms-live data-kind="pager" data-options="{}"></cms-live>');
     expect(blockHtml({ ...newBlock('jobs'), className: 'jobs' })).toMatch(/^<div class="jobs"><cms-live data-kind="jobs"/);
   });

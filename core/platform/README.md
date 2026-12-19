@@ -834,6 +834,7 @@ applied once. Every event:
 | `superadmin.member.removed` | super-admin | `{ org, email }` |
 | `platform.snapshot.requested` | a portal at start | `{ portal }`: the super-admin republishes every organization and member, Admin the organizations' currencies |
 | `admin.app-settings.snapshot` | Admin, as that answer | `{ id, title, values: { currency } }`; not counted or logged as activity |
+| `admin.pricing.snapshot` | Admin, after a change of plans or benefits and when Website starts | `{ org, at, plans, benefits }`, the public price list of one organization; without an organization on the event itself |
 | `localization.languages.snapshot`, `localization.texts-<portal>.snapshot`, `localization.people.snapshot` | Localization, after a change and when a portal starts | an organization's languages; a portal's approved texts in one language; who chose which language |
 | `localization.text-requests.created` | Localization at start | asks every portal for its texts |
 | `<portal>.screen-texts.snapshot` | every portal at start, and as that answer | `{ title, portal, hash, texts: [{ text, one?, uses: [{ place, kind }] }] }` |

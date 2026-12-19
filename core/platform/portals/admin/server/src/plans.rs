@@ -1,5 +1,6 @@
 //! The membership plans as anyone may read them (a website's pricing table), the form people leave their email with to
-//! hear about a plan, and how many wait for which one.
+//! hear about a plan, and how many wait for which one. The Website portal shows the plans too: it hears the whole list
+//! after each change and when it starts.
 
 use crate::people::{self, Caller};
 use crate::routes::{one, str_of};
@@ -7,7 +8,9 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use mongodb::bson::{Bson, DateTime, Document, doc};
 use portal_engine::error::{ApiError, ApiResult};
+use portal_engine::events::{Envelope, OUTBOX};
 use portal_engine::http::AppState;
 use portal_engine::ratelimit::{Limit, client_ip};
 use portal_engine::records::{Actor, Outcome, RecordView, Records};
@@ -19,6 +22,11 @@ use serde_json::{Map, Value, json};
 const PLANS: &str = "membership-plans";
 const BENEFITS: &str = "membership-benefits";
 const SUBSCRIBERS: &str = "membership-subscribers";
+/// The public list of one organization. Without an organization on the event itself, so it is in no audit log and starts
+/// nothing: the change it follows did.
+pub const PRICING: &str = "admin.pricing.snapshot";
+/// Who asks for the lists when it starts.
+pub const READER: &str = "website";
 const READS: Limit = Limit::per_minute(120, 12_000);
 const SIGN_UPS: Limit = Limit::per_minute(5, 300);
 /// What a plan shows to anyone.
@@ -84,6 +92,42 @@ pub async fn pricing(records: &Records, org: &str) -> ApiResult<Value> {
         })
         .collect();
     Ok(json!({ "currency": records.currency(org), "plans": plans, "benefits": benefits }))
+}
+
+/// The changes after which the list is said again.
+pub fn bindings() -> [String; 2] {
+    [PLANS, BENEFITS].map(|m| format!("admin.{m}.*"))
+}
+
+/// Tells the list of one organization.
+pub async fn tell(records: &Records, org: &str) -> ApiResult<()> {
+    if !records.events {
+        return Ok(());
+    }
+    // From before it is read: a change made meanwhile is newer than this.
+    let at = DateTime::now().try_to_rfc3339_string().unwrap_or_default();
+    let list = pricing(records, org).await?;
+    let data =
+        json!({ "org": org, "at": at, "plans": list["plans"], "benefits": list["benefits"] });
+    records
+        .db
+        .collection::<Document>(OUTBOX)
+        .insert_one(Envelope::new(PRICING, "admin", "", "", 0, data).outbox_doc())
+        .await?;
+    records.outbox_ready.notify_one();
+    Ok(())
+}
+
+/// Tells the list of every organization that has plans.
+pub async fn tell_all(records: &Records) -> ApiResult<()> {
+    let orgs = records
+        .coll(PLANS)
+        .distinct("orgId", doc! { "deletedAt": Bson::Null })
+        .await?;
+    for org in orgs.iter().filter_map(Bson::as_str) {
+        tell(records, org).await?;
+    }
+    Ok(())
 }
 
 async fn plans_route(
