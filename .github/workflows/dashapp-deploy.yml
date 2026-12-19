@@ -347,6 +347,9 @@ jobs:
         with:
           path: ~/.sonar-cache
           key: sonar-${{ runner.os }}
+      - name: Reach the server
+        # Some runners get no connection to it for a moment; the scanner itself asks only once.
+        run: curl -fsS -o /dev/null --connect-timeout 10 --max-time 20 --retry 12 --retry-delay 15 --retry-all-errors "$SONAR_HOST_URL/api/system/status"
       - name: Scan
         run: |
           mkdir -p "$REPORT_DIR" ~/.sonar-cache && chmod 777 ~/.sonar-cache
