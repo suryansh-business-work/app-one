@@ -8,8 +8,8 @@ use portal_engine::testing::{Harness, member_event, org_event, sso};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-const DEFINITION: &str = include_str!("../../../portal.json");
-const ORG: &str = "acme";
+pub(super) const DEFINITION: &str = include_str!("../../../portal.json");
+pub(super) const ORG: &str = "acme";
 
 struct World {
     h: Harness,

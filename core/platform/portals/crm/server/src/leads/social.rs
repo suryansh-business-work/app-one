@@ -1,6 +1,7 @@
 //! Social chats and form responses on a lead, read only. The CRM keeps its own copy of two other portals' records
 //! from their events (no call into them): Marketing's social inbox (`marketing.inbox.*`, direct messages and their
-//! replies) and Website's form submissions (`website.submissions.*`).
+//! replies) and Website's form submissions (`website.submissions.*`) and the forms of Marketing's website campaigns
+//! (`marketing.website-leads.*`).
 //!
 //! - A social thread is one participant on one network and account. It matches a lead by HANDLE (the lead's handle or
 //!   a social link ends in the participant's handle), PHONE or EMAIL (one of the lead's contacts appears in a message)
@@ -12,6 +13,7 @@
 //!   one SUPPORT, a positive one from a linked lead HOT_LEAD, a positive one INTERESTED, else GENERAL.
 //! - A form response matches a lead when its email is one of the lead's contact emails.
 
+use crate::leads::comms::{iso, s};
 use crate::leads::{model, service};
 use crate::store;
 use futures::TryStreamExt;
@@ -159,7 +161,8 @@ pub async fn on_event(records: &Records, ev: &Envelope) -> Result<(), String> {
         "marketing.inbox.created" | "marketing.inbox.updated" => (MESSAGES, false),
         "marketing.inbox.deleted" => (MESSAGES, true),
         "website.submissions.created" | "website.submissions.updated" => (RESPONSES, false),
-        "website.submissions.deleted" => (RESPONSES, true),
+        "marketing.website-leads.created" | "marketing.website-leads.updated" => (RESPONSES, false),
+        "website.submissions.deleted" | "marketing.website-leads.deleted" => (RESPONSES, true),
         _ => return Ok(()),
     };
     let Some(id) = ev.data.get("id").and_then(Value::as_str) else {
@@ -193,6 +196,13 @@ pub async fn on_event(records: &Records, ev: &Envelope) -> Result<(), String> {
             "repliedAt": vs(v, "repliedAt"), "lead": vs(v, "lead"),
             "receivedAt": when(&{ let r = vs(v, "receivedAt"); if r.is_empty() { at.clone() } else { r } }),
             "updatedAt": DateTime::now(),
+        }
+    } else if ev.source == "marketing" {
+        doc! {
+            "org": &ev.org_id, "source": id, "name": vs(v, "name"), "email": vs(v, "email").to_lowercase(),
+            "phone": vs(v, "phone"), "company": "", "subject": vs(v, "campaignName"), "formType": "campaign",
+            "message": vs(v, "message"), "pageUrl": vs(v, "page"), "status": "", "attachments": "",
+            "receivedAt": when(&at), "updatedAt": DateTime::now(),
         }
     } else {
         doc! {
@@ -317,17 +327,6 @@ pub fn label_of(d: &Document) -> &'static str {
         "INTERESTED"
     } else {
         "GENERAL"
-    }
-}
-
-fn s(d: &Document, k: &str) -> String {
-    d.get_str(k).unwrap_or_default().to_owned()
-}
-
-fn iso(d: &Document, k: &str) -> Value {
-    match d.get(k) {
-        Some(Bson::DateTime(t)) => json!(t.try_to_rfc3339_string().unwrap_or_default()),
-        _ => Value::Null,
     }
 }
 

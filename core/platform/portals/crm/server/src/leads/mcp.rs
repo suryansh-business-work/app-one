@@ -540,6 +540,24 @@ pub fn tools() -> Vec<McpTool> {
             },
         )
         .confirmed(),
+        McpTool::read(
+            "crm_get_incoming_mail",
+            "Which connected inboxes make leads of senders the CRM does not know (none unless somebody chose), the inboxes emails have come from, and the revision. Emails of known people always go to their lead's communication log.",
+            |call: ToolCall, _a: NoArgs| async move {
+                super::inbound::view(&call.state.records, &call.org).await
+            },
+        ),
+        McpTool::write(
+            "crm_save_incoming_mail",
+            "Chooses the connected inboxes whose unknown senders become leads; an empty list switches it off. Every new person who writes there is then a lead, so ask first. Owners and admins only.",
+            |call: ToolCall, a: super::inbound::Choice| async move {
+                if call.person.as_ref().is_some_and(|p| !p.manages()) {
+                    return Err(ApiError::forbidden("Only the organization's owners and admins can change CRM settings."));
+                }
+                super::inbound::save(&call.state.records, &call.org, &a, &by(&call)).await
+            },
+        )
+        .confirmed(),
         McpTool::write(
             "crm_locate_leads",
             "Starts the background job that places every lead on the map again (1000 a step); follow it in the jobs list.",

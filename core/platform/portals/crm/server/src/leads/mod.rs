@@ -20,6 +20,9 @@ mod detail_routes;
 mod detail_tests;
 pub mod form;
 pub mod import;
+pub mod inbound;
+#[cfg(test)]
+mod inbound_tests;
 pub mod insights;
 pub mod mcp;
 pub mod media;

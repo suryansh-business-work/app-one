@@ -3,6 +3,7 @@
 //! list, the AI stage suggestion and one-field dynamic field changes. Members of the organization work leads;
 //! settings need an owner or admin.
 
+use crate::leads::inbound;
 use crate::leads::model::Contact;
 use crate::leads::places::{self, Location};
 use crate::leads::service::{self, Near};
@@ -47,6 +48,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/o/{org}/crm/settings/lead-form",
             get(lead_form).put(save_lead_form),
+        )
+        .route(
+            "/o/{org}/crm/settings/incoming-mail",
+            get(incoming_mail).put(save_incoming_mail),
         )
         .route("/o/{org}/crm/choices", get(choice_counts))
         .route("/o/{org}/crm/choices/replace", post(replace_choice))
@@ -422,6 +427,30 @@ async fn locate(
         )
         .await?;
     Ok((StatusCode::CREATED, Json(json!(job))))
+}
+
+/// The inboxes whose unknown senders become leads (none until chosen).
+async fn incoming_mail(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+) -> Res {
+    let w = who(&state, &headers, &org).await?;
+    let mut out = inbound::view(&state.records, &org).await?;
+    out["canManage"] = json!(w.manager);
+    Ok(Json(out))
+}
+
+async fn save_incoming_mail(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Json(b): Json<inbound::Choice>,
+) -> Res {
+    let w = manager(&state, &headers, &org).await?;
+    let mut out = inbound::save(&state.records, &org, &b, &w.email).await?;
+    out["canManage"] = json!(true);
+    Ok(Json(out))
 }
 
 /// What leads pick from lists, with how many hold each value; `canManage`: whether the asker may change them.

@@ -108,6 +108,7 @@ from a copy of the shared stages, and can go back to them.
 | `GET/PUT settings/fields` | Dynamic lead fields, each with its lead types and own options or option list. Owners and admins. |
 | `GET/PUT settings/lead-form` | For which lead types each built-in group shows (`groups: { <id>: { every, leadTypes } }`, `revision`). Saving: owners and admins. |
 | `GET/PUT settings/email` | Sender name, reply-to, signature, footer. Owners and admins. |
+| `GET/PUT settings/incoming-mail` | `{ leadInboxes, inboxes, revision }`: the connected inboxes whose unknown senders become leads (none until chosen), and the inboxes emails have come from. Owners and admins change it. |
 | `GET quality/:type`, `PUT/DELETE quality/:type/draft`, `POST quality/:type/publish`, `POST quality/:type/versions/:version/draft`, `GET quality/:type/changes`, `POST quality/validate` | A scoring model: `:type` is `model` (the shared one) or a lead type (its own; until it has one, `own: false` and the shared model). A draft copied from a version; `?shared=true`: the shared model's version. Writes: owners and admins. |
 | `POST quality/:type/share` | The lead type goes back to the shared model and its leads are scored again. Owners and admins. |
 | `GET quality/analytics` | Scores by type and band, top leads, cities, the weekly trend, missing evidence. |
@@ -124,12 +125,12 @@ from a copy of the shared stages, and can go back to them.
 | `GET choices`, `POST choices/replace` | What leads pick from lists, with the options now and how many leads hold each value; change `from` to `to` in one `field` on every lead that has it (a background job; owners and admins). |
 | `GET/POST leads/:id/notes`, `PUT/DELETE leads/:id/notes/:note` | Manual logs (rich text, @mentions email the tagged teammate once; author or owner/admin changes; soft delete with Created / Updated / Deleted history). |
 | `GET leads/:id/compose`, `POST leads/:id/compose/preview`, `POST leads/:id/email` | The email window: templates with placeholders filled from the lead, a render, and sending (template, text or rich) through the outbox with a communication log. |
-| `GET comms`, `GET comms/:log`, `POST/PUT comms/:log/transcript`, `POST comms/:log/summary` | The communication log (`lead`, `type`, `status`, `search`, `limit`, `offset`); ask for or paste a call transcript; the AI call summary (prompt `crm.call_summary`, 5-minute lease, one follow-up reminder). |
+| `GET comms`, `GET comms/:log`, `POST/PUT comms/:log/transcript`, `POST comms/:log/summary` | The communication log (`lead`, `type`, `status`, `direction`, `search`, `limit`, `offset`); ask for or paste a call transcript; the AI call summary (prompt `crm.call_summary`, 5-minute lease, one follow-up reminder). |
 | `GET calls/setup`, `POST calls`, `GET calls/active`, `GET calls/:log`, `POST calls/:log/control` | Click-to-call through the default call connection in Integrations (a `calls` record, queued): setup, start, the caller's live call, status, End (mute and hold are refused). `talkSeconds` is filled when the carrier reports the call's length (`integrations.deliveries.updated`). |
 | `GET calendar`, `GET/POST reminders`, `PUT/DELETE reminders/:id`, `POST reminders/:id/toggle` | Reminders (`from`, `to`, `status`, `entityType`, `lead`): the calendar adds every lead's next follow-up (read-only, id `f-<lead>`); a reminder without a lead is general. |
 | `GET/POST leads/:id/media`, `PUT/DELETE leads/:id/media/:item` | Logos & Images: two groups (logo ≤10, image ≤50, PNG/JPEG/GIF/WebP ≤8 MB); upload and replace go through the engine media routes; add by file id or URL; rename or move; removed with the lead. |
 | `GET/POST/DELETE leads/:id/ai`, `GET leads/:id/ai/context`, `POST leads/:id/ai/:message/actions/:action` | Ask AI: one thread per lead and user (prompt `crm.lead_assistant`, last 20 turns, per-source budgets), up to 3 proposals (email draft, create or update a reminder) marked done or dismissed. |
-| `GET leads/:id/social`, `GET leads/:id/social/:thread`, `GET leads/:id/form-responses` | Social chats and form responses mirrored from the marketing inbox and website forms events, matched by marketing lead, handle, phone or email. Read only. |
+| `GET leads/:id/social`, `GET leads/:id/social/:thread`, `GET leads/:id/form-responses` | Social chats and form responses mirrored from the marketing inbox, website forms and website campaign forms events, matched by marketing lead, handle, phone or email. Read only. |
 | `GET/POST leads/:id/surveys`, `POST leads/:id/surveys/link`, `POST survey-entries/:entry/revoke`, `DELETE survey-entries/:entry`, `GET/POST surveys`, `PUT/DELETE surveys/:id` | Lead surveys: fill manually, a one-use public link (`/s/<token>`, shown once), revoke, delete; survey settings (Settings → Lead surveys) for owners and admins. |
 | `GET/POST leads/:id/website-pages`, `POST website-pages/:page/fetch`, `DELETE website-pages/:page` | Website pages: discover from the sitemap or the homepage links (same site only, 1–200), read a page as text (≤50 000 chars) for Ask AI. |
 | `GET my-activity` | Your recent activity (`from`, `to`, `utcOffset`; at most 731 days): the calls the signed-in person placed and to how many people, the stages they moved, the manual logs they added, edited and deleted, per day (≤62 days) or month. Only ever their own. |
@@ -150,10 +151,10 @@ the fallback; without `CRM_SOCIAL_PROVIDER_URL` a profile's followers are read f
 
 ## Lead MCP tools
 
-Read: `crm_search_leads`, `crm_get_lead`, `crm_lead_status`, `crm_list_staff`, `crm_check_duplicates`, `crm_email_statuses`, `crm_job_status`, `crm_list_stages`, `crm_suggest_stages`, `crm_list_custom_fields`, `crm_get_lead_form`, `crm_lead_choices`.
+Read: `crm_search_leads`, `crm_get_lead`, `crm_lead_status`, `crm_list_staff`, `crm_check_duplicates`, `crm_email_statuses`, `crm_job_status`, `crm_list_stages`, `crm_suggest_stages`, `crm_list_custom_fields`, `crm_get_lead_form`, `crm_lead_choices`, `crm_get_incoming_mail`.
 Lead page read: `crm_get_lead_detail`, `crm_lead_campaigns`, `crm_list_lead_notes`, `crm_list_communications`, `crm_get_communication`, `crm_lead_email_options`, `crm_render_template`, `crm_call_setup`, `crm_call_status`, `crm_active_call` (`crm_get_lead` also answers the page under `detail`).
 Lead page write: `crm_add_lead_note`, `crm_update_lead_note`, `crm_request_transcript`, `crm_save_call_transcript`, `crm_summarize_communication`, `crm_control_call`; also `confirm: true`: `crm_delete_lead_note`, `crm_send_lead_email`, `crm_start_call`.
-Write (with a reason): `crm_create_lead`, `crm_update_lead`, `crm_assign_lead`, `crm_recalculate_scores`, `crm_save_custom_field`, `crm_reorder_custom_fields`, `crm_set_lead_custom_values`, `crm_save_lead_form`; also `confirm: true`: `crm_move_lead_stage`, `crm_save_stages`, `crm_share_stages`, `crm_delete_lead`, `crm_delete_custom_field`, `crm_replace_lead_choice`.
+Write (with a reason): `crm_create_lead`, `crm_update_lead`, `crm_assign_lead`, `crm_recalculate_scores`, `crm_save_custom_field`, `crm_reorder_custom_fields`, `crm_set_lead_custom_values`, `crm_save_lead_form`; also `confirm: true`: `crm_move_lead_stage`, `crm_save_stages`, `crm_share_stages`, `crm_delete_lead`, `crm_delete_custom_field`, `crm_replace_lead_choice`, `crm_save_incoming_mail` (owners and admins).
 Lead tabs read: `crm_calendar`, `crm_list_reminders`, `crm_list_lead_media`, `crm_lead_context`, `crm_lead_ai_thread`, `crm_lead_social_threads`, `crm_lead_social_thread`, `crm_lead_form_responses`, `crm_list_surveys`, `crm_list_lead_surveys`, `crm_list_website_pages`.
 Lead tabs write (with a reason): `crm_create_reminder`, `crm_update_reminder`, `crm_toggle_reminder`, `crm_add_lead_media`, `crm_update_lead_media`, `crm_ask_lead_ai`, `crm_set_lead_ai_action_status`, `crm_save_survey`, `crm_save_survey_response`, `crm_revoke_survey_link`, `crm_scrape_website`, `crm_fetch_page_content`; also `confirm: true`: `crm_delete_reminder`, `crm_delete_lead_media`, `crm_clear_lead_ai`, `crm_create_survey_link`, `crm_delete_survey_entry`, `crm_delete_website_page`.
 Reports and audience read: `crm_home_summary`, `crm_my_activity`, `crm_leads_dashboard`, `crm_lead_funnel`, `crm_lead_funnel_insights`, `crm_audience_stats`, `crm_audience_fields`, `crm_count_audience`, `crm_list_audience`, `crm_export_audience`, `crm_list_lists`, `crm_ai_filter`, `crm_ai_suggest_lists`, `crm_get_broadcast`, `crm_preview_broadcast`, `crm_broadcast_recipients`, `crm_get_safety`, `crm_write_broadcast_message`, `crm_lead_import_fields`, `crm_export_leads`, `crm_parse_leads_from_text`.
@@ -190,6 +191,21 @@ through its routes. Everything else is a plain record.
 Starting a bulk send (`broadcasts/:id/status`) creates **Broadcast messages** with status `queued`. Sending them is the Communications portal's job: a
 reaction there on `crm.broadcast-messages.created` turns each into a message. The CRM's reaction on
 `communications.messages.updated` copies the status back.
+
+## What people send by themselves
+
+- **Emails** to an inbox connected in Integrations (`integrations.inbound-emails.created`) go to the communication log of
+  every lead with the sender's address on a contact row (`direction: INBOUND`, status `RECEIVED`, as plain text). When
+  only a contact of the CRM has the address, the email goes to the leads of that contact's company, and the contact's
+  "Last contacted" moves forward; without such a lead it is in `GET comms` with the contact's id. Automatic replies,
+  bounces, the inbox's own address and colleagues are left out. Attachments stay in the mailbox: the log names them.
+- **Strangers** become leads only when they write to an inbox an owner or admin chose (Email settings › Incoming; none
+  until then).
+- **Forms of Marketing's website campaigns** (`marketing.website-leads.created` and `.updated`) become leads with the
+  source `website`, unless a lead has the address. What was written shows under the lead's form responses, until
+  Marketing removes it (`.deleted`); the lead stays.
+
+The same event twice changes nothing.
 
 ## Campaigns
 

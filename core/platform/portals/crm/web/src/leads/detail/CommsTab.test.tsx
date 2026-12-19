@@ -69,6 +69,25 @@ describe('a call in the log', () => {
     expect(screen.getByLabelText('Email')).toBeInTheDocument();
   });
 
+  it('shows an email they sent, to read when asked for', async () => {
+    row(log({ type: 'EMAIL', direction: 'INBOUND', status: 'RECEIVED', contactName: 'Asha', contactValue: 'asha@blue.in', subject: 'Lunch', body: 'Can you do 40 lunches?', attachments: ['menu.pdf', 'map.png'], createdBy: 'incoming-mail' }));
+    expect(screen.getByText('Received')).toBeInTheDocument();
+    expect(screen.getByText(/^From Asha · asha@blue.in/)).toBeInTheDocument();
+    expect(screen.queryByText(/incoming-mail/)).not.toBeInTheDocument();
+    expect(screen.getByText('Attached, in the mailbox: menu.pdf, map.png')).toBeInTheDocument();
+    expect(screen.queryByText('Can you do 40 lunches?')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Read the email' }));
+    expect(screen.getByText('Can you do 40 lunches?')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Hide the email' }));
+    expect(screen.queryByText('Can you do 40 lunches?')).not.toBeInTheDocument();
+  });
+
+  it('shows an email they sent without text', () => {
+    row(log({ type: 'EMAIL', direction: 'INBOUND', status: 'RECEIVED' }));
+    expect(screen.queryByRole('button', { name: 'Read the email' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Attached/)).not.toBeInTheDocument();
+  });
+
   it('reports a transcript that could not be asked for, and closes the paste dialog', async () => {
     mockApi({ [`POST ${CRM}/comms/k1/transcript`]: { status: 502, body: { error: 'No recording to transcribe.' } } });
     const changed = row(log());

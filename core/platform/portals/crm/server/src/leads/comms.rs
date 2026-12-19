@@ -1,5 +1,5 @@
-//! A lead's communication log: one entry per email and call sent from the lead
-//! page, with its live status (read from the outbox message or the call it placed), the call's transcript, recording
+//! A lead's communication log: one entry per email and call sent from the lead page (and per email the person sent,
+//! `inbound.rs`), with its live status (read from the outbox message or the call it placed), the call's transcript, recording
 //! and cost, and the AI summary of a call.
 //!
 //! The summary run is claimed with a 5-minute lease (a run that died is claimed again after it), the automatic run
@@ -79,11 +79,26 @@ pub async fn ensure_indexes(db: &mongodb::Database) -> Result<(), mongodb::error
     Ok(())
 }
 
-fn s(d: &Document, k: &str) -> String {
+/// What an email somebody sent us brings beside the log itself.
+#[derive(Debug, Clone, Default)]
+pub struct Received {
+    /// What makes the email itself: the same one is written once on each lead.
+    pub key: String,
+    /// When it came (RFC 3339).
+    pub at: String,
+    /// The CRM contact who wrote it, when one has the address.
+    pub contact: String,
+    /// File names only: the files stay in the mailbox.
+    pub attachments: Vec<String>,
+}
+
+/// A text of a stored record, empty when it has none.
+pub(super) fn s(d: &Document, k: &str) -> String {
     d.get_str(k).unwrap_or_default().to_owned()
 }
 
-fn iso(d: &Document, k: &str) -> Value {
+/// A time of a stored record as RFC 3339, null when it has none.
+pub(super) fn iso(d: &Document, k: &str) -> Value {
     match d.get(k) {
         Some(Bson::DateTime(t)) => json!(t.try_to_rfc3339_string().unwrap_or_default()),
         _ => Value::Null,
@@ -206,6 +221,8 @@ pub fn view(d: &Document) -> Value {
         "type": s(d, "type"),
         "direction": d.get_str("direction").unwrap_or("OUTBOUND"),
         "lead": s(d, "lead"),
+        "contact": s(d, "contact"),
+        "attachments": strings(d, "attachments"),
         "providerName": s(d, "providerName"),
         "contactName": s(d, "contactName"),
         "contactValue": s(d, "contactValue"),
@@ -259,26 +276,62 @@ pub struct NewLog {
 
 /// Writes a log (and the lead's EMAIL / CALL activity entry) and tells the lead page.
 pub async fn create(records: &Records, org: &str, n: NewLog) -> ApiResult<Value> {
-    let id = uuid::Uuid::new_v4().simple().to_string();
-    let now = DateTime::now();
-    let d = doc! {
-        "_id": &id, "org": org, "lead": &n.lead, "type": &n.kind, "direction": "OUTBOUND",
-        "contactName": &n.contact_name, "contactValue": &n.contact_value, "subject": &n.subject, "body": &n.body,
-        "status": if n.status.is_empty() { "QUEUED" } else { n.status.as_str() }, "error": &n.error,
-        "providerName": &n.provider, "callProvider": &n.call_provider,
-        "record": n.record.clone().map_or(Bson::Null, Bson::String), "fromNumber": &n.from_number,
-        "recordingUrl": "", "transcript": "", "transcriptStatus": "NONE", "segments": [],
-        "summary": { "status": "NONE" }, "createdBy": &n.by, "createdAt": now, "updatedAt": now,
-    };
+    let d = document(org, &n);
     coll(records).insert_one(d.clone()).await?;
     let what = if n.kind == "EMAIL" {
         format!("Email to {}: {}", n.contact_value, n.subject)
     } else {
         format!("Call to {}", n.contact_value)
     };
-    notes::record_activity(records, org, &n.lead, &n.kind, &id, &what, &n.by).await?;
-    changed(records, org, &n.lead, &id).await;
+    written(records, org, &n, &d, &what).await?;
     Ok(view(&d))
+}
+
+/// Writes an email somebody sent on their lead's log, once.
+pub async fn receive(records: &Records, org: &str, n: NewLog, r: &Received) -> ApiResult<()> {
+    let id = portal_engine::links::token_hash(&format!("{}|{}", r.key, n.lead));
+    let mut d = document(org, &n);
+    let now = DateTime::now();
+    // A clock ahead of ours would keep the email on top of everything for good.
+    let at = DateTime::parse_rfc3339_str(&r.at).map_or(now, |t| t.min(now));
+    d.extend(doc! {
+        "_id": id, "direction": "INBOUND", "contact": &r.contact,
+        "attachments": &r.attachments, "createdAt": at,
+    });
+    let known = doc! { "_id": s(&d, "_id") };
+    if coll(records).count_documents(known).await? > 0 {
+        return Ok(());
+    }
+    coll(records).insert_one(d.clone()).await?;
+    let what = format!("Email from {}: {}", n.contact_value, n.subject);
+    written(records, org, &n, &d, &what).await
+}
+
+/// The lead's activity entry for a new log, and the news for its open pages.
+async fn written(
+    records: &Records,
+    org: &str,
+    n: &NewLog,
+    d: &Document,
+    what: &str,
+) -> ApiResult<()> {
+    let id = s(d, "_id");
+    notes::record_activity(records, org, &n.lead, &n.kind, &id, what, &n.by).await?;
+    changed(records, org, &n.lead, &id).await;
+    Ok(())
+}
+
+fn document(org: &str, n: &NewLog) -> Document {
+    let now = DateTime::now();
+    doc! {
+        "_id": uuid::Uuid::new_v4().simple().to_string(), "org": org, "lead": &n.lead, "type": &n.kind, "direction": "OUTBOUND",
+        "contactName": &n.contact_name, "contactValue": &n.contact_value, "subject": &n.subject, "body": &n.body,
+        "status": if n.status.is_empty() { "QUEUED" } else { n.status.as_str() }, "error": &n.error,
+        "providerName": &n.provider, "callProvider": &n.call_provider,
+        "record": n.record.clone().map_or(Bson::Null, Bson::String), "fromNumber": &n.from_number,
+        "recordingUrl": "", "transcript": "", "transcriptStatus": "NONE", "segments": [],
+        "summary": { "status": "NONE" }, "createdBy": &n.by, "createdAt": now, "updatedAt": now,
+    }
 }
 
 /// Pushes "this lead's log changed" to the organization's open pages.
@@ -382,8 +435,10 @@ pub struct Filter {
     /// EMAIL or CALL (both when empty).
     #[serde(rename = "type")]
     pub kind: String,
-    /// A status, such as SENT or FAILED.
+    /// A status, such as SENT, FAILED or RECEIVED.
     pub status: String,
+    /// INBOUND (sent by the person) or OUTBOUND (both when empty).
+    pub direction: String,
     /// Words in the contact, subject, body or transcript.
     pub search: String,
     /// 1 to 200 (default 50).
@@ -424,6 +479,9 @@ pub async fn list(records: &Records, org: &str, f: &Filter) -> ApiResult<Value> 
     }
     if !f.status.is_empty() {
         q.insert("status", f.status.to_uppercase());
+    }
+    if !f.direction.is_empty() {
+        q.insert("direction", f.direction.to_uppercase());
     }
     let limit = f.limit.unwrap_or(50).clamp(1, 200);
     let offset = f.offset.unwrap_or(0);

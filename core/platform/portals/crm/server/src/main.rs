@@ -130,13 +130,16 @@ impl Extension for Crm {
         Some(leads::mail_outbox())
     }
 
-    /// Marketing's social inbox and Website's form submissions, mirrored for a lead's Social chats and Form responses.
+    /// Marketing's social inbox and the forms of Website and Marketing, mirrored for a lead's Social chats and Form
+    /// responses; emails to the connected inboxes, for the communication log.
     fn bindings(&self) -> Vec<String> {
         vec![
             leads::social::INBOX_EVENTS.to_owned(),
             leads::social::FORM_EVENTS.to_owned(),
             leads::campaigns::EVENTS.to_owned(),
             leads::comms::CALL_EVENTS.to_owned(),
+            leads::inbound::MAIL_EVENT.to_owned(),
+            leads::inbound::FORM_EVENTS.to_owned(),
         ]
     }
 
@@ -148,7 +151,8 @@ impl Extension for Crm {
         Box::pin(async move {
             leads::social::on_event(records, ev).await?;
             leads::campaigns::on_event(records, ev).await?;
-            leads::comms::on_event(records, ev).await
+            leads::comms::on_event(records, ev).await?;
+            leads::inbound::on_event(records, ev).await
         })
     }
 

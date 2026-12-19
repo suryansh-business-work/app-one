@@ -83,8 +83,11 @@ export type CallSummary = {
 export type CommLog = {
   id: string;
   type: 'EMAIL' | 'CALL';
+  /** INBOUND: the person wrote to us. */
   direction: string;
   lead: string;
+  /** File names of an email they sent; the files stay in the mailbox. */
+  attachments?: string[];
   providerName: string;
   contactName: string;
   contactValue: string;

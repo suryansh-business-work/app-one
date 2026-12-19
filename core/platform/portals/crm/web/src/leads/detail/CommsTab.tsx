@@ -1,5 +1,5 @@
 /**
- * The Communications tab: every email and call sent from the CRM to this lead, newest first. Chips All / Email / Call
+ * The Communications tab: every email and call sent from the CRM to this lead and the emails they sent, newest first. Chips All / Email / Call
  * with counts, a search (300 ms), live refresh on call and comms events; each call shows its numbers, cost,
  * transcript (by speaker) and the AI summary (key points, sentiment, outcome, follow-ups).
  */
@@ -17,11 +17,11 @@ import { clock, commsQuery, listComms, requestTranscript, saveTranscript, summar
 
 export const STATUS_TONE: Record<string, Tone> = {
   QUEUED: 'neutral', SENT: 'info', DELIVERED: 'good', INITIATED: 'info', RINGING: 'info', IN_PROGRESS: 'info', COMPLETED: 'good',
-  NO_ANSWER: 'warn', BUSY: 'warn', FAILED: 'bad',
+  NO_ANSWER: 'warn', BUSY: 'warn', FAILED: 'bad', RECEIVED: 'good',
 };
 const STATUS_LABEL: Record<string, string> = {
   QUEUED: 'Queued', SENT: 'Sent', DELIVERED: 'Delivered', INITIATED: 'Initiated', RINGING: 'Ringing', IN_PROGRESS: 'In progress', COMPLETED: 'Completed',
-  NO_ANSWER: 'No answer', BUSY: 'Busy', FAILED: 'Failed',
+  NO_ANSWER: 'No answer', BUSY: 'Busy', FAILED: 'Failed', RECEIVED: 'Received',
 };
 const SENTIMENT_TONE: Record<string, Tone> = { POSITIVE: 'good', NEUTRAL: 'neutral', NEGATIVE: 'bad', MIXED: 'warn' };
 
@@ -136,8 +136,22 @@ function Summary({ log, onChanged }: Readonly<{ log: CommLog; onChanged: (l: Com
   );
 }
 
+/** What somebody wrote to us. It is plain text: the server keeps no HTML of it. */
+function Letter({ log }: Readonly<{ log: CommLog }>) {
+  const [open, setOpen] = useState(false);
+  const files = log.attachments ?? [];
+  return (
+    <Stack spacing={0.5} sx={{ alignItems: 'flex-start' }}>
+      {log.body && <Button size="small" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide the email' : 'Read the email'}</Button>}
+      {open && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{log.body}</Typography>}
+      {files.length > 0 && <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>Attached, in the mailbox: {files.join(', ')}</Typography>}
+    </Stack>
+  );
+}
+
 export function CommRow({ log, onChanged }: Readonly<{ log: CommLog; onChanged: (l: CommLog) => void }>) {
   const call = log.type === 'CALL';
+  const received = log.direction === 'INBOUND';
   return (
     <Card>
       <Stack spacing={1}>
@@ -151,10 +165,11 @@ export function CommRow({ log, onChanged }: Readonly<{ log: CommLog; onChanged: 
         </Stack>
         <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
           <Typography variant="body2" color="text.secondary">
-            {log.contactName ? `${log.contactName} · ` : ''}{log.contactValue} · {formatDateTime(log.createdAt)}{log.createdBy ? ` · by ${log.createdBy}` : ''}
+            {received ? 'From ' : ''}{log.contactName ? `${log.contactName} · ` : ''}{log.contactValue} · {formatDateTime(log.createdAt)}{log.createdBy && !received ? ` · by ${log.createdBy}` : ''}
           </Typography>
           {!call && <EmailStatusBadge email={log.contactValue} />}
         </Stack>
+        {received && <Letter log={log} />}
         {log.status === 'FAILED' && log.errorMessage && <Typography variant="body2" color="error">{log.errorMessage}</Typography>}
         {call && (
           <Stack spacing={1}>
@@ -214,7 +229,7 @@ export function CommsTab({ leadId, refreshKey = 0 }: Readonly<{ leadId: string; 
     <Stack spacing={2}>
       <Stack spacing={0.25}>
         <Typography variant="h2" component="h2">Communication Log</Typography>
-        <Typography variant="body2" color="text.secondary">Every email and call sent to this lead from the CRM, with call transcripts and AI summaries.</Typography>
+        <Typography variant="body2" color="text.secondary">Every email and call sent to this lead from the CRM and the emails they sent, with call transcripts and AI summaries.</Typography>
       </Stack>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'center' } }}>
         <Stack direction="row" spacing={1} sx={{ flexGrow: 1 }}>

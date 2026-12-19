@@ -181,6 +181,10 @@ export const leadFormPath = (org: string) => `${crmPath(org)}/settings/lead-form
 export const saveLeadForm = (org: string, groups: Partial<Record<GroupId, Shown>>, revision: number) =>
   request<LeadFormAnswer>(leadFormPath(org), { method: 'PUT', body: { groups, revision } });
 export const emailPath = (org: string) => `${crmPath(org)}/settings/email`;
+export const incomingPath = (org: string) => `${crmPath(org)}/settings/incoming-mail`;
+/** Which inboxes make leads of people the CRM does not know, and the inboxes emails have come from. */
+export type IncomingMail = { leadInboxes: string[]; inboxes: string[]; revision: number; canManage: boolean };
+export const saveIncoming = (org: string, payload: Pick<IncomingMail, 'leadInboxes' | 'revision'>) => body<IncomingMail>(incomingPath(org), 'PUT', payload);
 
 /** `leadType` '' saves the shared pipeline; a type's first save gives it its own. */
 export type StageSave = { leadType: string; revision: number; reassign: Record<string, string> };
