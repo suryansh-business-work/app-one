@@ -1,5 +1,5 @@
-/** The Customers section: who buys, at `/o/:org/customers`, and one customer with their orders, returns, reviews and points at `…/:id`. */
-import { ActionButton, Card, DetailHero, DetailPage, Empty, FieldInput, FormDialog, formatDateTime, formatMoney, ModuleDataTable, notifySuccess, request, ScrollBox, SectionHeader, StatTile, useApi, useConfirm, usePortal, type Module, type PortalRecord } from '@dashapp/platform-ui';
+/** The Customers section: who buys, at `/o/:org/customers`, and one customer with their orders, returns, reviews, points and store credit at `…/:id`. */
+import { ActionButton, Card, DetailHero, DetailPage, Empty, FieldInput, FormDialog, formatDate, formatDateTime, formatMoney, ModuleDataTable, notifySuccess, request, ScrollBox, SectionHeader, StatTile, useApi, useConfirm, usePortal, type Module, type PortalRecord } from '@dashapp/platform-ui';
 import Add from '@mui/icons-material/Add';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
@@ -10,8 +10,11 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
-import { NO_ADDRESS, num, text, yes, type Customer } from './api.ts';
+import { NO_ADDRESS, num, text, yes, type CreditEntry, type Customer, type SavedAddress } from './api.ts';
 import { act, AddressText, ChoiceChip, Facts, Missing, RecordLink, Row, useSection, useShop, type Errors } from './common.tsx';
+import { CREDIT_LABELS } from './labels.ts';
+import { Chip } from './programs/Answers.tsx';
+import { CreditDialog } from './programs/CreditPage.tsx';
 import { formValues, recordValues, type Values } from './values.ts';
 
 const FIELDS = ['name', 'email', 'phone', 'line1', 'line2', 'city', 'region', 'postalCode', 'country', 'tags', 'note', 'marketing'];
@@ -133,6 +136,45 @@ function Points({ points }: Readonly<{ points: PortalRecord[] }>) {
   );
 }
 
+function Credit({ log }: Readonly<{ log: CreditEntry[] }>) {
+  if (!log.length) return <Empty>No store credit yet.</Empty>;
+  return (
+    <ScrollBox label="Store credit">
+      <Table size="small" aria-label="Store credit">
+        <TableHead><TableRow><TableCell>When</TableCell><TableCell>What</TableCell><TableCell>Order</TableCell><TableCell>Until</TableCell><TableCell align="right">Amount</TableCell><TableCell align="right">Left</TableCell></TableRow></TableHead>
+        <TableBody>
+          {log.map((e) => (
+            <TableRow key={e.id}>
+              <TableCell>{formatDateTime(e.at)}</TableCell>
+              <TableCell><Chip labels={CREDIT_LABELS} value={e.kind} />{e.note && <Typography variant="caption" component="div">{e.note}</Typography>}</TableCell>
+              <TableCell>{e.order}</TableCell>
+              <TableCell>{e.until && formatDate(e.until)}</TableCell>
+              <TableCell align="right">{formatMoney(e.amount)}</TableCell>
+              <TableCell align="right">{formatMoney(e.balance)}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </ScrollBox>
+  );
+}
+
+/** What the customer keeps in their account. */
+function Addresses({ addresses }: Readonly<{ addresses: SavedAddress[] }>) {
+  return (
+    <Card title="Saved addresses">
+      <Stack spacing={1.25}>
+        {addresses.map((a) => (
+          <div key={a.id}>
+            <Typography variant="body2" sx={{ fontWeight: 600 }}>{a.label || 'Address'}{a.main && ' (first choice)'}</Typography>
+            <AddressText value={{ ...NO_ADDRESS, ...a.address }} />
+          </div>
+        ))}
+      </Stack>
+    </Card>
+  );
+}
+
 function CustomerView({ id }: Readonly<{ id: string }>) {
   const { api, manager } = useShop();
   const { base, go } = useSection('customers');
@@ -140,6 +182,7 @@ function CustomerView({ id }: Readonly<{ id: string }>) {
   const confirm = useConfirm();
   const state = useApi<Customer>(`${api}/customers/${encodeURIComponent(id)}`);
   const [editing, setEditing] = useState(false);
+  const [adjusting, setAdjusting] = useState(false);
   const data = state.data;
   if (!data) return <DetailPage backTo={base} backLabel="Customers" hero={null} loading={!state.error} error={state.error} onRetry={state.reload} />;
   const { record } = data;
@@ -152,23 +195,28 @@ function CustomerView({ id }: Readonly<{ id: string }>) {
       <DetailHero title={text(record, 'name')} subtitle={[text(record, 'email'), text(record, 'phone')].filter(Boolean).join(' · ')} tags={(record.values.tags ?? []) as string[]}
         actions={<>
           <ActionButton label="Edit" onClick={() => setEditing(true)} />
+          {manager && <ActionButton label="Give or take credit" onClick={() => setAdjusting(true)} />}
           {manager && <ActionButton label="Delete" onClick={() => void remove()} />}
         </>}
         stats={<>
           <StatTile label="Orders" value={num(record, 'orders')} />
           <StatTile label="Spent" value={formatMoney(num(record, 'spent'))} />
           {(data.loyaltyOn || num(record, 'points') > 0) && <StatTile label="Points" value={num(record, 'points')} hint={`Worth ${formatMoney(data.pointsWorth)}`} />}
+          {data.creditLog.length > 0 && <StatTile label="Store credit" value={formatMoney(data.credit)} />}
         </>} />
     )} tabs={[
       { value: 'orders', label: 'Orders', count: data.orders.length, content: <Orders orders={data.orders} /> },
       { value: 'returns', label: 'Returns', count: data.returns.length, content: <Returns returns={data.returns} /> },
       { value: 'reviews', label: 'Reviews', count: data.reviews.length, content: <Reviews reviews={data.reviews} /> },
       { value: 'points', label: 'Points', count: data.points.length, content: <Points points={data.points} /> },
+      { value: 'credit', label: 'Store credit', count: data.creditLog.length, content: <Credit log={data.creditLog} /> },
     ]} side={<>
       <Card title="Address"><AddressText value={{ ...NO_ADDRESS, ...Object.fromEntries(['line1', 'line2', 'city', 'region', 'postalCode', 'country'].map((k) => [k, text(record, k)])) }} /></Card>
-      <Facts title="About" columns={1} items={[['Wants news and offers', yes(record, 'marketing') ? 'Yes' : 'No'], ['Since', formatDateTime(record.createdAt)], ['Note', text(record, 'note')]]} />
+      {data.addresses.length > 0 && <Addresses addresses={data.addresses} />}
+      <Facts title="About" columns={1} items={[['Signs in to the shop', yes(record, 'account') ? 'Yes' : 'No'], ['Wants news and offers', yes(record, 'marketing') ? 'Yes' : 'No'], ['Since', formatDateTime(record.createdAt)], ['Note', text(record, 'note')]]} />
     </>}>
       {editing && <CustomerDialog module={module} record={record} onSaved={state.reload} onClose={() => setEditing(false)} />}
+      {adjusting && <CreditDialog customer={record.id} onSaved={state.reload} onClose={() => setAdjusting(false)} />}
     </DetailPage>
   );
 }

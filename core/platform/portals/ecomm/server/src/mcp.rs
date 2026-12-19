@@ -2,12 +2,14 @@
 //! same rules hold. Amounts are in the organization's currency, with at most two decimals.
 
 use crate::orders::steps::{self, Cancel, Pay, Refund, Step};
+use crate::own::Find;
 use crate::routes::{change_settings, full_product};
 use crate::settings::{Patch, Settings};
 use crate::stock::{self, LevelQuery};
 use crate::util::managers_only;
 use crate::{
-    ai, alerts, bulk, collections, customers, dashboard, orders, products, returns, reviews, tx,
+    ai, alerts, bulk, carts, collections, credit, customers, dashboard, giftcards, orders,
+    postcodes, products, referrals, returns, reviews, tx,
 };
 use portal_engine::error::ApiResult;
 use portal_engine::mcp::{McpTool, ToolCall};
@@ -39,6 +41,53 @@ struct SaveProduct {
     /// The product's record id; leave it out to create one.
     id: Option<String>,
     product: products::Input,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CardPaid {
+    /// The gift card's id.
+    id: String,
+    payment: giftcards::Paid,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CardAgain {
+    /// The gift card's id.
+    id: String,
+    /// Another email address to send it to; left out, the one it has.
+    #[serde(default)]
+    email: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CardStop {
+    /// The gift card's id.
+    id: String,
+    cancel: giftcards::Stop,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SavePostcodes {
+    /// 1 to 1,000 postal codes to add or change.
+    list: Vec<postcodes::Input>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Codes {
+    /// 1 to 1,000 postal codes.
+    codes: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct PostcodeFile {
+    /// A CSV text with the column Postal code and any of Area, City, State, Days, Pay on delivery, Active.
+    csv: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -188,7 +237,7 @@ async fn return_view(call: &ToolCall, r: &tx::Stored) -> ApiResult<Value> {
 }
 
 /// What the shop's staff (plain members) may use, as in the portal; the other tools are for owners and admins.
-const STAFF: [&str; 33] = [
+const STAFF: [&str; 41] = [
     "change_products",
     "import_parcels",
     "get_collection",
@@ -222,6 +271,14 @@ const STAFF: [&str; 33] = [
     "get_loyalty_overview",
     "add_review",
     "moderate_review",
+    "list_store_credit",
+    "list_gift_cards",
+    "get_gift_card",
+    "record_gift_card_payment",
+    "get_referral_report",
+    "list_carts",
+    "send_cart_reminder",
+    "list_delivery_postcodes",
 ];
 
 /// The operator, or an owner or admin of the organization.
@@ -234,6 +291,8 @@ pub fn tools() -> Vec<McpTool> {
     all.extend(shelf_tools());
     all.extend(order_tools());
     all.extend(people_tools());
+    all.extend(program_tools());
+    all.extend(postcode_tools());
     all.into_iter()
         .map(|t| {
             if STAFF.contains(&t.name.as_str()) {
@@ -599,6 +658,146 @@ fn people_tools() -> Vec<McpTool> {
             |c: ToolCall, a: Id| async move {
                 reviews::delete(&c.state.records, &c.org, &a.id, &c.actor).await?;
                 Ok(json!({ "ok": true }))
+            },
+        )
+        .confirmed(),
+    ]
+}
+
+/// Store credit, gift cards, friends and carts.
+fn program_tools() -> Vec<McpTool> {
+    vec![
+        McpTool::read(
+            "list_store_credit",
+            "The log of store credit, newest first, with what customers have in all. `status` is a kind: given, taken, refund, gift-card, referral, used, given-back or expired.",
+            |c: ToolCall, a: Find| async move {
+                credit::list(&c.state.records, &c.org, &a).await
+            },
+        ),
+        McpTool::write(
+            "adjust_store_credit",
+            "Gives a customer store credit, or takes it away with `take`. The customer can pay with it, so it is like money.",
+            |c: ToolCall, a: credit::Adjust| async move {
+                credit::adjust(&c.state.records, &c.org, &a, &c.actor).await
+            },
+        )
+        .confirmed(),
+        McpTool::read(
+            "list_gift_cards",
+            "Digital gift cards with what they come to by status: waiting (for the payment), scheduled, active, used, expired or cancelled. Codes are never shown, only their last four characters.",
+            |c: ToolCall, a: Find| async move {
+                giftcards::list(&c.state.records, &c.org, &a).await
+            },
+        ),
+        McpTool::read(
+            "get_gift_card",
+            "A gift card with its history and the other cards of the same purchase.",
+            |c: ToolCall, a: Id| async move {
+                giftcards::view(&c.state.records, &c.org, &a.id).await
+            },
+        ),
+        McpTool::write(
+            "issue_gift_cards",
+            "Makes gift cards and emails their codes: for free, or sold in person when `method` says how they were paid.",
+            |c: ToolCall, a: giftcards::Give| async move {
+                giftcards::give(&c.state.records, &c.org, &a, &c.actor).await
+            },
+        )
+        .confirmed(),
+        McpTool::write(
+            "record_gift_card_payment",
+            "Records the money for a whole gift card purchase and emails the codes, or keeps them for their day.",
+            |c: ToolCall, a: CardPaid| async move {
+                giftcards::pay(&c.state.records, &c.org, &a.id, &a.payment, &c.actor).await
+            },
+        )
+        .confirmed(),
+        McpTool::write(
+            "resend_gift_card",
+            "Emails a gift card again with a new code. The old code stops working.",
+            |c: ToolCall, a: CardAgain| async move {
+                let again = giftcards::Resend { email: a.email };
+                giftcards::resend(&c.state.records, &c.org, &a.id, &again, &c.actor).await
+            },
+        )
+        .confirmed(),
+        McpTool::write(
+            "cancel_gift_card",
+            "Cancels a gift card nobody redeemed; with a `method`, it records that the money went back.",
+            |c: ToolCall, a: CardStop| async move {
+                giftcards::cancel(&c.state.records, &c.org, &a.id, &a.cancel, &c.actor).await
+            },
+        )
+        .confirmed(),
+        McpTool::read(
+            "get_referral_report",
+            "Which customers sent friends, how many of those bought, what was given for it and who sends the most. `status` is joined, rewarded or refused.",
+            |c: ToolCall, a: Find| async move {
+                referrals::report(&c.state.records, &c.org, &a).await
+            },
+        ),
+        McpTool::read(
+            "list_carts",
+            "Carts of shoppers who gave their email and did not order, with what waits in them and what came back after a reminder. `status` is open, reminded, ordered or stopped.",
+            |c: ToolCall, a: Find| async move {
+                carts::list(&c.state.records, &c.org, &a).await
+            },
+        ),
+        McpTool::write(
+            "send_cart_reminder",
+            "Emails one shopper about the cart they left, at most once a day.",
+            |c: ToolCall, a: Id| async move {
+                carts::remind(&c.state.records, &c.org, &a.id, &c.actor).await
+            },
+        )
+        .confirmed(),
+        McpTool::write(
+            "delete_test_orders",
+            "Deletes every order that was placed while the shop page was in test mode. Real orders are not touched.",
+            |c: ToolCall, _: Nothing| async move {
+                let deleted = orders::clear_tests(&c.state.records, &c.org, &c.actor).await?;
+                Ok(json!({ "deleted": deleted }))
+            },
+        )
+        .confirmed(),
+    ]
+}
+
+/// Where the shop delivers.
+fn postcode_tools() -> Vec<McpTool> {
+    vec![
+        McpTool::read(
+            "list_delivery_postcodes",
+            "The postal codes the shop delivers to, with days and whether people there may pay on delivery. `status` is active, off or no-cod. Only in force when the settings say postcodesOnly.",
+            |c: ToolCall, a: Find| async move { postcodes::list(&c.state.records, &c.org, &a).await },
+        ),
+        McpTool::write(
+            "save_delivery_postcodes",
+            "Adds or changes postal codes the shop delivers to.",
+            |c: ToolCall, a: SavePostcodes| async move {
+                postcodes::save(&c.state.records, &c.org, &a.list, &c.actor.email).await
+            },
+        ),
+        McpTool::write(
+            "import_delivery_postcodes",
+            "Adds postal codes from a CSV text. Rows with a problem are answered and left out.",
+            |c: ToolCall, a: PostcodeFile| async move {
+                postcodes::import(&c.state.records, &c.org, &a.csv, &c.actor.email).await
+            },
+        ),
+        McpTool::read(
+            "suggest_postcodes",
+            "Asks the AI for the postal codes of a city or area. Nothing is saved, and the AI can be wrong: show the list to a person before saving it.",
+            |c: ToolCall, a: postcodes::Suggest| async move {
+                postcodes::suggest(&c.state.records, &c.org, &a, &c.actor.email).await
+            },
+        ),
+        McpTool::write(
+            "delete_delivery_postcodes",
+            "Takes postal codes off the list.",
+            |c: ToolCall, a: Codes| async move {
+                let deleted = postcodes::remove(&c.state.records, &c.org, &a.codes).await?;
+                Ok(json!({ "deleted": deleted }))
             },
         )
         .confirmed(),

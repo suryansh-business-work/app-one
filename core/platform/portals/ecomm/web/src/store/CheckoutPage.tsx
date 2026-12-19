@@ -1,5 +1,5 @@
 /** The checkout on one page: who, where to, how it is sent and paid. The server has the last word on every amount. */
-import { Card, Loading, Problem } from '@dashapp/platform-ui';
+import { Card, Loading, Problem, request } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -11,10 +11,10 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Row, Toggle } from '../common.tsx';
-import { newKey, NOBODY, PLACE_PARTS, post, useStore, type Place } from './api.ts';
-import { useForm, useQuote } from './forms.tsx';
+import { Link as RouterLink, useNavigate } from 'react-router-dom';
+import { Choice, Row, Toggle } from '../common.tsx';
+import { newKey, NOBODY, PLACE_PARTS, placeOf, post, useStore, type Account, type Contact, type Place } from './api.ts';
+import { Filled, useForm, useKeepCart, useQuote } from './forms.tsx';
 import { Nothing, Sums, Title, To, useTitle } from './parts.tsx';
 
 /** Label, what a browser may fill in, and whether it may stay empty. */
@@ -22,12 +22,6 @@ const PLACE: Record<(typeof PLACE_PARTS)[number], [string, string, boolean]> = {
   line1: ['Address', 'address-line1', true], line2: ['Address, second line', 'address-line2', false], city: ['City', 'address-level2', true],
   region: ['State or region', 'address-level1', false], postalCode: ['Postal code', 'postal-code', false], country: ['Country', 'country-name', true],
 };
-
-type FilledProps = Readonly<{ label: string; fill: string; value: string; onChange: (value: string) => void; error?: string; required?: boolean; type?: string }>;
-/** A field a browser can fill in. */
-function Filled({ label, fill, value, onChange, error, required, type }: FilledProps) {
-  return <TextField label={label} value={value} onChange={(e) => onChange(e.target.value)} error={!!error} helperText={error} required={required} type={type} size="small" fullWidth autoComplete={fill} />;
-}
 
 function PlaceFields({ group, at, value, onChange, errors }: Readonly<{ group: string; at: 'delivery' | 'billing'; value: Place; onChange: (value: Place) => void; errors: Record<string, string> }>) {
   return (
@@ -60,10 +54,38 @@ function Ways({ title, name, value, onChange, ways, error }: Readonly<{ title: s
   );
 }
 
+const same = (a: Place, b: Place) => PLACE_PARTS.every((p) => a[p].trim() === b[p].trim());
+
+/** What the form starts with: the account, and what this browser kept from an earlier order. */
+function knownAs(account: Account | null, contact: Contact | null): Contact {
+  const kept = contact ?? NOBODY;
+  if (!account) return kept;
+  const main = account.addresses.find((a) => a.main);
+  return { name: account.name, email: account.email, phone: account.phone ?? kept.phone, delivery: main ? placeOf(main.address) : kept.delivery };
+}
+
 export function CheckoutPage() {
-  const { api, cart, contact, coupon, facts, money, ordered } = useStore();
+  const { account, asking, cart, facts } = useStore();
+  useTitle('Checkout');
+  if (!cart.length) return <Nothing title="Your cart is empty" text="Put something in it first." />;
+  if (asking) return <Loading />;
+  if (!account && !facts.guestCheckout) {
+    return (
+      <Stack spacing={1.5} sx={{ alignItems: 'flex-start' }}>
+        <Title text="This shop takes orders of people who signed in. It only needs your email.">Sign in to order</Title>
+        <Button component={RouterLink} to="/account?next=/checkout" variant="contained" color="inherit">Sign in</Button>
+      </Stack>
+    );
+  }
+  return <Form key={account?.email ?? ''} />;
+}
+
+function Form() {
+  const { api, account, cart, contact, coupon, facts, money, ordered, setAccount } = useStore();
   const navigate = useNavigate();
-  const [who, setWho] = useState(contact ?? NOBODY);
+  const [who, setWho] = useState(() => knownAs(account, contact));
+  const [useCredit, setUseCredit] = useState(false);
+  const [saveAddress, setSaveAddress] = useState(false);
   const [billing, setBilling] = useState<Place | null>(null);
   const [rate, setRate] = useState('');
   const [pay, setPay] = useState('open');
@@ -72,16 +94,19 @@ export function CheckoutPage() {
   // The same key for every try: however often the button is pressed, there is one order.
   const [key] = useState(newKey);
   const { errors, busy, problem, submit } = useForm();
-  const asked = { delivery: who.delivery, shippingRate: rate, pay, email: who.email, phone: who.phone };
+  const asked = { delivery: who.delivery, shippingRate: rate, pay, email: who.email, phone: who.phone, credit: useCredit };
   const { quote, error, fresh, reload } = useQuote(asked);
-  useTitle('Checkout');
-  if (!cart.length) return <Nothing title="Your cart is empty" text="Put something in it first." />;
+  // Somebody who is signed in has their cart kept on every page.
+  useKeepCart(account ? '' : who.email);
   if (!quote) return error ? <Problem error={error} retry={reload} /> : <Loading />;
 
   const set = (part: 'name' | 'email' | 'phone') => (value: string) => setWho((now) => ({ ...now, [part]: value }));
   const chosen = quote.shippingRate ?? '';
   const cod = quote.cod;
+  const credit = quote.credit ?? 0;
+  const covered = quote.due === 0 && !!quote.creditUsed;
   const pays: Way[] = [
+    ...(facts.testOn ? [{ value: 'test', label: 'Pay for the test', help: 'No money moves.' }] : []),
     ...(facts.codOn ? [{
       value: 'delivery', label: cod?.fee ? `Pay when it arrives (${money(cod.fee)} more)` : 'Pay when it arrives', help: cod?.why, disabled: !cod?.ok,
     }] : []),
@@ -90,9 +115,11 @@ export function CheckoutPage() {
   const place = submit(async () => {
     try {
       const order = await post<{ number: string }>(`${api}/orders`, {
-        key, lines: cart, coupon, ...asked, shippingRate: chosen, name: who.name, billing, note, total: quote.total, website,
+        key, lines: cart, coupon, ...asked, shippingRate: chosen, name: who.name, billing, note, total: quote.total, due: quote.due, saveAddress, website,
       });
       ordered({ number: order.number, key }, who);
+      // The order took credit, and may have left an address.
+      if (account) request<{ account: Account | null }>(`${api}/account`).then((me) => setAccount(me.account), () => undefined);
       void navigate(`/track?order=${encodeURIComponent(order.number)}&new=1`, { replace: true });
     } catch (failed) {
       reload();
@@ -106,10 +133,11 @@ export function CheckoutPage() {
         <Title>Checkout</Title>
         <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(0, 1fr) 340px' }, alignItems: 'start' }}>
           <Stack spacing={2}>
+            {facts.accountsOn && !account && <Typography>Have you been here before? <To to="/account?next=/checkout">Sign in</To> and the form fills itself in.</Typography>}
             <Card title="You">
               <Row>
                 <Filled label="Name" fill="name" required value={who.name} onChange={set('name')} error={errors.name} />
-                <Filled label="Email" fill="email" type="email" required value={who.email} onChange={set('email')} error={errors.email} />
+                <Filled label="Email" fill="email" type="email" required value={who.email} onChange={set('email')} error={errors.email} disabled={!!account} />
                 <Filled label="Phone" fill="tel" type="tel" required value={who.phone} onChange={set('phone')} error={errors.phone} />
               </Row>
               <Box aria-hidden sx={{ position: 'absolute', left: -9999 }}>
@@ -117,7 +145,15 @@ export function CheckoutPage() {
               </Box>
             </Card>
             <Card title="Where to">
+              {!!account?.addresses.length && (
+                <Box sx={{ mb: 1.5 }}>
+                  <Choice label="A saved address" value={account.addresses.find((a) => same(placeOf(a.address), who.delivery))?.id ?? ''} empty="Another address"
+                    options={account.addresses.map((a) => ({ value: a.id, label: [a.label, a.address.line1, a.address.city].filter(Boolean).join(', ') }))}
+                    onChange={(id) => setWho((now) => ({ ...now, delivery: id ? placeOf(account.addresses.find((a) => a.id === id)!.address) : NOBODY.delivery }))} />
+                </Box>
+              )}
               <PlaceFields group="Delivery address" at="delivery" value={who.delivery} onChange={(delivery) => setWho((now) => ({ ...now, delivery }))} errors={errors} />
+              {account && !account.addresses.some((a) => same(placeOf(a.address), who.delivery)) && <Toggle label="Keep this address in my account" value={saveAddress} onChange={setSaveAddress} />}
               <Toggle label="The bill goes to another address" value={billing !== null} onChange={(on) => setBilling(on ? NOBODY.delivery : null)} />
               {billing && <PlaceFields group="Billing address" at="billing" value={billing} onChange={setBilling} errors={errors} />}
             </Card>
@@ -125,9 +161,12 @@ export function CheckoutPage() {
               <Ways title="How it is sent" name="shipping" value={chosen} onChange={setRate} error={errors.shippingRate}
                 ways={quote.shippingRates.map((r) => ({ value: r.id, label: `${r.name}: ${r.amount > 0 ? money(r.amount) : 'free'}`, help: r.deliveryTime }))} />
             )}
-            {pays.length > 0
+            {credit > 0 && (
+              <Card title="Store credit"><Toggle label={`Use my store credit (${money(credit)})`} value={useCredit} onChange={setUseCredit} help={covered ? 'It pays for everything.' : undefined} /></Card>
+            )}
+            {!covered && (pays.length > 0
               ? <Ways title="How you pay" name="pay" value={pay} onChange={setPay} ways={pays} error={errors.pay} />
-              : <Alert severity="info">Orders cannot be paid here yet. Please contact the shop.</Alert>}
+              : <Alert severity="info">Orders cannot be paid here yet. Please contact the shop.</Alert>)}
             <Card title="Anything the shop should know">
               <TextField label="Note to the shop" value={note} onChange={(e) => setNote(e.target.value)} multiline minRows={2} size="small" fullWidth />
             </Card>
@@ -140,11 +179,13 @@ export function CheckoutPage() {
               <To to="/cart">Change the cart</To>
               <Sums of={{ ...quote, code: quote.coupon }} />
               {quote.delivers === undefined && <Typography variant="caption" color="text.secondary">Delivery is added once the country is filled in.</Typography>}
+              {!!quote.deliveryDays && <Typography variant="body2">It takes about {quote.deliveryDays} {quote.deliveryDays === 1 ? 'day' : 'days'} to arrive.</Typography>}
+              {facts.cartsOn && !account && <Typography variant="caption" color="text.secondary">If you do not finish, the shop may remind you of your cart by email.</Typography>}
               {quote.couponProblem && <Alert severity="warning">{quote.couponProblem}</Alert>}
               {quote.problem && <Alert severity="warning">{quote.problem}</Alert>}
               {problem}
               {error && <Problem error={error} retry={reload} />}
-              <Button type="submit" variant="contained" color="inherit" disabled={busy || !fresh || !!quote.problem || pays.length === 0}>Place the order</Button>
+              <Button type="submit" variant="contained" color="inherit" disabled={busy || !fresh || !!quote.problem || (pays.length === 0 && !covered)}>Place the order</Button>
             </Stack>
           </Card>
         </Box>

@@ -1,5 +1,7 @@
-//! The rules of the lists people edit directly: categories, brands, filters, shop pages, tax rates and shipping rates.
+//! The rules of the lists people edit directly: categories, brands, filters, shop pages, tax rates, shipping rates,
+//! gift card designs and occasions.
 
+use crate::giftcards;
 use crate::money;
 use crate::settings::percent;
 use crate::util::{Values, bad_field, conflict, int, managers_only, opt, plural, s, slugify};
@@ -61,8 +63,29 @@ pub async fn check(records: &Records, draft: &mut Draft) -> ApiResult<()> {
             }
             slug(records, draft, "name").await
         }
+        giftcards::DESIGNS if draft.kind != WriteKind::Delete => colour(&draft.values),
+        "occasions" if draft.kind != WriteKind::Delete => {
+            colour(&draft.values)?;
+            let (from, until) = (opt(&draft.values, "from"), opt(&draft.values, "until"));
+            if from.zip(until).is_some_and(|(from, until)| from > until) {
+                return Err(bad_field("until", "Must be on or after the first day."));
+            }
+            Ok(())
+        }
         "pages" if draft.kind != WriteKind::Delete => slug(records, draft, "title").await,
         _ => Ok(()),
+    }
+}
+
+/// A colour as a page can use it, or none.
+fn colour(v: &Values) -> ApiResult<()> {
+    let fine = opt(v, "colour").is_none_or(|c| {
+        c.len() == 7 && c.starts_with('#') && c[1..].bytes().all(|b| b.is_ascii_hexdigit())
+    });
+    if fine {
+        Ok(())
+    } else {
+        Err(bad_field("colour", "Write it like #C2410C."))
     }
 }
 

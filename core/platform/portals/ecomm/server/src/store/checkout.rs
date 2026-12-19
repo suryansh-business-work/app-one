@@ -2,8 +2,11 @@
 //! it can be paid is worked out here every time, by the same rules as the orders staff enter.
 
 use super::{Answer, FORMS, READS, opened, read, robot, shopper};
+use crate::accounts::{self, Book, email_of};
+use crate::credit;
 use crate::money::{self, Money};
 use crate::orders::{self, Address, Detail, Input, LineInput};
+use crate::postcodes;
 use crate::products;
 use crate::settings::Settings;
 use crate::stock::called;
@@ -30,6 +33,8 @@ pub enum Pays {
     Open,
     Delivery,
     Later,
+    /// No money at all: only while the shop is being tried out.
+    Test,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -49,11 +54,14 @@ pub struct Cart {
     pay: Pays,
     email: String,
     phone: String,
+    /// Pay with the store credit of whoever is signed in, as far as it goes.
+    credit: bool,
 }
 
 impl Cart {
-    fn input(&self, lines: &[Want]) -> Input {
+    fn input(&self, lines: &[Want], who: Option<&Stored>) -> Input {
         Input {
+            customer: who.map(|c| c.id().to_owned()),
             lines: lines
                 .iter()
                 .map(|l| LineInput {
@@ -66,12 +74,15 @@ impl Cart {
             coupon: self.coupon.clone(),
             shipping_rate: Some(self.shipping_rate.clone()).filter(|r| !r.is_empty()),
             pay_on_delivery: self.pay == Pays::Delivery,
-            email: self.email.clone(),
+            // Who signed in orders with the address they proved.
+            email: who.map_or(self.email.as_str(), email_of).to_owned(),
             phone: self.phone.clone(),
             ..Input::default()
         }
     }
 }
+
+const NOT_HERE: &str = "Not possible at this postal code.";
 
 /// Why an order cannot be paid on delivery, or None.
 fn no_cod(settings: &Settings, items: i64, postal: &str, currency: &str) -> Option<String> {
@@ -91,7 +102,7 @@ fn no_cod(settings: &Settings, items: i64, postal: &str, currency: &str) -> Opti
     let postal = plain(postal);
     let blocked = |c: &String| !postal.is_empty() && postal.starts_with(&plain(c));
     if p.cod_blocked.iter().any(blocked) {
-        return Some("Not possible at this postal code.".into());
+        return Some(NOT_HERE.into());
     }
     None
 }
@@ -148,7 +159,8 @@ pub async fn cart(
 ) -> Answer {
     let settings = opened(&st, &h, &org, READS).await?;
     let mut cart: Cart = read(body)?;
-    let out = work_out(&st.records, &org, &settings, &mut cart).await?;
+    let who = accounts::signed_in(&st.records, &org, &settings, &h).await?;
+    let out = work_out(&st.records, &org, &settings, &mut cart, who.as_ref()).await?;
     Ok(Json(out))
 }
 
@@ -157,6 +169,7 @@ async fn work_out(
     org: &str,
     settings: &Settings,
     cart: &mut Cart,
+    who: Option<&Stored>,
 ) -> ApiResult<Value> {
     if cart.lines.len() > 100 {
         return Err(ApiError::bad_request("A cart holds at most 100 products."));
@@ -191,7 +204,7 @@ async fn work_out(
     }
     // What the shopper chose may no longer fit: it is let go and said, and the rest is still worked out.
     let mut quote = loop {
-        let e = match orders::quote(records, org, &cart.input(&good), None).await {
+        let e = match orders::quote(records, org, &cart.input(&good, who), None).await {
             Ok(q) => break q,
             Err(e) => e,
         };
@@ -206,6 +219,7 @@ async fn work_out(
             _ => return Err(e),
         }
     };
+    let mut at_the_door = true;
     let asked = !cart.delivery.country.trim().is_empty();
     let rates = quote["shippingRates"].clone();
     if let (Some(first), true) = (
@@ -214,8 +228,32 @@ async fn work_out(
     ) {
         // The first rate that fits, until the shopper chooses another.
         first.clone_into(&mut cart.shipping_rate);
-        quote = orders::quote(records, org, &cart.input(&good), None).await?;
+        quote = orders::quote(records, org, &cart.input(&good, who), None).await?;
     }
+    let total = |q: &Value| money::of(q.get("total")).unwrap_or(0);
+    let there = match who {
+        Some(c) if settings.credit.on && !settings.page.test => credit::of(c)?,
+        _ => 0,
+    };
+    if cart.credit && there > 0 {
+        if cart.pay == Pays::Delivery {
+            // Nobody pays at the door, or for that, what the credit covers by itself.
+            let mut free = cart.clone();
+            free.pay = Pays::Open;
+            let without = orders::quote(records, org, &free.input(&good, who), None).await?;
+            if there >= total(&without) {
+                cart.pay = Pays::Open;
+                quote = without;
+            }
+        }
+        let used = there.min(total(&quote));
+        out["creditUsed"] = money::major(used);
+        out["due"] = money::major(total(&quote) - used);
+    } else {
+        out["creditUsed"] = json!(0);
+        out["due"] = quote["total"].clone();
+    }
+    out["credit"] = money::major(there);
     for k in [
         "subtotal",
         "discount",
@@ -232,8 +270,12 @@ async fn work_out(
         out[k] = quote[k].clone();
     }
     if asked {
-        let delivers = rates[0].is_object() || !has_rates(records, org).await?;
+        let place = postcodes::served(records, org, &cart.delivery.postal_code).await?;
+        let reached = place.is_some() || !settings.page.postcodes_only;
+        let delivers = reached && (rates[0].is_object() || !has_rates(records, org).await?);
         out["shippingRates"] = rates;
+        out["deliveryDays"] = json!(place.as_ref().map(|p| p.days).filter(|d| *d > 0));
+        at_the_door = place.is_none_or(|p| p.cod);
         out["delivers"] = json!(delivers);
         if !delivers && out["problem"].is_null() {
             out["problem"] = json!("The shop does not deliver to this address.");
@@ -241,7 +283,8 @@ async fn work_out(
     }
     let part = |k: &str| money::of(quote.get(k)).unwrap_or(0);
     let net = part("subtotal") - part("discount");
-    let cod = no_cod(settings, net, &cart.delivery.postal_code, &currency);
+    let cod = no_cod(settings, net, &cart.delivery.postal_code, &currency)
+        .or_else(|| (!at_the_door).then(|| NOT_HERE.to_owned()));
     out["cod"] =
         json!({ "ok": cod.is_none(), "why": cod, "fee": money::major(settings.page.cod_fee) });
     Ok(out)
@@ -285,11 +328,15 @@ pub async fn delivery(
     let (_, _, price) = line(&mut tx, &one, &settings).await?;
     let rates = orders::rates_for(&mut tx, &to, price, 0).await?;
     let cod = no_cod(&settings, price, &to.postal_code, &records.currency(&org));
-    let delivers = !rates.is_empty() || !has_rates(records, &org).await?;
+    let spot = postcodes::served(records, &org, &to.postal_code).await?;
+    let reached = spot.is_some() || !settings.page.postcodes_only;
+    let delivers = reached && (!rates.is_empty() || !has_rates(records, &org).await?);
     Ok(Json(json!({
         "delivers": delivers,
         "rates": orders::rates_json(&rates),
-        "cod": delivers && cod.is_none(),
+        "cod": delivers && cod.is_none() && spot.as_ref().is_none_or(|p| p.cod),
+        "place": spot.as_ref().map(postcodes::Place::name).filter(|n| !n.is_empty()),
+        "days": spot.map(|p| p.days).filter(|d| *d > 0),
     })))
 }
 
@@ -309,11 +356,16 @@ struct Checkout {
     shipping_rate: String,
     pay: Pays,
     note: String,
-    /// The total the shopper saw.
+    /// Pay with store credit as far as it goes.
+    credit: bool,
+    /// Keep the address in the account.
+    save_address: bool,
+    /// The total the shopper saw, and what of it was still to be paid.
     total: Option<Money>,
+    due: Option<Money>,
 }
 
-fn complete(c: &Checkout) -> ApiResult<()> {
+fn complete(c: &Checkout, signed_in: bool) -> ApiResult<()> {
     let mut errors = FieldErrors::new();
     for (k, t) in [
         ("name", &c.name),
@@ -326,11 +378,8 @@ fn complete(c: &Checkout) -> ApiResult<()> {
             errors.insert(k.to_owned(), "Fill this in.".to_owned());
         }
     }
-    if !is_email(c.email.trim()) {
+    if !signed_in && !is_email(c.email.trim()) {
         errors.insert("email".into(), "Enter a full email address.".into());
-    }
-    if c.pay == Pays::Open {
-        errors.insert("pay".into(), "Choose how you pay.".into());
     }
     if errors.is_empty() {
         Ok(())
@@ -359,8 +408,17 @@ pub async fn place(
     if let Some(o) = known(records, &org, &key).await? {
         return Ok(Json(json!({ "number": o.values()["number"] })));
     }
-    complete(&c)?;
-    if c.pay == Pays::Later && !settings.page.pay_later {
+    let who = accounts::signed_in(records, &org, &settings, &h).await?;
+    if who.is_none() && !settings.accounts.guests {
+        return Err(accounts::sign_in_first());
+    }
+    complete(&c, who.is_some())?;
+    let offered = match c.pay {
+        Pays::Later => settings.page.pay_later,
+        Pays::Test => settings.page.test,
+        _ => true,
+    };
+    if !offered {
         return Err(bad_field("pay", "The shop does not offer this."));
     }
     let mut cart = Cart {
@@ -371,8 +429,9 @@ pub async fn place(
         pay: c.pay,
         email: c.email,
         phone: c.phone,
+        credit: c.credit,
     };
-    let quote = work_out(records, &org, &settings, &mut cart).await?;
+    let quote = work_out(records, &org, &settings, &mut cart, who.as_ref()).await?;
     if let Some(p) = quote["problem"].as_str() {
         return Err(conflict(p));
     }
@@ -382,12 +441,16 @@ pub async fn place(
     if cart.shipping_rate != c.shipping_rate {
         return Err(bad_field("shippingRate", "Choose how it is sent."));
     }
-    if let (Pays::Delivery, Some(why)) = (c.pay, quote["cod"]["why"].as_str()) {
+    let due = money::of(quote.get("due")).unwrap_or(0);
+    if cart.pay == Pays::Open && due > 0 {
+        return Err(bad_field("pay", "Choose how you pay."));
+    }
+    if let (Pays::Delivery, Some(why)) = (cart.pay, quote["cod"]["why"].as_str()) {
         return Err(bad_field("pay", why));
     }
-    if c.total
-        .is_some_and(|t| money::of(quote.get("total")) != Some(t.0))
-    {
+    let same =
+        |k: &str, seen: Option<Money>| seen.is_none_or(|t| money::of(quote.get(k)) == Some(t.0));
+    if !same("total", c.total) || !same("due", c.due) {
         return Err(conflict(
             "The price has changed. Look at the new total and order again.",
         ));
@@ -399,13 +462,19 @@ pub async fn place(
         billing: c.billing,
         note: c.note,
         channel: website.then(|| "website".to_owned()),
-        ..cart.input(&cart.lines)
+        credit: Money(money::of(quote.get("creditUsed")).unwrap_or(0)),
+        ..cart.input(&cart.lines, who.as_ref())
     };
     let o = orders::place_from(records, &org, &input, Some(key), &shopper()).await?;
     let d: Detail = o.detail()?;
-    Ok(Json(
-        json!({ "number": o.values()["number"], "total": money::major(d.total) }),
-    ))
+    if let Some(c) = who.as_ref().filter(|_| c.save_address && !d.test) {
+        // The order stands, also when the address book cannot be changed in this moment.
+        let kept = accounts::book(records, &org, c.id(), Book::Keep(&d.delivery)).await;
+        drop(kept);
+    }
+    Ok(Json(json!({
+        "number": o.values()["number"], "total": money::major(d.total), "due": money::major(d.due(false)), "test": d.test,
+    })))
 }
 
 /// The order this key already placed.

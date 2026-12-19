@@ -181,12 +181,12 @@ function Sum({ label, amount, strong }: Readonly<{ label: string; amount: string
 }
 
 type Money = {
-  subtotal: number; total: number; discount?: number; shipping?: number; shippingName?: string; fee?: number; tax?: number; pricesIncludeTax?: boolean; code?: string | null;
+  subtotal: number; total: number; discount?: number; shipping?: number; shippingName?: string; fee?: number; tax?: number; pricesIncludeTax?: boolean; code?: string | null; creditUsed?: number; due?: number;
 };
 /** What an order costs, part by part. */
 export function Sums({ of }: Readonly<{ of: Money }>) {
   const { money } = useStore();
-  const { discount = 0, shipping = 0, fee = 0, tax = 0 } = of;
+  const { discount = 0, shipping = 0, fee = 0, tax = 0, creditUsed = 0, due = 0 } = of;
   return (
     <Stack spacing={0.5}>
       <Sum label="Products" amount={money(of.subtotal)} />
@@ -195,6 +195,7 @@ export function Sums({ of }: Readonly<{ of: Money }>) {
       {fee > 0 && <Sum label="Pay-on-delivery fee" amount={money(fee)} />}
       {tax > 0 && !of.pricesIncludeTax && <Sum label="Tax" amount={money(tax)} />}
       <Sum label="Total" amount={money(of.total)} strong />
+      {creditUsed > 0 && <><Sum label="Store credit" amount={`- ${money(creditUsed)}`} /><Sum label="Still to pay" amount={money(due)} strong /></>}
       {tax > 0 && of.pricesIncludeTax && <Typography variant="caption" color="text.secondary">Includes {money(tax)} tax</Typography>}
     </Stack>
   );

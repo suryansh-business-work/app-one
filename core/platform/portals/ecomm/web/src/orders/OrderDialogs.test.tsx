@@ -163,3 +163,39 @@ describe('a return', () => {
     await gone();
   });
 });
+
+describe('store credit', () => {
+  test('can pay for an order', async () => {
+    const { api, box } = await start(order({ actions: { pay: true }, credit: 80 }), 'Add payment', { [`POST ${ONE}/payments`]: order() });
+    expect(within(box).getByText(/The customer has ₹80.00 store credit/)).toBeInTheDocument();
+    await choose('Paid by', 'Store credit', box);
+    click('Add the payment', box);
+    await gone();
+    expect(api.to(`POST ${ONE}/payments`)[0]!.body).toMatchObject({ method: 'store-credit' });
+  });
+
+  test('what it paid goes back as credit; the rest as it came', async () => {
+    const { box } = await start(order({ actions: { refund: true }, refundable: 190, refundableMoney: 100, payments: [payment({ method: 'card' }), payment({ method: 'store-credit' })] }), 'Refund', {});
+    expect(within(box).getByText(/Up to ₹100.00 can go back\..*₹90.00 more was store credit/)).toBeInTheDocument();
+    expect(within(box).getByRole('combobox', { name: 'Paid by' })).toHaveTextContent('Card');
+  });
+
+  test('an order paid only with it gives only credit back', async () => {
+    const { box } = await start(order({ actions: { refund: true }, refundable: 190, refundableMoney: 0 }), 'Refund', {});
+    expect(within(box).getByText(/Up to ₹190.00 can go back as store credit/)).toBeInTheDocument();
+    expect(within(box).getByRole('combobox', { name: 'Paid by' })).toHaveTextContent('Store credit');
+  });
+
+  test('comes back by itself when an order is cancelled', async () => {
+    const { box } = await start(order({ actions: { cancel: true }, refundable: 90, refundableMoney: 0 }), 'Cancel order', {});
+    expect(within(box).getByText(/₹90.00 store credit goes back to the customer by itself/)).toBeInTheDocument();
+    expect(within(box).queryByLabelText(/^Give/)).not.toBeInTheDocument();
+  });
+});
+
+test('a test order says so, with what store credit paid', async () => {
+  mockApi({ [`GET ${ONE}`]: order({ test: true, creditUsed: 40 }) });
+  open(<OrdersPage title="Orders" />, '/o/acme/orders/o1');
+  expect(await screen.findByText('Test order')).toBeInTheDocument();
+  expect(screen.getByText('Paid with store credit')).toBeInTheDocument();
+});

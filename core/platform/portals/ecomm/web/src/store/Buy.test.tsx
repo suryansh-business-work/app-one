@@ -256,7 +256,7 @@ describe('an order', () => {
     type('Tell the shop more', 'A crack', box);
     click('Ask for the return', box);
     expect(await screen.findByText(/has your return/)).toBeInTheDocument();
-    expect(api.to(RETURN)[1]!.body).toEqual({ proof: { order: 'ORD-1', key: 'k1' }, lines: [{ variant: 'v1', quantity: 1 }], why: 'damaged', comments: 'A crack' });
+    expect(api.to(RETURN)[1]!.body).toEqual({ proof: { order: 'ORD-1', key: 'k1' }, lines: [{ variant: 'v1', quantity: 1 }], why: 'damaged', comments: 'A crack', toCredit: false });
     unmount();
     own({ status: 'delivered', canReturn: true, lines: [line, { ...line, variant: 'v2', title: 'Cup' }] });
     fireEvent.click(await screen.findByRole('button', { name: 'Send something back' }));

@@ -9,12 +9,14 @@ export type OrderForm = {
   /** The code of a coupon from Marketing; it takes the place of the discount. */
   coupon: string;
   /** A shipping rate's id, `own` for a charge typed here, or '' for none. */
-  shippingRate: string; shipping: string; points: string; reference: string; note: string; paid: boolean; method: string; payReference: string;
+  shippingRate: string; shipping: string; points: string;
+  /** Store credit of the known customer to pay with. */
+  credit: string; reference: string; note: string; paid: boolean; method: string; payReference: string;
 };
 
 export const newOrder = (channel: string, method: string): OrderForm => ({
   customer: '', name: '', email: '', phone: '', lines: [], delivery: NO_ADDRESS, billing: NO_ADDRESS, sameBilling: true, channel, payOnDelivery: false,
-  discountKind: 'amount', discount: '', discountCode: '', coupon: '', shippingRate: '', shipping: '', points: '', reference: '', note: '', paid: false, method, payReference: '',
+  discountKind: 'amount', discount: '', discountCode: '', coupon: '', shippingRate: '', shipping: '', points: '', credit: '', reference: '', note: '', paid: false, method, payReference: '',
 });
 
 const amount = (n: number) => (n ? String(n) : '');
@@ -51,6 +53,7 @@ export function problems(form: OrderForm): Errors {
   if (form.discount && !form.coupon.trim() && !isAmount(form.discount)) errors.discount = 'Enter a number such as 10 or 99.50.';
   if (form.shippingRate === 'own' && !isAmount(form.shipping)) errors.shipping = 'Enter an amount such as 120 or 99.50.';
   if (form.points && !isCount(form.points)) errors.points = 'Enter a whole number of points.';
+  if (form.credit && !isAmount(form.credit)) errors.credit = 'Enter an amount such as 120 or 99.50.';
   return errors;
 }
 
@@ -68,7 +71,7 @@ export function inputOf(form: OrderForm, version?: number): Record<string, unkno
       : { discountKind: form.discountKind, discount: form.discount.trim() || '0', discountCode: form.discountCode }),
     shippingRate: form.shippingRate && form.shippingRate !== 'own' ? form.shippingRate : null,
     shipping: form.shippingRate === 'own' ? form.shipping.trim() : null,
-    points: Number(form.points), reference: form.reference, note: form.note,
+    points: Number(form.points), ...(version === undefined ? { credit: form.credit.trim() || '0' } : {}), reference: form.reference, note: form.note,
     payment: form.paid ? { method: form.method, reference: form.payReference } : null,
   };
 }

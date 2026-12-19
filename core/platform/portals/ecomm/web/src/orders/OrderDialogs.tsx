@@ -4,6 +4,7 @@ import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { NO_ADDRESS, num, text, yes, type Address, type Order } from '../api.ts';
 import { AddressFields, AskDialog, Field, isEmptyAddress, Row, Toggle, useShop, type Answers, type Ask, type Errors } from '../common.tsx';
+import { useMethods } from '../programs/Answers.tsx';
 
 export type Open = 'ship' | 'track' | 'pack' | 'deliver' | 'pay' | 'refund' | 'cancel' | 'note' | 'contact';
 type Props = Readonly<{ order: Order; onSaved: (order: Order) => void; onClose: () => void }>;
@@ -20,11 +21,12 @@ function useStep({ order, onSaved }: Pick<Props, 'order' | 'onSaved'>) {
   };
 }
 
-export function useMoneyAsks(): Ask[] {
-  const { offered } = useChoices('payments', 'method');
+/** What is asked about money that comes in or goes back. `credit`: it can be store credit. */
+export function useMoneyAsks(credit: boolean): Ask[] {
+  const { options } = useMethods(credit);
   return [
     { key: 'amount', label: moneyLabel('Amount ({currency})'), kind: 'amount', required: true },
-    { key: 'method', label: 'Paid by', kind: 'choice', options: offered(), required: true },
+    { key: 'method', label: 'Paid by', kind: 'choice', options, required: true },
     { key: 'reference', label: 'Reference', help: 'The payment’s number at the bank or provider.' },
     LONG_NOTE,
   ];
@@ -32,16 +34,24 @@ export function useMoneyAsks(): Ask[] {
 
 function MoneyDialog({ order, onSaved, onClose, back }: Props & Readonly<{ back: boolean }>) {
   const step = useStep({ order, onSaved });
-  const asks = useMoneyAsks();
-  const { initial } = useChoices('payments', 'method');
-  const most = back ? order.refundable : num(order.record, 'due');
-  const last = order.payments.at(-1);
+  const { first } = useMethods(false);
+  const asks = useMoneyAsks(order.creditOn && (back || order.credit > 0));
+  const { refundable, refundableMoney, credit } = order;
+  // What was paid with store credit only goes back as store credit.
+  const onlyCredit = back && refundableMoney === 0;
+  const most = back ? (refundableMoney || refundable) : num(order.record, 'due');
+  const last = order.payments.findLast((p) => p.values.method !== 'store-credit');
+  const ways = [
+    back
+      ? `Up to ${formatMoney(most)} can go back${onlyCredit ? ' as store credit' : ''}. This writes the refund down; send the money itself with the bank or provider you were paid through.`
+      : `${formatMoney(most)} is still to be paid.`,
+    ...(back && !onlyCredit && refundable > refundableMoney ? [`${formatMoney(refundable - refundableMoney)} more was store credit and can only go back as store credit.`] : []),
+    ...(!back && order.creditOn && credit > 0 ? [`The customer has ${formatMoney(credit)} store credit.`] : []),
+  ];
   return (
     <AskDialog title={back ? 'Give money back' : 'Add a payment'} submitLabel={back ? 'Write down the refund' : 'Add the payment'} danger={back}
-      description={back
-        ? `Up to ${formatMoney(most)} can go back. This writes the refund down; send the money itself with the bank or provider you were paid through.`
-        : `${formatMoney(most)} is still to be paid.`}
-      asks={asks} start={{ amount: String(most), method: back && last ? text(last, 'method') : initial('cash') }} onClose={onClose}
+      description={ways.join(' ')}
+      asks={asks} start={{ amount: String(most), method: onlyCredit ? 'store-credit' : (back && last && text(last, 'method')) || first }} onClose={onClose}
       onSubmit={(values) => step(back ? 'refunds' : 'payments', values, back ? 'The refund was written down.' : 'The payment was added.')} />
   );
 }
@@ -76,14 +86,16 @@ function CancelDialog({ order, onSaved, onClose }: Props) {
   const { manager } = useShop();
   const step = useStep({ order, onSaved });
   const reasons = useChoices('orders', 'cancelReason');
-  const methods = useChoices('payments', 'method');
-  const money = manager && order.refundable > 0;
+  const { options, first } = useMethods(order.creditOn);
+  const { refundableMoney: paid } = order;
+  const credit = order.refundable - paid;
+  const money = manager && paid > 0;
   const asks: Ask[] = [
     { key: 'why', label: 'Reason', kind: 'choice', options: reasons.offered(), required: true },
     { key: 'restock', label: 'Put the products back in stock', kind: 'switch' },
     ...(money ? [
-      { key: 'refund', label: `Give ${formatMoney(order.refundable)} back`, kind: 'switch' } satisfies Ask,
-      { key: 'method', label: 'Paid back by', kind: 'choice', options: methods.offered(), required: true, when: (v) => v.refund === true } satisfies Ask,
+      { key: 'refund', label: `Give ${formatMoney(paid)} back`, kind: 'switch' } satisfies Ask,
+      { key: 'method', label: 'Paid back by', kind: 'choice', options, required: true, when: (v) => v.refund === true } satisfies Ask,
     ] : []),
     LONG_NOTE,
   ];
@@ -92,8 +104,11 @@ function CancelDialog({ order, onSaved, onClose }: Props) {
   }, 'The order was cancelled.');
   return (
     <AskDialog title={`Cancel order ${text(order.record, 'number')}`} submitLabel="Cancel the order" danger asks={asks} onSubmit={submit} onClose={onClose}
-      start={{ why: reasons.initial(''), restock: true, refund: money, method: methods.initial('cash') }}
-      description={order.refundable > 0 && !manager ? `${formatMoney(order.refundable)} was paid. Ask an owner or admin to give it back.` : 'This cannot be undone.'} />
+      start={{ why: reasons.initial(''), restock: true, refund: money, method: first }}
+      description={[
+        paid > 0 && !manager ? `${formatMoney(paid)} was paid. Ask an owner or admin to give it back.` : 'This cannot be undone.',
+        ...(credit > 0 ? [`${formatMoney(credit)} store credit goes back to the customer by itself.`] : []),
+      ].join(' ')} />
   );
 }
 

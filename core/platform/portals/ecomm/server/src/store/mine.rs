@@ -1,8 +1,9 @@
 //! A shopper's own order. Its number with the email or phone number it was placed with shows where it stands, with the
 //! address and contact details covered. What changes something (cancelling, sending back, reviewing) needs the key the
-//! browser got at the checkout, or both the email and the phone number.
+//! browser got at the checkout, both the email and the phone number, or the account the order belongs to.
 
 use super::{Answer, FORMS, opened, read, robot, shopper};
+use crate::accounts;
 use crate::money;
 use crate::orders::{self, Detail, steps};
 use crate::products;
@@ -48,7 +49,12 @@ fn same_phone(a: &str, b: &str) -> bool {
 }
 
 /// The order, and whether everything about it may be shown and changed.
-async fn proven(records: &Records, org: &str, p: &Proof) -> ApiResult<(Stored, Detail, bool)> {
+async fn proven(
+    records: &Records,
+    org: &str,
+    p: &Proof,
+    who: Option<&Stored>,
+) -> ApiResult<(Stored, Detail, bool)> {
     let missing = || ApiError::not_found(NOT_FOUND);
     let number = p.order.trim().to_uppercase();
     let filter = doc! { "orgId": org, "deletedAt": Bson::Null, "values.number": number };
@@ -58,16 +64,22 @@ async fn proven(records: &Records, org: &str, p: &Proof) -> ApiResult<(Stored, D
     let key = !p.key.is_empty() && d.key.as_deref() == Some(token_hash(&p.key).as_str());
     let email = opt(o.values(), "email").is_some_and(|e| p.email.trim().eq_ignore_ascii_case(e));
     let phone = opt(o.values(), "phone").is_some_and(|t| same_phone(&p.phone, t));
-    if key || email || phone {
-        Ok((o, d, key || (email && phone)))
+    let own = who.is_some_and(|c| opt(o.values(), "customer") == Some(c.id()));
+    if key || email || phone || own {
+        Ok((o, d, own || key || (email && phone)))
     } else {
         Err(missing())
     }
 }
 
 /// [`proven`] for a change.
-async fn owned(records: &Records, org: &str, p: &Proof) -> ApiResult<(Stored, Detail)> {
-    let (o, d, full) = proven(records, org, p).await?;
+async fn owned(
+    records: &Records,
+    org: &str,
+    p: &Proof,
+    who: Option<&Stored>,
+) -> ApiResult<(Stored, Detail)> {
+    let (o, d, full) = proven(records, org, p, who).await?;
     if full {
         Ok((o, d))
     } else {
@@ -108,8 +120,14 @@ async fn live(
 }
 
 /// The order as its page shows it: without staff's names and notes.
-async fn view(records: &Records, org: &str, settings: &Settings, p: &Proof) -> ApiResult<Value> {
-    let (o, d, full) = proven(records, org, p).await?;
+async fn view(
+    records: &Records,
+    org: &str,
+    settings: &Settings,
+    p: &Proof,
+    who: Option<&Stored>,
+) -> ApiResult<Value> {
+    let (o, d, full) = proven(records, org, p, who).await?;
     let v = o.values();
     let status = s(v, "status");
     let sent = live(
@@ -182,7 +200,9 @@ async fn view(records: &Records, org: &str, settings: &Settings, p: &Proof) -> A
         "subtotal": money::major(d.subtotal), "discount": money::major(d.discount + d.points_worth), "code": v["discountCode"],
         "shipping": money::major(d.shipping), "shippingName": d.shipping_name, "fee": money::major(d.fee),
         "tax": money::major(d.tax), "pricesIncludeTax": d.inclusive, "total": money::major(d.total),
-        "due": money::major(due), "payOnDelivery": cod, "payNote": note,
+        "due": money::major(due), "creditUsed": money::major(d.credit_used), "payOnDelivery": cod, "payNote": note,
+        // Money can become store credit when there is a customer to have it.
+        "toCredit": full && opt(v, "customer").is_some(), "test": d.test,
         "courier": courier.map(|(_, label)| label), "trackingNumber": v["trackingNumber"], "trackingUrl": v["trackingUrl"],
         "email": covered(email), "city": d.delivery.city,
         "canCancel": full && may_cancel(v, settings), "canReturn": full && back,
@@ -205,7 +225,10 @@ pub async fn find(
 ) -> Answer {
     let settings = opened(&st, &h, &org, FORMS).await?;
     let proof: Proof = read(body)?;
-    Ok(Json(view(&st.records, &org, &settings, &proof).await?))
+    let who = accounts::signed_in(&st.records, &org, &settings, &h).await?;
+    Ok(Json(
+        view(&st.records, &org, &settings, &proof, who.as_ref()).await?,
+    ))
 }
 
 #[derive(Deserialize)]
@@ -225,7 +248,8 @@ pub async fn cancel(
     let settings = opened(&st, &h, &org, FORMS).await?;
     let f: CancelForm = read(body)?;
     let records = &st.records;
-    let (o, _) = owned(records, &org, &f.proof).await?;
+    let who = accounts::signed_in(records, &org, &settings, &h).await?;
+    let (o, _) = owned(records, &org, &f.proof, who.as_ref()).await?;
     if !may_cancel(o.values(), &settings) {
         return Err(conflict(
             "This order can no longer be cancelled here. Please write to the shop.",
@@ -244,7 +268,9 @@ pub async fn cancel(
         ..steps::Cancel::default()
     };
     steps::cancel(records, &org, o.id(), &input, &shopper()).await?;
-    Ok(Json(view(records, &org, &settings, &f.proof).await?))
+    Ok(Json(
+        view(records, &org, &settings, &f.proof, who.as_ref()).await?,
+    ))
 }
 
 #[derive(Deserialize)]
@@ -255,6 +281,9 @@ struct ReturnForm {
     why: Option<String>,
     #[serde(default)]
     comments: String,
+    /// Store credit instead of the money.
+    #[serde(default)]
+    to_credit: bool,
 }
 
 pub async fn send_back(
@@ -266,16 +295,20 @@ pub async fn send_back(
     let settings = opened(&st, &h, &org, FORMS).await?;
     let f: ReturnForm = read(body)?;
     let records = &st.records;
-    let (o, _) = owned(records, &org, &f.proof).await?;
+    let who = accounts::signed_in(records, &org, &settings, &h).await?;
+    let (o, _) = owned(records, &org, &f.proof, who.as_ref()).await?;
     let input = returns::Input {
         order: o.id().to_owned(),
         lines: f.lines,
         why: f.why,
         comments: f.comments,
         late: false,
+        to_credit: f.to_credit && opt(o.values(), "customer").is_some(),
     };
     returns::open(records, &org, &input, false, &shopper()).await?;
-    Ok(Json(view(records, &org, &settings, &f.proof).await?))
+    Ok(Json(
+        view(records, &org, &settings, &f.proof, who.as_ref()).await?,
+    ))
 }
 
 #[derive(Deserialize)]
@@ -301,7 +334,8 @@ pub async fn review(
     }
     let f: ReviewForm = read(body)?;
     let records = &st.records;
-    let (o, d) = owned(records, &org, &f.proof).await?;
+    let who = accounts::signed_in(records, &org, &settings, &h).await?;
+    let (o, d) = owned(records, &org, &f.proof, who.as_ref()).await?;
     if !settings.page.reviews {
         return Err(ApiError::not_found("The shop does not take reviews."));
     }
@@ -327,7 +361,9 @@ pub async fn review(
         show: false,
     };
     reviews::add(records, &org, &input, &shopper()).await?;
-    Ok(Json(view(records, &org, &settings, &f.proof).await?))
+    Ok(Json(
+        view(records, &org, &settings, &f.proof, who.as_ref()).await?,
+    ))
 }
 
 #[cfg(test)]

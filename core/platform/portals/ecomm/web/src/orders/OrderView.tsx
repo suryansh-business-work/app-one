@@ -143,6 +143,7 @@ export function OrderView({ id }: Readonly<{ id: string }>) {
           <ChoiceChip module="orders" field="status" value={record.values.status} />
           <ChoiceChip module="orders" field="paymentStatus" value={record.values.paymentStatus} />
           {yes(record, 'payOnDelivery') && <StatusChip label="Pay on delivery" />}
+          {order.test && <StatusChip label="Test order" tone="warn" />}
           {order.fromShopPage && <StatusChip label="From the shop page" />}
         </>}
         actions={<>
@@ -156,6 +157,7 @@ export function OrderView({ id }: Readonly<{ id: string }>) {
         stats={<>
           <StatTile label="Total" value={formatMoney(order.total)} />
           <StatTile label="Still to pay" value={formatMoney(num(record, 'due'))} />
+          {order.creditUsed > 0 && <StatTile label="Paid with store credit" value={formatMoney(order.creditUsed)} />}
           <StatTile label="Pieces" value={num(record, 'units')} />
           {order.pointsEarned > 0 && <StatTile label="Points earned" value={order.pointsEarned} />}
         </>} />

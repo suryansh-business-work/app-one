@@ -1,9 +1,12 @@
 //! The shop end to end against MongoDB (`TEST_MONGODB_URI`): an owner, a member of the same organization and the owner
 //! of another one, signed in with cookies.
 
+mod accounts;
 mod catalogue;
+mod giftcards;
 mod orders;
 mod people;
+mod programs;
 mod returns;
 mod shelves;
 mod store;

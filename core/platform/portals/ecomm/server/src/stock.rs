@@ -257,7 +257,8 @@ pub struct LevelQuery {
     pub page_size: Option<i64>,
 }
 
-fn pattern(q: &str) -> Document {
+/// Finds `q` anywhere in a text, letter by letter.
+pub fn pattern(q: &str) -> Document {
     let mut escaped = String::new();
     for c in q.trim().chars().take(100) {
         if !c.is_alphanumeric() && !c.is_whitespace() {

@@ -10,14 +10,14 @@ import Stepper from '@mui/material/Stepper';
 import Typography from '@mui/material/Typography';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { AskDialog, Choice, Field, Row, type Errors } from '../common.tsx';
+import { AskDialog, Choice, Field, Row, Toggle, type Errors } from '../common.tsx';
 import { toneOf } from '../labels.ts';
 import { post, useStore, type Order, type OrderLine, type Proof } from './api.ts';
 import { Quantity, useForm } from './forms.tsx';
 import { Picture, Sums, Title, To, useTitle } from './parts.tsx';
 
-const STATUS: Record<string, string> = { pending: 'Waiting for payment', paid: 'Confirmed', packed: 'Packed', shipped: 'On its way', delivered: 'Delivered', cancelled: 'Cancelled' };
-const RETURNS: Record<string, string> = { requested: 'Asked for', approved: 'Approved', received: 'Arrived', refunded: 'Money given back', closed: 'Closed', rejected: 'Not approved' };
+export const STATUS: Record<string, string> = { pending: 'Waiting for payment', paid: 'Confirmed', packed: 'Packed', shipped: 'On its way', delivered: 'Delivered', cancelled: 'Cancelled' };
+export const RETURNS: Record<string, string> = { requested: 'Asked for', approved: 'Approved', received: 'Arrived', refunded: 'Money given back', closed: 'Closed', rejected: 'Not approved' };
 const STEPS = ['Ordered', 'Packed', 'On its way', 'Delivered'];
 const stepOf = (status: string) => ['packed', 'shipped', 'delivered'].indexOf(status) + 1;
 /** An unpaid order that is paid at the door is as good as confirmed. */
@@ -33,10 +33,11 @@ function ReturnDialog({ order, proof, onDone, onClose }: Readonly<Acting & { ord
   const [counts, setCounts] = useState<Record<string, number>>(() => (lines.length === 1 ? { [lines[0]!.variant]: lines[0]!.returnable } : {}));
   const [why, setWhy] = useState('');
   const [comments, setComments] = useState('');
+  const [toCredit, setToCredit] = useState(false);
   const [errors, setErrors] = useState<Errors>({});
   const submit = async () => {
     const back = lines.filter((l) => counts[l.variant]).map((l) => ({ variant: l.variant, quantity: counts[l.variant] }));
-    onDone(await post<Order>(`${api}/orders/return`, { proof, lines: back, why: why || null, comments }));
+    onDone(await post<Order>(`${api}/orders/return`, { proof, lines: back, why: why || null, comments, toCredit }));
     notifySuccess('The shop has your return and will write to you.');
     onClose();
   };
@@ -52,6 +53,7 @@ function ReturnDialog({ order, proof, onDone, onClose }: Readonly<Acting & { ord
       {wrong && <Typography variant="body2" color="error">{wrong[1]}</Typography>}
       <Choice label="Why" value={why} onChange={setWhy} options={facts.returnReasons} empty="Not said" error={errors.reason} />
       <Field label="Tell the shop more" value={comments} onChange={setComments} multiline error={errors.comments} />
+      {order.toCredit && <Toggle label="Give me store credit instead of the money" value={toCredit} onChange={setToCredit} />}
     </FormDialog>
   );
 }
@@ -92,6 +94,7 @@ function OrderView({ order, proof, isNew, onChange }: Readonly<{ order: Order; p
       <Stack direction="row" sx={{ gap: 1.5, alignItems: 'center', flexWrap: 'wrap' }}>
         <Title>Order {order.number}</Title>
         <StatusChip label={called(order)} tone={toneOf(order.status)} />
+        {order.test && <StatusChip label="Only a test" tone="warn" />}
       </Stack>
       {!off && (
         <Stepper activeStep={stepOf(order.status) + (order.status === 'delivered' ? 1 : 0)} alternativeLabel aria-label="Where it is">
@@ -190,19 +193,21 @@ function Find({ start, onFound }: Readonly<{ start: string; onFound: (order: Ord
 }
 
 function Tracked({ number, isNew }: Readonly<{ number: string; isNew: boolean }>) {
-  const { api, orders } = useStore();
+  const { api, orders, account, asking } = useStore();
   const own = orders.find((o) => o.number === number);
   const [found, setFound] = useState<{ order: Order; proof: Proof } | null>(null);
-  const [looking, setLooking] = useState(own !== undefined);
   const key = own?.key;
+  // Found by this browser's key, or because the order belongs to who is signed in.
+  const mine = number !== '' && (key !== undefined || account !== null);
+  const [looked, setLooked] = useState(false);
   useEffect(() => {
-    if (!key) return;
-    const proof = { order: number, key };
+    if (!mine) return;
+    const proof = { order: number, ...(key ? { key } : {}) };
     // Whatever goes wrong, the shopper can still look for it by hand.
-    post<Order>(`${api}/orders/find`, proof).then((order) => setFound({ order, proof }), () => undefined).finally(() => setLooking(false));
-  }, [api, number, key]);
+    post<Order>(`${api}/orders/find`, proof).then((order) => setFound({ order, proof }), () => undefined).finally(() => setLooked(true));
+  }, [api, number, key, mine]);
   useTitle(number ? `Order ${number}` : 'Where is my order?');
-  if (looking) return <Loading />;
+  if (asking || (mine && !looked)) return <Loading />;
   if (!found) return <Find start={number} onFound={(order, proof) => setFound({ order, proof })} />;
   return (
     <Stack spacing={2}>

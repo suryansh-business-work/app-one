@@ -74,6 +74,10 @@ pub struct ShopPage {
     pub emails: bool,
     /// Who hears about orders and returns from the shop page.
     pub team_email: String,
+    /// Orders are only for trying the shop out: nothing is sold and no stock moves.
+    pub test: bool,
+    /// Deliver only to the postal codes of the shop's own list.
+    pub postcodes_only: bool,
 }
 
 impl Default for ShopPage {
@@ -97,6 +101,133 @@ impl Default for ShopPage {
             alerts: true,
             emails: false,
             team_email: String::new(),
+            test: false,
+            postcodes_only: false,
+        }
+    }
+}
+
+/// Shoppers who sign in with a code from their email.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Accounts {
+    pub on: bool,
+    /// Who did not sign in may order too.
+    pub guests: bool,
+}
+
+impl Default for Accounts {
+    fn default() -> Self {
+        Self {
+            on: false,
+            guests: true,
+        }
+    }
+}
+
+/// Money customers have at the shop.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Credit {
+    /// Customers may pay with it on the shop page.
+    pub on: bool,
+    /// Days until given credit is gone; 0 is never.
+    pub days: i64,
+}
+
+impl Default for Credit {
+    fn default() -> Self {
+        Self { on: true, days: 0 }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Gifts {
+    /// Shoppers may buy gift cards.
+    pub on: bool,
+    /// Amounts to choose from, minor units.
+    pub amounts: Vec<i64>,
+    /// The least and most for an amount of one's own; both 0: only the amounts above.
+    pub min: i64,
+    pub max: i64,
+    /// Days a card counts; 0 is for ever.
+    pub days: i64,
+    /// The most cards bought at once.
+    pub most: i64,
+}
+
+impl Default for Gifts {
+    fn default() -> Self {
+        Self {
+            on: false,
+            amounts: vec![50_000, 100_000, 200_000],
+            min: 10_000,
+            max: 1_000_000,
+            days: 365,
+            most: 5,
+        }
+    }
+}
+
+/// What somebody gets whose friend buys.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Reward {
+    #[default]
+    Credit,
+    Coupon,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Referrals {
+    pub on: bool,
+    pub reward: Reward,
+    /// Store credit for a friend's first order, minor units.
+    pub amount: i64,
+    /// Or the code of a coupon.
+    pub coupon: String,
+    /// A coupon code the friend gets for the first order; empty for none.
+    pub friend_coupon: String,
+    /// What the products of that order must cost, minor units.
+    pub min_order: i64,
+    /// What a customer sends to friends; `{shop}`, `{code}` and `{link}` are filled in.
+    pub message: String,
+}
+
+impl Default for Referrals {
+    fn default() -> Self {
+        Self {
+            on: false,
+            reward: Reward::Credit,
+            amount: 10_000,
+            coupon: String::new(),
+            friend_coupon: String::new(),
+            min_order: 0,
+            message: String::new(),
+        }
+    }
+}
+
+/// Carts nobody ordered.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Carts {
+    /// Keep the carts of shoppers who gave their email.
+    pub on: bool,
+    /// Hours until one email about it; 0 is only by hand.
+    pub hours: i64,
+    /// A coupon code in that email; empty for none.
+    pub coupon: String,
+}
+
+impl Default for Carts {
+    fn default() -> Self {
+        Self {
+            on: false,
+            hours: 4,
+            coupon: String::new(),
         }
     }
 }
@@ -137,6 +268,11 @@ pub struct Settings {
     /// Which of [`NEEDS`] a product must have before it goes on sale.
     pub publish_needs: Vec<String>,
     pub loyalty: Loyalty,
+    pub accounts: Accounts,
+    pub credit: Credit,
+    pub gifts: Gifts,
+    pub referrals: Referrals,
+    pub carts: Carts,
     /// What shoppers see and may do on the shop's own page.
     pub page: ShopPage,
 }
@@ -168,6 +304,11 @@ impl Default for Settings {
             return_days: 14,
             publish_needs: vec!["photo".into(), "category".into()],
             loyalty: Loyalty::default(),
+            accounts: Accounts::default(),
+            credit: Credit::default(),
+            gifts: Gifts::default(),
+            referrals: Referrals::default(),
+            carts: Carts::default(),
             page: ShopPage::default(),
         }
     }
@@ -253,7 +394,51 @@ pub struct Patch {
     pub customer_emails: Option<bool>,
     /// Who gets an email about orders and returns from the shop page.
     pub team_email: Option<String>,
+    /// The shop page only takes orders for trying it out: nothing is sold and no stock moves.
+    pub test_on: Option<bool>,
+    /// Deliver only to the postal codes of the shop's own list.
+    pub postcodes_only: Option<bool>,
+    /// Shoppers may sign in with a code from their email. Communications must be able to send emails.
+    pub accounts_on: Option<bool>,
+    /// Who did not sign in may order too.
+    pub guest_checkout: Option<bool>,
+    /// Customers may pay with store credit on the shop page.
+    pub credit_on: Option<bool>,
+    /// Days until store credit the shop gives is gone; 0 is never.
+    pub credit_days: Option<i64>,
+    /// Shoppers may buy gift cards.
+    pub gift_cards_on: Option<bool>,
+    /// Up to 12 amounts to choose from.
+    pub gift_amounts: Option<Vec<Money>>,
+    /// The least and most for an amount of the buyer's own; both 0: only the amounts above.
+    pub gift_min: Option<Money>,
+    pub gift_max: Option<Money>,
+    /// Days a gift card counts; 0 is for ever.
+    pub gift_days: Option<i64>,
+    /// The most gift cards bought at once.
+    pub gift_most: Option<i64>,
+    /// Customers get something when a friend they sent buys.
+    pub referrals_on: Option<bool>,
+    /// What they get: credit (store credit) or coupon (a code made in Marketing).
+    pub referral_reward: Option<Reward>,
+    pub referral_amount: Option<Money>,
+    pub referral_coupon: Option<String>,
+    /// A coupon code for the friend's first order.
+    pub referral_friend_coupon: Option<String>,
+    /// What the products of the friend's order must cost.
+    pub referral_min_order: Option<Money>,
+    /// What customers send to friends, with {shop}, {code} and {link}.
+    pub referral_message: Option<String>,
+    /// Keep the carts of shoppers who gave their email.
+    pub carts_on: Option<bool>,
+    /// Hours until one email about a cart nobody ordered; 0 is only by hand.
+    pub cart_hours: Option<i64>,
+    /// A coupon code in that email.
+    pub cart_coupon: Option<String>,
 }
+
+/// One whole number of the settings: its key, where it goes, what was sent, the least and the most.
+type Number<'a> = (&'static str, &'a mut i64, Option<i64>, i64, i64);
 
 impl Settings {
     pub async fn of(records: &Records, org: &str) -> ApiResult<Self> {
@@ -293,17 +478,150 @@ impl Settings {
             "payLaterOn": p.pay_later, "payNote": p.pay_note, "holdDays": p.hold_days,
             "shoppersCancel": p.may_cancel, "reviewsOn": p.reviews, "stockAlertsOn": p.alerts,
             "customerEmails": p.emails, "teamEmail": p.team_email,
+            "testOn": p.test, "postcodesOnly": p.postcodes_only,
         });
-        for (k, v) in page.as_object().into_iter().flatten() {
+        let (g, r) = (&self.gifts, &self.referrals);
+        let programs = json!({
+            "accountsOn": self.accounts.on, "guestCheckout": self.accounts.guests,
+            "creditOn": self.credit.on, "creditDays": self.credit.days,
+            "giftCardsOn": g.on, "giftAmounts": g.amounts.iter().map(|a| money::major(*a)).collect::<Vec<_>>(),
+            "giftMin": money::major(g.min), "giftMax": money::major(g.max), "giftDays": g.days, "giftMost": g.most,
+            "referralsOn": r.on, "referralReward": r.reward, "referralAmount": money::major(r.amount),
+            "referralCoupon": r.coupon, "referralFriendCoupon": r.friend_coupon,
+            "referralMinOrder": money::major(r.min_order), "referralMessage": r.message,
+            "cartsOn": self.carts.on, "cartHours": self.carts.hours, "cartCoupon": self.carts.coupon,
+        });
+        for (k, v) in [page, programs]
+            .iter()
+            .filter_map(Value::as_object)
+            .flatten()
+        {
             out[k] = v.clone();
         }
         out
+    }
+
+    /// Applies what `p` says about accounts, store credit, gift cards, friends and carts.
+    fn programs(&mut self, p: &Patch, errors: &mut FieldErrors) {
+        for (to, from) in [
+            (&mut self.accounts.on, p.accounts_on),
+            (&mut self.accounts.guests, p.guest_checkout),
+            (&mut self.credit.on, p.credit_on),
+            (&mut self.gifts.on, p.gift_cards_on),
+            (&mut self.referrals.on, p.referrals_on),
+            (&mut self.carts.on, p.carts_on),
+            (&mut self.page.test, p.test_on),
+            (&mut self.page.postcodes_only, p.postcodes_only),
+        ] {
+            *to = from.unwrap_or(*to);
+        }
+        self.referrals.reward = p.referral_reward.unwrap_or(self.referrals.reward);
+        let r = &mut self.referrals;
+        for (key, to, from, max) in [
+            ("referralCoupon", &mut r.coupon, &p.referral_coupon, 60),
+            (
+                "referralFriendCoupon",
+                &mut r.friend_coupon,
+                &p.referral_friend_coupon,
+                60,
+            ),
+            ("referralMessage", &mut r.message, &p.referral_message, 500),
+            ("cartCoupon", &mut self.carts.coupon, &p.cart_coupon, 60),
+        ] {
+            if let Some(t) = from {
+                t.trim().clone_into(to);
+                if key != "referralMessage" {
+                    *to = to.to_uppercase();
+                }
+                if to.chars().count() > max {
+                    errors.insert(key.into(), format!("Use at most {max} characters."));
+                }
+            }
+        }
+        let of = |m: Option<Money>| m.map(|m| m.0);
+        let numbers: [Number<'_>; 8] = [
+            ("creditDays", &mut self.credit.days, p.credit_days, 0, 3650),
+            (
+                "giftMin",
+                &mut self.gifts.min,
+                of(p.gift_min),
+                0,
+                money::MAX,
+            ),
+            (
+                "giftMax",
+                &mut self.gifts.max,
+                of(p.gift_max),
+                0,
+                money::MAX,
+            ),
+            ("giftDays", &mut self.gifts.days, p.gift_days, 0, 3650),
+            ("giftMost", &mut self.gifts.most, p.gift_most, 1, 50),
+            (
+                "referralAmount",
+                &mut r.amount,
+                of(p.referral_amount),
+                1,
+                money::MAX,
+            ),
+            (
+                "referralMinOrder",
+                &mut r.min_order,
+                of(p.referral_min_order),
+                0,
+                money::MAX,
+            ),
+            ("cartHours", &mut self.carts.hours, p.cart_hours, 0, 720),
+        ];
+        for (key, to, from, min, max) in numbers {
+            let Some(v) = from else { continue };
+            if !(min..=max).contains(&v) {
+                let why = match key {
+                    "referralAmount" => "Enter an amount above 0.".to_owned(),
+                    _ => format!("Enter a whole number from {min} to {max}."),
+                };
+                errors.insert(key.into(), why);
+            }
+            *to = v;
+        }
+        if let Some(amounts) = &p.gift_amounts {
+            let mut amounts: Vec<i64> = amounts.iter().map(|a| a.0).collect();
+            amounts.sort_unstable();
+            amounts.dedup();
+            if amounts.len() > 12 || amounts.first() == Some(&0) {
+                let why = "Use at most 12 amounts above 0.";
+                errors.insert("giftAmounts".into(), why.into());
+            }
+            self.gifts.amounts = amounts;
+        }
+        if self.gifts.max < self.gifts.min {
+            let why = "Must be at least the smallest amount.";
+            errors.insert("giftMax".into(), why.into());
+        }
+        if self.gifts.amounts.is_empty() && self.gifts.max == 0 {
+            let why = "Give amounts to choose from, or a largest amount.";
+            errors.insert("giftAmounts".into(), why.into());
+        }
+        if !self.accounts.guests && !self.accounts.on {
+            let why = "Let shoppers sign in first, or nobody can order.";
+            errors.insert("guestCheckout".into(), why.into());
+        }
+        if self.referrals.on && !self.accounts.on {
+            let why = "Let shoppers sign in first: the reward goes to their account.";
+            errors.insert("referralsOn".into(), why.into());
+        }
+        let by_coupon = self.referrals.on && self.referrals.reward == Reward::Coupon;
+        if by_coupon && self.referrals.coupon.is_empty() {
+            let why = "Enter the code of a coupon from Marketing.";
+            errors.insert("referralCoupon".into(), why.into());
+        }
     }
 
     /// These settings with `p` applied, or every problem by field.
     pub fn with(&self, p: Patch) -> ApiResult<Self> {
         let mut errors = FieldErrors::new();
         let mut n = self.clone();
+        n.programs(&p, &mut errors);
         let mut text = |to: &mut String, from: Option<String>, key: &str, max: usize| {
             if let Some(t) = from {
                 let t = t.trim().to_owned();
@@ -503,10 +821,10 @@ impl Settings {
                 "Must be at least the smallest order, or 0 for any.".into(),
             );
         }
-        if n.page.pay_later && n.page.pay_note.is_empty() {
+        if (n.page.pay_later || n.gifts.on) && n.page.pay_note.is_empty() {
             errors.insert("payNote".into(), "Say how shoppers can pay.".into());
         }
-        if n.page.on && !n.page.cod && !n.page.pay_later {
+        if n.page.on && !n.page.cod && !n.page.pay_later && !n.page.test {
             errors.insert(
                 "codOn".into(),
                 "Choose at least one way to pay for the shop page.".into(),
@@ -662,6 +980,53 @@ mod tests {
         problem(json!({ "whatsapp": "call us" }), "whatsapp");
         problem(json!({ "teamEmail": "me" }), "teamEmail");
         problem(json!({ "holdDays": 366 }), "holdDays");
+    }
+
+    #[test]
+    fn checks_the_programs() {
+        let with = |v: Value| Settings::default().with(patch(v));
+        let s = with(json!({
+            "accountsOn": true, "guestCheckout": false, "creditDays": 90, "giftCardsOn": true,
+            "giftAmounts": [20, 5.5, 20], "giftMin": 0, "giftMax": 0, "referralsOn": true, "referralReward": "coupon",
+            "referralCoupon": " thanks10 ", "cartsOn": true, "cartHours": 0, "testOn": true, "postcodesOnly": true,
+            "payNote": "Send it to account 12.",
+        }))
+        .unwrap();
+        assert_eq!(s.gifts.amounts, [550, 2000]);
+        assert_eq!(s.referrals.coupon, "THANKS10");
+        assert_eq!(s.credit.days, 90);
+        assert!(s.page.test && s.page.postcodes_only && !s.accounts.guests);
+        let j = s.json();
+        assert_eq!(j["giftAmounts"], json!([5.5, 20]));
+        assert_eq!(
+            (&j["referralReward"], &j["testOn"]),
+            (&json!("coupon"), &json!(true))
+        );
+        for (v, k) in [
+            (json!({ "guestCheckout": false }), "guestCheckout"),
+            (json!({ "referralsOn": true }), "referralsOn"),
+            (json!({ "giftCardsOn": true }), "payNote"),
+            (
+                json!({ "accountsOn": true, "referralsOn": true, "referralReward": "coupon" }),
+                "referralCoupon",
+            ),
+            (json!({ "referralAmount": 0 }), "referralAmount"),
+            (
+                json!({ "referralMessage": "x".repeat(501) }),
+                "referralMessage",
+            ),
+            (json!({ "giftMost": 0 }), "giftMost"),
+            (json!({ "giftAmounts": [0] }), "giftAmounts"),
+            (
+                json!({ "giftAmounts": [], "giftMin": 0, "giftMax": 0 }),
+                "giftAmounts",
+            ),
+            (json!({ "giftMin": 10, "giftMax": 5 }), "giftMax"),
+            (json!({ "cartHours": 721 }), "cartHours"),
+        ] {
+            let fields = with(v).unwrap_err().extra.unwrap().1;
+            assert!(fields[k].is_string(), "{k}: {fields}");
+        }
     }
 
     #[test]

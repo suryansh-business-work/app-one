@@ -1,7 +1,7 @@
 /** What the shop page's API answers (`/api/public/shop/:org`, see the portal README). Amounts are in whole units of the currency. */
 import { request } from '@dashapp/platform-ui';
 import { createContext, useContext } from 'react';
-import type { Content, Pair } from '../api.ts';
+import type { Address, Content, Pair, SavedAddress } from '../api.ts';
 import type { StoredState } from './stored.ts';
 
 export type Category = { id: string; slug: string; name: string; parent: string | null; description: string | null; image: string | null; menu: boolean };
@@ -12,6 +12,13 @@ export type Facts = {
   legalName: string; taxNumber: string; whatsapp: string; socialLinks: string[]; categories: Category[]; brands: Group[]; collections: Group[];
   pages: Array<{ slug: string; title: string; footer: boolean }>; productTypes: Option[]; returnReasons: Option[]; pricesIncludeTax: boolean; minOrder: number;
   maxPerLine: number; returnsOn: boolean; returnDays: number; codOn: boolean; payLaterOn: boolean; payNote: string; reviewsOn: boolean; alertsOn: boolean;
+  accountsOn: boolean; guestCheckout: boolean; creditOn: boolean; giftCardsOn: boolean; cartsOn: boolean; referralsOn: boolean;
+  /** Orders are only for trying the shop out. */
+  testOn: boolean; occasion: Occasion | null;
+};
+/** How the shop dresses up today. `background` and `logo` are pictures of the shop. */
+export type Occasion = {
+  name: string; greeting: string | null; announcement: string | null; colour: string | null; effect: string | null; background: string | null; logo: string | null;
 };
 
 /** A product in a list. `variant` is set when there is only one to buy; `from`: others cost more. */
@@ -43,7 +50,7 @@ export type Reviews = {
 };
 
 export type Rate = { id: string; name: string; amount: number; deliveryTime: string | null };
-export type DeliveryAnswer = { delivers: boolean; rates: Rate[]; cod: boolean };
+export type DeliveryAnswer = { delivers: boolean; rates: Rate[]; cod: boolean; place: string | null; days: number | null };
 export type CartLine = {
   variant: string; quantity: number; gone: boolean; problem: string | null;
   slug?: string; title?: string; image?: string | null; price?: number; total?: number; most?: number;
@@ -53,6 +60,8 @@ export type Quote = {
   lines: CartLine[]; subtotal: number; total: number; shippingRates: Rate[]; problem?: string; couponProblem?: string; discount?: number; coupon?: string | null;
   shipping?: number; shippingRate?: string | null; shippingName?: string; fee?: number; tax?: number; pricesIncludeTax?: boolean; delivers?: boolean;
   cod?: { ok: boolean; why: string | null; fee: number };
+  /** The shopper's store credit, what of it is used, and what is left to pay. */
+  credit?: number; creditUsed?: number; due?: number; deliveryDays?: number | null;
 };
 
 export type OrderLine = {
@@ -63,7 +72,27 @@ export type Order = {
   subtotal: number; discount: number; code: string | null; shipping: number; shippingName: string; fee: number; tax: number; pricesIncludeTax: boolean; total: number; due: number;
   payOnDelivery: boolean; payNote: string | null; courier: string | null; trackingNumber: string | null; trackingUrl: string | null; email: string; city: string;
   canCancel: boolean; canReturn: boolean; returns: Array<{ number: string; status: string; items: string; refundAmount: number | null }>;
-  name?: string; phone?: string; delivery?: Place;
+  name?: string; phone?: string; delivery?: Place; creditUsed: number; test: boolean;
+  /** A refund can become store credit. */
+  toCredit: boolean;
+};
+
+/** Who is signed in to the shop. `points` is null in a shop without points. */
+export type Account = {
+  name: string; email: string; phone: string | null; marketing: boolean; addresses: SavedAddress[]; creditOn: boolean; credit: number; points: number | null; pointsWorth: number;
+  referral: {
+    code: string; link: string; message: string; reward: number | null; minOrder: number; joined: number; bought: number; earned: number; welcome: string | null;
+  } | null;
+};
+type Page<T> = { items: T[]; total: number; pages: number };
+export type MyOrders = Page<{ number: string; status: string; paymentStatus: string; items: string; total: number; placedAt: string }>;
+export type MyReturns = Page<{ number: string; orderNumber: string; status: string; items: string; refundAmount: number | null; openedAt: string }>;
+export type MyCredit = Page<{ id: string; kind: string; amount: number; balance: number; order: string | null; until: string | null; at: string }> & {
+  credit: number; ends: { until: string; amount: number } | null;
+};
+export type GiftOffer = {
+  on: boolean; amounts: number[]; min: number; max: number; days: number; most: number; payNote: string;
+  designs: Array<{ id: string; name: string; occasion: string | null; colour: string | null; image: string | null }>;
 };
 /** What shows that an order is the shopper's. */
 export type Proof = { order: string; key?: string; email?: string; phone?: string };
@@ -73,11 +102,17 @@ export type Place = Record<(typeof PLACE_PARTS)[number], string>;
 export type Contact = { name: string; email: string; phone: string; delivery: Place };
 export const NOBODY: Contact = { name: '', email: '', phone: '', delivery: { line1: '', line2: '', city: '', region: '', postalCode: '', country: '' } };
 
+/** The parts of a saved address the checkout asks for. */
+export const placeOf = (a: Address): Place => Object.fromEntries(PLACE_PARTS.map((p) => [p, a[p]])) as Place;
+
 export const shopApi = (org: string): string => `/api/public/shop/${encodeURIComponent(org)}`;
 export const post = <T>(path: string, body: unknown): Promise<T> => request<T>(path, { method: 'POST', body });
 
 /** The open shop, for every page of it. */
-export type Shop = StoredState & { org: string; api: string; facts: Facts; money: (amount: number) => string; image: (id: string) => string };
+export type Shop = StoredState & { org: string; api: string; facts: Facts; money: (amount: number) => string; image: (id: string) => string;
+  /** Who is signed in, null for a guest; `asking` until that is known. */
+  account: Account | null; asking: boolean; setAccount: (account: Account | null) => void;
+};
 export const ShopContext = createContext<Shop | null>(null);
 export const useStore = (): Shop => useContext(ShopContext)!;
 

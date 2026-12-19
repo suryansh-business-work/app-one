@@ -52,9 +52,18 @@ pub struct Letter {
     pub rows: Vec<(String, String)>,
     /// Label and address of the one thing to do.
     pub button: Option<(&'static str, String)>,
+    /// An address of the shop's own picture over the text.
+    pub picture: Option<String>,
+    /// The link that ends emails like this one.
+    pub stop: Option<String>,
     /// The order's record id.
     pub order: Option<String>,
+    /// The text holds a code or a private link: only Communications gets it, it is not kept here.
+    pub secret: bool,
 }
+
+/// What is kept of an email with a code in it.
+const HIDDEN: &str = "This email holds a code or a private link, so its text is not kept.";
 
 impl Letter {
     fn html(&self, shop: &str) -> String {
@@ -64,6 +73,12 @@ impl Letter {
              <p style=\"margin:0 0 16px;font-weight:bold\">{}</p>",
             escape(shop)
         );
+        if let Some(url) = &self.picture {
+            out += &format!(
+                "<img src=\"{}\" alt=\"\" style=\"display:block;max-width:100%;margin:0 0 16px\">",
+                escape(url)
+            );
+        }
         out += &p(format!("Hello {}", self.name.trim()).trim_end());
         for line in self.lines.iter().filter(|l| !l.is_empty()) {
             out += &p(line);
@@ -81,6 +96,12 @@ impl Letter {
         }
         if let Some((label, url)) = &self.button {
             out += &button(label, url);
+        }
+        if let Some(url) = &self.stop {
+            out += &format!(
+                "<p style=\"margin:16px 0 0;font-size:12px\"><a href=\"{}\">Do not remind me again</a></p>",
+                escape(url)
+            );
         }
         out + "</div>"
     }
@@ -105,8 +126,14 @@ impl Letter {
         ] {
             v.insert(k.into(), x);
         }
-        tx.create::<Value>(MODULE, &v, None, true).await?;
-        Ok(())
+        if !self.secret {
+            tx.create::<Value>(MODULE, &v, None, true).await?;
+            return Ok(());
+        }
+        let mut kept = v.clone();
+        kept.insert("body".into(), json!(HIDDEN));
+        let stored = tx.create::<Value>(MODULE, &kept, None, false).await?;
+        tx.announce(MODULE, &stored, v).await
     }
 }
 
@@ -318,12 +345,18 @@ mod tests {
             lines: vec!["One & two".into(), String::new()],
             rows: vec![("1 x Mug".into(), "100".into())],
             button: Some(("Open", "https://x.example/?a=1&b=2".into())),
+            picture: Some("https://x.example/a.png".into()),
+            stop: Some("https://x.example/stop".into()),
             ..Letter::default()
         };
         let html = l.html("Mitra's");
         assert!(html.contains("Hello &lt;b&gt;Asha") && html.contains("One &amp; two"));
         assert!(html.contains("a=1&amp;b=2") && html.contains("<td"));
-        assert_eq!(html.matches("<p ").count(), 5);
+        assert_eq!(html.matches("<p ").count(), 6);
+        assert!(
+            html.contains("<img src=\"https://x.example/a.png\"")
+                && html.contains("remind me again")
+        );
         assert!(!Letter::default().html("X").contains("<table"));
         assert_eq!(link_part("A/1"), "A%2F1");
     }

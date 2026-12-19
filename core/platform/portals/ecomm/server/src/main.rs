@@ -4,21 +4,28 @@
 //! routes and tools, in transactions: what an order costs is worked out here in whole minor units, and two orders
 //! cannot sell the same last piece.
 
+mod accounts;
 mod ai;
 mod alerts;
 mod bulk;
+mod carts;
 mod collections;
 mod coupons;
+mod credit;
 mod customers;
 mod dashboard;
+mod giftcards;
 mod guard;
 mod links;
 mod mcp;
 mod money;
 mod notices;
 mod orders;
+mod own;
+mod postcodes;
 mod pricing;
 mod products;
+mod referrals;
 mod returns;
 mod reviews;
 mod routes;
@@ -67,6 +74,7 @@ async fn indexes(records: &Records) -> Result<(), mongodb::error::Error> {
         ("orders", "detail.key"),
         ("returns", "values.number"),
         ("customers", "values.email"),
+        ("customers", "detail.code"),
     ] {
         let only = doc! { "deletedAt": Bson::Null, key: { "$type": "string" } };
         records.coll(module).create_index(unique(key, only)).await?;
@@ -83,6 +91,76 @@ async fn indexes(records: &Records) -> Result<(), mongodb::error::Error> {
             .keys(doc! { "orgId": 1, key: 1 })
             .build();
         records.coll(module).create_index(index).await?;
+    }
+    for (coll, key, only_one) in [
+        (
+            credit::ENTRIES,
+            doc! { "orgId": 1, "customer": 1, "at": -1 },
+            false,
+        ),
+        (credit::ENTRIES, doc! { "orgId": 1, "at": -1 }, false),
+        (
+            accounts::CODES,
+            doc! { "orgId": 1, "email": 1, "createdAt": -1 },
+            false,
+        ),
+        (
+            accounts::SESSIONS,
+            doc! { "orgId": 1, "customer": 1 },
+            false,
+        ),
+        (giftcards::COLL, doc! { "orgId": 1, "number": 1 }, true),
+        (giftcards::COLL, doc! { "orgId": 1, "purchase": 1 }, false),
+        (giftcards::COLL, doc! { "status": 1, "sendOn": 1 }, false),
+        (referrals::COLL, doc! { "orgId": 1, "friend": 1 }, true),
+        (referrals::COLL, doc! { "orgId": 1, "referrer": 1 }, false),
+        (carts::COLL, doc! { "orgId": 1, "email": 1 }, true),
+        (carts::COLL, doc! { "orgId": 1, "touchedAt": -1 }, false),
+        (postcodes::COLL, doc! { "orgId": 1, "plain": 1 }, true),
+    ] {
+        let index = IndexModel::builder()
+            .keys(key)
+            .options(IndexOptions::builder().unique(only_one).build())
+            .build();
+        records
+            .db
+            .collection::<Document>(coll)
+            .create_index(index)
+            .await?;
+    }
+    // Only where there is a value: a purchase's key, a card's code, a reminder's link.
+    for (coll, key) in [
+        (giftcards::COLL, "key"),
+        (giftcards::COLL, "hash"),
+        (carts::COLL, "token"),
+    ] {
+        let index = unique(key, doc! { key: { "$type": "string" } });
+        records
+            .db
+            .collection::<Document>(coll)
+            .create_index(index)
+            .await?;
+    }
+    // What is over goes by itself; asked codes stay an hour longer, to count them.
+    for (coll, key, seconds) in [
+        (accounts::CODES, "expiresAt", 3600),
+        (accounts::SESSIONS, "expiresAt", 0),
+        (carts::COLL, "expiresAt", 0),
+        (giftcards::WRONG, "until", 0),
+    ] {
+        let index = IndexModel::builder()
+            .keys(doc! { key: 1 })
+            .options(
+                IndexOptions::builder()
+                    .expire_after(Duration::from_secs(seconds))
+                    .build(),
+            )
+            .build();
+        records
+            .db
+            .collection::<Document>(coll)
+            .create_index(index)
+            .await?;
     }
     Ok(())
 }
@@ -120,6 +198,17 @@ impl Extension for Ecomm {
                 Duration::from_secs(3600),
                 orders::steps::sweep,
             ),
+            Schedule::every(
+                "ecomm.store-credit",
+                Duration::from_secs(3600),
+                credit::sweep,
+            ),
+            Schedule::every(
+                "ecomm.gift-cards",
+                Duration::from_secs(900),
+                giftcards::sweep,
+            ),
+            Schedule::every("ecomm.carts", Duration::from_secs(900), carts::sweep),
         ]
     }
 

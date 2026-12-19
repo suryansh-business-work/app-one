@@ -5,24 +5,29 @@ use portal_engine::events::Envelope;
 use portal_engine::testing::McpClient;
 
 /// Calls tools with the arguments every call needs.
-struct Tools(McpClient);
+pub(super) struct Tools(pub(super) McpClient);
 
 impl Tools {
-    async fn tried(&mut self, name: &str, mut args: Value, extra: Value) -> Result<Value, String> {
+    pub(super) async fn tried(
+        &mut self,
+        name: &str,
+        mut args: Value,
+        extra: Value,
+    ) -> Result<Value, String> {
         args["org"] = json!(ORG);
         let extra = extra.as_object().unwrap().clone();
         args.as_object_mut().unwrap().extend(extra);
         self.0.call(name, args).await
     }
-    async fn read(&mut self, name: &str, args: Value) -> Value {
+    pub(super) async fn read(&mut self, name: &str, args: Value) -> Value {
         let a = self.tried(name, args, json!({})).await;
         a.unwrap_or_else(|e| panic!("{name}: {e}"))
     }
-    async fn write(&mut self, name: &str, args: Value) -> Value {
+    pub(super) async fn write(&mut self, name: &str, args: Value) -> Value {
         let a = self.tried(name, args, json!({ "reason": "A test" })).await;
         a.unwrap_or_else(|e| panic!("{name}: {e}"))
     }
-    async fn confirmed(&mut self, name: &str, args: Value) -> Value {
+    pub(super) async fn confirmed(&mut self, name: &str, args: Value) -> Value {
         let extra = json!({ "reason": "A test", "confirm": true });
         let a = self.tried(name, args, extra).await;
         a.unwrap_or_else(|e| panic!("{name}: {e}"))

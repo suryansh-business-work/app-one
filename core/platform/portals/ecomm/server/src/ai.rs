@@ -1,5 +1,7 @@
-//! The AI writer of product texts. It only suggests: nothing is saved until a person does.
+//! What the AI is asked: to write product texts, and to list the postal codes of a place ([`postcodes`]). It only
+//! suggests: nothing is saved until a person does.
 
+use crate::postcodes;
 use crate::products::{Content, Detail, MISSING, MODULE};
 use crate::tx;
 use crate::util::{clean, s};
@@ -28,6 +30,19 @@ pub fn prompts() -> Vec<PromptDef> {
         )
         .describe("Carries what is known about the product and what the person asked for.")
         .require(&["name"]),
+        PromptDef::system(
+            postcodes::SYSTEM,
+            "Postal codes of a place",
+            "You list postal codes for a shop that says where it delivers. Use only codes you are sure of, in the country that is named or meant; leave out what you would have to guess.\nAnswer with strict JSON: places, a list of at most 200 items with code, area (the part of the city it covers), city and region (the state).",
+        )
+        .describe("How the AI fills in postal codes the shop delivers to."),
+        PromptDef::user(
+            postcodes::ASK,
+            "Postal codes of a place: request",
+            "List the postal codes of: {{place}}",
+        )
+        .describe("Carries the place the person named.")
+        .require(&["place"]),
     ]
 }
 

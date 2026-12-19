@@ -62,6 +62,10 @@ const MOST_SAVED = 60;
 
 export type StoredState = {
   cart: Want[]; pieces: number; coupon: string; saved: string[]; orders: OwnOrder[]; contact: Contact | null;
+  /** The code of the friend whose link was followed. */
+  friend: string; setFriend: (code: string) => void;
+  /** Puts what a reminder brings back in the cart, beside what is in it now. */
+  refill: (lines: Want[]) => void;
   /** Puts more of a variant in the cart. */
   add: (variant: string, quantity: number) => void;
   /** How many of a variant; 0 takes it out. */
@@ -78,11 +82,14 @@ export function useStored(org: string): StoredState {
   const [saved, setSaved] = useKept(org, 'saved', NO_SLUGS);
   const [orders, setOrders] = useKept(org, 'orders', NO_ORDERS);
   const [contact, setContact] = useKept<Contact | null>(org, 'contact', null);
+  const [friend, changeFriend] = useKept(org, 'friend', '');
   const setQuantity = (variant: string, quantity: number) => setCart((now) => (quantity > 0
     ? now.map((l) => (l.variant === variant ? { variant, quantity } : l))
     : now.filter((l) => l.variant !== variant)));
   return {
-    cart, coupon, saved, orders, contact, setQuantity,
+    cart, coupon, saved, orders, contact, friend, setQuantity,
+    setFriend: (code) => changeFriend(() => code),
+    refill: (lines) => setCart((now) => [...lines, ...now.filter((l) => !lines.some((b) => b.variant === l.variant))]),
     pieces: cart.reduce((sum, l) => sum + l.quantity, 0),
     add: (variant, quantity) => setCart((now) => (now.some((l) => l.variant === variant)
       ? now.map((l) => (l.variant === variant ? { variant, quantity: l.quantity + quantity } : l))

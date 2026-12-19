@@ -1,5 +1,5 @@
-/** The shop's settings: the page shoppers open, how they pay, what stands on invoices, how orders are counted and taxed, returns, stock, emails and loyalty points. */
-import { ApiError, Card, errorMessage, moneyLabel, notifySuccess, request, SectionHeader, useApi } from '@dashapp/platform-ui';
+/** The shop's settings: the page shoppers open, how they pay, what stands on invoices, how orders are counted and taxed, returns, stock, emails, and what keeps customers: accounts, points, store credit, gift cards, friends and reminders. */
+import { ApiError, Card, errorMessage, moneyLabel, notifySuccess, request, SectionHeader, useApi, useConfirm } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -10,10 +10,15 @@ import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useState, type FormEvent } from 'react';
 import { isAmount, isCount, linesOf, type Settings } from './api.ts';
-import { Field, Loaded, Row, Toggle, useShop, type Errors } from './common.tsx';
+import { act, Choice, Field, Loaded, Row, Toggle, useShop, type Errors } from './common.tsx';
 
 type Key = Exclude<keyof Settings, 'version' | 'publishNeeds'>;
-type Item = { key: Key; label: string; help?: string; kind?: 'long' | 'lines' | 'amount' | 'count' | 'switch'; when?: Key };
+type Form = Record<Key, string | boolean>;
+type Item = {
+  key: Key; label: string; help?: string; kind?: 'long' | 'lines' | 'amounts' | 'amount' | 'count' | 'switch' | 'choice'; options?: Array<{ value: string; label: string }>;
+  /** Shown only while this is on, or while this says so. */
+  when?: Key | ((form: Form) => boolean);
+};
 
 const CARDS: Array<[string, Item[]]> = [
   ['The shop', [
@@ -43,8 +48,11 @@ const CARDS: Array<[string, Item[]]> = [
     { key: 'codMax', label: 'Pay on delivery up to ({currency})', kind: 'amount', help: '0 for any amount.', when: 'codOn' },
     { key: 'codBlocked', label: 'No pay on delivery at postal codes starting with', kind: 'lines', help: 'One per line.', when: 'codOn' },
     { key: 'payLaterOn', label: 'Shoppers may order first and pay afterwards', kind: 'switch', help: 'By a bank transfer or a payment link, say.' },
-    { key: 'payNote', label: 'How to pay', kind: 'long', help: 'Shown after ordering and in the email: an account number, a payment link.', when: 'payLaterOn' },
+    { key: 'payNote', label: 'How to pay', kind: 'long', help: 'Shown after ordering and in the email: an account number, a payment link.', when: (f) => f.payLaterOn === true || f.giftCardsOn === true },
     { key: 'holdDays', label: 'Days an unpaid order waits', kind: 'count', help: 'Then it is cancelled and its products are free again. 0 for ever.', when: 'payLaterOn' },
+  ]],
+  ['Trying the shop out', [
+    { key: 'testOn', label: 'Test mode', kind: 'switch', help: 'Every order on the shop page is only a test: nothing is sold, no stock moves and no money is counted.' },
   ]],
   ['Emails', [
     { key: 'customerEmails', label: 'Email customers about their orders, returns and refunds', kind: 'switch', help: 'The Communications portal sends them.' },
@@ -56,6 +64,7 @@ const CARDS: Array<[string, Item[]]> = [
     { key: 'orderPrefix', label: 'Order numbers start with' },
     { key: 'maxPerLine', label: 'Most pieces of one variant in an order', kind: 'count' },
     { key: 'minOrder', label: 'Smallest order ({currency})', kind: 'amount', help: '0 for none.' },
+    { key: 'postcodesOnly', label: 'Deliver only to the postal codes of the list', kind: 'switch', help: 'The list is under Postal codes.' },
   ]],
   ['Tax and totals', [
     { key: 'pricesIncludeTax', label: 'Product prices already include tax', kind: 'switch', help: 'Orders that exist keep how they were counted.' },
@@ -78,17 +87,46 @@ const CARDS: Array<[string, Item[]]> = [
     { key: 'minPoints', label: 'Fewest points used at once', kind: 'count', when: 'loyaltyOn' },
     { key: 'maxPointsPercent', label: 'Most of an order points may pay (%)', kind: 'count', when: 'loyaltyOn' },
   ]],
+  ['Customer accounts', [
+    { key: 'accountsOn', label: 'Shoppers may sign in with a code from their email', kind: 'switch', help: 'They see their orders, returns, addresses, points and store credit.' },
+    { key: 'guestCheckout', label: 'Others may order without signing in', kind: 'switch', when: 'accountsOn' },
+  ]],
+  ['Store credit', [
+    { key: 'creditOn', label: 'Customers may pay with store credit on the shop page', kind: 'switch', help: 'They need to sign in for it.' },
+    { key: 'creditDays', label: 'Days credit can be used', kind: 'count', help: '0 for ever. For credit that is given from now on.' },
+  ]],
+  ['Gift cards', [
+    { key: 'giftCardsOn', label: 'Shoppers may buy gift cards', kind: 'switch', help: 'The code goes out once you record the payment. How they look is under Gift card designs.' },
+    { key: 'giftAmounts', label: 'Amounts to choose from ({currency})', kind: 'amounts', help: 'One per line, at most 12.', when: 'giftCardsOn' },
+    { key: 'giftMin', label: 'Own amount from ({currency})', kind: 'amount', when: 'giftCardsOn' },
+    { key: 'giftMax', label: 'Own amount up to ({currency})', kind: 'amount', help: '0: only the amounts above.', when: 'giftCardsOn' },
+    { key: 'giftDays', label: 'Days a gift card can be used', kind: 'count', help: '0 for ever.', when: 'giftCardsOn' },
+    { key: 'giftMost', label: 'Most gift cards bought at once', kind: 'count', when: 'giftCardsOn' },
+  ]],
+  ['Friends', [
+    { key: 'referralsOn', label: 'Customers get something when a friend they sent buys', kind: 'switch', help: 'Once per friend, when the first order is delivered and paid.' },
+    { key: 'referralReward', label: 'They get', kind: 'choice', options: [{ value: 'credit', label: 'Store credit' }, { value: 'coupon', label: 'A coupon' }], when: 'referralsOn' },
+    { key: 'referralAmount', label: 'Store credit for a friend ({currency})', kind: 'amount', when: (f) => f.referralsOn === true && f.referralReward === 'credit' },
+    { key: 'referralCoupon', label: 'Coupon code for a friend', help: 'A code made in Marketing.', when: (f) => f.referralsOn === true && f.referralReward === 'coupon' },
+    { key: 'referralFriendCoupon', label: 'Coupon code the friend gets', help: 'For the first order. Left empty for none.', when: 'referralsOn' },
+    { key: 'referralMinOrder', label: 'The friend must buy for at least ({currency})', kind: 'amount', help: '0 for any order.', when: 'referralsOn' },
+    { key: 'referralMessage', label: 'What customers send to friends', kind: 'long', help: '{shop}, {code} and {link} are filled in. Left empty for a short text.', when: 'referralsOn' },
+  ]],
+  ['Carts left behind', [
+    { key: 'cartsOn', label: 'Keep the carts of shoppers who gave their email', kind: 'switch' },
+    { key: 'cartHours', label: 'Hours until one reminder goes out', kind: 'count', help: '0: only by hand, under Carts left behind.', when: 'cartsOn' },
+    { key: 'cartCoupon', label: 'Coupon code in the reminder', help: 'Left empty for none.', when: 'cartsOn' },
+  ]],
 ];
 const ITEMS = CARDS.flatMap(([, items]) => items);
 /** What a product can be asked to have before it goes on sale; it always needs a price. */
 const NEEDS: Array<[string, string]> = [['photo', 'A photo'], ['category', 'A category'], ['description', 'A description'], ['stock', 'Something in stock']];
 
 /** What takes the whole width of its card. */
-const WIDE = ['long', 'lines', 'switch'];
+const WIDE = ['long', 'lines', 'amounts', 'switch'];
 
-type Form = Record<Key, string | boolean>;
 /** What only matters while something is on is hidden, and left as it is, while it is off. */
-const shown = (item: Item, form: Form) => !item.when || form[item.when] === true;
+const shown = ({ when }: Item, form: Form) => !when || (typeof when === 'function' ? when(form) : form[when] === true);
 const formOf = (s: Settings): Form => Object.fromEntries(ITEMS.map(({ key }) => {
   const value = s[key];
   if (Array.isArray(value)) return [key, value.join('\n')];
@@ -103,6 +141,7 @@ function SettingsForm({ start, manager }: Readonly<{ start: Settings; manager: b
   const [errors, setErrors] = useState<Errors>({});
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const confirm = useConfirm();
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -111,7 +150,8 @@ function SettingsForm({ start, manager }: Readonly<{ start: Settings; manager: b
       const value = form[key];
       if (kind === 'amount' && !isAmount(String(value))) found[key] = 'Enter a number such as 120 or 99.50.';
       if (kind === 'count' && !isCount(String(value))) found[key] = 'Enter a whole number.';
-      if (kind === 'lines') return [key, linesOf(String(value))];
+      if (kind === 'amounts' && !linesOf(String(value)).every(isAmount)) found[key] = 'Enter one amount per line, such as 500.';
+      if (kind === 'lines' || kind === 'amounts') return [key, linesOf(String(value))];
       return [key, kind === 'count' ? Number(value) : value];
     }));
     setErrors(found);
@@ -130,6 +170,11 @@ function SettingsForm({ start, manager }: Readonly<{ start: Settings; manager: b
     return setBusy(false);
   };
 
+  const clear = async () => {
+    if (!await confirm({ title: 'Delete the test orders?', message: 'Every test order and its returns. Real orders stay.', confirmLabel: 'Delete', destructive: true })) return;
+    await act(() => request(`${api}/test-orders/delete`, { method: 'POST', body: {} }), 'The test orders were deleted.');
+  };
+
   const set = (key: Key) => (value: string | boolean) => setForm((now) => ({ ...now, [key]: value }));
   return (
     <form onSubmit={(event) => void submit(event)} noValidate>
@@ -140,15 +185,17 @@ function SettingsForm({ start, manager }: Readonly<{ start: Settings; manager: b
             <Row>
               {items.filter((i) => shown(i, form)).map((i) => (
                 <Box key={i.key} sx={{ gridColumn: WIDE.includes(i.kind ?? '') ? '1 / -1' : undefined }}>
+                  {i.kind === 'choice' && <Choice label={i.label} value={String(form[i.key])} onChange={set(i.key)} options={i.options!} />}
                   {i.kind === 'switch'
-                    ? <Toggle label={i.label} value={form[i.key] === true} onChange={set(i.key)} help={i.help} disabled={!manager} />
-                    : <Field label={moneyLabel(i.label)} value={String(form[i.key])} onChange={set(i.key)} help={i.help} error={errors[i.key]} multiline={i.kind === 'long' || i.kind === 'lines'} disabled={!manager} />}
+                    ? <Toggle label={i.label} value={form[i.key] === true} onChange={set(i.key)} help={errors[i.key] ?? i.help} disabled={!manager} />
+                    : i.kind !== 'choice' && <Field label={moneyLabel(i.label)} value={String(form[i.key])} onChange={set(i.key)} help={i.help} error={errors[i.key]} multiline={WIDE.includes(i.kind ?? '')} disabled={!manager} />}
                 </Box>
               ))}
             </Row>
             {title === 'Shop page' && form.pageOn === true && (
               <Typography variant="body2" sx={{ mt: 1.5 }}>Its address, once saved: <Link href={`/p/${org}`} target="_blank" rel="noopener">{`${window.location.origin}/p/${org}`}</Link></Typography>
             )}
+            {title === 'Trying the shop out' && manager && <Button size="small" color="inherit" onClick={() => void clear()}>Delete the test orders</Button>}
             {title === 'Products and stock' && (
               <Box role="group" aria-label="Before a product goes on sale" sx={{ mt: 1.5 }}>
                 <Typography variant="body2">Before a product goes on sale it needs a price and</Typography>

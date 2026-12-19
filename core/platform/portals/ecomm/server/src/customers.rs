@@ -1,8 +1,11 @@
-//! Customers of the shop, what they bought and their loyalty points. Points change only here, together with a line in
+//! Customers of the shop, what they bought, their addresses and their loyalty points. Points change only here, together with a line in
 //! the log, and never go below zero.
 
+use crate::credit;
 use crate::in_tx;
 use crate::money;
+use crate::orders::Address;
+use crate::own::Find;
 use crate::settings::Settings;
 use crate::tx::{self, Save, Stored, Tx, checked, same_version};
 use crate::util::{Values, bad_field, clean, conflict, int, opt, s};
@@ -11,7 +14,7 @@ use mongodb::bson::{Bson, DateTime, Document, doc};
 use portal_engine::error::ApiResult;
 use portal_engine::records::{Actor, Records};
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 pub const MODULE: &str = "customers";
@@ -32,6 +35,40 @@ const EDITABLE: [&str; 12] = [
     "marketing",
 ];
 
+/// Store credit that can be used until the same day.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Lot {
+    /// Minor units.
+    pub left: i64,
+    /// The last day, None for ever.
+    pub until: Option<String>,
+}
+
+/// An address a customer keeps in their account.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Saved {
+    pub id: String,
+    /// Home, Office.
+    pub label: String,
+    pub address: Address,
+    /// The one the checkout starts with.
+    pub main: bool,
+}
+
+/// What the shop keeps of a customer besides the plain fields.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Detail {
+    /// All store credit, minor units: the sum of `lots`.
+    pub credit: i64,
+    pub lots: Vec<Lot>,
+    pub addresses: Vec<Saved>,
+    /// What friends type in to say who sent them.
+    pub code: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct Input {
@@ -42,7 +79,7 @@ pub struct Input {
 }
 
 /// The customer with this email, or this phone number when there is no email.
-async fn known(tx: &mut Tx<'_>, email: &str, phone: &str) -> ApiResult<Option<Stored>> {
+pub async fn known(tx: &mut Tx<'_>, email: &str, phone: &str) -> ApiResult<Option<Stored>> {
     let mut filter = doc! { "orgId": tx.org, "deletedAt": Bson::Null };
     if !email.is_empty() {
         filter.insert("values.email", email);
@@ -118,6 +155,9 @@ pub async fn delete(records: &Records, org: &str, id: &str, actor: &Actor) -> Ap
             return Err(conflict(
                 "This customer has orders, so their record stays with them.",
             ));
+        }
+        if c.detail::<Detail>()?.credit > 0 {
+            return Err(conflict("This customer still has store credit."));
         }
         tx.delete(MODULE, &c).await
     })
@@ -294,8 +334,17 @@ pub async fn view(records: &Records, org: &str, id: &str) -> ApiResult<Value> {
         Some(email) => latest(records, org, "reviews", doc! { "values.email": email }).await?,
         None => Vec::new(),
     };
+    let d: Detail = c.detail()?;
+    let theirs = Find {
+        customer: id.to_owned(),
+        page_size: Some(50),
+        ..Find::default()
+    };
     Ok(json!({
         "record": c.view.json(),
+        "credit": money::major(credit::of(&c)?),
+        "creditLog": credit::list(records, org, &theirs).await?["items"],
+        "addresses": d.addresses,
         "orders": orders,
         "returns": returns,
         "reviews": reviews,

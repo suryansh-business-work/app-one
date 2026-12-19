@@ -105,6 +105,8 @@ function Delivery({ variant }: Readonly<{ variant: ItemVariant }>) {
           <Stack spacing={0.5} sx={{ mt: 1 }}>
             {answer.rates.length === 0 && <Typography variant="body2">The shop delivers there.</Typography>}
             {answer.rates.map((r) => <Typography key={r.id} variant="body2">{r.name}: {r.amount > 0 ? money(r.amount) : 'free'}{r.deliveryTime && `, ${r.deliveryTime}`}</Typography>)}
+            {answer.place && <Typography variant="body2">{answer.place}</Typography>}
+            {answer.days && <Typography variant="body2">It takes about {answer.days} {answer.days === 1 ? 'day' : 'days'}.</Typography>}
             {answer.cod && <Typography variant="body2">You can pay when it arrives.</Typography>}
           </Stack>
         )}

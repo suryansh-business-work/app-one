@@ -5,16 +5,18 @@ mod shape;
 pub mod steps;
 
 use crate::coupons;
+use crate::credit;
 use crate::customers::{self, Who};
-use crate::money::{self, MAX};
+use crate::money::{self, MAX, Money};
 use crate::notices;
+use crate::own;
 use crate::pricing::{self, Item, Terms};
 use crate::products;
 use crate::settings::Settings;
 use crate::stock::{self, Change, Why};
 use crate::tx::{self, Save, Stored, Tx, checked, next_number, same_version};
 use crate::util::{Values, bad_field, clean, conflict, int, now_iso, opt, s, yes};
-use crate::{in_tx, returns};
+use crate::{carts, in_tx, returns};
 use futures::TryStreamExt;
 use mongodb::bson::{Bson, Document, doc};
 use portal_engine::error::{ApiError, ApiResult};
@@ -324,7 +326,27 @@ async fn work_out(
     for (l, p) in lines.iter_mut().zip(&priced.lines) {
         (l.gross, l.off, l.tax, l.total) = (p.gross, p.off, p.tax, p.total);
     }
+    // What a placed order took stays with it; a new one takes it when it is saved.
+    let credit = match old {
+        Some(o) => (o.credit_used, o.credit_back),
+        None => (input.credit.0, 0),
+    };
+    if old.is_none() && credit.0 > 0 {
+        if credit.0 > priced.total {
+            return Err(bad_field("credit", "This is more than the order costs."));
+        }
+        let Some(id) = input.customer.as_deref().filter(|c| !c.is_empty()) else {
+            let why = "Choose the customer whose store credit is used.";
+            return Err(bad_field("credit", why));
+        };
+        let who = tx.live(customers::MODULE, id, customers::MISSING).await?;
+        if credit::of(&who)? < credit.0 {
+            return Err(credit::too_much(&who, tx));
+        }
+    }
     let detail = Detail {
+        credit_used: credit.0,
+        credit_back: credit.1,
         lines,
         delivery,
         billing: input
@@ -393,6 +415,9 @@ pub async fn quote(
         l["short"] = json!(!free && l["quantity"].as_i64().unwrap_or(0) > left);
     }
     out["shippingRates"] = rates_json(&d.rates);
+    if old.is_none() {
+        out["due"] = money::major(d.detail.total - d.detail.credit_used);
+    }
     out["pointsEarned"] = json!(customers::earned_for(
         d.detail.total - d.detail.shipping - d.detail.fee,
         &settings
@@ -485,18 +510,29 @@ pub async fn place_from(
     if !settings.open {
         return Err(conflict("The shop is closed: new orders are not taken."));
     }
-    let input = with_customer(records, org, input).await?;
+    let mut input = with_customer(records, org, input).await?;
+    let test = key.is_some() && settings.page.test;
+    if test {
+        // Nobody's points or credit, and no customer who seems to have bought something.
+        (input.customer, input.points, input.credit) = (None, 0, Money(0));
+    }
+    let input = input;
     header(records, org, &input, "pending", "-")?;
     if let Some(p) = &input.payment {
         steps::method(records, org, &p.method)?;
+        if p.method == credit::METHOD {
+            let why = "Enter the store credit to use as `credit`, not as a payment.";
+            return Err(bad_field("method", why));
+        }
     }
     // Once before a number is taken, so that an order that cannot be placed does not use one up.
     quote(records, org, &input, None).await?;
-    let number = format!(
-        "{}{}",
-        settings.order_prefix,
-        next_number(records, org, MODULE).await?
-    );
+    let number = if test {
+        format!("TEST-{}", next_number(records, org, "test-orders").await?)
+    } else {
+        let n = next_number(records, org, MODULE).await?;
+        format!("{}{n}", settings.order_prefix)
+    };
     in_tx!(records, org, actor, |tx| {
         place_in(tx, &input, &settings, &number, key.clone()).await
     })
@@ -530,9 +566,12 @@ async fn place_in(
     let mut d = work_out(tx, input, None, settings).await?.detail;
     let mut values = header(tx.records, tx.org, input, "pending", number)?;
     (d.web, d.key) = (key.is_some(), key);
+    d.test = d.web && settings.page.test;
     if let Some(c) = &d.coupon {
         values.insert("discountCode".into(), json!(d.coupon_code));
-        coupons::count(tx, c, 1).await?;
+        if !d.test {
+            coupons::count(tx, c, 1).await?;
+        }
     }
     let who = Who {
         id: input.customer.as_deref(),
@@ -541,7 +580,11 @@ async fn place_in(
         phone: s(&values, "phone"),
         address: d.delivery.values(),
     };
-    let customer = customers::for_order(tx, &who).await?;
+    let customer = if d.test {
+        None
+    } else {
+        customers::for_order(tx, &who).await?
+    };
     let customer = customer.as_ref().map(|c| c.id().to_owned());
     values.insert("customer".into(), json!(customer));
     let sold = Why {
@@ -549,15 +592,32 @@ async fn place_in(
         order: Some(number),
         ..Why::default()
     };
-    stock::shift(tx, &leaving(&d.lines), &sold, settings).await?;
+    if !d.test {
+        stock::shift(tx, &leaving(&d.lines), &sold, settings).await?;
+    }
     if let (Some(c), true) = (&customer, d.points_used > 0) {
         let note = "Used on an order";
         customers::points(tx, c, "used", -d.points_used, Some(number), note).await?;
     }
     d.event(tx, "placed", "Order placed", "");
-    let paid = input.payment.as_ref().map(|p| (p, d.total));
-    if let Some((p, amount)) = paid.filter(|(_, total)| *total > 0) {
-        d.paid = amount;
+    if let (Some(c), true) = (&customer, d.credit_used > 0) {
+        let why = credit::Why {
+            kind: "used",
+            order: Some(number),
+            note: "Used on an order",
+        };
+        credit::take(tx, c, d.credit_used, &why).await?;
+        d.paid = d.credit_used;
+        let text = steps::money_text(tx, "Paid", d.credit_used, credit::METHOD);
+        d.event(tx, "payment", &text, "");
+    }
+    if d.test && !input.pay_on_delivery {
+        d.paid = d.total;
+        d.event(tx, "payment", "Paid for the test", "");
+    }
+    let paid = input.payment.as_ref().map(|p| (p, d.total - d.paid));
+    if let Some((p, amount)) = paid.filter(|(_, left)| *left > 0) {
+        d.paid += amount;
         let text = steps::money_text(tx, "Paid", amount, &p.method);
         d.event(tx, "payment", &text, &p.reference);
     }
@@ -566,13 +626,20 @@ async fn place_in(
     }
     put_figures(&mut values, &d);
     let order = tx.create(MODULE, &values, Some(&d), true).await?;
-    if let Some((p, amount)) = paid.filter(|(_, total)| *total > 0) {
+    if d.credit_used > 0 {
+        let (used, way) = (d.credit_used, credit::METHOD);
+        steps::record(tx, &order, "payment", used, way, "", "").await?;
+    }
+    if let Some((p, amount)) = paid.filter(|(_, left)| *left > 0) {
         steps::record(tx, &order, "payment", amount, &p.method, &p.reference, "").await?;
     }
     if let Some(c) = &customer {
         customers::recount(tx, c).await?;
     }
     notices::order(tx, settings, &order, &d, &d.events).await?;
+    if d.web && !d.test {
+        carts::ordered(tx, s(order.values(), "email"), &order).await?;
+    }
     if d.web {
         let total = money::shown(d.total, &tx.records.currency(tx.org));
         let subject = format!("New order {number} for {total}");
@@ -611,8 +678,8 @@ pub async fn change(
         let mut d = work_out(tx, &input, Some(&old), &settings).await?.detail;
         (d.paid, d.refunded) = (old.paid, old.refunded);
         d.events.clone_from(&old.events);
-        (d.web, d.key) = (old.web, old.key.clone());
-        if d.coupon != old.coupon {
+        (d.web, d.key, d.test) = (old.web, old.key.clone(), old.test);
+        if d.coupon != old.coupon && !d.test {
             for (c, by) in [(&old.coupon, -1), (&d.coupon, 1)] {
                 if let Some(c) = c {
                     coupons::count(tx, c, by).await?;
@@ -638,7 +705,9 @@ pub async fn change(
             order: Some(&number),
             ..Why::default()
         };
-        stock::shift(tx, &moved, &why, &settings).await?;
+        if !d.test {
+            stock::shift(tx, &moved, &why, &settings).await?;
+        }
         d.event(tx, "changed", "Order changed", "");
         let mut values = header(tx.records, tx.org, &input, "pending", &number)?;
         if d.coupon.is_some() {
@@ -755,6 +824,13 @@ pub async fn view(records: &Records, org: &str, o: &Stored) -> ApiResult<Value> 
     out["record"] = record[0].json();
     out["actions"] = actions(o.values(), &d, &settings);
     out["refundable"] = money::major(d.paid - d.refunded);
+    out["creditOn"] = json!(opt(o.values(), "customer").is_some());
+    out["credit"] = match opt(o.values(), "customer") {
+        Some(id) => tx::read(records, org, customers::MODULE, id, customers::MISSING)
+            .await
+            .map_or(json!(0), |c| money::major(credit::of(&c).unwrap_or(0))),
+        None => json!(0),
+    };
     for module in ["payments", "returns"] {
         let filter = doc! { "orgId": org, "deletedAt": Bson::Null, "values.order": o.id() };
         let docs: Vec<Document> = records
@@ -805,7 +881,7 @@ pub async fn sales_of(records: &Records, org: &str, product: &str) -> ApiResult<
     let rows: Vec<Document> = records
         .coll(MODULE)
         .aggregate([
-            doc! { "$match": { "orgId": org, "deletedAt": Bson::Null, "createdAt": { "$gte": since }, "values.status": { "$ne": "cancelled" }, "detail.lines.product": product } },
+            doc! { "$match": { "orgId": org, "deletedAt": Bson::Null, "createdAt": { "$gte": since }, "values.status": { "$ne": "cancelled" }, "detail.test": { "$ne": true }, "detail.lines.product": product } },
             doc! { "$unwind": "$detail.lines" },
             doc! { "$match": { "detail.lines.product": product } },
             doc! { "$group": { "_id": "$_id", "units": { "$sum": "$detail.lines.quantity" }, "sales": { "$sum": "$detail.lines.total" } } },
@@ -816,6 +892,28 @@ pub async fn sales_of(records: &Records, org: &str, product: &str) -> ApiResult<
         .await?;
     let of = |k: &str| rows.first().and_then(|r| r.get_i64(k).ok()).unwrap_or(0);
     Ok(json!({ "orders": of("orders"), "units": of("units"), "sales": money::major(of("sales")) }))
+}
+
+/// Deletes every order that was only a test, with its returns. Answers how many.
+pub async fn clear_tests(records: &Records, org: &str, actor: &Actor) -> ApiResult<i64> {
+    let tests = doc! { "orgId": org, "deletedAt": Bson::Null, "detail.test": true };
+    let found = own::some(records, MODULE, tests, 5000).await?;
+    let mut done = 0;
+    for o in found.into_iter().map(Stored::new) {
+        let gone: ApiResult<()> = in_tx!(records, org, actor, |tx| {
+            let Some(o) = tx.maybe(MODULE, o.id()).await? else {
+                return Ok(());
+            };
+            let theirs = doc! { "values.order": o.id() };
+            for r in tx.all(returns::MODULE, theirs).await? {
+                tx.delete(returns::MODULE, &r).await?;
+            }
+            tx.delete(MODULE, &o).await
+        });
+        gone?;
+        done += 1;
+    }
+    Ok(done)
 }
 
 impl Detail {

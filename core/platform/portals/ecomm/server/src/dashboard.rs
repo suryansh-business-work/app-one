@@ -63,7 +63,7 @@ fn whole(d: &Document, k: &str) -> i64 {
 async fn sold(records: &Records, org: &str, from: i64, to: i64) -> ApiResult<Document> {
     let made = doc! { "$gte": DateTime::from_millis(from), "$lt": DateTime::from_millis(to) };
     let found = rows(records, "orders", vec![
-        doc! { "$match": { "orgId": org, "deletedAt": Bson::Null, "createdAt": made, "values.status": { "$ne": "cancelled" } } },
+        doc! { "$match": { "orgId": org, "deletedAt": Bson::Null, "createdAt": made, "values.status": { "$ne": "cancelled" }, "detail.test": { "$ne": true } } },
         doc! { "$group": {
             "_id": Bson::Null, "total": { "$sum": "$detail.total" }, "orders": { "$sum": 1_i64 },
             "units": { "$sum": "$values.units" }, "refunded": { "$sum": "$detail.refunded" },
@@ -76,7 +76,7 @@ async fn sold(records: &Records, org: &str, from: i64, to: i64) -> ApiResult<Doc
 }
 
 async fn count(records: &Records, org: &str, module: &str, matching: Document) -> ApiResult<u64> {
-    let mut filter = doc! { "orgId": org, "deletedAt": Bson::Null };
+    let mut filter = doc! { "orgId": org, "deletedAt": Bson::Null, "detail.test": { "$ne": true } };
     filter.extend(matching);
     Ok(records.coll(module).count_documents(filter).await?)
 }
@@ -97,7 +97,7 @@ pub async fn dashboard(records: &Records, org: &str, q: &Query) -> ApiResult<Val
     let now_sold = sold(records, org, from, to).await?;
     let before = sold(records, org, from - days * DAY, from).await?;
     let live = |matching: Document| {
-        let mut m = doc! { "orgId": org, "deletedAt": Bson::Null, "createdAt": { "$gte": DateTime::from_millis(from) } };
+        let mut m = doc! { "orgId": org, "deletedAt": Bson::Null, "detail.test": { "$ne": true }, "createdAt": { "$gte": DateTime::from_millis(from) } };
         m.extend(matching);
         m
     };

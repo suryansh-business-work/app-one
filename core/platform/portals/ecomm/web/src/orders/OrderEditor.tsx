@@ -9,6 +9,7 @@ import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useEffect, useState, type FormEvent } from 'react';
 import { ADDRESS_PARTS, num, text, type Address, type Order, type Quote } from '../api.ts';
+import { useMethods } from '../programs/Answers.tsx';
 import { AddressFields, Choice, Field, Loaded, nameOf, Photo, Row, Toggle, useShop, VariantPicker, type Errors } from '../common.tsx';
 import { formOf, inputOf, newOrder, problems, withProduct, type FormLine, type OrderForm } from './orderForm.ts';
 import { Totals } from './Totals.tsx';
@@ -72,12 +73,12 @@ function Buyer({ form, set, errors, isNew }: PartProps & Readonly<{ isNew: boole
   const { org } = useShop();
   const { definition } = usePortal();
   const field = definition.modules.find((m) => m.id === 'orders')!.fields.find((f) => f.key === 'customer')!;
-  const [points, setPoints] = useState(0);
+  const [has, setHas] = useState({ points: 0, credit: 0 });
   const choose = (id: string) => {
-    set({ customer: id, points: '' });
-    setPoints(0);
+    set({ customer: id, points: '', credit: '' });
+    setHas({ points: 0, credit: 0 });
     if (id) request<PortalRecord>(recordApi(org, 'customers', id)).then((c) => {
-      setPoints(num(c, 'points'));
+      setHas({ points: num(c, 'points'), credit: num(c, 'credit') });
       set({
         name: text(c, 'name'), email: text(c, 'email'), phone: text(c, 'phone'),
         delivery: Object.fromEntries(ADDRESS_PARTS.map((part) => [part, text(c, part)])) as Address,
@@ -93,8 +94,11 @@ function Buyer({ form, set, errors, isNew }: PartProps & Readonly<{ isNew: boole
           <Field label="Email" type="email" value={form.email} onChange={(email) => set({ email })} error={errors.email} />
           <Field label="Phone" value={form.phone} onChange={(phone) => set({ phone })} error={errors.phone} />
         </Row>
-        {points > 0 && (
-          <Field label="Points to use" value={form.points} onChange={(value) => set({ points: value })} error={errors.points} help={`${points} points to use.`} />
+        {has.points > 0 && (
+          <Field label="Points to use" value={form.points} onChange={(value) => set({ points: value })} error={errors.points} help={`${has.points} points to use.`} />
+        )}
+        {has.credit > 0 && (
+          <Field label={moneyLabel('Store credit to use ({currency})')} value={form.credit} onChange={(value) => set({ credit: value })} error={errors.credit} help={`${formatMoney(has.credit)} to use.`} />
         )}
       </Stack>
     </Card>
@@ -126,7 +130,7 @@ function Delivery({ form, set, errors, rates }: PartProps & Readonly<{ rates: Qu
 
 function Terms({ form, set, errors, isNew }: PartProps & Readonly<{ isNew: boolean }>) {
   const channels = useChoices('orders', 'channel');
-  const methods = useChoices('payments', 'method');
+  const { options } = useMethods(false);
   return (
     <Card title="Payment and details">
       <Stack spacing={1.5}>
@@ -145,7 +149,7 @@ function Terms({ form, set, errors, isNew }: PartProps & Readonly<{ isNew: boole
         {isNew && <Toggle label="Already paid" value={form.paid} onChange={(paid) => set({ paid })} />}
         {form.paid && (
           <Row>
-            <Choice label="Paid by" value={form.method} onChange={(method) => set({ method })} options={methods.offered()} error={errors.method} />
+            <Choice label="Paid by" value={form.method} onChange={(method) => set({ method })} options={options} error={errors.method} />
             <Field label="Payment reference" value={form.payReference} onChange={(payReference) => set({ payReference })} />
           </Row>
         )}
@@ -160,7 +164,7 @@ type EditorProps = Readonly<{ order?: Order; onSaved: (id: string) => void; onCa
 export function OrderEditor({ order, onSaved, onCancel }: EditorProps) {
   const { api } = useShop();
   const channel = useChoices('orders', 'channel').initial('');
-  const method = useChoices('payments', 'method').initial('cash');
+  const method = useMethods(false).first;
   const [form, setForm] = useState<OrderForm>(() => (order ? formOf(order) : newOrder(channel, method)));
   const [failed, setFailed] = useState<{ errors: Errors; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -210,7 +214,7 @@ export function OrderEditor({ order, onSaved, onCancel }: EditorProps) {
           </Stack>
           <Stack spacing={1.5} sx={{ position: { lg: 'sticky' }, top: { lg: 72 } }}>
             <Card title="Summary">
-              {worked.quote ? <Totals of={worked.quote} /> : <Empty>{worked.problem ?? 'Add products to see the total.'}</Empty>}
+              {worked.quote ? <Totals of={worked.quote} left={worked.quote.due} /> : <Empty>{worked.problem ?? 'Add products to see the total.'}</Empty>}
               {!!worked.quote?.pointsEarned && <Typography variant="caption" color="text.secondary">Earns {worked.quote.pointsEarned} points.</Typography>}
             </Card>
             {failed && <Alert severity="error">{failed.message}</Alert>}

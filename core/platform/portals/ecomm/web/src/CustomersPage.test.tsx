@@ -51,7 +51,7 @@ test('a customer who did nothing yet, in a shop without points', async () => {
   show();
   expect(await screen.findByText('No orders yet.')).toBeInTheDocument();
   expect(screen.queryByText(/^Worth/)).not.toBeInTheDocument();
-  for (const [tab, text] of [[/Returns/, 'Nothing was sent back.'], [/Reviews/, 'No reviews yet.'], [/Points/, 'No points yet.']] as const) {
+  for (const [tab, text] of [[/Returns/, 'Nothing was sent back.'], [/Reviews/, 'No reviews yet.'], [/Points/, 'No points yet.'], [/Store credit/, 'No store credit yet.']] as const) {
     fireEvent.click(screen.getByRole('tab', { name: tab }));
     expect(screen.getByText(text)).toBeInTheDocument();
   }
@@ -102,4 +102,31 @@ test('one that does not load can be tried again, and a wrong address leads back'
   show('/o/acme/customers/c1/else');
   click('Back to the list');
   expect(address()).toBe('/o/acme/customers');
+});
+
+test('shows the account and its store credit, which an admin changes', async () => {
+  const CREDIT = `POST ${SHOP}/credit`;
+  const entry = { id: 'e1', customer: 'c1', customerName: 'Asha Rao', kind: 'given', amount: 50, balance: 50, order: null, note: 'Sorry', until: '2027-01-31', by: 'asha@acme.com', at: '2026-12-01T10:00:00Z' };
+  const place = { name: 'Asha Rao', phone: '', line1: '9 Low Street', line2: '', city: 'Goa', region: '', postalCode: '', country: 'India' };
+  const data = customer({
+    record: { ...buyer, values: { ...buyer.values, account: true } }, credit: 30, creditLog: [entry, { ...entry, id: 'e2', kind: 'used', amount: -20, balance: 30, order: 'ORD-9', note: '', until: null }],
+    addresses: [{ id: 'a1', label: 'Office', main: true, address: place }, { id: 'a2', label: '', main: false, address: place }],
+  });
+  const api = mockApi({ [`GET ${ONE}`]: data, [CREDIT]: { customer: 'c1', credit: 55 } });
+  show();
+  expect(await screen.findByText('Office (first choice)')).toBeInTheDocument();
+  expect(screen.getAllByText(/9 Low Street/)).toHaveLength(2);
+  expect(screen.getByText('₹30.00')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('tab', { name: /Store credit/ }));
+  const log = screen.getByRole('table', { name: 'Store credit' });
+  for (const text of ['Sorry', 'ORD-9']) expect(within(log).getByText(text)).toBeInTheDocument();
+  click('Give or take credit');
+  const box = await dialog();
+  expect(within(box).queryByRole('combobox', { name: /Customer/ })).not.toBeInTheDocument();
+  type(/^Amount/, '25', box);
+  type(/^Why/, 'A gift', box);
+  click('Save the credit', box);
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(api.to(CREDIT)[0]!.body).toMatchObject({ customer: 'c1', amount: '25', take: false, note: 'A gift' });
+  await waitFor(() => expect(api.to(`GET ${ONE}`)).toHaveLength(2));
 });

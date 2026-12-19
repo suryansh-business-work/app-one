@@ -6,33 +6,33 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 const KEY: &str = "0123456789abcdef0123456789abcdef";
 
 /// Every form comes from another address, so that only the test about limits meets them.
-fn somebody() -> String {
+pub(super) fn somebody() -> String {
     static N: AtomicUsize = AtomicUsize::new(1);
     let n = N.fetch_add(1, Ordering::Relaxed);
     format!("10.1.{}.{}", n / 250, n % 250)
 }
 
 impl World {
-    async fn visit(&self, path: &str) -> (StatusCode, Value) {
+    pub(super) async fn visit(&self, path: &str) -> (StatusCode, Value) {
         let path = format!("/api/public/shop/{ORG}{path}");
         let ip = somebody();
         self.h
             .call_with(Method::GET, &path, None, None, &[("x-real-ip", &ip)])
             .await
     }
-    async fn seen(&self, path: &str) -> Value {
+    pub(super) async fn seen(&self, path: &str) -> Value {
         let (s, v) = self.visit(path).await;
         assert_eq!(s, OK, "{path}: {v}");
         v
     }
-    async fn form(&self, path: &str, body: Value) -> (StatusCode, Value) {
+    pub(super) async fn form(&self, path: &str, body: Value) -> (StatusCode, Value) {
         let path = format!("/api/public/shop/{ORG}{path}");
         let ip = somebody();
         self.h
             .call_with(Method::POST, &path, Some(body), None, &[("x-real-ip", &ip)])
             .await
     }
-    async fn sent(&self, path: &str, body: Value) -> Value {
+    pub(super) async fn sent(&self, path: &str, body: Value) -> Value {
         let (s, v) = self.form(path, body).await;
         assert_eq!(s, OK, "{path}: {v}");
         v
@@ -48,14 +48,14 @@ impl World {
 }
 
 /// A shop anyone can visit.
-async fn open_shop() -> World {
+pub(super) async fn open_shop() -> World {
     let w = shop().await;
     w.settings(json!({ "pageOn": true })).await;
     w
 }
 
 /// What the checkout sends for Asha.
-fn checkout(key: &str, lines: &[(&str, i64)]) -> Value {
+pub(super) fn checkout(key: &str, lines: &[(&str, i64)]) -> Value {
     let lines: Vec<Value> = lines
         .iter()
         .map(|(v, n)| json!({ "variant": v, "quantity": n }))
@@ -67,7 +67,7 @@ fn checkout(key: &str, lines: &[(&str, i64)]) -> Value {
     })
 }
 
-fn key(n: usize) -> String {
+pub(super) fn key(n: usize) -> String {
     format!("{n:0>40}")
 }
 

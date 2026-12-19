@@ -1,7 +1,7 @@
 {
   "id": "ecomm",
   "name": "Ecomm",
-  "description": "The online shop: products with variants, categories, collections and stock, a shop page with cart and checkout, orders from payment to delivery, returns and refunds, reviews, shipping, taxes and loyalty.",
+  "description": "The online shop: products with variants, categories, collections and stock, a shop page with cart and checkout, orders from payment to delivery, returns and refunds, reviews, shipping, taxes, loyalty, store credit, gift cards and referrals.",
   "modules": [
     {
       "id": "products",
@@ -775,6 +775,13 @@
           "type": "select",
           "filter": true,
           "optionList": "cancel-reasons"
+        },
+        {
+          "key": "test",
+          "label": "Test order",
+          "type": "boolean",
+          "filter": true,
+          "defaultValue": false
         }
       ]
     },
@@ -1098,6 +1105,20 @@
           "label": "Points",
           "type": "number",
           "list": true
+        },
+        {
+          "key": "credit",
+          "label": "Store credit",
+          "type": "currency",
+          "currency": "INR",
+          "list": true
+        },
+        {
+          "key": "account",
+          "label": "Signs in to the shop",
+          "type": "boolean",
+          "filter": true,
+          "defaultValue": false
         },
         {
           "key": "lastOrderAt",
@@ -1875,7 +1896,7 @@
       "id": "notices",
       "name": "Emails",
       "singular": "Email",
-      "description": "Emails the shop asks Communications to send: order confirmations, shipping news, refunds, returns and back-in-stock news.",
+      "description": "Emails the shop asks Communications to send: order confirmations, shipping news, refunds, returns, back-in-stock news, sign-in codes, gift cards and cart reminders.",
       "titleField": "subject",
       "writes": "extension",
       "defaultSort": {
@@ -1939,6 +1960,22 @@
               "label": "Back in stock"
             },
             {
+              "value": "code",
+              "label": "Code to sign in"
+            },
+            {
+              "value": "gift-card",
+              "label": "Gift card"
+            },
+            {
+              "value": "cart",
+              "label": "Cart left behind"
+            },
+            {
+              "value": "referral",
+              "label": "Friend who bought"
+            },
+            {
               "value": "team",
               "label": "For the shop"
             }
@@ -1991,6 +2028,185 @@
           "key": "error",
           "label": "Error",
           "type": "text"
+        }
+      ]
+    },
+    {
+      "id": "gift-designs",
+      "name": "Gift card designs",
+      "singular": "Gift card design",
+      "description": "How gift cards look in the shop and in their email.",
+      "titleField": "name",
+      "defaultSort": {
+        "field": "position",
+        "dir": "asc"
+      },
+      "fields": [
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "occasion",
+          "label": "Occasion",
+          "type": "select",
+          "list": true,
+          "filter": true,
+          "optionList": "gift-occasions"
+        },
+        {
+          "key": "image",
+          "label": "Picture",
+          "type": "file",
+          "accept": [
+            "image/*"
+          ],
+          "maxSizeMb": 8,
+          "help": "Wide pictures look best, for example 1200 by 630."
+        },
+        {
+          "key": "colour",
+          "label": "Colour",
+          "type": "text",
+          "help": "Behind the amount, like #C2410C."
+        },
+        {
+          "key": "position",
+          "label": "Position",
+          "type": "number",
+          "list": true,
+          "help": "Lower comes first.",
+          "defaultValue": 0
+        },
+        {
+          "key": "active",
+          "label": "Active",
+          "type": "boolean",
+          "list": true,
+          "filter": true,
+          "defaultValue": true
+        }
+      ]
+    },
+    {
+      "id": "occasions",
+      "name": "Occasions",
+      "singular": "Occasion",
+      "description": "How the shop page dresses up for a festival or a sale: from a day until a day, then it is as before.",
+      "titleField": "name",
+      "defaultSort": {
+        "field": "from",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "from",
+          "label": "From",
+          "type": "date",
+          "required": true,
+          "list": true
+        },
+        {
+          "key": "until",
+          "label": "Until",
+          "type": "date",
+          "required": true,
+          "list": true
+        },
+        {
+          "key": "greeting",
+          "label": "Greeting",
+          "type": "text",
+          "help": "A large line on the first page."
+        },
+        {
+          "key": "announcement",
+          "label": "Announcement",
+          "type": "text",
+          "help": "Shown over every page instead of the one in the shop settings."
+        },
+        {
+          "key": "colour",
+          "label": "Colour",
+          "type": "text",
+          "help": "Behind the greeting and the announcement, like #C2410C."
+        },
+        {
+          "key": "background",
+          "label": "Background picture",
+          "type": "file",
+          "accept": [
+            "image/*"
+          ],
+          "maxSizeMb": 8
+        },
+        {
+          "key": "logo",
+          "label": "Logo for these days",
+          "type": "file",
+          "accept": [
+            "image/*"
+          ],
+          "maxSizeMb": 4
+        },
+        {
+          "key": "effect",
+          "label": "Effect",
+          "type": "select",
+          "defaultValue": "none",
+          "options": [
+            {
+              "value": "none",
+              "label": "None"
+            },
+            {
+              "value": "snow",
+              "label": "Snow"
+            },
+            {
+              "value": "lights",
+              "label": "Lights"
+            },
+            {
+              "value": "confetti",
+              "label": "Confetti"
+            },
+            {
+              "value": "petals",
+              "label": "Petals"
+            },
+            {
+              "value": "hearts",
+              "label": "Hearts"
+            }
+          ]
+        },
+        {
+          "key": "position",
+          "label": "Position",
+          "type": "number",
+          "help": "When two fall on the same day, the lower one counts.",
+          "defaultValue": 0
+        },
+        {
+          "key": "active",
+          "label": "Active",
+          "type": "boolean",
+          "list": true,
+          "filter": true,
+          "defaultValue": true
         }
       ]
     }
@@ -2082,6 +2298,10 @@
         {
           "value": "cheque",
           "label": "Cheque"
+        },
+        {
+          "value": "store-credit",
+          "label": "Store credit"
         }
       ]
     },
@@ -2208,6 +2428,33 @@
           "label": "Pickup by customer"
         }
       ]
+    },
+    {
+      "id": "gift-occasions",
+      "name": "Gift card occasions",
+      "description": "What a gift card is for.",
+      "options": [
+        {
+          "value": "birthday",
+          "label": "Birthday"
+        },
+        {
+          "value": "wedding",
+          "label": "Wedding"
+        },
+        {
+          "value": "thank-you",
+          "label": "Thank you"
+        },
+        {
+          "value": "festival",
+          "label": "Festival"
+        },
+        {
+          "value": "any",
+          "label": "Any occasion"
+        }
+      ]
     }
   ],
   "kpis": [
@@ -2221,6 +2468,11 @@
           "field": "status",
           "op": "eq",
           "value": "paid"
+        },
+        {
+          "field": "test",
+          "op": "ne",
+          "value": true
         }
       ],
       "format": "number",
@@ -2237,6 +2489,11 @@
           "field": "status",
           "op": "eq",
           "value": "pending"
+        },
+        {
+          "field": "test",
+          "op": "ne",
+          "value": true
         }
       ],
       "format": "number",
@@ -2254,6 +2511,11 @@
           "field": "status",
           "op": "ne",
           "value": "cancelled"
+        },
+        {
+          "field": "test",
+          "op": "ne",
+          "value": true
         }
       ],
       "format": "currency",
@@ -2266,7 +2528,13 @@
       "module": "orders",
       "kind": "sum",
       "field": "refunded",
-      "where": [],
+      "where": [
+        {
+          "field": "test",
+          "op": "ne",
+          "value": true
+        }
+      ],
       "format": "currency",
       "hint": "Refunds of all orders"
     },
@@ -2427,6 +2695,32 @@
       "group": "Selling"
     },
     {
+      "id": "store-credit",
+      "label": "Store credit",
+      "kind": "custom",
+      "module": "customers",
+      "group": "Selling"
+    },
+    {
+      "id": "gift-cards",
+      "label": "Gift cards",
+      "kind": "custom",
+      "group": "Selling"
+    },
+    {
+      "id": "referrals",
+      "label": "Referrals",
+      "kind": "custom",
+      "module": "customers",
+      "group": "Selling"
+    },
+    {
+      "id": "carts",
+      "label": "Carts left behind",
+      "kind": "custom",
+      "group": "Selling"
+    },
+    {
       "id": "coupons",
       "label": "Coupons",
       "kind": "module",
@@ -2497,6 +2791,12 @@
       "group": "Setup"
     },
     {
+      "id": "postcodes",
+      "label": "Postal codes",
+      "kind": "custom",
+      "group": "Setup"
+    },
+    {
       "id": "tax-rates",
       "label": "Tax rates",
       "kind": "module",
@@ -2508,6 +2808,20 @@
       "label": "Shop pages",
       "kind": "module",
       "module": "pages",
+      "group": "Setup"
+    },
+    {
+      "id": "occasions",
+      "label": "Occasions",
+      "kind": "module",
+      "module": "occasions",
+      "group": "Setup"
+    },
+    {
+      "id": "gift-designs",
+      "label": "Gift card designs",
+      "kind": "module",
+      "module": "gift-designs",
       "group": "Setup"
     },
     {

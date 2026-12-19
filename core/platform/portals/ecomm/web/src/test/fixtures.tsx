@@ -66,12 +66,12 @@ export const order = ({ values, actions, version = 3, ...change }: OrderChange =
   }, { id: 'o1', version, refs: { customer: { id: 'c1', title: 'Asha Rao', deleted: false } } }),
   lines: [line()], delivery: home, billing: null, discountKind: 'amount', discountValue: 10, shippingRate: null, coupon: null, fromShopPage: false, fee: 0, shippingName: '', shippingTax: 0, pricesIncludeTax: true,
   taxes: [{ name: 'GST 5', rate: 5, taxable: 180.95, tax: 9.05 }], pointsUsed: 0, pointsWorth: 0, pointsEarned: 0, subtotal: 200, discount: 10, shipping: 0, tax: 9.05,
-  roundOff: { minus: false, amount: 0 }, total: 190, events: [{ at: '2026-12-01T10:00:00Z', kind: 'placed', text: 'Order placed', note: '', by: 'asha@acme.com' }],
-  actions: { ...NO_ACTIONS, ...actions }, refundable: 0, payments: [], returns: [],
+  roundOff: { minus: false, amount: 0 }, total: 190, creditUsed: 0, credit: 0, creditOn: true, test: false, events: [{ at: '2026-12-01T10:00:00Z', kind: 'placed', text: 'Order placed', note: '', by: 'asha@acme.com' }],
+  actions: { ...NO_ACTIONS, ...actions }, refundable: 0, refundableMoney: change.refundable ?? 0, payments: [], returns: [],
   shop: { shopName: 'Acme Shop', legalName: '', taxNumber: '', address: '', email: '', phone: '', website: '', invoiceNote: '' }, ...change,
 });
 export const quote = (change: Partial<Quote> = {}): Quote => ({
-  ...order(), lines: [{ ...line(), left: 4, short: false }], shippingRates: [{ id: 's1', name: 'Courier', amount: 40, deliveryTime: '3 days' }, { id: 's2', name: 'Pick up', amount: 0, deliveryTime: null }], pointsEarned: 2, ...change,
+  ...order(), due: 190, lines: [{ ...line(), left: 4, short: false }], shippingRates: [{ id: 's1', name: 'Courier', amount: 40, deliveryTime: '3 days' }, { id: 's2', name: 'Pick up', amount: 0, deliveryTime: null }], pointsEarned: 2, ...change,
 });
 
 export const payment = (values: PortalRecord['values'] = {}) => record({ kind: 'payment', method: 'cash', amount: 190, reference: '', ...values }, { id: `pay-${String(values.kind ?? 'payment')}` });
@@ -80,13 +80,13 @@ type ReturnChange = { values?: PortalRecord['values']; actions?: Partial<Return[
 export const returned = ({ values, actions, version = 2, ...change }: ReturnChange = {}): Return => ({
   record: record({ number: 'RET-1001', status: 'requested', order: 'o1', orderNumber: 'ORD-1001', customerName: 'Asha Rao', email: 'asha@acme.com', reason: 'damaged', units: 2, refundAmount: 190, comments: 'A hole', items: '2 x Cotton shirt', ...values }, { id: 'r1', version }),
   lines: [{ product: 'p1', variant: 'v1', title: 'Cotton shirt (M)', sku: 'SKU-1', image: 'f1', quantity: 2, amount: 190, restocked: 0 }],
-  events: [], worth: 190, actions: { approve: false, reject: false, receive: false, refund: false, close: false, ...actions }, ...change,
+  events: [], worth: 190, toCredit: false, actions: { approve: false, reject: false, receive: false, refund: false, close: false, ...actions }, ...change,
 });
 
 export const buyer = record({
   name: 'Asha Rao', email: 'asha@acme.com', phone: '98765', line1: '1 Park Street', city: 'Pune', region: 'MH', postalCode: '411001', country: 'India', tags: ['vip'], orders: 1, spent: 190, points: 120, marketing: true,
 }, { id: 'c1', version: 5 });
-export const customer = (change: Partial<Customer> = {}): Customer => ({ record: buyer, orders: [], returns: [], reviews: [], points: [], pointsWorth: 12, loyaltyOn: true, ...change });
+export const customer = (change: Partial<Customer> = {}): Customer => ({ record: buyer, orders: [], returns: [], reviews: [], points: [], pointsWorth: 12, loyaltyOn: true, credit: 0, creditLog: [], addresses: [], ...change });
 
 export const variant = (change: Partial<Variant> = {}): Variant => ({
   id: 'v1', sku: 'SKU-1', barcode: '890', options: ['M'], label: 'M', price: 100, compareAtPrice: 120, cost: 60, weight: 200, length: null, width: null, height: null, image: 'f1', active: true, stock: 4, ...change,
@@ -117,5 +117,8 @@ export const settings = (change: Partial<Settings> = {}): Settings => ({
   pricesIncludeTax: true, shippingTax: 0, roundTotal: false, lowStockAt: 5, minOrder: 0, maxPerLine: 100, restockOnCancel: true, returnsOn: true, returnDays: 14, publishNeeds: ['photo', 'category'],
   loyaltyOn: false, spendPerPoint: 100, pointValue: 1, minPoints: 1, maxPointsPercent: 100,
   pageOn: false, tagline: '', announcement: '', whatsapp: '', socialLinks: [], codOn: true, codFee: 0, codMin: 0, codMax: 0, codBlocked: [], payLaterOn: false, payNote: '', holdDays: 0,
-  shoppersCancel: true, reviewsOn: true, stockAlertsOn: true, customerEmails: false, teamEmail: '', ...change,
+  shoppersCancel: true, reviewsOn: true, stockAlertsOn: true, customerEmails: false, teamEmail: '', testOn: false, postcodesOnly: false, accountsOn: false, guestCheckout: true, creditOn: true, creditDays: 0,
+  giftCardsOn: false, giftAmounts: [500, 1000], giftMin: 100, giftMax: 10000, giftDays: 365, giftMost: 5,
+  referralsOn: false, referralReward: 'credit', referralAmount: 100, referralCoupon: '', referralFriendCoupon: '', referralMinOrder: 0, referralMessage: '',
+  cartsOn: false, cartHours: 4, cartCoupon: '', ...change,
 });

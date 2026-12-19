@@ -225,6 +225,39 @@ impl<'a> Tx<'a> {
         res.map_err(|e| self.failed(&e))
     }
 
+    /// Adds a document to one of the shop's own collections (`_shop_…`), which the engine does not know.
+    pub async fn insert(&mut self, coll: &str, document: Document) -> ApiResult<()> {
+        let coll = self.coll(coll);
+        run!(self, coll.insert_one(&document))?;
+        Ok(())
+    }
+
+    /// Changes the first document of one of the shop's own collections that matches; false when none does.
+    pub async fn update(
+        &mut self,
+        coll: &str,
+        filter: Document,
+        change: Document,
+    ) -> ApiResult<bool> {
+        let coll = self.coll(coll);
+        let res = run!(self, coll.update_one(filter.clone(), change.clone()))?;
+        Ok(res.matched_count > 0)
+    }
+
+    /// Tells others about a new record with `values` that differ from what is kept here: an email with a code in it.
+    pub async fn announce(
+        &mut self,
+        module: &str,
+        stored: &Stored,
+        values: Values,
+    ) -> ApiResult<()> {
+        let mut view = stored.view.clone();
+        view.values = values;
+        let changed: Vec<String> = view.values.keys().cloned().collect();
+        let event = self.event(module, "created", &view, &changed);
+        self.tell(event).await
+    }
+
     /// The live record `id` of `module`, or 404 with `missing`.
     pub async fn live(&mut self, module: &str, id: &str, missing: &str) -> ApiResult<Stored> {
         self.maybe(module, id)

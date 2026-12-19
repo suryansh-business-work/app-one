@@ -193,3 +193,22 @@ test('a newer change wins over sums that are still under way', async () => {
   expect(screen.queryByText('Given up.')).not.toBeInTheDocument();
   expect(api.to(`POST ${SHOP}/orders/quote`)).toHaveLength(1);
 });
+
+test('a customer pays with store credit', async () => {
+  const rich = { ...buyer, values: { ...buyer.values, points: 0, credit: 80 } };
+  const api = mockApi({ ...stock, [`GET ${M('customers')}`]: page([buyer]), [`GET ${M('customers')}/c1`]: rich, [`POST ${SHOP}/orders/quote`]: quote({ creditUsed: 50, due: 140 }), [`POST ${SHOP}/orders`]: order(), [`GET ${SHOP}/orders/o1`]: order() });
+  show(NEW);
+  await pick(/Known customer/, 'asha', 'Asha Rao');
+  expect(await screen.findByText('₹80.00 to use.')).toBeInTheDocument();
+  expect(screen.queryByLabelText('Points to use')).not.toBeInTheDocument();
+  await pick('Add a product', 'shirt', /Cotton shirt/);
+  type('Store credit to use (₹)', 'x');
+  click('Place the order');
+  expect(await screen.findByText('Enter an amount such as 120 or 99.50.')).toBeInTheDocument();
+  type('Store credit to use (₹)', '50');
+  expect(await screen.findByText('− ₹50.00')).toBeInTheDocument();
+  expect(screen.getByText('₹140.00')).toBeInTheDocument();
+  click('Place the order');
+  await waitFor(() => expect(address()).toBe('/o/acme/orders/o1'));
+  expect(api.to(`POST ${SHOP}/orders`)[0]!.body).toMatchObject({ credit: '50' });
+});

@@ -1,5 +1,6 @@
 /** What stands around every page of the shop: the name, search, the ways in and the cart above; how to reach the shop below. */
 import { useApi, useDebounced } from '@dashapp/platform-ui';
+import AccountCircleOutlined from '@mui/icons-material/AccountCircleOutlined';
 import FavoriteBorder from '@mui/icons-material/FavoriteBorder';
 import LocalShippingOutlined from '@mui/icons-material/LocalShippingOutlined';
 import Menu from '@mui/icons-material/Menu';
@@ -17,6 +18,7 @@ import Typography from '@mui/material/Typography';
 import { useState, type ReactNode } from 'react';
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import { useStore, type Suggestions } from './api.ts';
+import { onColour } from './Occasion.tsx';
 import { To } from './parts.tsx';
 
 type Hit = { key: string; label: string; kind: string; to: string };
@@ -76,6 +78,7 @@ function Browse({ onClose }: Readonly<{ onClose: () => void }>) {
     <Drawer open onClose={onClose} slotProps={{ paper: { 'aria-label': 'Browse the shop', sx: { width: 300, maxWidth: '90vw', p: 2 } } }}>
       <Stack component="nav" aria-label="Everything in the shop" spacing={1.5}>
         <Button component={RouterLink} to="/shop" onClick={onClose} variant="outlined">All products</Button>
+        {facts.giftCardsOn && <Button component={RouterLink} to="/gift-cards" onClick={onClose} sx={{ justifyContent: 'flex-start' }}>Gift cards</Button>}
         <Tree parent={null} onGo={onClose} />
         {lists.map(([title, key, all]) => (
           <Box key={key}>
@@ -90,9 +93,13 @@ function Browse({ onClose }: Readonly<{ onClose: () => void }>) {
 }
 
 export function Header({ toggle }: Readonly<{ toggle: ReactNode }>) {
-  const { facts, pieces, saved } = useStore();
+  const { facts, pieces, saved, account, image } = useStore();
   const [browsing, setBrowsing] = useState(false);
+  const { occasion } = facts;
+  const announcement = occasion?.announcement || facts.announcement;
+  const logo = occasion?.logo ? image(occasion.logo) : facts.logo;
   const icons = [
+    ...(facts.accountsOn ? [{ to: '/account', label: account ? `Your account: ${account.name}` : 'Sign in', icon: <AccountCircleOutlined /> }] : []),
     { to: '/track', label: 'Track an order', icon: <LocalShippingOutlined /> },
     { to: '/saved', label: `Saved products (${saved.length})`, icon: <Badge badgeContent={saved.length} color="primary"><FavoriteBorder /></Badge> },
     { to: '/cart', label: `Cart (${pieces})`, icon: <Badge badgeContent={pieces} color="primary"><ShoppingCartOutlined /></Badge> },
@@ -101,11 +108,11 @@ export function Header({ toggle }: Readonly<{ toggle: ReactNode }>) {
   return (
     <Box component="header" sx={{ bgcolor: 'background.paper', borderBottom: 1, borderColor: 'divider' }}>
       <Link href="#main" sx={{ position: 'absolute', left: -9999, '&:focus': { left: 8, top: 8, zIndex: 10, p: 1, bgcolor: 'background.paper' } }}>Skip to the content</Link>
-      {facts.announcement && <Typography variant="body2" sx={{ textAlign: 'center', px: 2, py: 0.75, bgcolor: 'action.hover' }}>{facts.announcement}</Typography>}
+      {announcement && <Typography variant="body2" sx={{ textAlign: 'center', px: 2, py: 0.75, bgcolor: 'action.hover', ...onColour(occasion?.colour) }}>{announcement}</Typography>}
       <Stack direction="row" sx={{ maxWidth: 1240, mx: 'auto', px: 2, py: 1, gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
         <IconButton aria-label="Browse" onClick={() => setBrowsing(true)}><Menu /></IconButton>
         <Link component={RouterLink} to="/" color="inherit" underline="none" sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0, mr: 'auto' }}>
-          {facts.logo && <Box component="img" src={facts.logo} alt="" sx={{ height: 36, maxWidth: 140, objectFit: 'contain' }} />}
+          {logo && <Box component="img" src={logo} alt="" sx={{ height: 36, maxWidth: 140, objectFit: 'contain' }} />}
           <Typography component="span" variant="subtitle1" sx={{ fontWeight: 650, overflowWrap: 'anywhere' }}>{facts.name}</Typography>
         </Link>
         <Box role="search" sx={{ flex: '1 1 260px', order: { xs: 9, md: 0 }, minWidth: 0 }}><Search /></Box>
@@ -139,6 +146,7 @@ export function Footer() {
         <Stack spacing={0.5} sx={{ alignItems: 'flex-start' }}>
           <Typography variant="h3" component="h2">Help</Typography>
           <To to="/track">Where is my order?</To>
+          {facts.giftCardsOn && <To to="/gift-cards">Gift cards</To>}
           {facts.email && <Link href={`mailto:${facts.email}`}>{facts.email}</Link>}
           {facts.phone && <Link href={`tel:${facts.phone.replace(/[^\d+]/g, '')}`}>{facts.phone}</Link>}
           {facts.whatsapp && <Link href={`https://wa.me/${facts.whatsapp.replace(/\D/g, '')}`} target="_blank" rel="noopener noreferrer">WhatsApp</Link>}

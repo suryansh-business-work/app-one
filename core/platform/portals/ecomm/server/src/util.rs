@@ -42,11 +42,47 @@ pub fn managers_only(what: &str) -> ApiError {
 pub fn new_id() -> String {
     uuid::Uuid::new_v4().simple().to_string()
 }
+/// Letters and digits nobody mixes up when they read them aloud.
+const CLEAR: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+/// Random bytes: the parts of new ids that hold nothing else.
+fn random() -> impl Iterator<Item = u8> {
+    std::iter::repeat_with(|| {
+        let b = uuid::Uuid::new_v4().into_bytes();
+        [b[0], b[1], b[2], b[3], b[4], b[5], b[10], b[11]]
+    })
+    .flatten()
+}
+/// A key nobody can guess, for a browser to keep.
+pub fn secret() -> String {
+    format!("{}{}", new_id(), new_id())
+}
+/// `n` random letters and digits to type in.
+pub fn random_code(n: usize) -> String {
+    random()
+        .take(n)
+        .map(|b| char::from(CLEAR[usize::from(b % 32)]))
+        .collect()
+}
+/// Six random digits.
+pub fn six_digits() -> String {
+    let n = random().take(7).fold(0_u64, |n, b| (n << 8) | u64::from(b));
+    format!("{:06}", n % 1_000_000)
+}
+
 pub fn iso(at: DateTime) -> String {
     at.try_to_rfc3339_string().unwrap_or_default()
 }
 pub fn now_iso() -> String {
     iso(DateTime::now())
+}
+/// The day `days` from today.
+pub fn day_in(days: i64) -> String {
+    iso(from_now(days * 86_400_000))[..10].to_owned()
+}
+/// The moment `ms` milliseconds from now; a minus is in the past.
+pub fn from_now(ms: i64) -> DateTime {
+    DateTime::from_millis(DateTime::now().timestamp_millis().saturating_add(ms))
 }
 /// Milliseconds of an ISO time.
 pub fn millis(at: &str) -> Option<i64> {
@@ -118,6 +154,20 @@ mod tests {
         assert_eq!(slugify("çñüîõ"), "cnuio");
         assert_eq!(slugify("--"), "");
         assert_eq!(slugify(&"ab ".repeat(60)).chars().count(), 80);
+    }
+
+    #[test]
+    fn makes_codes() {
+        assert_eq!(secret().len(), 64);
+        let c = random_code(16);
+        assert!(
+            c.len() == 16 && c.bytes().all(|b| CLEAR.contains(&b)),
+            "{c}"
+        );
+        assert_ne!(c, random_code(16));
+        let d = six_digits();
+        assert!(d.len() == 6 && d.bytes().all(|b| b.is_ascii_digit()), "{d}");
+        assert!(day_in(1) > day_in(0));
     }
 
     #[test]

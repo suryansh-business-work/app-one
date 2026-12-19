@@ -1,8 +1,9 @@
 //! The shop page: what anyone can see and do without signing in once an organization opened it (`pageOn`). The hosted
 //! pages are at `/p/{org}`; an organization's own website or app may call the same addresses under
-//! `/api/public/shop/{org}` (any origin). Nothing here looks at a session: a shopper shows that an order is theirs
-//! (see [`mine`]).
+//! `/api/public/shop/{org}` (any origin). No staff session counts here: a shopper shows that an order is theirs (see
+//! [`mine`]) or signs in to the shop's own account (see [`account`]).
 
+mod account;
 mod catalogue;
 mod checkout;
 mod mine;
@@ -10,7 +11,7 @@ mod mine;
 use crate::notices::{SHOPPER, shop_name};
 use crate::settings::Settings;
 use crate::util::{now_iso, opt, s, yes};
-use crate::{alerts, collections, money};
+use crate::{alerts, collections, giftcards, money};
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, header};
@@ -63,6 +64,42 @@ pub fn router() -> Router<AppState> {
         .route("/public/shop/{org}/orders/return", post(mine::send_back))
         .route("/public/shop/{org}/orders/review", post(mine::review))
         .route("/public/shop/{org}/alerts", post(alert))
+        .route("/public/shop/{org}/account", get(account::me))
+        .route("/public/shop/{org}/account/code", post(account::ask))
+        .route("/public/shop/{org}/account/verify", post(account::verify))
+        .route(
+            "/public/shop/{org}/account/sign-out",
+            post(account::sign_out),
+        )
+        .route("/public/shop/{org}/account/profile", post(account::profile))
+        .route(
+            "/public/shop/{org}/account/addresses",
+            post(account::save_address),
+        )
+        .route(
+            "/public/shop/{org}/account/addresses/delete",
+            post(account::delete_address),
+        )
+        .route("/public/shop/{org}/account/orders", get(account::my_orders))
+        .route(
+            "/public/shop/{org}/account/returns",
+            get(account::my_returns),
+        )
+        .route("/public/shop/{org}/account/credit", get(account::my_credit))
+        .route("/public/shop/{org}/account/redeem", post(account::redeem))
+        .route(
+            "/public/shop/{org}/gift-cards",
+            get(account::gift_cards).post(account::buy_gift_cards),
+        )
+        .route("/public/shop/{org}/cart/keep", post(account::keep_cart))
+        .route(
+            "/public/shop/{org}/cart/restore",
+            post(account::restore_cart),
+        )
+        .route(
+            "/public/shop/{org}/cart/stop",
+            post(account::stop_reminders),
+        )
 }
 
 /// The settings of an active organization that opened its shop page.
@@ -186,7 +223,28 @@ async fn facts(State(st): State<AppState>, Path(org): Path<String>, h: HeaderMap
         "returnsOn": settings.returns_on, "returnDays": settings.return_days,
         "codOn": p.cod, "payLaterOn": p.pay_later, "payNote": p.pay_note,
         "reviewsOn": p.reviews, "alertsOn": p.alerts,
+        "accountsOn": settings.accounts.on, "guestCheckout": settings.accounts.guests,
+        "creditOn": settings.credit.on, "giftCardsOn": settings.gifts.on && !p.test,
+        "cartsOn": settings.carts.on && !p.test, "referralsOn": settings.referrals.on,
+        "testOn": p.test, "occasion": occasion(records, &org).await?,
     })))
+}
+
+/// How the shop dresses up today: the first occasion whose days it is.
+async fn occasion(records: &Records, org: &str) -> ApiResult<Value> {
+    let today = today();
+    let all = active(records, org, "occasions").await?;
+    let now = all.iter().find(|o| {
+        let from = opt(&o.values, "from").is_none_or(|d| *d <= *today);
+        from && opt(&o.values, "until").is_none_or(|d| *d >= *today)
+    });
+    Ok(now.map_or(Value::Null, |o| {
+        let v = &o.values;
+        json!({
+            "name": v["name"], "greeting": v["greeting"], "announcement": v["announcement"], "colour": v["colour"],
+            "effect": v["effect"], "background": picture(v, "background"), "logo": picture(v, "logo"),
+        })
+    }))
 }
 
 /// Headers of something a browser may keep and must not run.
@@ -239,6 +297,9 @@ async fn image(
         ("categories", "image", ("active", json!(true))),
         ("brands", "logo", ("active", json!(true))),
         (collections::MODULE, "image", ("active", json!(true))),
+        (giftcards::DESIGNS, "image", ("active", json!(true))),
+        ("occasions", "background", ("active", json!(true))),
+        ("occasions", "logo", ("active", json!(true))),
     ] {
         let shown = mongodb::bson::to_bson(&on.1).unwrap_or(Bson::Null);
         let filter = doc! { "orgId": &org, "deletedAt": Bson::Null, format!("values.{}", on.0): shown, format!("values.{field}.id"): &id };

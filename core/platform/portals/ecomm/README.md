@@ -1,8 +1,9 @@
 # Ecomm portal
 
 `ecomm.dashapp.cloud`: the shop of an organization. Staff keep products with variants and stock, collections, orders from
-payment to delivery, returns and refunds, customers, reviews and loyalty points. Shoppers browse and order without an
-account on the shop page at `/p/:org`, once the organization opened it in the shop settings.
+payment to delivery, returns and refunds, customers, reviews, loyalty points, store credit, gift cards, friends who were
+sent, carts left behind, the postal codes the shop delivers to and occasions that dress the shop up. Shoppers browse and
+order on the shop page at `/p/:org`, as a guest or with an account, once the organization opened it in the shop settings.
 
 - `portal.json`: the records. Products, stock movements, orders, payments, returns, customers, reviews and loyalty
   entries, collections, back-in-stock requests, coupons and notices (emails) are `"writes": "extension"`; categories,
@@ -13,11 +14,13 @@ account on the shop page at `/p/:org`, once the organization opened it in the sh
   `products.rs` (`products/shape.rs` variants and page texts), `stock.rs`, `pricing.rs` the sums of an order, `orders.rs`
   (`orders/steps.rs` payments, status, refunds, cancelling), `returns.rs`, `customers.rs` (customers and points),
   `reviews.rs`, `collections.rs`, `coupons.rs`, `bulk.rs` changes to many products and the parcel file, `alerts.rs` back in
-  stock, `notices.rs` the emails, `store.rs` the public API (`store/catalogue.rs` lists and product pages,
-  `store/checkout.rs` cart and checkout, `store/mine.rs` a shopper's own order), `settings.rs`, `dashboard.rs`, `ai.rs` the product texts, `guard.rs` the rules of the plain lists,
+  stock, `accounts.rs` shoppers who sign in, `credit.rs` store credit, `giftcards.rs`, `referrals.rs`, `carts.rs` carts left
+  behind, `postcodes.rs`, `own.rs` the collections these keep beside the records, `notices.rs` the emails, `store.rs` the public API (`store/catalogue.rs` lists and product pages,
+  `store/checkout.rs` cart and checkout, `store/mine.rs` a shopper's own order, `store/account.rs` the account), `settings.rs`, `dashboard.rs`, `ai.rs` the product texts, `guard.rs` the rules of the plain lists,
   `money.rs` whole minor units, `tx.rs` transactions.
 - `web/`: the pages in `web/src/` (`custom.tsx` lists them): dashboard, `orders/`, `returns/`, `products/`, stock,
-  customers, loyalty, reviews, collections, back in stock and settings. Payments, coupons, categories, brands, filters,
+  customers, loyalty, reviews, collections, back in stock and settings; `programs/` has store credit, gift cards, friends,
+  carts and postal codes. Payments, coupons, categories, brands, filters,
   shop pages, emails and rates are the standard lists. `web/src/store/` is the shop page; `main.tsx` opens it for `/p/:org`.
 
 ## How it works
@@ -57,6 +60,31 @@ account on the shop page at `/p/:org`, once the organization opened it in the sh
 - **Loyalty points** (off until the shop turns them on) are earned once an order is delivered and paid, and taken back with a refund. Every change
   is an entry with its balance.
 
+- **Accounts** (off until the shop turns them on): a shopper signs in with a code of six digits from an email, no password.
+  The code counts 10 minutes and five tries, at most five are sent to an address in an hour, and the answer is the same
+  whether the shop knows the address or not. Codes and sessions are kept as hashes; a session is an HttpOnly cookie of this
+  shop's address, lasts 30 days and has nothing to do with the sign-in of staff. Because of the cookie the account works on
+  the shop page of DashApp, not on another website that uses the public API. A shop can ask everybody to sign in to order.
+- **Store credit** is a log that is only added to; what is left stands on the customer and changes in the same
+  transaction, so two checkouts at once cannot spend the same credit. Credit can end after some days; what ends first is
+  used first. What an order paid with credit goes back as credit when it is cancelled or refunded; money can also be
+  given back as credit, when the shopper asks for it or staff choose so.
+- **Gift cards**: shoppers choose an amount and a design, pay as the shop's note says, and the codes go out by email once
+  staff write the payment down (or on the day that was chosen). Staff can also give or sell cards. Only a hash and the
+  last four characters of a code are kept, so sending it again makes a new code. A card is used once, as a whole, into the
+  store credit of who signed in with it; after five wrong codes an account has to wait.
+- **Friends**: every account has a code and a link. Who signs up with it counts as the friend of one customer; that customer
+  gets store credit or a coupon once, when the friend's first order that is large enough was delivered and paid. A friend with the
+  same phone number as the customer does not count. A later return does not take the reward back.
+- **Carts left behind** are kept only of shoppers who signed in or typed their email at the checkout, for 90 days. One
+  reminder goes out by itself after the hours the shop sets; staff can send another one, at most once a day. Every reminder has a
+  link to say no more.
+- **Postal codes** (if the shop delivers only to a list): days until it arrives and pay on delivery per code; typed, read from CSV, or
+  suggested by the AI for a place and picked by a person.
+- **Test mode**: orders of the shop page are marked as tests and are paid with a pretended payment. They move no stock, points or credit, use
+  no coupon, are left out of the dashboard and can be deleted together.
+- **Occasions** are a plain list with a first and last day: a greeting, announcement, colour, picture, logo and an effect over the page.
+
 ## API (`/api/o/:org/shop/...`)
 
 Any member of the organization with this portal is shop staff. (M) is for owners and admins.
@@ -83,6 +111,17 @@ Any member of the organization with this portal is shop staff. (M) is for owners
 | `POST customers`, `GET/PUT customers/:id`, `DELETE` (M) | Customers; only one who never ordered can be deleted. |
 | `POST reviews`, `POST reviews/:id`, `DELETE reviews/:id` (M) | Add a review, show or hide it and reply. |
 | `GET loyalty`, `POST loyalty` (M) | The points program; give or take points. |
+| `GET credit`, `POST credit` (M) | The store credit log with its figures; `{ customer, amount, take, note, until? }` gives or takes. |
+| `GET gift-cards`, `GET gift-cards/:id`, `POST gift-cards` (M) | Cards and their story; `{ card, method, reference }` gives or sells new ones. |
+| `POST gift-cards/:id/payment` | Writes the payment down for the whole purchase and sends its codes. |
+| `POST gift-cards/:id/send` (M), `cancel` (M) | A new code to an address (the old one stops working); cancel, with the money given back. |
+| `GET referrals` | Friends, what they bought, what was given for them and who sends the most. |
+| `GET carts`, `POST carts/:id/remind` | Carts left behind; one more reminder. |
+| `GET postcodes`, `POST postcodes` (M), `POST postcodes/delete` (M) | The list; `{ list }` adds and changes, `{ codes }` deletes. |
+| `POST postcodes/import` (M), `POST postcodes/suggest` (M) | `{ csv }`, with a reason for each row left out; `{ place }` asks the AI (saves nothing). |
+| `POST test-orders/delete` (M) | Every test order with its returns and payments. |
+
+The lists take `q`, `status`, `customer`, `page` and `pageSize`.
 
 Lists of records (search, filters, export) are the engine's `/api/o/:org/m/:module`. Shipping and tax rates change only
 for owners and admins there, also in a workflow; a category, brand or tax rate in use cannot be deleted.
@@ -100,6 +139,13 @@ No session; any origin, so an organization's own website or app can use it too. 
 | `POST orders` | Places an order with the browser's own random `key`, paid on delivery or afterwards. |
 | `POST orders/find`, `cancel`, `return`, `review` | A shopper's own order. |
 | `POST alerts` | Asks for one email when a variant is back. |
+| `GET account` | Who is signed in: details, addresses, points, store credit and the code for friends; `{ account: null }` for a guest. |
+| `POST account/code`, `verify`, `sign-out` | Sends a code to an email; opens the session with it; ends this session or all of them. |
+| `POST account/profile`, `addresses`, `addresses/delete` | Changes what the account keeps. |
+| `GET account/orders`, `returns`, `credit` | Only the shopper's own, by page. |
+| `POST account/redeem` | A gift card becomes store credit. |
+| `GET gift-cards`, `POST gift-cards` | Amounts and designs; orders a card. |
+| `POST cart/keep`, `cart/restore`, `cart/stop` | Keeps a cart for a reminder; the two links of the reminder. |
 
 ## Events
 
@@ -108,13 +154,17 @@ returns, customers, reviews, loyalty entries, categories, brands, collections, f
 and tax rates. `ecomm.orders.*` is how
 other portals hear of a sale. Stock movements send none; a product sends `updated` when it runs low, runs out or is back.
 
-`ecomm.notices.created` asks the Communications portal to send an email (`email`, `subject`, `body`, `kind`). **Communications
-needs a reaction for it**; until it has one, notices stay `queued` and nobody gets an email.
+`ecomm.notices.created` asks the Communications portal to send an email (`email`, `subject`, `body`, `kind`). Until
+Communications can send email, notices stay `queued` and nobody gets one, also no sign-in code and no gift card. The text of a code or a
+gift card is never kept here, only in the event.
 
 In: `marketing.coupons.created`, `.updated` and `.deleted` keep the copy of the coupons; `communications.messages.updated`
 marks a notice as sent or failed and drops the text of a sent one.
 
-On a schedule: back-in-stock emails every 15 minutes, orders of the shop page that nobody paid every hour.
+On a schedule: back-in-stock emails, gift cards whose day has come and reminders of carts every 15 minutes; orders of the shop
+page that nobody paid and store credit that ended every hour.
+
+Sign-in codes, gift cards and reminders are notices too. They are sent even when the shop does not email about orders.
 
 ## MCP tools
 
@@ -123,22 +173,27 @@ Staff: `get_shop_dashboard`, `get_product`, `save_product`, `set_product_status`
 `change_order`, `change_order_contact`, `record_payment`, `set_order_status`, `add_order_note`, `cancel_order` (confirm),
 `open_return`, `get_return`, `set_return_status`, `get_customer`, `save_customer`, `get_loyalty_overview`, `add_review`,
 `moderate_review`, `change_products`, `import_parcels`, `get_collection`, `preview_collection`, `save_collection`,
-`delete_collection` (confirm), `send_stock_alerts`.
+`delete_collection` (confirm), `send_stock_alerts`, `list_store_credit`, `list_gift_cards`, `get_gift_card`,
+`record_gift_card_payment` (confirm), `get_referral_report`, `list_carts`, `send_cart_reminder` (confirm),
+`list_delivery_postcodes`.
 
 Owners and admins: `delete_product`, `save_shop_settings`, `refund_order`, `refund_return`, `delete_customer`,
-`adjust_points`, `delete_review`, all with confirm; and a refund with `cancel_order` or a `late` return.
+`adjust_points`, `delete_review`, `adjust_store_credit`, `issue_gift_cards`, `resend_gift_card`, `cancel_gift_card`,
+`delete_test_orders`, `delete_delivery_postcodes`, all with confirm; `save_delivery_postcodes`, `import_delivery_postcodes`,
+`suggest_postcodes`; and a refund with `cancel_order` or a `late` return.
 
-The engine's record tools read every list and write categories, brands, filters, shop pages and rates.
+The engine's record tools read every list and write categories, brands, filters, shop pages, gift card designs, occasions and rates.
 
 ## Not here yet
 
-A payment gateway, couriers with booking and live tracking, shopper accounts, a code by phone before paying on delivery,
+A payment gateway, couriers with booking and live tracking, signing in with a password, phone or Google, a code by phone before paying on delivery,
 WhatsApp messages, pages made by the server for search engines and an own domain, a builder for the first page, invoices
-made on the server (they print from the browser), store credit, gift cards, subscriptions and other sellers. Marketing
+made on the server (they print from the browser), paying for a gift card online, printed
+gift cards, subscriptions and other sellers. Marketing
 does not hear how often a coupon was used here.
 
 ## Tests
 
 - Rust (`server/src/tests/`, with `TEST_MONGODB_URI`): every route and rule, two orders for the last piece or the last use
-  of a coupon, what strangers may see and do on the shop page, other organizations, members and owners, the MCP tools.
+  of a coupon, two checkouts with the same store credit, wrong codes, what strangers may see and do on the shop page, other organizations, members and owners, the MCP tools.
 - Web: every page and dialog and the whole shop page, 100% covered.

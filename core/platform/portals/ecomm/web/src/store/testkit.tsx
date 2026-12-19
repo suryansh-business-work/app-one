@@ -1,7 +1,7 @@
 /** Test data of the shop page, and a visit to one of its addresses. */
 import { mockApi } from '@dashapp/platform-ui/testing';
 import { render } from '@testing-library/react';
-import type { Facts, Item, ItemVariant, Listing, Order, ProductCard, Quote } from './api.ts';
+import type { Account, Facts, Item, ItemVariant, Listing, Order, ProductCard, Quote } from './api.ts';
 import { StoreApp } from './StoreApp.tsx';
 
 vi.setConfig({ testTimeout: 30_000 });
@@ -13,7 +13,8 @@ export const POST = (path: string) => `POST ${BASE}${path}`;
 export const facts = (change: Partial<Facts> = {}): Facts => ({
   name: 'Acme Store', logo: null, open: true, currency: 'EUR', tagline: 'Made by hand', announcement: '', email: '', phone: '', address: '', legalName: '', taxNumber: '', whatsapp: '',
   socialLinks: [], categories: [], brands: [], collections: [], pages: [], productTypes: [], returnReasons: [{ value: 'damaged', label: 'Damaged' }], pricesIncludeTax: true, minOrder: 0,
-  maxPerLine: 10, returnsOn: true, returnDays: 14, codOn: true, payLaterOn: false, payNote: '', reviewsOn: true, alertsOn: true, ...change,
+  maxPerLine: 10, returnsOn: true, returnDays: 14, codOn: true, payLaterOn: false, payNote: '', reviewsOn: true, alertsOn: true,
+  accountsOn: false, guestCheckout: true, creditOn: true, giftCardsOn: false, cartsOn: false, referralsOn: false, testOn: false, occasion: null, ...change,
 });
 export const category = (id: string, change: Partial<Facts['categories'][number]> = {}): Facts['categories'][number] => ({ id, slug: id, name: id.toUpperCase(), parent: null, description: null, image: null, menu: false, ...change });
 export const group = (slug: string) => ({ slug, name: slug.toUpperCase(), description: null, image: null });
@@ -37,8 +38,13 @@ export const order = (change: Partial<Order> = {}): Order => ({
   number: 'ORD-1', status: 'pending', paymentStatus: 'unpaid', placedAt: '2026-12-01T10:00:00Z',
   lines: [{ product: 'p1', variant: 'v1', title: 'Mug', slug: 'mug', image: 'f1', quantity: 2, price: 10, total: 20, returnable: 0, review: false }],
   events: [{ at: '2026-12-01T10:00:00Z', kind: 'placed', text: 'Order placed' }], full: true, subtotal: 20, discount: 0, code: null, shipping: 0, shippingName: '', fee: 0, tax: 0, pricesIncludeTax: true,
-  total: 20, due: 20, payOnDelivery: true, payNote: null, courier: null, trackingNumber: null, trackingUrl: null, email: 'asha@example.com', city: 'Pune', canCancel: false, canReturn: false, returns: [],
+  total: 20, due: 20, payOnDelivery: true, payNote: null, courier: null, trackingNumber: null, trackingUrl: null, email: 'asha@example.com', city: 'Pune', canCancel: false, canReturn: false, returns: [], creditUsed: 0, test: false, toCredit: false,
   name: 'Asha Rao', phone: '98765 43210', delivery: { line1: '1 High Street', line2: '', city: 'Pune', region: '', postalCode: '411001', country: 'India' }, ...change,
+});
+
+export const home = { id: 'a1', label: 'Home', main: true, address: { name: 'Asha Rao', phone: '98765', line1: '1 High Street', line2: '', city: 'Pune', region: 'MH', postalCode: '411001', country: 'India' } };
+export const account = (change: Partial<Account> = {}): Account => ({
+  name: 'Asha Rao', email: 'asha@example.com', phone: '98765', marketing: false, addresses: [home], creditOn: true, credit: 0, points: null, pointsWorth: 0, referral: null, ...change,
 });
 
 /** What this browser kept from earlier. */

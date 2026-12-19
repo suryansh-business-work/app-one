@@ -1,5 +1,6 @@
 //! What an order is made of besides its plain fields, and what callers send for one. Stored amounts are minor units.
 
+use crate::credit;
 use crate::money::{self, Money};
 use crate::stock::Change;
 use crate::util::{Values, clean, plural};
@@ -172,6 +173,11 @@ pub struct Detail {
     pub total: i64,
     pub paid: i64,
     pub refunded: i64,
+    /// What of `paid` was store credit, and what of `refunded` became store credit.
+    pub credit_used: i64,
+    pub credit_back: i64,
+    /// Only for trying the shop out: no stock, no money, no customer.
+    pub test: bool,
     pub events: Vec<Event>,
 }
 
@@ -183,6 +189,16 @@ impl Detail {
         } else {
             self.total - self.paid + self.refunded
         }
+    }
+
+    /// The most that can go back this way now: what was paid with store credit only goes back as store credit.
+    pub fn refundable(&self, method: &str) -> i64 {
+        let left = self.paid - self.refunded;
+        if method == credit::METHOD {
+            return left;
+        }
+        let money = (self.paid - self.credit_used) - (self.refunded - self.credit_back);
+        left.min(money).max(0)
     }
 
     pub fn payment_status(&self) -> &'static str {
@@ -254,7 +270,8 @@ impl Detail {
             "shipping": money::major(self.shipping), "fee": money::major(self.fee),
             "coupon": self.coupon.as_ref().map(|_| &self.coupon_code), "fromShopPage": self.web, "tax": money::major(self.tax),
             "roundOff": json!({ "minus": self.round_off < 0, "amount": money::major(self.round_off.abs()) }),
-            "total": money::major(self.total), "events": self.events,
+            "total": money::major(self.total), "creditUsed": money::major(self.credit_used),
+            "refundableMoney": money::major(self.refundable("")), "test": self.test, "events": self.events,
         })
     }
 }
@@ -289,6 +306,7 @@ pub fn put_figures(values: &mut Values, d: &Detail) {
         ("paid", money::major(d.paid)),
         ("refunded", money::major(d.refunded)),
         ("due", money::major(d.due(cancelled))),
+        ("test", json!(d.test)),
     ] {
         values.insert(k.into(), v);
     }
@@ -346,6 +364,8 @@ pub struct Input {
     pub shipping: Option<Money>,
     /// Loyalty points of the customer to pay with.
     pub points: i64,
+    /// Store credit of the customer to pay with; `customer` must be given.
+    pub credit: Money,
     /// The order's number in another system. Two orders cannot have the same one.
     pub reference: String,
     /// What the customer asked for.
@@ -395,6 +415,26 @@ mod tests {
             assert_eq!((d.payment_status(), d.due(false)), (status, due));
             assert_eq!(d.due(true), 0);
         }
+    }
+
+    #[test]
+    fn credit_goes_back_as_credit() {
+        let mut d = detail(100, 100, 0);
+        d.credit_used = 40;
+        assert_eq!(
+            (d.refundable("card"), d.refundable(credit::METHOD)),
+            (60, 100)
+        );
+        (d.refunded, d.credit_back) = (50, 50);
+        assert_eq!(
+            (d.refundable("card"), d.refundable(credit::METHOD)),
+            (50, 50)
+        );
+        (d.refunded, d.credit_back) = (60, 0);
+        assert_eq!(
+            (d.refundable("card"), d.refundable(credit::METHOD)),
+            (0, 40)
+        );
     }
 
     #[test]

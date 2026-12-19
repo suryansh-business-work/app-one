@@ -14,8 +14,8 @@ function Sum({ label, value, strong }: Readonly<{ label: string; value: string; 
   );
 }
 
-/** Each step from the items to the total. What is zero is left out; tax that prices already include is named so. */
-export function Totals({ of, paid, refunded, due }: Readonly<{ of: Figures; paid?: number; refunded?: number; due?: number }>) {
+/** Each step from the items to the total. What is zero is left out; tax that prices already include is named so. `left`: of an order that is not placed yet, what store credit does not pay. */
+export function Totals({ of, paid, refunded, due, left }: Readonly<{ of: Figures; paid?: number; refunded?: number; due?: number; left?: number }>) {
   const { minus, amount } = of.roundOff;
   return (
     <Stack spacing={0.5}>
@@ -27,6 +27,7 @@ export function Totals({ of, paid, refunded, due }: Readonly<{ of: Figures; paid
       {of.taxes.map((t) => <Sum key={`${t.name}-${t.rate}`} label={`${t.name} ${t.rate}%${of.pricesIncludeTax ? ' (in the price)' : ''}`} value={formatMoney(t.tax)} />)}
       {amount > 0 && <Sum label="Rounding" value={`${minus ? '− ' : ''}${formatMoney(amount)}`} />}
       <Sum label="Total" value={formatMoney(of.total)} strong />
+      {left !== undefined && of.creditUsed > 0 && <><Sum label="Store credit" value={`− ${formatMoney(of.creditUsed)}`} /><Sum label="Still to pay" value={formatMoney(left)} strong /></>}
       {!!paid && <Sum label="Paid" value={formatMoney(paid)} />}
       {!!refunded && <Sum label="Given back" value={`− ${formatMoney(refunded)}`} />}
       {!!due && <Sum label="Still to pay" value={formatMoney(due)} strong />}

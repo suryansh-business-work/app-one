@@ -6,11 +6,12 @@ import Button from '@mui/material/Button';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import { useState } from 'react';
-import { Link as RouterLink } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom';
 import { Field } from '../common.tsx';
-import { useStore, type CartLine, type Quote } from './api.ts';
-import { Quantity, useQuote } from './forms.tsx';
+import { post, useStore, type CartLine, type Quote } from './api.ts';
+import { Quantity, useForm, useQuote } from './forms.tsx';
+import type { Want } from './stored.ts';
 import { Nothing, Picture, Sums, Title, To, useTitle } from './parts.tsx';
 
 function Line({ line, quantity }: Readonly<{ line: CartLine; quantity: number }>) {
@@ -55,7 +56,50 @@ function Coupon({ quote }: Readonly<{ quote: Quote }>) {
   );
 }
 
+/** A reminder's link: what was left behind comes back into the cart. */
+function Restore({ token }: Readonly<{ token: string }>) {
+  const { api, refill, setCoupon } = useStore();
+  const navigate = useNavigate();
+  const [gone, setGone] = useState(false);
+  useEffect(() => {
+    let current = true;
+    post<{ lines: Want[]; coupon: string }>(`${api}/cart/restore`, { token }).then(({ lines, coupon }) => {
+      if (!current) return;
+      refill(lines);
+      if (coupon) setCoupon(coupon);
+      void navigate('/cart', { replace: true });
+    }, () => { if (current) setGone(true); });
+    return () => { current = false; };
+  }, [api, token]);
+  return gone ? <Nothing title="This cart is no longer there" text="It was ordered already, or the link is old." /> : <Loading />;
+}
+
+/** The other link of a reminder: no more of them. */
+function Stop({ token }: Readonly<{ token: string }>) {
+  const { api, facts } = useStore();
+  const [done, setDone] = useState(false);
+  const form = useForm();
+  if (done) return <Nothing title="No more reminders" text={`${facts.name} will not write to you about carts again.`} />;
+  return (
+    <Box component="form" onSubmit={form.submit(async () => { await post(`${api}/cart/stop`, { token }); setDone(true); })}>
+      <Stack spacing={1.5} sx={{ alignItems: 'flex-start' }}>
+        <Title text="You get no more emails about products you left in your cart. Emails about your orders still come.">Stop the reminders?</Title>
+        <Button type="submit" variant="contained" color="inherit" disabled={form.busy}>Stop the reminders</Button>
+        {form.problem}
+      </Stack>
+    </Box>
+  );
+}
+
 export function CartPage() {
+  const [query] = useSearchParams();
+  const restore = query.get('restore');
+  const stop = query.get('stop');
+  if (restore) return <Restore token={restore} />;
+  return stop ? <Stop token={stop} /> : <Cart />;
+}
+
+function Cart() {
   const { cart } = useStore();
   const { quote, error, fresh, reload } = useQuote();
   useTitle('Cart');

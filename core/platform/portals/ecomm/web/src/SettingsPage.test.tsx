@@ -1,7 +1,7 @@
 import { mockApi } from '@dashapp/platform-ui/testing';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { SettingsPage } from './SettingsPage.tsx';
-import { click, open, settings, SHOP, type } from './test/fixtures.tsx';
+import { choose, click, dialog, open, settings, SHOP, type } from './test/fixtures.tsx';
 
 const GET = `GET ${SHOP}/settings`;
 const PUT = `PUT ${SHOP}/settings`;
@@ -73,4 +73,40 @@ test('a member only reads them', async () => {
   expect(await screen.findByText(/Only owners and admins/)).toBeInTheDocument();
   expect(screen.getByLabelText('Shop name')).toBeDisabled();
   expect(screen.queryByRole('button', { name: 'Save the settings' })).not.toBeInTheDocument();
+});
+
+test('what keeps customers shows what belongs together', async () => {
+  const api = mockApi({ [GET]: settings(), [PUT]: { status: 422, body: { error: 'Look again.', fields: { accountsOn: 'Turn the shop page on first.' } } } });
+  show();
+  fireEvent.click(await screen.findByLabelText('Shoppers may buy gift cards'));
+  expect(screen.getByLabelText('How to pay')).toBeInTheDocument();
+  type('Amounts to choose from (₹)', '500\nmany');
+  click('Save the settings');
+  expect(screen.getByText('Enter one amount per line, such as 500.')).toBeInTheDocument();
+  expect(api.to(PUT)).toHaveLength(0);
+  type('Amounts to choose from (₹)', ' 250 \n500.50');
+  fireEvent.click(screen.getByLabelText('Customers get something when a friend they sent buys'));
+  expect(screen.getByLabelText('Store credit for a friend (₹)')).toHaveValue('100');
+  await choose('They get', 'A coupon');
+  expect(screen.queryByLabelText('Store credit for a friend (₹)')).not.toBeInTheDocument();
+  type('Coupon code for a friend', 'THANKS');
+  click('Save the settings');
+  expect(await screen.findByText('Turn the shop page on first.')).toBeInTheDocument();
+  expect(api.to(PUT)[0]!.body).toMatchObject({ giftAmounts: ['250', '500.50'], giftMax: '10000', referralReward: 'coupon', referralCoupon: 'THANKS', creditDays: 0 });
+  expect(api.to(PUT)[0]!.body).not.toHaveProperty('referralAmount');
+});
+
+test('test orders are deleted once somebody is sure', async () => {
+  const CLEAR = `POST ${SHOP}/test-orders/delete`;
+  const api = mockApi({ [GET]: settings(), [CLEAR]: { deleted: 2 } });
+  show();
+  for (const [answer, calls] of [['Cancel', 0], ['Delete', 1]] as const) {
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete the test orders' }));
+    const box = await dialog();
+    expect(within(box).getByText(/Real orders stay/)).toBeInTheDocument();
+    click(answer, box);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(CLEAR)).toHaveLength(calls);
+  }
+  expect(await screen.findByText('The test orders were deleted.')).toBeInTheDocument();
 });

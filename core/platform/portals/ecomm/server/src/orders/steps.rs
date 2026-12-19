@@ -9,7 +9,7 @@ use crate::settings::Settings;
 use crate::stock::{self, Why};
 use crate::tx::{Save, Stored, Tx, next_number, same_version};
 use crate::util::{Values, bad_field, clean, conflict, int, now_iso, opt, s, yes};
-use crate::{coupons, customers};
+use crate::{coupons, credit, customers, referrals};
 use futures::TryStreamExt;
 use mongodb::bson::{Bson, DateTime, Document, doc};
 use portal_engine::error::ApiResult;
@@ -21,7 +21,7 @@ use serde_json::{Map, Value, json};
 /// Checks a payment method against the organization's list.
 pub fn method(records: &Records, org: &str, method: &str) -> ApiResult<()> {
     let known = records.choices(org, "payments", "method");
-    if known.iter().any(|(v, _)| v == method) {
+    if method == credit::METHOD || known.iter().any(|(v, _)| v == method) {
         Ok(())
     } else {
         Err(bad_field("method", "Choose how the money was paid."))
@@ -35,12 +35,19 @@ pub fn money_text(tx: &Tx<'_>, what: &str, amount: i64, method: &str) -> String 
         .choices(tx.org, "payments", "method")
         .into_iter()
         .find(|(v, _)| v == method)
-        .map_or_else(|| method.to_owned(), |(_, l)| l);
+        .map(|(_, l)| l)
+        .unwrap_or_else(|| {
+            if method == credit::METHOD {
+                "Store credit".to_owned()
+            } else {
+                method.to_owned()
+            }
+        });
     let shown = money::shown(amount, &tx.records.currency(tx.org));
     format!("{what} {shown} by {label}")
 }
 
-/// Writes a payment or refund into the money log.
+/// Writes a payment or refund into the money log. An order that is only a test leaves no trace there.
 pub async fn record(
     tx: &mut Tx<'_>,
     order: &Stored,
@@ -50,6 +57,9 @@ pub async fn record(
     reference: &str,
     note: &str,
 ) -> ApiResult<()> {
+    if order.detail::<Detail>()?.test {
+        return Ok(());
+    }
     let number = next_number(tx.records, tx.org, "payments").await?;
     let mut v = Map::new();
     v.insert("number".into(), json!(format!("PAY-{number}")));
@@ -60,7 +70,9 @@ pub async fn record(
         "customerName".into(),
         order.values()["customerName"].clone(),
     );
-    v.insert("method".into(), json!(method));
+    let listed = tx.records.choices(tx.org, "payments", "method");
+    let listed = listed.iter().any(|(k, _)| k == method);
+    v.insert("method".into(), json!(listed.then_some(method)));
     v.insert("amount".into(), money::major(amount));
     v.insert("reference".into(), json!(reference.trim()));
     v.insert("note".into(), json!(note.trim()));
@@ -88,7 +100,21 @@ pub async fn keep(
     Ok(saved)
 }
 
-/// Gives the customer the points a delivered, paid order earns. Once per order.
+/// What a delivered, paid order earns: points for its customer, a reward for the friend who sent them.
+async fn finished(
+    tx: &mut Tx<'_>,
+    values: &Values,
+    d: &mut Detail,
+    settings: &Settings,
+) -> ApiResult<()> {
+    if s(values, "status") != "delivered" || d.due(false) > 0 {
+        return Ok(());
+    }
+    earn(tx, values, d, settings).await?;
+    referrals::reward(tx, values, d, settings).await
+}
+
+/// Gives the customer the points of an order. Once per order.
 async fn earn(
     tx: &mut Tx<'_>,
     values: &Values,
@@ -98,7 +124,7 @@ async fn earn(
     let Some(customer) = opt(values, "customer").map(str::to_owned) else {
         return Ok(());
     };
-    if s(values, "status") != "delivered" || d.due(false) > 0 || d.points_earned > 0 {
+    if d.points_earned > 0 {
         return Ok(());
     }
     let points = customers::earned_for(d.total - d.shipping - d.fee - d.refunded, settings);
@@ -150,12 +176,22 @@ pub async fn pay(
             ));
         }
         d.paid += amount;
+        if input.method == credit::METHOD {
+            let customer = with_credit(&values)?;
+            let why = credit::Why {
+                kind: "used",
+                order: opt(&values, "number"),
+                note: "Used on an order",
+            };
+            credit::take(tx, customer, amount, &why).await?;
+            d.credit_used += amount;
+        }
         if s(&values, "status") == "pending" && d.due(false) == 0 {
             values.insert("status".into(), json!("paid"));
         }
         let text = money_text(tx, "Paid", amount, &input.method);
         d.event(tx, "payment", &text, &input.reference);
-        earn(tx, &values, &mut d, &settings).await?;
+        finished(tx, &values, &mut d, &settings).await?;
         record(
             tx,
             &before,
@@ -259,7 +295,7 @@ pub async fn step(
             },
         };
         d.event(tx, to, &text, &note);
-        earn(tx, &values, &mut d, &settings).await?;
+        finished(tx, &values, &mut d, &settings).await?;
         keep(tx, &before, values, &d).await
     })
 }
@@ -277,6 +313,16 @@ pub struct Refund {
     pub note: String,
 }
 
+/// The customer of an order whose store credit is used or added to.
+fn with_credit(values: &Values) -> ApiResult<&str> {
+    opt(values, "customer").ok_or_else(|| {
+        bad_field(
+            "method",
+            "This order has no customer who could have store credit.",
+        )
+    })
+}
+
 /// Counts a refund on the order: its money, the timeline, the log and the points the refunded part had earned.
 pub async fn give_back(
     tx: &mut Tx<'_>,
@@ -286,9 +332,15 @@ pub async fn give_back(
     amount: i64,
     input: &Refund,
 ) -> ApiResult<()> {
-    let left = d.paid - d.refunded;
-    if left <= 0 {
+    if d.paid <= d.refunded {
         return Err(conflict("No money of this order is left to give back."));
+    }
+    let left = d.refundable(&input.method);
+    if left == 0 {
+        return Err(bad_field(
+            "method",
+            "The rest was paid with store credit, so it goes back as store credit.",
+        ));
     }
     if !(1..=left).contains(&amount) {
         let most = money::shown(left, &tx.records.currency(tx.org));
@@ -298,6 +350,21 @@ pub async fn give_back(
         ));
     }
     d.refunded += amount;
+    if input.method == credit::METHOD {
+        let customer = with_credit(values)?;
+        let settings = Settings::of(tx.records, tx.org).await?;
+        let why = credit::Why {
+            kind: if s(values, "status") == "cancelled" {
+                "given-back"
+            } else {
+                "refund"
+            },
+            order: opt(values, "number"),
+            note: input.note.trim(),
+        };
+        credit::give(tx, customer, amount, &why, credit::until(&settings)).await?;
+        d.credit_back += amount;
+    }
     let text = money_text(tx, "Gave back", amount, &input.method);
     d.event(tx, "refund", &text, &input.note);
     if let (Some(customer), true) = (opt(values, "customer"), d.points_earned > d.points_taken) {
@@ -339,7 +406,9 @@ pub async fn refund(
         let before = tx.live(MODULE, id, MISSING).await?;
         let mut d: Detail = before.detail()?;
         let values = before.values().clone();
-        let amount = input.amount.map_or(d.paid - d.refunded, |m| m.0);
+        let amount = input
+            .amount
+            .map_or_else(|| d.refundable(&input.method), |m| m.0);
         give_back(tx, &before, &values, &mut d, amount, input).await?;
         keep(tx, &before, values, &d).await
     })
@@ -404,14 +473,16 @@ pub async fn cancel(
             order: Some(&number),
             ..Why::default()
         };
-        stock::shift(tx, &back, &why, &settings).await?;
+        if !d.test {
+            stock::shift(tx, &back, &why, &settings).await?;
+        }
         if let (Some(c), true) = (opt(&values, "customer"), d.points_used > 0)
             && tx.maybe(customers::MODULE, c).await?.is_some()
         {
             let note = "The order was cancelled";
             customers::points(tx, c, "given-back", d.points_used, Some(&number), note).await?;
         }
-        if let Some(c) = &d.coupon {
+        if let Some(c) = d.coupon.as_ref().filter(|_| !d.test) {
             coupons::count(tx, c, -1).await?;
         }
         d.event(
@@ -427,8 +498,18 @@ pub async fn cancel(
         values.insert("status".into(), json!("cancelled"));
         values.insert("cancelledAt".into(), json!(now_iso()));
         values.insert("cancelReason".into(), json!(input.why));
+        // Store credit goes back by itself, as points do.
+        let credit = (d.credit_used - d.credit_back).min(d.paid - d.refunded);
+        if credit > 0 && has_customer(tx, &values).await? {
+            let back = Refund {
+                method: credit::METHOD.into(),
+                note: "The order was cancelled".into(),
+                ..Refund::default()
+            };
+            give_back(tx, &before, &values, &mut d, credit, &back).await?;
+        }
         if let Some(r) = input.refund.as_ref().filter(|_| d.paid > d.refunded) {
-            let amount = r.amount.map_or(d.paid - d.refunded, |m| m.0);
+            let amount = r.amount.map_or_else(|| d.refundable(&r.method), |m| m.0);
             give_back(tx, &before, &values, &mut d, amount, r).await?;
         }
         let saved = keep(tx, &before, values, &d).await?;
@@ -444,8 +525,12 @@ pub async fn cancel(
     })
 }
 
-/// Who cancels what nobody paid.
-const SWEEP: &str = "shop@ecomm";
+async fn has_customer(tx: &mut Tx<'_>, values: &Values) -> ApiResult<bool> {
+    match opt(values, "customer") {
+        Some(c) => Ok(tx.maybe(customers::MODULE, c).await?.is_some()),
+        None => Ok(false),
+    }
+}
 
 /// Cancels orders of the shop page that waited too long for their payment. Orders paid on delivery do not wait, and
 /// what was paid in part is for a person to decide. Answers how many.
@@ -457,7 +542,9 @@ pub async fn cancel_unpaid(records: &Records, org: &str) -> ApiResult<u32> {
     }
     let before = DateTime::from_millis(DateTime::now().timestamp_millis() - days * 86_400_000);
     let waiting = doc! {
-        "orgId": org, "deletedAt": Bson::Null, "detail.web": true, "detail.paid": 0_i64,
+        "orgId": org, "deletedAt": Bson::Null, "detail.web": true,
+        // Nothing but store credit, which goes back.
+        "$expr": { "$eq": ["$detail.paid", { "$ifNull": ["$detail.creditUsed", 0_i64] }] },
         "values.status": "pending", "values.payOnDelivery": false, "createdAt": { "$lt": before },
     };
     let why = "payment-failed";
@@ -479,7 +566,7 @@ pub async fn cancel_unpaid(records: &Records, org: &str) -> ApiResult<u32> {
             note: "Not paid in time.".into(),
             ..Cancel::default()
         };
-        match cancel(records, org, o.id(), &input, &Actor::person(SWEEP)).await {
+        match cancel(records, org, o.id(), &input, &Actor::person(credit::CLOCK)).await {
             Ok(_) => done += 1,
             Err(e) if e.status.is_server_error() => return Err(e),
             Err(_) => {}

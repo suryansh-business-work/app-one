@@ -5,11 +5,17 @@
 use crate::ai;
 use crate::alerts;
 use crate::bulk;
+use crate::carts;
 use crate::collections;
+use crate::credit;
 use crate::customers;
 use crate::dashboard::{self, Query as DashboardQuery};
+use crate::giftcards;
 use crate::orders::{self, steps};
+use crate::own::Find;
+use crate::postcodes;
 use crate::products;
+use crate::referrals;
 use crate::returns;
 use crate::reviews;
 use crate::settings::{Patch, Settings};
@@ -85,6 +91,23 @@ pub fn router() -> Router<AppState> {
             post(moderate).delete(delete_review),
         )
         .route("/o/{org}/shop/loyalty", get(loyalty).post(adjust_points))
+        .route("/o/{org}/shop/credit", get(credit_log).post(adjust_credit))
+        .route("/o/{org}/shop/gift-cards", get(gift_cards).post(give_cards))
+        .route("/o/{org}/shop/gift-cards/{id}", get(gift_card))
+        .route("/o/{org}/shop/gift-cards/{id}/payment", post(pay_card))
+        .route("/o/{org}/shop/gift-cards/{id}/send", post(resend_card))
+        .route("/o/{org}/shop/gift-cards/{id}/cancel", post(cancel_card))
+        .route("/o/{org}/shop/referrals", get(referral_report))
+        .route("/o/{org}/shop/carts", get(all_carts))
+        .route("/o/{org}/shop/carts/{id}/remind", post(remind_cart))
+        .route(
+            "/o/{org}/shop/postcodes",
+            get(all_postcodes).post(save_postcodes),
+        )
+        .route("/o/{org}/shop/postcodes/delete", post(delete_postcodes))
+        .route("/o/{org}/shop/postcodes/import", post(import_postcodes))
+        .route("/o/{org}/shop/postcodes/suggest", post(suggest_postcodes))
+        .route("/o/{org}/shop/test-orders/delete", post(clear_tests))
 }
 
 /// Who asks, in which organization.
@@ -639,4 +662,200 @@ async fn adjust_points(
     Ok(Json(
         customers::adjust(&w.records, &org, &read(body)?, &w.actor).await?,
     ))
+}
+
+async fn credit_log(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    Query(q): Query<Find>,
+    h: HeaderMap,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    Ok(Json(credit::list(&w.records, &org, &q).await?))
+}
+
+async fn adjust_credit(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    w.must_manage("give or take store credit")?;
+    Ok(Json(
+        credit::adjust(&w.records, &org, &read(body)?, &w.actor).await?,
+    ))
+}
+
+async fn gift_cards(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    Query(q): Query<Find>,
+    h: HeaderMap,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    Ok(Json(giftcards::list(&w.records, &org, &q).await?))
+}
+
+async fn give_cards(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    w.must_manage("make gift cards")?;
+    let made = giftcards::give(&w.records, &org, &read(body)?, &w.actor).await?;
+    Ok(Json(json!({ "cards": made })))
+}
+
+async fn gift_card(State(st): State<AppState>, Path((org, id)): One, h: HeaderMap) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    Ok(Json(giftcards::view(&w.records, &org, &id).await?))
+}
+
+async fn pay_card(
+    State(st): State<AppState>,
+    Path((org, id)): One,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    Ok(Json(
+        giftcards::pay(&w.records, &org, &id, &read(body)?, &w.actor).await?,
+    ))
+}
+
+async fn resend_card(
+    State(st): State<AppState>,
+    Path((org, id)): One,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    w.must_manage("send gift cards again")?;
+    Ok(Json(
+        giftcards::resend(&w.records, &org, &id, &read(body)?, &w.actor).await?,
+    ))
+}
+
+async fn cancel_card(
+    State(st): State<AppState>,
+    Path((org, id)): One,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    w.must_manage("cancel gift cards")?;
+    Ok(Json(
+        giftcards::cancel(&w.records, &org, &id, &read(body)?, &w.actor).await?,
+    ))
+}
+
+async fn referral_report(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    Query(q): Query<Find>,
+    h: HeaderMap,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    Ok(Json(referrals::report(&w.records, &org, &q).await?))
+}
+
+async fn all_carts(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    Query(q): Query<Find>,
+    h: HeaderMap,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    Ok(Json(carts::list(&w.records, &org, &q).await?))
+}
+
+async fn remind_cart(State(st): State<AppState>, Path((org, id)): One, h: HeaderMap) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    Ok(Json(carts::remind(&w.records, &org, &id, &w.actor).await?))
+}
+
+async fn all_postcodes(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    Query(q): Query<Find>,
+    h: HeaderMap,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    Ok(Json(postcodes::list(&w.records, &org, &q).await?))
+}
+
+const POSTCODES: &str = "change where the shop delivers";
+
+#[derive(Deserialize)]
+struct PostcodesBody {
+    list: Vec<postcodes::Input>,
+}
+
+async fn save_postcodes(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    w.must_manage(POSTCODES)?;
+    let b: PostcodesBody = read(body)?;
+    Ok(Json(
+        postcodes::save(&w.records, &org, &b.list, &w.actor.email).await?,
+    ))
+}
+
+#[derive(Deserialize)]
+struct CodesBody {
+    codes: Vec<String>,
+}
+
+async fn delete_postcodes(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    w.must_manage(POSTCODES)?;
+    let b: CodesBody = read(body)?;
+    let deleted = postcodes::remove(&w.records, &org, &b.codes).await?;
+    Ok(Json(json!({ "deleted": deleted })))
+}
+
+async fn import_postcodes(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    w.must_manage(POSTCODES)?;
+    let b: CsvBody = read(body)?;
+    Ok(Json(
+        postcodes::import(&w.records, &org, &b.csv, &w.actor.email).await?,
+    ))
+}
+
+async fn suggest_postcodes(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    w.must_manage(POSTCODES)?;
+    Ok(Json(
+        postcodes::suggest(&w.records, &org, &read(body)?, &w.actor.email).await?,
+    ))
+}
+
+async fn clear_tests(State(st): State<AppState>, Path(org): Path<String>, h: HeaderMap) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    w.must_manage("delete test orders")?;
+    let deleted = orders::clear_tests(&w.records, &org, &w.actor).await?;
+    Ok(Json(json!({ "deleted": deleted })))
 }

@@ -12,6 +12,7 @@ import { useState } from 'react';
 import { isCount, text, type Return } from '../api.ts';
 import { AskDialog, ChoiceChip, Facts, Field, Missing, Photo, RecordLink, Timeline, useSection, useShop, type Ask, type Errors } from '../common.tsx';
 import { useMoneyAsks } from '../orders/OrderDialogs.tsx';
+import { useMethods } from '../programs/Answers.tsx';
 
 const VIEWS = [['all', 'All'], ['requested', 'Requested'], ['approved', 'On the way back'], ['received', 'To refund'], ['refunded', 'Refunded'], ['rejected', 'Rejected'], ['closed', 'Closed']]
   .map(([value, label]) => ({ value: value!, label: label!, filters: (value === 'all' ? [] : [{ field: 'status', op: 'eq', value }]) as ColumnFilter[] }));
@@ -72,8 +73,8 @@ const SIMPLE = {
 
 function StepDialog({ step, data, onSaved, onClose }: DialogProps & Readonly<{ step: Step }>) {
   const { api } = useShop();
-  const asks = useMoneyAsks();
-  const { initial } = useChoices('payments', 'method');
+  const asks = useMoneyAsks(true);
+  const { first } = useMethods(false);
   const post = async (path: string, body: Record<string, unknown>, done: string) => {
     onSaved(await request<Return>(`${api}/returns/${data.record.id}/${path}`, { method: 'POST', body }));
     notifySuccess(done);
@@ -81,8 +82,8 @@ function StepDialog({ step, data, onSaved, onClose }: DialogProps & Readonly<{ s
   if (step === 'receive') return <Receive data={data} onSaved={onSaved} onClose={onClose} />;
   if (step === 'refund') {
     return (
-      <AskDialog title="Refund the return" submitLabel="Write down the refund" danger asks={asks} start={{ amount: String(data.worth), method: initial('cash') }} onClose={onClose}
-        description={`The customer paid ${formatMoney(data.worth)} for these pieces. This writes the refund down; send the money itself with your bank or provider.`}
+      <AskDialog title="Refund the return" submitLabel="Write down the refund" danger asks={asks} start={{ amount: String(data.worth), method: data.toCredit ? 'store-credit' : first }} onClose={onClose}
+        description={`The customer paid ${formatMoney(data.worth)} for these pieces. This writes the refund down; send the money itself with your bank or provider.${data.toCredit ? ' The customer asked for store credit.' : ''}`}
         onSubmit={(values) => post('refund', values, 'The refund was written down.')} />
     );
   }
@@ -117,6 +118,7 @@ function ReturnView({ id }: Readonly<{ id: string }>) {
         ['Reason', reasons.label(record.values.reason)],
         ['What the customer says', text(record, 'comments')],
         ['Email', text(record, 'email')],
+        ['Wants', data.toCredit && 'Store credit instead of the money'],
       ]} />
     )}>
       <Card title="What comes back">

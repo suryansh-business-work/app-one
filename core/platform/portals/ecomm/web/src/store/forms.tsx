@@ -33,6 +33,15 @@ export function useForm() {
   return { busy, errors, problem, submit };
 }
 
+type FilledProps = Readonly<{ label: string; fill: string; value: string; onChange: (value: string) => void; error?: string; help?: string; required?: boolean; type?: string; disabled?: boolean }>;
+/** A field a browser can fill in. */
+export function Filled({ label, fill, value, onChange, error, help, required, type, disabled }: FilledProps) {
+  return (
+    <TextField label={label} value={value} onChange={(e) => onChange(e.target.value)} error={!!error} helperText={error ?? help} required={required} type={type} disabled={disabled}
+      size="small" fullWidth autoComplete={fill} />
+  );
+}
+
 /** How many: typed, or one more or less. */
 export function Quantity({ label, value, most, least = 1, onChange }: Readonly<{ label: string; value: number; most: number; least?: number; onChange: (value: number) => void }>) {
   const [typed, setTyped] = useState(String(value));
@@ -51,6 +60,13 @@ export function Quantity({ label, value, most, least = 1, onChange }: Readonly<{
       <IconButton aria-label={`More: ${label}`} disabled={value >= most} onClick={() => set(value + 1)}><Add fontSize="small" /></IconButton>
     </Stack>
   );
+}
+
+/** Lets the shop keep the cart of `email` (the signed-in shopper's, or one typed at the checkout) for a reminder. What goes wrong does not matter to anybody. */
+export function useKeepCart(email: string): void {
+  const { api, cart, facts } = useStore();
+  const body = useDebounced(facts.cartsOn && /^\S+@\S+\.\S+$/.test(email.trim()) ? JSON.stringify({ email: email.trim(), lines: cart }) : '', 1500);
+  useEffect(() => { if (body) post(`${api}/cart/keep`, JSON.parse(body)).catch(() => undefined); }, [api, body]);
 }
 
 /** What the server says the cart costs now, with whatever else (address, payment) is known. Keeps the last answer while it asks again. */

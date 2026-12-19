@@ -1,10 +1,12 @@
 /** The first page of the shop, the products saved for later, and the shop's own texts. */
 import { formatDate, useApi } from '@dashapp/platform-ui';
+import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useParams } from 'react-router-dom';
+import { Greeting } from './Occasion.tsx';
 import { useStore, type HomeRow, type Listing } from './api.ts';
 import { Cards, Nothing, Picture, Prose, Said, Shown, Title, To, useTitle } from './parts.tsx';
 
@@ -24,12 +26,14 @@ function Row({ row }: Readonly<{ row: HomeRow }>) {
 }
 
 export function HomePage() {
-  const { api, facts } = useStore();
+  const { api, facts, friend, account } = useStore();
   const state = useApi<{ rows: HomeRow[] }>(`${api}/home`);
   useTitle('');
   const top = facts.categories.filter((c) => !c.parent);
   return (
     <Stack spacing={4}>
+      <Greeting />
+      {facts.referralsOn && friend && !account && <Alert severity="info">A friend sent you here. <To to="/account">Sign in</To> before your first order, so that they are thanked for it.</Alert>}
       <Title text={facts.tagline}>{facts.name}</Title>
       {top.length > 0 && (
         <Box component="ul" aria-label="Categories" sx={{ listStyle: 'none', m: 0, p: 0, display: 'grid', gap: 1.5, gridTemplateColumns: 'repeat(auto-fill, minmax(120px, 1fr))' }}>

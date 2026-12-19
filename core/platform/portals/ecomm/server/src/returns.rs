@@ -37,6 +37,10 @@ pub struct Line {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Detail {
+    /// The customer wants store credit instead of the money.
+    pub to_credit: bool,
+    /// The order was only a test.
+    pub test: bool,
     pub lines: Vec<Line>,
     pub events: Vec<orders::Event>,
 }
@@ -76,6 +80,8 @@ pub struct Input {
     pub comments: String,
     /// Take the goods back although the days for returns are over (owners and admins).
     pub late: bool,
+    /// The customer wants store credit instead of the money.
+    pub to_credit: bool,
 }
 
 /// Is it too late to return what this order delivered?
@@ -124,7 +130,11 @@ pub async fn open(
         let order = tx.live(orders::MODULE, order.id(), orders::MISSING).await?;
         let mut o: Order = order.detail()?;
         let before = counted(tx, order.id()).await?;
-        let mut d = Detail::default();
+        let mut d = Detail {
+            to_credit: input.to_credit,
+            test: o.test,
+            ..Detail::default()
+        };
         for (i, l) in input.lines.iter().enumerate() {
             let problem = |m: String| bad_field(&format!("lines.{i}"), m);
             let Some(x) = o
@@ -302,7 +312,9 @@ pub async fn step(
                     sold: -l.quantity,
                 })
                 .collect();
-            stock::shift(tx, &back, &why, &settings).await?;
+            if !d.test {
+                stock::shift(tx, &back, &why, &settings).await?;
+            }
             values.insert("restocked".into(), json!(pieces > 0));
             values.insert("receivedAt".into(), json!(now_iso()));
             text = format!(
@@ -372,7 +384,7 @@ pub async fn refund(
         let mut o: Order = order.detail()?;
         let amount = input
             .amount
-            .map_or_else(|| d.worth().min(o.paid - o.refunded), |m| m.0);
+            .map_or_else(|| d.worth().min(o.refundable(&input.method)), |m| m.0);
         let order_values = order.values().clone();
         steps::give_back(tx, &order, &order_values, &mut o, amount, input).await?;
         steps::keep(tx, &order, order_values, &o).await?;
@@ -412,6 +424,7 @@ pub async fn view(records: &Records, org: &str, r: &Stored) -> ApiResult<Value> 
         .collect();
     Ok(json!({
         "record": r.view.json(),
+        "toCredit": d.to_credit,
         "lines": lines,
         "events": d.events,
         "worth": money::major(d.worth().min(left.max(0))),
@@ -437,7 +450,7 @@ mod tests {
                 quantity: 3,
                 ..Line::default()
             }],
-            events: vec![],
+            ..Detail::default()
         }
     }
     fn some(variant: &str, quantity: i64) -> Vec<LineInput> {
