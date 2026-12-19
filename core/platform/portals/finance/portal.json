@@ -592,6 +592,12 @@
       "set": { "customer": "$values.company", "amount": "$values.value", "status": "draft", "reference": "$title" }
     },
     {
+      "on": "tracker.invoice-requests.created",
+      "action": "create",
+      "module": "invoices",
+      "set": { "customer": "$values.client", "amount": "$values.amount", "status": "draft", "reference": "$values.reference" }
+    },
+    {
       "on": "employee.expense-claims.created",
       "action": "create",
       "module": "expenses",

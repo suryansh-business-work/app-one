@@ -21,6 +21,7 @@ import Person from '@mui/icons-material/PersonOutlineOutlined';
 import Shield from '@mui/icons-material/ShieldOutlined';
 import SmartToy from '@mui/icons-material/SmartToyOutlined';
 import Storefront from '@mui/icons-material/StorefrontOutlined';
+import Timer from '@mui/icons-material/TimerOutlined';
 import Translate from '@mui/icons-material/TranslateOutlined';
 import ViewInAr from '@mui/icons-material/ViewInArOutlined';
 import Web from '@mui/icons-material/WebOutlined';
@@ -34,7 +35,7 @@ const ICONS: Record<string, SvgIconComponent> = {
   crm: Groups, marketing: Campaign, website: Web, communications: ChatBubble, finance: AccountBalance, legal: Gavel,
   support: HeadsetMic, tech: ViewInAr, developers: Code, hr: Badge, employee: Person, client: Handshake,
   ecomm: Storefront, uploads: CloudUpload, workflows: AccountTree, agents: SmartToy, intel: Insights,
-  localization: Translate, mcp: Hub, tests: FactCheck,
+  localization: Translate, mcp: Hub, tests: FactCheck, tracker: Timer,
 };
 
 export function appIconFor(icon: string): SvgIconComponent {

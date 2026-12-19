@@ -43,6 +43,7 @@ One A record per portal, all to the same server. Once all of them resolve, the n
 | A | `localization` | `148.135.136.107` |
 | A | `mcp` | `148.135.136.107` |
 | A | `tests` | `148.135.136.107` |
+| A | `tracker` | `148.135.136.107` |
 
 ## Mail for Mailflare (mail.dashapp.cloud)
 

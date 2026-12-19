@@ -376,6 +376,13 @@ services:
     ports:
       - "127.0.0.1:9125:8080"
 
+  portal-tracker:
+    <<: *portal
+    image: suryanshbusiness/dashapp-portal-tracker:${IMAGE_TAG:-latest}
+    env_file: platform/tracker.env
+    ports:
+      - "127.0.0.1:9126:8080"
+
 networks:
   backend:
   frontend:

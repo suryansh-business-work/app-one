@@ -2932,6 +2932,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "portal-bookings"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "futures",
+ "mongodb",
+ "portal-engine",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tower",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "portal-client"
 version = "0.1.0"
 dependencies = [
@@ -3284,6 +3301,23 @@ dependencies = [
  "tower",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "portal-tracker"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.23.1",
+ "futures",
+ "mongodb",
+ "portal-engine",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tower",
+ "tracing",
 ]
 
 [[package]]
