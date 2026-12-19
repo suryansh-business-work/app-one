@@ -64,8 +64,9 @@
         { "key": "owner", "label": "Owner", "type": "text", "list": true, "search": true },
         { "key": "subject", "label": "Subject", "type": "text", "help": "Email campaigns. {{first_name|there}} becomes the person's name, or \"there\" without one." },
         { "key": "preheader", "label": "Preview text", "type": "text", "help": "The line an inbox shows after the subject." },
-        { "key": "bodyMode", "label": "Message format", "type": "select", "options": [{ "value": "text", "label": "Plain text" }, { "value": "rich", "label": "Formatted" }, { "value": "html", "label": "HTML" }] },
+        { "key": "bodyMode", "label": "Message format", "type": "select", "options": [{ "value": "text", "label": "Plain text" }, { "value": "rich", "label": "Formatted" }, { "value": "html", "label": "HTML" }, { "value": "blocks", "label": "Blocks" }] },
         { "key": "body", "label": "Message", "type": "longtext" },
+        { "key": "design", "label": "Blocks", "type": "longtext", "maxLength": 20000, "help": "The blocks of a message of that format, as JSON. The message is made from them." },
         { "key": "template", "label": "WhatsApp template", "type": "text", "help": "The name of the approved template." },
         { "key": "params", "label": "Template values", "type": "longtext", "help": "One value per line, in the template's order." },
         { "key": "mediaUrl", "label": "Header media", "type": "url", "help": "The picture, video or document a WhatsApp template starts with; empty for the usual one." },
@@ -237,6 +238,7 @@
         { "key": "lastActivity", "label": "Last activity", "type": "datetime" },
         { "key": "optedOut", "label": "Opted out of", "type": "multiselect", "filter": true, "help": "Mail the person asked not to get. Codes, receipts and notices always go.", "options": [{ "value": "marketing", "label": "Marketing" }, { "value": "service", "label": "Service updates" }, { "value": "notification", "label": "Notifications" }, { "value": "support", "label": "Support follow-ups" }] },
         { "key": "whatsappOptedOut", "label": "WhatsApp opted out", "type": "boolean", "defaultValue": false, "filter": true },
+        { "key": "more", "label": "Own fields", "type": "longtext", "help": "One per line, like birthday: 4 May. Campaigns, Sending rules has the list of your own fields." },
         { "key": "notes", "label": "Notes", "type": "longtext" }
       ]
     },
@@ -366,13 +368,13 @@
       "id": "approvals",
       "name": "Approvals",
       "singular": "Approval",
-      "description": "Posts, campaigns, content and banners waiting for a decision before they go out.",
+      "description": "Posts, campaigns, website campaigns, inbox answers, content and banners waiting for a decision before they go out.",
       "titleField": "title", "writes": "extension",
       "boardField": "status",
       "defaultSort": { "field": "createdAt", "dir": "desc" },
       "fields": [
         { "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true },
-        { "key": "kind", "label": "For", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "post", "label": "Social post" }, { "value": "campaign", "label": "Campaign" }, { "value": "content", "label": "Content" }, { "value": "banner", "label": "Banner" }, { "value": "coupon", "label": "Coupon" }, { "value": "other", "label": "Other" }] },
+        { "key": "kind", "label": "For", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "post", "label": "Social post" }, { "value": "campaign", "label": "Campaign" }, { "value": "reply", "label": "Inbox answer" }, { "value": "web-campaign", "label": "Website campaign" }, { "value": "content", "label": "Content" }, { "value": "banner", "label": "Banner" }, { "value": "coupon", "label": "Coupon" }, { "value": "other", "label": "Other" }] },
         { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "pending", "list": true, "filter": true, "options": [{ "value": "pending", "label": "Awaiting approval" }, { "value": "approved", "label": "Approved" }, { "value": "changes-requested", "label": "Changes requested" }, { "value": "rejected", "label": "Rejected" }] },
         { "key": "requestedBy", "label": "Requested by", "type": "email", "list": true, "search": true },
         { "key": "reviewer", "label": "Reviewer", "type": "email", "search": true },
@@ -380,6 +382,8 @@
         { "key": "campaign", "label": "Campaign", "type": "ref", "module": "campaigns" },
         { "key": "content", "label": "Content", "type": "ref", "module": "content" },
         { "key": "banner", "label": "Banner", "type": "ref", "module": "banners" },
+        { "key": "inbox", "label": "Comment", "type": "ref", "module": "inbox" },
+        { "key": "work", "label": "Chat or website campaign", "type": "text" },
         { "key": "details", "label": "Details", "type": "longtext", "search": true },
         { "key": "dueDate", "label": "Needed by", "type": "date", "list": true },
         { "key": "note", "label": "Decision note", "type": "longtext" },
@@ -488,7 +492,7 @@
         { "key": "urgency", "label": "Urgency", "type": "select", "filter": true, "options": [{ "value": "low", "label": "Low" }, { "value": "normal", "label": "Normal" }, { "value": "high", "label": "High" }] },
         { "key": "lead", "label": "Looks like a lead", "type": "boolean", "defaultValue": false, "filter": true },
         { "key": "suggestion", "label": "Suggested reply", "type": "longtext" },
-        { "key": "delivery", "label": "Reply at the network", "type": "select", "filter": true, "options": [{ "value": "sending", "label": "Sending" }, { "value": "sent", "label": "Sent" }, { "value": "failed", "label": "Not sent" }] },
+        { "key": "delivery", "label": "Reply at the network", "type": "select", "filter": true, "options": [{ "value": "asking", "label": "Waits for approval" }, { "value": "sending", "label": "Sending" }, { "value": "sent", "label": "Sent" }, { "value": "failed", "label": "Not sent" }] },
         { "key": "deliveryError", "label": "Why it did not work", "type": "text" },
         { "key": "visibility", "label": "At the network", "type": "select", "defaultValue": "visible", "filter": true, "options": [{ "value": "visible", "label": "Visible" }, { "value": "hidden", "label": "Hidden" }, { "value": "deleted", "label": "Deleted" }] }
       ]

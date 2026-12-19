@@ -71,7 +71,8 @@ order on the shop page at `/p/:org`, as a guest or with an account, once the org
 - **Products** go on sale when they have a price and what the settings ask for (photo, category, description, stock, tax code, weight and size of every variant, a warehouse).
   Up to 60 variants over the product's options; SKUs are unique and made when left empty. A variant can have a batch with the day
   it was made and the day it keeps until, and a smallest and largest number for one order. Past that day it is not sold on the shop page; the stock page
-  lists what is past or near it. Labels with a barcode (Code 128) are printed from a product or the stock page.
+  lists what is past or near it. Labels with the name, price and code, as a barcode (Code 128), a QR code or both, are
+  printed from a product or for the ticked lines of the stock page.
 - **Collections** hold products chosen by hand in an order, or everything on sale that fits rules (category with all
   under it, brand, type, tags, price, percent off, featured, in stock). They can have a first and last day.
 - **Filters** are the shop's own (Material, Fit); a product takes values from them and shoppers narrow lists by them.
@@ -266,7 +267,7 @@ The engine's record tools read every list and write categories, brands, filters,
 
 A payment gateway, stock per warehouse (a product lies in one), signing in with a password, phone or Google, a code by phone before paying on delivery,
 WhatsApp messages, an own domain, the shop page in other languages, invoices
-made on the server (they print from the browser), paying for a gift card online, gift cards sent by courier, QR codes, subscriptions paid online and other sellers. Marketing
+made on the server (they print from the browser), paying for a gift card online, gift cards sent by courier, subscriptions paid online and other sellers. Marketing
 does not hear how often a coupon was used here.
 
 ## Tests

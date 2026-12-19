@@ -191,16 +191,26 @@ pub async fn waits(records: &Records, org: &str, item: &str) -> ApiResult<bool> 
         return Ok(false);
     };
     Ok(text(&r.values, "status").as_deref() == Some("open")
-        && text(&r.values, "assignee").is_none())
+        && text(&r.values, "assignee").is_none()
+        && text(&r.values, "delivery").as_deref() != Some("asking"))
 }
 
 /// Nothing of it may be on its way: pressing twice answers once.
 async fn idle(records: &Records, org: &str, item: &str) -> ApiResult<()> {
-    let filter = doc! { "data.item": item, "data.state": "sending" };
-    if store::count::<Action>(records, org, filter).await? > 0 {
-        return Err(conflict(
+    for (state, why) in [
+        (
+            "sending",
             "Something is on its way for this comment. Wait a moment.",
-        ));
+        ),
+        (
+            "asking",
+            "An answer to this comment waits for approval already.",
+        ),
+    ] {
+        let filter = doc! { "data.item": item, "data.state": state };
+        if store::count::<Action>(records, org, filter).await? > 0 {
+            return Err(conflict(why));
+        }
     }
     Ok(())
 }
@@ -215,10 +225,7 @@ pub async fn reply(
     private: bool,
     who: &Viewer,
 ) -> ApiResult<RecordView> {
-    let item = live(records, org, "inbox", id).await?;
-    if text(&item.values, "status").as_deref() == Some("spam") {
-        return Err(conflict("This item is marked as spam."));
-    }
+    let item = not_spam(records, org, id).await?;
     let network = text(&item.values, "network").unwrap_or_default();
     if private {
         super::chats::check_text(&network, words, "").map_err(refuse)?;
@@ -233,15 +240,37 @@ pub async fn reply(
         return save(records, org, "inbox", &item, set, &who.email).await;
     };
     let kind = if private { "private-reply" } else { "reply" };
-    ready(records, org, &c.data, kind).await?;
-    if private && c.data.at < now_ms() - 7 * super::DAY {
+    takes(records, org, &c.data, kind).await?;
+    idle(records, org, id).await?;
+    queue::send(records, org, action(&c.data, kind, words), who).await?;
+    live(records, org, "inbox", id).await
+}
+
+async fn not_spam(records: &Records, org: &str, id: &str) -> ApiResult<RecordView> {
+    let item = live(records, org, "inbox", id).await?;
+    if text(&item.values, "status").as_deref() == Some("spam") {
+        return Err(conflict("This item is marked as spam."));
+    }
+    Ok(item)
+}
+
+/// Refuses an answer the account or the network does not take at this moment.
+async fn takes(records: &Records, org: &str, c: &Comment, kind: &str) -> ApiResult<()> {
+    ready(records, org, c, kind).await?;
+    if kind == "private-reply" && c.at < now_ms() - 7 * super::DAY {
         return Err(refuse(
             "The network takes a private answer only within 7 days of the comment.",
         ));
     }
-    idle(records, org, id).await?;
-    queue::go(records, org, action(&c.data, kind, words), &who.email).await?;
-    live(records, org, "inbox", id).await
+    Ok(())
+}
+
+/// The same once more when the answer waited for approval.
+pub async fn still(records: &Records, org: &str, a: &Action) -> ApiResult<()> {
+    not_spam(records, org, &a.item).await?;
+    let c = of_item(records, org, &a.item).await?;
+    let c = c.ok_or_else(|| refuse(Comment::GONE))?;
+    takes(records, org, &c.data, &a.kind).await
 }
 
 fn replied(words: &str, by: &str) -> Map<String, Value> {
@@ -346,6 +375,12 @@ pub async fn note(records: &Records, org: &str, a: &Action, by: &str) -> ApiResu
     let mut put = |k: &str, v: Value| set.insert(k.to_owned(), v);
     put("deliveryError", json!(error));
     match (a.state.as_str(), a.kind.as_str()) {
+        ("asking", _) => {
+            put("delivery", json!("asking"));
+        }
+        ("rejected", _) => {
+            put("delivery", Value::Null);
+        }
         ("sending", _) if answer => {
             put("delivery", json!("sending"));
             set.extend(replied(&a.text, by));

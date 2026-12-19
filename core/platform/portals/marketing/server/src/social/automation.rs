@@ -296,7 +296,8 @@ pub async fn check(
         if chat.stopped {
             return skip("This person wants no automatic messages.");
         }
-        if chat.last_out > a.about_at {
+        let asks = doc! { "data.chat": &a.chat, "data.state": "asking" };
+        if chat.last_out > a.about_at || store::count::<Action>(records, org, asks).await? > 0 {
             return skip("Somebody took care of it.");
         }
         if a.source == "follow-up" && (chat.last_in > a.about_at || chat.status == "done") {

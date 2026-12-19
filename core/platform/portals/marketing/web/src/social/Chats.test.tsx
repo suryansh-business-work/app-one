@@ -173,7 +173,7 @@ describe('One chat', () => {
 
   it('fills in a saved reply and decides on an automatic answer', async () => {
     const api = mockApi({
-      [`GET ${C}`]: listed(some), [`GET ${C}/c1`]: thread({ window: 'late', pending: [action({ kind: 'message', text: 'See our list' }), action({ id: 'a2', kind: 'message', state: 'scheduled', text: 'Later' })] }),
+      [`GET ${C}`]: listed(some), [`GET ${C}/c1`]: thread({ window: 'late', pending: [action({ kind: 'message', text: 'See our list' }), action({ id: 'a7', kind: 'message', state: 'asking', text: 'At 8?' }), action({ id: 'a8', kind: 'message', state: 'rejected', text: 'At 9?', error: 'Not approved: we close' }), action({ id: 'a2', kind: 'message', state: 'scheduled', text: 'Later' })] }),
       [`GET ${SOCIAL}/replies`]: { replies: [saved({ picture: 'https://cdn.x/h.png' })] }, [`POST ${SOCIAL}/actions/a1/decide`]: action(), [`POST ${SOCIAL}/actions/a2/decide`]: action(),
     });
     show('/o/acme/chats?chat=c1');

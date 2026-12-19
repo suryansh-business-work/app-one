@@ -16,6 +16,7 @@ mod api_planner;
 mod api_preferences;
 mod api_public;
 mod api_social;
+mod asks;
 mod audiences;
 mod banners;
 mod campaign_engine;
@@ -27,6 +28,7 @@ mod contacts;
 mod conversions;
 mod coupons;
 mod drafts;
+mod email_design;
 mod engagement;
 mod followups;
 mod jobs;
@@ -35,12 +37,14 @@ mod links;
 mod mcp;
 mod mcp_planner;
 mod media;
+mod own_fields;
 mod planner;
 mod push;
 mod rules;
 mod sequences;
 mod series;
 mod social;
+mod social_campaigns;
 mod store;
 mod takedown;
 #[cfg(test)]
@@ -51,6 +55,8 @@ mod tests_campaigns;
 mod tests_engagement;
 #[cfg(test)]
 mod tests_planner;
+#[cfg(test)]
+mod tests_social_campaigns;
 mod util;
 mod website;
 mod whatsapp;
@@ -310,7 +316,9 @@ impl Extension for Marketing {
     ) -> BoxFuture<'a, ApiResult<()>> {
         Box::pin(async move {
             campaign_engine::guard(draft)?;
+            email_design::on_write(records, draft).await?;
             contacts::once(records, draft).await?;
+            own_fields::on_write(records, draft).await?;
             media::check_write(draft)?;
             api_planner::check_write(records, draft).await
         })
@@ -347,6 +355,10 @@ impl Extension for Marketing {
         tools.extend(social::tools());
         tools.extend(media::tools());
         tools.extend(banners::tools());
+        tools.extend(asks::tools());
+        tools.extend(own_fields::tools());
+        tools.extend(email_design::tools());
+        tools.extend(social_campaigns::tools());
         tools
     }
 
@@ -466,6 +478,10 @@ impl Extension for Marketing {
             .merge(social::router())
             .merge(media::router())
             .merge(banners::router())
+            .merge(asks::router())
+            .merge(own_fields::router())
+            .merge(email_design::router())
+            .merge(social_campaigns::router())
             .merge(api_planner::router())
             .merge(ai_studio::router())
             .merge(api_outreach::router())

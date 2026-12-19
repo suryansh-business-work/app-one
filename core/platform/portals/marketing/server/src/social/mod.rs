@@ -137,6 +137,9 @@ pub async fn run(records: &Records, org: &str, now: i64) -> ApiResult<()> {
     queue::send_due(records, org, &s, now).await
 }
 
+/// An owner or admin decided about an answer of a member.
+pub use queue::decided;
+
 /// Changes some values of a record, whoever else changes it at the same moment; nothing when it is gone.
 async fn keep(
     records: &Records,

@@ -408,7 +408,11 @@ pub async fn thread(
     let more = rows.len() > THREAD as usize;
     rows.truncate(THREAD as usize);
     rows.reverse();
-    let pending = doc! { "data.chat": id, "data.state": { "$in": ["sending", "failed", "waiting", "scheduled"] } };
+    // A member's message an owner or admin said no to stays for a week, with the reason.
+    let refused = doc! { "data.state": "rejected", "data.approval": { "$gt": "" }, "at": { "$gt": now_ms() - 7 * DAY } };
+    let pending = doc! { "data.chat": id, "$or": [
+        { "data.state": { "$in": ["asking", "sending", "failed", "waiting", "scheduled"] } }, refused,
+    ] };
     let mut pending =
         store::some::<Action>(records, org, pending, doc! { "at": -1 }, 0, 10).await?;
     pending.reverse();
@@ -517,16 +521,19 @@ pub async fn send(
     } else {
         text
     };
-    let busy = doc! { "data.chat": id, "data.state": "sending", "data.text": &text, "data.picture": picture };
+    let same = doc! { "data.state": "sending", "data.text": &text, "data.picture": picture };
+    let waits = doc! { "data.state": "asking" };
+    let busy = doc! { "data.chat": id, "$or": [same, waits] };
     if store::count::<Action>(records, org, busy).await? > 0 {
         return Err(conflict("This message is on its way already."));
     }
     let a = Action {
         picture: picture.to_owned(),
         late,
+        about: super::cut(&chat.data.last_text, 500),
         ..action(&chat, &text)
     };
-    let row = queue::go(records, org, a, &who.email).await?;
+    let row = queue::send(records, org, a, who).await?;
     Ok(row.json())
 }
 

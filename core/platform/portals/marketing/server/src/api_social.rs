@@ -1,7 +1,9 @@
 //! Social work: the publishing calendar (and moving posts on it), approvals, and the social inbox.
 
+use crate::asks::{self, Ask};
 use crate::common::{RUNS, conflict, every, live, manager, refuse, save, viewer};
 use crate::rules::{self, Move};
+use crate::social_campaigns::held;
 use crate::util::{DAY_MS, day_key, day_start, instant, now_ms, parse_instant, text};
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
@@ -9,7 +11,7 @@ use axum::{Json, Router, routing::get, routing::post};
 use mongodb::bson::{Document, doc};
 use portal_engine::error::ApiResult;
 use portal_engine::http::AppState;
-use portal_engine::records::{Actor, RecordView, Records};
+use portal_engine::records::{RecordView, Records};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -129,6 +131,7 @@ async fn move_post(
 ) -> ApiResult<Json<Value>> {
     let who = viewer(&state, &headers, &org).await?;
     let post = live(&state.records, &org, "posts", &id).await?;
+    held(&state.records, &org, &post.values).await?;
     let status = text(&post.values, "status").unwrap_or_default();
     let current = text(&post.values, "scheduledAt")
         .as_deref()
@@ -192,30 +195,19 @@ pub async fn ask_approval(
     if text(&post.values, "status").as_deref() != Some("draft") {
         return Err(conflict("Only a draft can be sent for approval."));
     }
+    held(records, org, &post.values).await?;
     let mut set = Map::new();
     set.insert("status".into(), json!("pending-approval"));
     let post = save(records, org, "posts", &post, set, by).await?;
-    let mut a = Map::new();
-    a.insert(
-        "title".into(),
-        json!(format!(
-            "Post: {}",
-            text(&post.values, "title").unwrap_or_default()
-        )),
-    );
-    a.insert("kind".into(), json!("post"));
-    a.insert("status".into(), json!("pending"));
-    a.insert("requestedBy".into(), crate::common::address(by));
-    a.insert("post".into(), json!(post.id));
-    if let Some(r) = reviewer.filter(|r| !r.trim().is_empty()) {
-        a.insert("reviewer".into(), json!(r.trim()));
-    }
-    if let Some(n) = note.filter(|n| !n.trim().is_empty()) {
-        a.insert("details".into(), json!(n.trim()));
-    }
-    let approval = records
-        .create(org, "approvals", &a, None, &Actor::person(by))
-        .await?;
+    let title = text(&post.values, "title").unwrap_or_default();
+    let ask = Ask {
+        kind: "post",
+        title: format!("Post: {title}"),
+        reviewer: &reviewer.unwrap_or_default(),
+        details: note.unwrap_or_default(),
+        about: vec![("post", post.id.clone())],
+    };
+    let approval = asks::open(records, org, ask, by).await?;
     Ok((post, approval))
 }
 
@@ -249,7 +241,7 @@ async fn decide(
 }
 
 /// Approves, rejects or asks for changes. A post it is about moves on (scheduled or queued) or back to draft; a
-/// campaign launches or can be edited again.
+/// campaign launches or can be edited again; an answer or website campaign does what `asks` says.
 pub async fn settle(
     records: &Records,
     org: &str,
@@ -267,13 +259,10 @@ pub async fn settle(
         Some(c) => crate::api_campaigns::decided(records, org, origin, &c, next, by).await?,
         None => Value::Null,
     };
+    let work = asks::carry_out(records, org, &a, next, note, by).await?;
     // Launching closes the approval already; take the record as it is now.
     let a = live(records, org, "approvals", id).await?;
-    let mut set = Map::new();
-    set.insert("status".into(), json!(next));
-    set.insert("decidedBy".into(), crate::common::address(by));
-    set.insert("decidedAt".into(), json!(instant(now_ms())));
-    set.insert("note".into(), json!(note.trim()));
+    let set = asks::said(next, note, by);
     let a = save(records, org, "approvals", &a, set, by).await?;
     let mut post_json = Value::Null;
     if let Some(pid) = text(&a.values, "post")
@@ -294,7 +283,7 @@ pub async fn settle(
         set.insert("status".into(), json!(goes));
         post_json = save(records, org, "posts", &post, set, by).await?.json();
     }
-    Ok(json!({ "approval": a.json(), "post": post_json, "campaign": campaign }))
+    Ok(json!({ "approval": a.json(), "post": post_json, "campaign": campaign, "work": work }))
 }
 
 async fn approvals_summary(

@@ -11,6 +11,7 @@ use crate::common::{
 };
 use crate::planner::{self, Planner};
 use crate::rules::{self, Move};
+use crate::social_campaigns::held;
 use crate::takedown;
 use crate::util::{instant, list, now_ms, parse_instant, text};
 use axum::extract::{Path, Query, State};
@@ -33,7 +34,7 @@ const GUARD: &str = "publishing";
 /// Posts one bulk change covers.
 const MAX_BULK: usize = 100;
 /// What a new copy of a post does not take over.
-const RESULTS: [&str; 8] = [
+pub const RESULTS: [&str; 8] = [
     "publishedAt",
     "postUrl",
     "likes",
@@ -169,8 +170,7 @@ pub async fn overview(records: &Records, org: &str) -> ApiResult<Value> {
     }))
 }
 
-/// The next free posting times of one network (or any, when it is empty).
-pub async fn times(records: &Records, org: &str, network: &str, count: usize) -> ApiResult<Value> {
+async fn free(records: &Records, org: &str, network: &str, count: usize) -> ApiResult<Vec<i64>> {
     let s = planner_settings(records, org).await?;
     let taken: Vec<i64> = values_of(records, org)
         .await?
@@ -179,15 +179,38 @@ pub async fn times(records: &Records, org: &str, network: &str, count: usize) ->
         .filter(|v| network.is_empty() || text(v, "network").as_deref() == Some(network))
         .filter_map(|v| text(v, "scheduledAt").as_deref().and_then(parse_instant))
         .collect();
-    let free = planner::free_times(
+    let offset = clock(records, org).await?;
+    Ok(planner::free_times(
         &s.times,
         &taken,
         network,
         now_ms(),
-        clock(records, org).await?,
-        count.clamp(1, 20),
-    );
-    Ok(json!({ "times": free.into_iter().map(instant).collect::<Vec<_>>() }))
+        offset,
+        count,
+    ))
+}
+
+/// The next free posting times of one network (or any, when it is empty).
+pub async fn times(records: &Records, org: &str, network: &str, count: usize) -> ApiResult<Value> {
+    let next = free(records, org, network, count.clamp(1, 20)).await?;
+    Ok(json!({ "times": next.into_iter().map(instant).collect::<Vec<_>>() }))
+}
+
+/// A free posting time for a post on each of these networks, in their order.
+pub async fn free_for(records: &Records, org: &str, networks: &[String]) -> ApiResult<Vec<String>> {
+    let mut left = BTreeMap::new();
+    let mut out = Vec::new();
+    for n in networks {
+        if !left.contains_key(n) {
+            let posts = networks.iter().filter(|x| *x == n).count();
+            left.insert(n, free(records, org, n, posts).await?.into_iter());
+        }
+        let next = left.get_mut(n).and_then(Iterator::next).ok_or_else(|| {
+            refuse("The planner has too few free posting times. Add some in its settings, or pick a day and a time.")
+        })?;
+        out.push(instant(next));
+    }
+    Ok(out)
 }
 
 async fn overview_route(
@@ -277,6 +300,12 @@ async fn may_go(records: &Records, org: &str, who: &Viewer, status: &str) -> Api
 
 /// Holds posts written by the generic forms, board, workflows and tools to the same rules as the composer.
 pub async fn check_write(records: &Records, draft: &mut Draft) -> ApiResult<()> {
+    if draft.module == "posts" && draft.via != Via::Reaction {
+        if let Some(c) = &draft.current {
+            held(records, &draft.org, &c.values).await?;
+        }
+        held(records, &draft.org, &draft.values).await?;
+    }
     if draft.module != "posts" || !matches!(draft.kind, WriteKind::Create | WriteKind::Update) {
         return Ok(());
     }
@@ -481,6 +510,9 @@ fn checked(i: &Compose) -> ApiResult<(Planned, Vec<Map<String, Value>>)> {
 pub async fn compose(records: &Records, org: &str, i: &Compose, who: &Viewer) -> ApiResult<Value> {
     let (plan, rows) = checked(i)?;
     may_go(records, org, who, plan.status).await?;
+    for v in rows.iter().take(1) {
+        held(records, org, v).await?;
+    }
     let actor = Actor::person(&who.email);
     let mut posts = Vec::new();
     for mut v in rows {
@@ -529,6 +561,8 @@ async fn edit(
     may_go(records, org, who, &status).await?;
     let (plan, mut rows) = checked(i)?;
     let mut v = rows.remove(0);
+    held(records, org, &p.values).await?;
+    held(records, org, &v).await?;
     let waits = status == "pending-approval";
     // No action keeps the status (a failed post is a draft again); asking twice for approval is one request.
     let same = i.action.is_empty() && status != "failed" || i.action == "approval" && waits;
@@ -575,17 +609,8 @@ async fn edit_route(
 
 /// A post taken out of review does not wait for anybody any more.
 async fn close_approval(records: &Records, org: &str, post: &str, by: &str) -> ApiResult<()> {
-    let open = set(vec![("post", json!(post)), ("status", json!("pending"))]);
-    for a in records.all(org, "approvals", &open).await? {
-        let values = set(vec![
-            ("status", json!("changes-requested")),
-            ("note", json!("Taken back to draft")),
-            ("decidedAt", json!(instant(now_ms()))),
-            ("decidedBy", crate::common::address(by)),
-        ]);
-        save(records, org, "approvals", &a, values, by).await?;
-    }
-    Ok(())
+    let (about, note) = (("post", post), "Taken back to draft");
+    crate::asks::close(records, org, about, "changes-requested", note, by).await
 }
 
 /// Publishes (again), takes back to draft, sends for approval, deletes at the network, copies or deletes one post.
@@ -599,6 +624,8 @@ pub async fn act(
     let p = live(records, org, "posts", id).await?;
     let status = text(&p.values, "status").unwrap_or_default();
     let by = who.email.as_str();
+    // Also a copy: it joins the same campaign.
+    held(records, org, &p.values).await?;
     match action {
         "publish" => {
             if !matches!(status.as_str(), "draft" | "scheduled" | "failed") {
@@ -730,6 +757,7 @@ async fn bulk_one(
     match b.action.as_str() {
         "schedule" | "shift" => {
             let p = live(records, org, "posts", id).await?;
+            held(records, org, &p.values).await?;
             let status = text(&p.values, "status").unwrap_or_default();
             let current = text(&p.values, "scheduledAt")
                 .as_deref()
@@ -889,6 +917,7 @@ pub async fn by_hand(
     who: &Viewer,
 ) -> ApiResult<Value> {
     let mut p = live(records, org, "posts", id).await?;
+    held(records, org, &p.values).await?;
     let status = text(&p.values, "status").unwrap_or_default();
     if status == "published" {
         return Err(conflict("This post is out already."));
@@ -960,6 +989,7 @@ pub async fn posted(
         return Err(fields(&[("url", "Paste the post's full https:// link")]));
     }
     let p = live(records, org, "posts", id).await?;
+    held(records, org, &p.values).await?;
     let status = text(&p.values, "status").unwrap_or_default();
     if matches!(
         status.as_str(),

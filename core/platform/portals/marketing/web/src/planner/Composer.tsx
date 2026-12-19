@@ -225,7 +225,7 @@ export function Shown({ address, name }: Readonly<{ address: string; name?: stri
 }
 
 /** The address of a picture, written or picked from the media library. */
-export function Picture({ address, field, pick = 'Pick from the media library', onPicked }: Readonly<{ address: string; field: ReactNode; pick?: string; onPicked: (address: string, shows?: string) => void }>) {
+export function Picture({ address, field, pick = 'Pick from the media library', disabled, onPicked }: Readonly<{ address: string; field: ReactNode; pick?: string; disabled?: boolean; onPicked: (address: string, shows?: string) => void }>) {
   const { org } = usePortal();
   const [open, setOpen] = useState(false);
   const [, run] = useRun();
@@ -237,8 +237,8 @@ export function Picture({ address, field, pick = 'Pick from the media library', 
     <Stack spacing={1}>
       {field}
       <Box sx={row}>
-        <Button onClick={() => setOpen(true)}>{pick}</Button>
-        {address && <Button onClick={() => onPicked('')}>{address.includes('\n') ? 'Take them all off' : 'Take it off'}</Button>}
+        <Button disabled={disabled} onClick={() => setOpen(true)}>{pick}</Button>
+        {address && <Button disabled={disabled} onClick={() => onPicked('')}>{address.includes('\n') ? 'Take them all off' : 'Take it off'}</Button>}
       </Box>
       {open && (
         <Dialog open onClose={() => setOpen(false)} maxWidth="md" fullWidth aria-labelledby="library-title">

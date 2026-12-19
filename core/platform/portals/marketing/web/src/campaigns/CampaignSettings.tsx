@@ -1,4 +1,4 @@
-/** The sending rules every campaign follows: quiet hours, speed, how much one person gets, test addresses, what counts as a result, and the usual media of WhatsApp templates. */
+/** The sending rules every campaign follows: quiet hours, speed, how much one person gets, test addresses, what counts as a result, the usual media of WhatsApp templates, own contact fields and the look of emails. */
 import {
   canManage, Card, Form, FormCheckboxes, FormNumber, FormSelect, FormSubmit, FormSwitch, FormText, notifySuccess, useApi, usePortal, useSchemaForm,
 } from '@dashapp/platform-ui';
@@ -8,6 +8,7 @@ import Stack from '@mui/material/Stack';
 import { Loading, Problem } from '../common.tsx';
 import { sendingSchema } from '../schemas.ts';
 import { DefaultMedia } from '../WhatsApp.tsx';
+import { EmailLook, OwnFields } from './EmailLook.tsx';
 import { addresses, saveSettings, settingsPath, type Settings } from './api.ts';
 
 const HOURS = Array.from({ length: 24 }, (_, h) => ({ value: String(h), label: `${h}:00` }));
@@ -40,9 +41,11 @@ export function CampaignSettings() {
   if (settings.error) return <Problem error={settings.error} retry={settings.reload} />;
   if (!settings.data) return <Loading />;
   return (
-    <Stack spacing={2} sx={{ maxWidth: 720 }}>
+    <Stack spacing={2} sx={{ maxWidth: 1080 }}>
       <Rules key={settings.data.version} settings={settings.data} reload={settings.reload} />
       <DefaultMedia />
+      <OwnFields />
+      <EmailLook />
     </Stack>
   );
 }

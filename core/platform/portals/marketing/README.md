@@ -13,7 +13,7 @@ in development).
 
 | Module | What it holds |
 | --- | --- |
-| `campaigns`, `content` | Campaigns (email and WhatsApp are sent from here; other channels are plans and results kept by hand) and content pieces. |
+| `campaigns`, `content` | Campaigns (email and WhatsApp are sent from here, a social one puts its posts on their way; other channels are plans and results kept by hand) and content pieces. |
 | `campaign-recipients` | Who got which campaign: one record per person, written by the server. Other portals can bind to its events (below). |
 | `channels` | Social accounts (network, handle, followers). |
 | `posts` | Social posts: one record per network, written and planned in the post planner (below). Published through the Integrations portal; deliveries come back by reaction. |
@@ -60,6 +60,9 @@ portal's own origin. Public routes (`/r/...`, `/p/...`) need no session.
 | `GET campaigns/:id/detail`, `GET/PUT campaigns/:id/people`, `GET campaigns/:id/preview?contact` | Results of one campaign; who it reaches and who not, with the reason, and the choices by hand; the message as one person gets it. |
 | `POST campaigns/:id/{test,submit,duplicate,audience}` | Send a test; ask for approval; copy; keep a group of its people as an audience. |
 | `POST campaigns/:id/do/{launch,pause,resume,cancel,retry,withdraw}` | Steer a campaign (managers; anyone may withdraw a request for approval). |
+| `GET social-campaigns/:id`, `POST social-campaigns/:id/{posts,times}` | A social campaign with its posts, what each still needs and its results; posts of the planner join or leave it; its drafts get their times. Launching and the rest are the routes above. |
+| `GET/PUT contact-fields` | The organization's own fields of a contact, for personal messages (managers change). |
+| `GET/PUT email-theme`, `POST email-design/preview` | How emails made of blocks look (managers change); such an email as it will be, before it is saved. |
 | `GET/POST campaigns/:id/followups`, `POST campaigns/:id/followups/:step/remove` | Steps that run by themselves after a campaign (adding and removing: managers). |
 | `GET campaigns/:id/conversions` | The orders, payments and leads the campaign brought, with their amounts. |
 | `GET campaign-compare?ids` | Two to five campaigns side by side, with the best at each figure. |
@@ -79,7 +82,8 @@ portal's own origin. Public routes (`/r/...`, `/p/...`) need no session.
 | `GET banners/:id/detail` | One banner with the public address of its picture and the posts, links, campaigns and approvals that use it. |
 | `POST coupons/check`, `POST coupons/quote`, `POST coupons/redeem`, `GET coupons/:id/usage` | Check and price a code, redeem it once within its limits, usage. |
 | `GET calendar?from&to&tz`, `POST calendar/posts/:id/move` | The publishing calendar (posts, content, campaigns, app messages); move a post to a day or by an amount. |
-| `POST posts/:id/submit`, `GET approvals/summary`, `POST approvals/:id/decide` | Send a post for approval; decide (approve, ask for changes, reject; managers). |
+| `POST posts/:id/submit`, `GET approvals/summary`, `POST approvals/:id/decide`, `POST approvals/:id/withdraw` | Send a post for approval; decide (approve, ask for changes, reject; managers); take a request back (whoever asked). |
+| `GET/PUT approvals/rules` | Whether members' answers to comments and direct messages wait for a yes (managers change). |
 | `GET inbox/summary`, `GET inbox/:id/social`, `POST inbox/:id/{reply,moderate}`, `POST inbox/read`, `POST inbox/bulk` | Inbox counts; one comment with its post and what was done; reply at the network (or in private); hide, show again or delete there (deleting: managers); have AI read new ones; change the status, assignee or flag of up to 100 at once. |
 | `GET social/accounts`, `POST social/accounts/:id/sync`, `GET social/accounts/:id/posts` | The connected accounts with figures, what each can do and how its webhooks do; read one now; its newest posts. |
 | `GET/PUT social/automation`, `GET/POST social/rules`, `DELETE social/rules/:id`, `GET social/actions?state`, `POST social/actions/:id/decide` | Automatic answers: settings and keyword rules (changes: managers), what waits and went out, send or drop one. |
@@ -92,7 +96,7 @@ portal's own origin. Public routes (`/r/...`, `/p/...`) need no session.
 | `GET /p/:org/unsubscribe` | The signed preference page linked from every marketing message; changes only on confirm, with undo. |
 | `GET preferences/summary?days`, `POST preferences/set`, `GET preferences/link?email` | Opt-outs and returns by category and source; change one by hand (managers); a person's preference link. |
 | `GET/POST competitors`, `GET/PUT competitors/:id`, `POST competitors/:id/{remove,figures,refresh,analyse}`, `GET/PUT competitor-settings`, `competitor-candidates`, `competitor-suggestions` | Competitors: figures by day, pages a search found, AI's analysis, found businesses to add or dismiss, suggestions to accept, finish or dismiss. |
-| `GET/POST web-campaigns`, `GET/PUT web-campaigns/:id`, `POST web-campaigns/:id/{start,pause,stop,copy,remove,test}`, `.../winner/:variant`, `.../versions/:version` | Website campaigns: their figures, versions and the A/B test. |
+| `GET/POST web-campaigns`, `GET/PUT web-campaigns/:id`, `POST web-campaigns/:id/{ask,start,pause,stop,copy,remove,test}`, `.../winner/:variant`, `.../versions/:version` | Website campaigns: their figures, versions and the A/B test. Members write and copy drafts and ask for approval; what is or was on the website is for managers. |
 | `POST web-visit`, `GET web-issues` | What a visitor would see on a page at a moment on a kind of device, and why the rest stays away (nothing is counted); what to fix: campaigns in each other's way, ones nobody sees, unanswered leads. |
 | `GET web-leads?campaign`, `POST web-leads/:id/{done,open,remove}`, `GET/PUT web-safety` | Leads of website forms; the switch that hides every website campaign at once, and whether the script reports. |
 | `GET /p/:org/site.js`, `GET /p/:org/web-campaigns`, `POST /p/:org/web-events`, `POST /p/:org/web-leads` | For the organization's website (CORS, limited per address), see "Website campaigns". |
@@ -102,6 +106,14 @@ portal's own origin. Public routes (`/r/...`, `/p/...`) need no session.
 | `GET/POST campaigns/:id/series`, `POST campaigns/:id/series/stop` | Repeat a campaign every few days, weeks or months (changes: managers). |
 | `POST sequences/draft` | AI writes one email or direct message of a sequence; nothing is saved (managers). |
 | `GET analytics?from&to&networks&tz`, `GET insights`, `GET runs?status&page` | Analytics (overview, funnel, content, social, contacts, automation, links), insights for the overview, automation runs. |
+
+## Approvals
+
+Posts, campaigns, website campaigns and (when the rule is on) members' answers to comments and direct messages wait in one
+queue. While something waits nobody changes it and no second answer is written. Approving does the work itself: the campaign
+launches, the website campaign starts, the answer goes to the network in the name of who wrote it. If that is not possible any
+more (the comment is closed, the network's time to answer is over, the dates are past) the request stays open and says why.
+Rejecting, asking for changes or taking it back makes a campaign a draft again; an answer is not sent and its writer reads why.
 
 ## Campaigns
 
@@ -134,6 +146,27 @@ click (or a read WhatsApp message) led to within the attribution days is counted
 (`ecomm.orders.*`), payments (`finance.payments.*`) and converted leads (`crm.leads.*`), as chosen in the same rules. The
 last campaign before it gets it; only what a campaign brought is kept, and a cancelled order is taken off again. Counting
 starts with the events after this was switched on.
+
+### Social campaigns
+
+A campaign of channel `social` is the posts of the planner that name it. They are written with the composer, or taken in as
+drafts, and get their times one after the other or from the planner's free posting times. Launching checks every draft
+(what its network needs, a time that is not over) and only then puts all of them on their way, at their times or now;
+while one is not ready nothing goes out. Posts written later go out with another launch. While the campaign waits for
+approval its posts cannot change by any way. Pausing and cancelling turn what did not go out into drafts that keep their
+times. It is done when no post is left to go out, and says how many failed; those can go out again. Figures no network gave
+stay empty. A campaign of this channel that was never launched here keeps the status somebody gives it.
+
+### Personal fields and emails made of blocks
+
+Next to the usual `{{first_name|there}}` a message can use up to 20 fields of the organization's own, like `{{birthday|soon}}`.
+A manager names them in the sending rules; a contact keeps its values in "Own fields", one per line as `birthday: 4 May`. Only
+named fields are taken, and a message with an unknown one cannot go out. Sequences do not use them.
+
+An email can be plain text, formatted text, HTML or blocks (title, text, button, picture, picture with text, line, space). The
+server makes the email from the blocks when the campaign is saved, as tables with inline styles in the organization's look
+(logo, colours, font, last lines), with everything people wrote escaped; it has to stay under 9,000 characters. A change of the look also
+reaches campaigns that are planned and were not launched. There is no MJML, and Communications has its own templates.
 
 ## Website campaigns
 
@@ -248,12 +281,12 @@ Next to the generic tools of every module: `check_campaign_audience`, `preview_c
 `list_web_campaigns`, `get_web_campaign`, `list_web_leads`, `get_website_safety`, `get_link_journeys`, `list_marketing_alerts`,
 `list_whatsapp_templates`, `estimate_campaign_cost`, `get_campaign_series`, `list_campaign_conversions`, `get_whatsapp_default_media`,
 `simulate_website_visit`, `list_website_issues`, `list_social_accounts`, `list_account_posts`, `get_comment_context`,
-`get_social_automation`, `list_auto_reply_rules`, `list_automatic_answers`, `get_chat_overview`, `list_chats`, `read_chat`, `list_saved_replies`, `list_mentions`, `list_hashtags`, `browse_media_library`, `get_media_file`, `get_banner`, `get_chat_person` and `list_chat_reviews` read; `write_captions`, `suggest_content_ideas`, `check_post_quality`, `analyse_post_results`,
-`ask_to_publish_by_hand`, `mark_post_published`, `get_media_address`, `remove_campaign_followup`, `set_campaign_people`, `submit_campaign_for_approval`, `duplicate_campaign`,
+`get_social_automation`, `list_auto_reply_rules`, `list_automatic_answers`, `get_chat_overview`, `list_chats`, `read_chat`, `list_saved_replies`, `list_mentions`, `list_hashtags`, `browse_media_library`, `get_media_file`, `get_banner`, `get_chat_person`, `list_chat_reviews`, `get_approval_rules`, `get_social_campaign`, `list_personal_fields`, `get_email_theme` and `preview_email_design` read; `write_captions`, `suggest_content_ideas`, `check_post_quality`, `analyse_post_results`,
+`ask_to_publish_by_hand`, `mark_post_published`, `get_media_address`, `remove_campaign_followup`, `set_campaign_people`, `submit_campaign_for_approval`, `submit_web_campaign_for_approval`, `withdraw_approval`, `duplicate_campaign`, `set_social_campaign_posts`, `plan_social_campaign`,
 `save_campaign_audience`, `save_competitor`, `record_competitor_figures`, `refresh_competitor`, `analyse_competitor`, `find_competitors`,
 `decide_found_competitor`, `update_competitor_suggestion`, `save_web_campaign`, `handle_web_lead`,
 `mark_marketing_alerts_seen`, `sync_social_account`, `read_comments_with_ai`, `update_chat`, `draft_chat_replies`, `save_saved_reply`, `mark_mention`, `look_up_hashtag`, `update_comments`, `judge_chat`, `review_chats`, `make_media_folder`, `move_media_folder`, `move_media_files`, `import_media`, `set_whatsapp_price`, `set_whatsapp_default_media` and `draft_sequence_step` write with a reason; `send_campaign_test`, `launch_campaign`, `change_campaign_run`,
-`update_campaign_settings`, `decide_approval`, `send_customer_notification`, `compose_social_post`, `change_social_posts`, `delete_post_at_network`,
+`update_campaign_settings`, `decide_approval`, `update_approval_rules`, `update_contact_fields`, `update_email_theme`, `send_customer_notification`, `compose_social_post`, `change_social_posts`, `delete_post_at_network`,
 `stop_publishing`, `update_post_planner`, `send_push_test`, `add_campaign_followup`, `remove_competitor`, `update_competitor_settings`, `change_web_campaign`,
 `pick_web_campaign_version`, `reply_to_comment`, `moderate_comment`, `save_social_automation`, `save_auto_reply_rule`, `remove_auto_reply_rule`, `decide_automatic_answer`,
 `send_chat_message`, `remove_saved_reply`, `keep_chat_person`, `remove_chat_review`, `remove_media_folder`, `update_website_safety`, `repeat_campaign` and `stop_campaign_series` also ask for a confirmation.
@@ -279,5 +312,5 @@ open task and wait for it to be finished.
 
 - Rust: unit tests next to each calculation (`links.rs`, `coupons.rs`, `sequences.rs`, `audiences.rs`,
   `analytics.rs`, `rules.rs`, `util.rs`, `api_public.rs`, `api_social.rs`, `api_preferences.rs`) and integration
-  tests over the engine with the extension in `server/src/tests.rs`, `tests_campaigns.rs`, `tests_engagement.rs`, `tests_planner.rs`, `media/tests.rs` and `social/tests.rs` (with `social/tests/people.rs`).
+  tests over the engine with the extension in `server/src/tests.rs`, `tests_campaigns.rs`, `tests_engagement.rs`, `tests_planner.rs`, `tests_social_campaigns.rs`, `media/tests.rs` and `social/tests.rs` (with `social/tests/people.rs`).
 - Web: a vitest file next to every custom page (`npx vitest run --root portals/marketing/web` from `core/platform`).

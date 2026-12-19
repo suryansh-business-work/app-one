@@ -13,6 +13,29 @@ const whenIs = (key: string, is: string, checked: Text) => y.string().default(''
 const only = (channel: string, checked: Text) => whenIs('channel', channel, checked);
 const written = (v: string | undefined) => String(v).replace(/<[^>]*>|&nbsp;|\s/g, '') !== '' || /<img/i.test(String(v));
 const media = () => rules.url().matches(/^https:/, { message: 'Use an address that starts with https://', excludeEmptyString: true });
+// ---- Emails made of blocks ----
+const colourOf = () => y.string().matches(/^#[0-9a-f]{6}$/i, 'Pick a colour, like #1565c0');
+const needed = (kinds: string[], rule: Text, message: string) => y.string().default('').when('kind', ([k], plain) => (kinds.includes(String(k)) ? rule.required(message) : plain));
+const PICTURES = ['picture', 'beside'];
+const leads = (v: string | undefined) => !v || /^(https?:\/\/|mailto:|tel:)\S+$/.test(v);
+const blockSchema = y.object({
+  kind: y.string().required(), title: needed(['title'], rules.text(200), 'Write the title'), text: needed(['text', 'beside'], rules.text(8000), 'Write the text'),
+  label: needed(['button'], rules.text(60), 'Say what the button does'),
+  link: needed(['button'], rules.text(2000), 'Say where the button leads').test('leads', 'Use a link that starts with https://, mailto: or tel:', (v, { parent }) => !['button', ...PICTURES].includes(parent.kind) || leads(v)),
+  picture: needed(PICTURES, media(), 'Give the picture\'s address'), alt: needed(PICTURES, rules.text(200), 'Say what the picture shows'),
+  align: y.string().default('left'), size: y.string().default('medium'),
+});
+export const themeSchema = y.object({
+  logo: media(), logoAlt: rules.text(120).when('logo', ([logo], plain) => (logo ? plain.required('Say what the logo says') : plain)), logoWidth: rules.whole(40, 560), logoAlign: y.string().required(),
+  background: colourOf().required(), paper: colourOf().required(), ink: colourOf().required(), accent: colourOf().required(), font: y.string().required(), round: rules.whole(0, 24), footer: rules.text(600),
+});
+export const ownFieldsSchema = y.object({
+  items: y.array().default([]).of(y.object({
+    label: rules.text(60).required('Give it a name').matches(/^[^:]*$/, 'Leave out the :'),
+    key: rules.text(40).matches(/^[a-z][a-z0-9_]*$/, { message: 'Use small letters, digits and _, starting with a letter', excludeEmptyString: true }),
+  })),
+});
+
 export const campaignSchema = y.object({
   name: rules.text(200).required('Give the campaign a name'),
   goal: rules.textOrNull(500),
@@ -22,12 +45,19 @@ export const campaignSchema = y.object({
   subject: only('email', rules.text(200).required('Write a subject')),
   preheader: rules.textOrNull(200),
   bodyMode: y.string(),
-  body: only('email', y.string().default('').test('written', 'Write the message', written).max(9000, 'Keep the message under 9,000 characters')),
+  body: y.string().default('').when(['channel', 'bodyMode'], ([channel, mode], plain) => (channel === 'email' && mode !== 'blocks' ? plain.test('written', 'Write the message', written).max(9000, 'Keep the message under 9,000 characters') : plain)),
+  noLogo: y.boolean().default(false),
+  blocks: y.array().default([]).when(['channel', 'bodyMode'], ([channel, mode], plain) => (channel === 'email' && mode === 'blocks' ? plain.of(blockSchema).min(1, 'Add at least one block') : plain)),
   template: only('whatsapp', rules.text(200).required('Name the approved template')),
   params: rules.textOrNull(5000),
   mediaUrl: media(),
   scheduledAt: y.string(),
 });
+
+/** A social campaign, the posts it takes from the planner, and when they go out. */
+export const socialSchema = y.object({ name: rules.text(200).required('Give the campaign a name'), goal: rules.textOrNull(500) });
+export const takeSchema = y.object({ ids: y.array().of(y.string().required()).default([]).min(1, 'Pick one or more posts') });
+export const timesSchema = y.object({ how: y.string().required(), at: y.string().default('').when('how', ([how], plain) => (how === 'gap' ? plain.required('Pick when the first one goes out') : plain)), gapHours: rules.whole(0, 168) });
 
 const tests = (s: string) => s.split(/[\s,;]+/).filter(Boolean);
 export const sendingSchema = y.object({
@@ -41,6 +71,7 @@ export const sendingSchema = y.object({
 export const mediaSchema = y.object({ image: media(), video: media(), document: media() });
 export const priceSchema = y.object({ price: y.number().min(0, 'Enter a price from 0 to 10,000').max(10_000, 'Enter a price from 0 to 10,000').nullable().default(null) });
 export const testSchema = y.object({ to: y.string().default('') });
+export const approvalRulesSchema = y.object({ replies: y.boolean().required() });
 export const submitSchema = y.object({ reviewer: rules.email(), note: rules.text(1000) });
 export const keepSchema = y.object({ name: rules.text(120).required('Give the list a name') });
 

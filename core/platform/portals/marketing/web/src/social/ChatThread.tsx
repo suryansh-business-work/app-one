@@ -124,7 +124,7 @@ function Bubble({ message: m }: Readonly<{ message: Message }>) {
   );
 }
 
-const STATES: Record<string, string> = { sending: 'Being sent', failed: 'Not sent', waiting: 'Waits for your yes', scheduled: 'Goes out by itself soon' };
+const STATES: Record<string, string> = { asking: 'Waits for the yes of an owner or admin', rejected: 'Not approved', sending: 'Being sent', failed: 'Not sent', waiting: 'Waits for your yes', scheduled: 'Goes out by itself soon' };
 
 /** A message that is not in the chat yet; an automatic one can be sent or dropped here. */
 function OnItsWay({ action: a, onDone }: Readonly<{ action: Action; onDone: () => void }>) {
@@ -134,7 +134,7 @@ function OnItsWay({ action: a, onDone }: Readonly<{ action: Action; onDone: () =
   return (
     <Box sx={{ ...bubble(true), borderStyle: 'dashed' }}>
       {a.text && <Typography variant="body1">{a.text}</Typography>}
-      <Typography variant="caption" color={a.state === 'failed' ? 'error' : 'text.secondary'}>{STATES[a.state]}{a.error && `: ${a.error}`}</Typography>
+      <Typography variant="caption" color={a.state === 'failed' || a.state === 'rejected' ? 'error' : 'text.secondary'}>{STATES[a.state]}{a.error && `: ${a.error}`}</Typography>
       {(a.state === 'waiting' || a.state === 'scheduled') && (
         <Stack direction="row" spacing={1}>
           <Button size="small" disabled={busy} onClick={() => decide(true)}>Send now</Button>

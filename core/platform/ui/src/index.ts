@@ -18,6 +18,8 @@ export { check, zodErrors, type Checked } from './kit/validation.ts';
 export { OpenRow } from './kit/OpenRow.tsx';
 export { DownloadButton } from './kit/DownloadButton.tsx';
 export { DayBars, type DayBar } from './kit/DayBars.tsx';
+export { QrCode } from './kit/QrCode.tsx';
+export { qrSvg } from './kit/qr.ts';
 export { ScrollBox } from './kit/ScrollBox.tsx';
 export { Wizard, type WizardStep } from './kit/Wizard.tsx';
 export { FieldInput } from './records/FieldInput.tsx';

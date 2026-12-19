@@ -1,6 +1,6 @@
 /** Short and external links: the list, a new link, a link's click statistics, and the click privacy settings. */
 import {
-  canManage, errorMessage, Form, formatDateTime, FormDialog, FormNumber, FormSelect, FormSubmit, FormSwitch, FormText, listQuery, moduleApi, notifySuccess, OpenRow, ScrollBox, SectionHeader, Stat, TrendChart, useApi, useDebounced, usePortal, useConfirm, useSchemaForm, withQuery, type PortalRecord,
+  canManage, errorMessage, Form, formatDateTime, FormDialog, FormNumber, FormSelect, FormSubmit, FormSwitch, FormText, listQuery, moduleApi, notifySuccess, OpenRow, qrSvg, ScrollBox, SectionHeader, Stat, TrendChart, useApi, useDebounced, usePortal, useConfirm, useSchemaForm, withQuery, type PortalRecord,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -28,7 +28,6 @@ import {
 } from './api.ts';
 import { choices, Empty, FormRecord, Loading, Problem, Status, useRun } from './common.tsx';
 import { Journeys } from './Journeys.tsx';
-import { qrSvg } from './qr.ts';
 import { linkSchema, MEDIUMS, policySchema, SOURCES } from './schemas.ts';
 
 const label = (options: Array<[string, string]>, v: unknown) => options.find(([k]) => k === v)?.[1] ?? str(v);

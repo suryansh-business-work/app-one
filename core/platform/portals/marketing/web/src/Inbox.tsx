@@ -114,6 +114,7 @@ export function Inbox({ title }: Readonly<{ title: string }>) {
               <Typography variant="body1" sx={{ overflowWrap: 'anywhere' }}>{str(v.message)}</Typography>
               {str(v.postText) && <Typography variant="caption" color="text.secondary">On: {str(v.postText)}</Typography>}
               {str(v.reply) && <Typography variant="body2" color="text.secondary">Replied{str(v.repliedBy) ? ` by ${str(v.repliedBy)}` : ''}: {str(v.reply)}</Typography>}
+              {v.delivery === 'asking' && <Typography variant="body2" color="text.secondary">An answer waits for the yes of an owner or admin. More shows what it says.</Typography>}
               {v.delivery === 'sending' && <Typography variant="body2" color="text.secondary">The reply is on its way to the network.</Typography>}
               {str(v.deliveryError) && <Alert severity="error">{str(v.deliveryError)}</Alert>}
               {v.status === 'open' && str(v.suggestion) && (
@@ -122,7 +123,7 @@ export function Inbox({ title }: Readonly<{ title: string }>) {
                 </Typography>
               )}
               <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', rowGap: 1 }}>
-                {v.status !== 'spam' && <Button size="small" variant="contained" onClick={() => setReplying({ item: i })}>Reply</Button>}
+                {v.status !== 'spam' && v.delivery !== 'asking' && <Button size="small" variant="contained" onClick={() => setReplying({ item: i })}>Reply</Button>}
                 {str(v.assignee).toLowerCase() !== me.toLowerCase() && <Button size="small" onClick={() => change(i, { assignee: me })}>Assign to me</Button>}
                 {v.status === 'open' && <Button size="small" onClick={() => change(i, { status: 'done' })}>Mark done</Button>}
                 {v.status === 'open' && <Button size="small" color="inherit" onClick={() => change(i, { status: 'spam' })}>Spam</Button>}

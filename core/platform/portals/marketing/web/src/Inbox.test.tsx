@@ -51,6 +51,14 @@ describe('Inbox', () => {
     expect(api.to(`POST ${API}/inbox/i3/reply`)[0]?.body).toEqual({ text: 'From 9 every day!' });
   });
 
+  it('says that an answer waits for a yes, and takes no second one', async () => {
+    const asked = { ...nobody, values: { ...nobody.values, delivery: 'asking' } };
+    mockApi({ [`GET ${API}/inbox/summary`]: { open: 1, flagged: 1, unassigned: 1, mine: 0 }, [`GET ${API}/m/inbox`]: page([asked]) });
+    renderPage(<Inbox title="Social inbox" />, { definition, session: member });
+    expect(await screen.findByText(/^An answer waits for the yes of an owner or admin/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reply' })).toBeNull();
+  });
+
   it('assigns an item to me', async () => {
     const api = mockApi({ [`GET ${API}/inbox/summary`]: { open: 1, flagged: 1, unassigned: 1, mine: 0 }, [`GET ${API}/m/inbox`]: page([nobody]), [`PUT ${API}/m/inbox/i3`]: nobody });
     renderPage(<Inbox title="Social inbox" />, { definition, session: member });

@@ -3,6 +3,7 @@
 
 use super::automation::{self, Automation, Verdict};
 use super::{DAY, SYSTEM, chats, comments, mentions};
+use crate::asks::{self, Ask};
 use crate::common::{Viewer, conflict, refuse, s, tell};
 use crate::store::{self, Kept, Row};
 use crate::util::now_ms;
@@ -24,7 +25,7 @@ const UNANSWERED: &str = "No answer came back. Look at the network before you se
 pub struct Action {
     /// reply, private-reply, message, hide, unhide, delete, hashtag or sync.
     pub kind: String,
-    /// waiting (for a person's yes), scheduled, sending, sent, failed, rejected or skipped.
+    /// asking (a member's answer waits for an owner or admin), waiting (for a person's yes), scheduled, sending, sent, failed, rejected or skipped.
     pub state: String,
     /// person, ai, rule or follow-up.
     pub source: String,
@@ -56,6 +57,8 @@ pub struct Action {
     pub error: String,
     /// Who said yes or no.
     pub decided_by: String,
+    /// The `approvals` record of a member's answer that had to be asked for.
+    pub approval: String,
 }
 
 impl Kept for Action {
@@ -76,6 +79,88 @@ pub async fn go(records: &Records, org: &str, a: Action, by: &str) -> ApiResult<
     let row = store::add(records, org, a, by).await?;
     request(records, &row, by).await?;
     Ok(row)
+}
+
+/// What a person wants sent: at once, or after an owner or admin approved it when the organization wants that.
+pub async fn send(
+    records: &Records,
+    org: &str,
+    mut a: Action,
+    who: &Viewer,
+) -> ApiResult<Row<Action>> {
+    if who.manager || !asks::rules(records, org).await?.replies {
+        return go(records, org, a, &who.email).await;
+    }
+    let what = if a.kind == "reply" {
+        "Answer to"
+    } else {
+        "Message to"
+    };
+    let mut details = a.text.clone();
+    if !a.picture.is_empty() {
+        details = format!("{details}\n{}", a.picture);
+    }
+    if !a.about.is_empty() {
+        details = format!("{details}\n\nThey wrote: {}", a.about);
+    }
+    let ask = Ask {
+        kind: asks::REPLY,
+        title: format!("{what} {} ({})", a.to, a.network),
+        reviewer: "",
+        details,
+        about: vec![("inbox", a.item.clone()), ("work", a.chat.clone())],
+    };
+    a.approval = asks::open(records, org, ask, &who.email).await?.id;
+    a.state = "asking".into();
+    a.source = "person".into();
+    a.due = now_ms();
+    let row = store::add(records, org, a, &who.email).await?;
+    follow(records, &row, &who.email, &[]).await?;
+    Ok(row)
+}
+
+/// Sends an answer that was asked for, or tells who wrote it why not.
+pub async fn decided(
+    records: &Records,
+    org: &str,
+    approval: &str,
+    decision: &str,
+    note: &str,
+    by: &str,
+) -> ApiResult<Value> {
+    let found = store::find::<Action>(records, org, doc! { "data.approval": approval }).await?;
+    let yes = decision == "approved";
+    let Some(mut row) = found.into_iter().next() else {
+        return if yes {
+            Err(asks::gone("This answer"))
+        } else {
+            Ok(Value::Null)
+        };
+    };
+    if row.data.state != "asking" {
+        return Ok(row.json());
+    }
+    by.clone_into(&mut row.data.decided_by);
+    if yes {
+        if row.data.chat.is_empty() {
+            comments::still(records, org, &row.data).await?;
+        } else {
+            // A day may have passed since it was written.
+            row.data.late = chats::open(records, org, &row.data.chat, false).await?.1;
+        }
+        let writer = row.by.clone();
+        return Ok(start(records, row, &writer).await?.json());
+    }
+    let why = if decision == "rejected" {
+        "Not approved"
+    } else {
+        "Changes wanted"
+    };
+    row.data.state = "rejected".into();
+    row.data.error = super::cut(&format!("{why}: {}", note.trim()), 400);
+    let row = store::put(records, &row).await?;
+    follow(records, &row, by, &[]).await?;
+    Ok(row.json())
 }
 
 async fn request(records: &Records, row: &Row<Action>, by: &str) -> ApiResult<()> {

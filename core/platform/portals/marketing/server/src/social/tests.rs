@@ -1,5 +1,6 @@
 //! Social work end to end against MongoDB, with the events Integrations sends and the answers it gives.
 
+mod asks;
 mod people;
 
 use super::queue::{Action, REQUEST};
@@ -10,7 +11,6 @@ use crate::util::{instant, now_ms};
 use axum::http::{Method, StatusCode};
 use mongodb::bson::doc;
 use portal_engine::events::Envelope;
-use portal_engine::testing::{member_event, org_event, sso};
 use serde_json::{Value, json};
 
 const BAD: StatusCode = StatusCode::UNPROCESSABLE_ENTITY;
@@ -126,17 +126,7 @@ impl World {
 
     /// Nobody of another organization sees or changes any of it.
     async fn strangers(&self, paths: &[&str]) {
-        self.h.send(org_event("other", 1, "Other")).await;
-        self.h
-            .send(member_event(
-                "other",
-                "eve@other.com",
-                "owner",
-                &["marketing"],
-                1,
-            ))
-            .await;
-        let eve = sso("eve@other.com", false);
+        let eve = self.eve().await;
         for path in paths {
             let (s, _) = self
                 .h
