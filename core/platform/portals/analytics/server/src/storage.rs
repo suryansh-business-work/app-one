@@ -33,12 +33,13 @@ const DAYS: &str = "_storage_days";
 const LIMITS: &str = "_storage_limits";
 const KEPT: Duration = Duration::from_secs(400 * 24 * 60 * 60);
 /// What is counted: its key, its name and where it is stored.
-const KINDS: [(&str, &str, &str); 6] = [
+const KINDS: [(&str, &str, &str); 7] = [
     ("events", "Events", store::EVENTS),
     ("visits", "Visits", store::SESSIONS),
     ("names", "Names of people", crate::known::KNOWN),
     ("counts", "Daily counts", crate::activity::DAYS),
     ("records", "Records of other portals", crate::facts::FACTS),
+    ("links", "Clicks of links", crate::link_clicks::CLICKS),
     ("mails", "Mails and notices", "deliveries"),
 ];
 /// The steps of a limit, in percent, at which the owners and admins are told.

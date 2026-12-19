@@ -5,6 +5,7 @@ use crate::departments::{
     average, count, down, grouped, line, made, or, parts, sums, table, trend, up,
 };
 use crate::facts::{self, Fact};
+use crate::link_clicks::{self, Clicked};
 use crate::period::{DAY_MS, Window, day_key, rate, round1};
 use crate::settings;
 use crate::store::Narrow;
@@ -12,7 +13,7 @@ use crate::traffic::{self, Ask, Filters};
 use crate::worktime::words;
 use mongodb::Database;
 use mongodb::bson::doc;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 const MOST_SLICES: usize = 8;
 
@@ -410,18 +411,44 @@ struct Marketing<'a> {
     coupons: &'a [Fact],
     arrivals: [Arrivals; 2],
     orders: [Vec<Fact>; 2],
+    /// None: not heard of, or not all of the period.
+    clicks: [Option<Vec<Clicked>>; 2],
 }
 
-fn links_board(m: &Marketing<'_>) -> Board {
-    // Two links with the same campaign tags cannot be told apart in a visit: they are one row.
-    let mut links: BTreeMap<Tags, Vec<String>> = BTreeMap::new();
+/// Links that a visit cannot tell apart: one row of the table.
+#[derive(Default)]
+struct Row<'a> {
+    names: Vec<String>,
+    /// None for a link without tags: its visits look like any other.
+    tags: Option<&'a Tags>,
+    clicks: f64,
+}
+
+fn links_board(m: &Marketing<'_>, w: &Window) -> Board {
+    let clicked = m.clicks[0].as_deref().unwrap_or_default();
+    let mut clicks: HashMap<&str, f64> = HashMap::new();
+    for c in clicked {
+        *clicks.entry(&c.link).or_default() += c.n;
+    }
+    let of = |l: &Fact| clicks.get(l.id.as_str()).copied().unwrap_or(0.0);
+    let mut links: BTreeMap<Tags, (Vec<String>, f64)> = BTreeMap::new();
+    let mut plain: Vec<Row<'_>> = Vec::new();
     for l in m.links {
         let tags = tags_of(l);
+        let name = or(l.text("label"), l.text("code"));
         if !tags[0].is_empty() || !tags[2].is_empty() {
-            let name = or(l.text("label"), l.text("code"));
-            links.entry(tags).or_default().push(name);
+            let row = links.entry(tags).or_default();
+            row.0.push(name);
+            row.1 += of(l);
+        } else if of(l) > 0.0 {
+            plain.push(Row {
+                names: vec![name],
+                tags: None,
+                clicks: of(l),
+            });
         }
     }
+    let channels = sums(m.links, |l| (words(&or(l.text("channel"), "other")), of(l)));
     let total = m
         .arrivals
         .each_ref()
@@ -446,12 +473,26 @@ fn links_board(m: &Marketing<'_>) -> Board {
     let uses = sums(m.coupons, |f| {
         (f.text("code").to_uppercase(), amount(f, "usedCount"))
     });
-    let rows = links
-        .iter()
-        .map(|(tags, names)| (names.join(", "), vec![tags]))
-        .collect();
+    let tagged = links.iter().map(|(tags, (names, clicks))| Row {
+        names: names.clone(),
+        tags: Some(tags),
+        clicks: *clicks,
+    });
+    let mut rows: BTreeMap<String, Vec<Row<'_>>> = BTreeMap::new();
+    for row in tagged.chain(plain) {
+        rows.entry(row.names.join(", ")).or_default().push(row);
+    }
+    let told = m.clicks[0].is_some();
+    let clicks_of = |c: &Option<Vec<Clicked>>| Some(c.as_ref()?.iter().map(|c| c.n).sum());
     Board {
         tiles: vec![
+            up(
+                "links-clicks",
+                "Clicks of links",
+                "number",
+                m.clicks.each_ref().map(clicks_of),
+                "Times a short link was opened, also when the visit was not tracked",
+            ),
             up(
                 "links-visits",
                 "Visits from links",
@@ -495,8 +536,21 @@ fn links_board(m: &Marketing<'_>) -> Board {
                 "What the coupons took off",
             ),
         ],
-        trends: Vec::new(),
+        trends: if told {
+            let points = clicked.iter().map(|c| (c.at, c.n));
+            let clicks = line("clicks", "Clicks", points, w);
+            let title = "Clicks of links";
+            vec![trend("links-by-day", title, "number", vec![clicks], w)]
+        } else {
+            Vec::new()
+        },
         breakdowns: vec![
+            parts(
+                "links-clicks-by-channel",
+                "Clicks by channel",
+                "number",
+                top_slices(channels, MOST_SLICES, str::to_owned),
+            ),
             parts(
                 "links-coupon-by-sales",
                 "Sales by coupon",
@@ -519,16 +573,19 @@ fn links_board(m: &Marketing<'_>) -> Board {
         table: table(
             "By link",
             &[
+                ("Clicks", "number"),
                 ("Visits", "number"),
                 ("People", "number"),
                 ("Goals", "number"),
                 ("Goal value", "currency"),
             ],
             rows,
-            |tags: &[&Tags]| {
-                came(&m.arrivals[0], |t| tags.contains(&t))
-                    .map(Some)
-                    .to_vec()
+            |list: &[Row<'_>]| {
+                let clicks = told.then(|| list.iter().map(|r| r.clicks).sum());
+                let tags: Vec<&Tags> = list.iter().filter_map(|r| r.tags).collect();
+                let came = came(&m.arrivals[0], |t| tags.contains(&t));
+                let came = came.map(|n| (!tags.is_empty()).then_some(n));
+                std::iter::once(clicks).chain(came).collect()
             },
         ),
     }
@@ -565,7 +622,7 @@ pub async fn links(db: &Database, org: &str, w: &Window) -> Result<Board, mongod
     let goal_events = settings::load(db, org).await?.goal_events;
     let links = facts::all(db, org, facts::LINKS, doc! {}).await?;
     let coupons = facts::all(db, org, facts::COUPONS, doc! {}).await?;
-    Ok(links_board(&Marketing {
+    let m = Marketing {
         links: &links,
         coupons: &coupons,
         arrivals: [
@@ -573,7 +630,9 @@ pub async fn links(db: &Database, org: &str, w: &Window) -> Result<Board, mongod
             arrivals(db, org, (w.prev_from, w.prev_to), &goal_events).await?,
         ],
         orders: made(db, org, facts::ORDERS, w).await?,
-    }))
+        clicks: link_clicks::of(db, org, w).await?,
+    };
+    Ok(links_board(&m, w))
 }
 
 #[cfg(test)]
@@ -678,9 +737,17 @@ mod tests {
     #[test]
     fn credits_links_by_their_tags_and_coupons_by_orders() {
         let tags = |s: &str, c: &str| [s.to_owned(), String::new(), c.to_owned()];
-        let link = |label: &str, source: &str, campaign: &str| {
-            let v = json!({ "label": label, "utmSource": source, "utmCampaign": campaign });
-            fact(1, v)
+        let link = |label: &str, source: &str, campaign: &str| Fact {
+            id: label.to_lowercase(),
+            ..fact(
+                1,
+                json!({ "label": label, "utmSource": source, "utmCampaign": campaign, "channel": "word-of-mouth" }),
+            )
+        };
+        let click = |link: &str, day: i64, n: f64| Clicked {
+            link: link.into(),
+            at: noon(day),
+            n,
         };
         let order = |code: &str, total: i64, status: &str, test: bool| {
             let v = json!({ "discountCode": code, "total": total, "discount": 10, "status": status, "test": test });
@@ -716,18 +783,44 @@ mod tests {
                 ],
                 vec![],
             ],
+            clicks: [
+                Some(vec![
+                    click("poster", 13, 4.0),
+                    click("flyer", 14, 2.0),
+                    click("plain", 14, 9.0),
+                    click("deleted", 14, 1.0),
+                ]),
+                None,
+            ],
         };
-        let b = links_board(&m);
+        let w = fortnight();
+        let b = links_board(&m, &w);
         let got: Vec<Option<f64>> = b.tiles.iter().map(|t| t.value).collect();
-        assert_eq!(got, [3.0, 2.0, 1.0, 1.0, 90.0, 10.0].map(Some));
-        assert_eq!(b.breakdowns[2].slices[0].value, 12.0);
-        let t = b.table.unwrap();
-        let row = [2.0, 1.0, 1.0, 99.0].map(Some).to_vec();
-        assert_eq!(t.rows[0], ("Poster, Flyer".into(), row));
+        assert_eq!(got, [16.0, 3.0, 2.0, 1.0, 1.0, 90.0, 10.0].map(Some));
         assert_eq!(
-            t.rows.len(),
-            2,
-            "a link without tags cannot be told apart from other visits"
+            b.tiles[0].previous, None,
+            "not all of the days before was heard"
         );
+        assert_eq!(b.trends[0].series[0].values[12..], [4.0, 12.0]);
+        assert_eq!(b.breakdowns[0].slices[0].label, "Word of mouth");
+        assert_eq!(b.breakdowns[0].slices[0].value, 15.0);
+        assert_eq!(b.breakdowns[3].slices[0].value, 12.0);
+        let t = b.table.unwrap();
+        assert_eq!(
+            t.rows[0],
+            ("Plain".into(), vec![Some(9.0), None, None, None, None]),
+            "the visits of a link without tags look like any other"
+        );
+        let row = [6.0, 2.0, 1.0, 1.0, 99.0].map(Some).to_vec();
+        assert_eq!(t.rows[1], ("Poster, Flyer".into(), row));
+        assert_eq!(t.rows.len(), 3);
+        // Marketing told of no click yet: nobody knows, which is not zero.
+        let quiet = Marketing {
+            clicks: [None, None],
+            ..m
+        };
+        let b = links_board(&quiet, &w);
+        assert!(b.tiles[0].value.is_none() && b.trends.is_empty());
+        assert_eq!(b.table.unwrap().rows[0].1[0], None);
     }
 }

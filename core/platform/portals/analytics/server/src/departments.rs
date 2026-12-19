@@ -5,7 +5,7 @@
 use crate::business::{Board, Breakdown, Line, Slice, Table, Tile, Trend};
 use crate::facts::{self, Fact};
 use crate::period::{Window, day_key, series_from_days};
-use crate::{dept_money, dept_people, installs};
+use crate::{dept_money, dept_people, installs, link_clicks};
 use mongodb::Database;
 use std::collections::{BTreeMap, HashMap};
 
@@ -58,10 +58,15 @@ pub async fn since(
     org: &str,
     area: &str,
 ) -> Result<Option<i64>, mongodb::error::Error> {
-    match department(area) {
-        Some(d) => facts::since(db, org, d.facts).await,
-        None => Ok(None),
+    let Some(d) = department(area) else {
+        return Ok(None);
+    };
+    let records = facts::since(db, org, d.facts).await?;
+    if area != "links" {
+        return Ok(records);
     }
+    let clicks = link_clicks::since(db, org).await?;
+    Ok(records.into_iter().chain(clicks).min())
 }
 
 /// Empties what is not known: everything before anything was heard, and a compared period that was not heard whole.

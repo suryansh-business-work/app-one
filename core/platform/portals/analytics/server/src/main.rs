@@ -33,6 +33,7 @@ mod jobs;
 mod kept;
 mod known;
 mod letter;
+mod link_clicks;
 mod live;
 mod mails;
 mod mcp;
@@ -153,6 +154,9 @@ impl Extension for Analytics {
                 .await
                 .map_err(|e| e.to_string())?;
             facts::hear(records, ev).await?;
+            link_clicks::hear(&records.db, ev)
+                .await
+                .map_err(|e| e.to_string())?;
             activity::count(records, ev).await
         })
     }

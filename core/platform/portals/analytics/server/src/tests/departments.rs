@@ -342,6 +342,50 @@ async fn policies_forms_links_and_coupons_have_their_rates() {
         .map(|k| tile(&v, k)),
         [json!(1.0), json!(180.0), json!(20.0)]
     );
+    assert_eq!(tile(&v, "links-clicks"), Value::Null, "nobody told of any");
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn clicks_of_links_are_counted_once_and_by_day() {
+    let w = world().await;
+    w.h.hear_definitions().await;
+    const TOLD: &str = "marketing.link-clicks.updated";
+    let says = |clicks: i64, added: i64| json!({ "link": "l1", "code": "spring", "label": "Poster", "clicks": clicks, "added": added });
+    // The link itself is only told of when somebody changes it: the clicks count all the same.
+    w.hears(TOLD, "l1", 30, says(12, 2)).await;
+    w.hears(TOLD, "l1", 30, says(12, 2)).await;
+    assert_eq!(tile(&w.board("links").await, "links-clicks"), 2.0);
+    let poster = json!({ "code": "spring", "label": "Poster", "channel": "qr-code", "utmSource": "poster", "utmCampaign": "spring" });
+    w.hears("marketing.links.created", "l1", 40, poster).await;
+    // One event was lost on the way: the next one knows.
+    w.hears(TOLD, "l1", 1, says(20, 5)).await;
+    let v = w.board("links").await;
+    assert_eq!(tile(&v, "links-clicks"), 10.0);
+    assert_eq!(row(&v, "Poster")[0], 10.0);
+    assert_eq!(v["board"]["breakdowns"][0]["slices"][0]["value"], 10.0);
+    let days = v["board"]["trends"][0]["series"][0]["values"].clone();
+    let days: f64 = days
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_f64)
+        .sum();
+    assert_eq!(days, 10.0);
+
+    // Somebody who only says to be Marketing, an event without a count, and another organization.
+    let mut fake = tells(TOLD, "l1", 1, says(900, 900));
+    fake.source = "crm".into();
+    w.h.send(fake).await;
+    w.hears(TOLD, "l1", 1, json!({ "link": "l1" })).await;
+    w.h.send(org_event("globex", 1, "Globex")).await;
+    let mut other = tells(TOLD, "l1", 1, says(50, 50));
+    other.org_id = "globex".into();
+    w.h.send(other).await;
+    assert_eq!(tile(&w.board("links").await, "links-clicks"), 10.0);
+    let kept = store::coll(&w.h.records.db, "_link_clicks");
+    let theirs = kept.count_documents(doc! { "orgId": "globex" }).await;
+    assert_eq!(theirs.unwrap(), 1);
     w.h.drop().await;
 }
 

@@ -151,7 +151,7 @@ period is compared with the one before only when that was counted whole.
 | Staff targets | HR: targets, joined to the department of the employee | targets of people HR has no employee for |
 | Legal | Legal: policies, acceptances | who was never asked: the rate is of those who ever accepted it and, per policy, of those Legal told about the wording |
 | Website forms | Website: submissions; page views of your own tracking | views of a page without the tracking script |
-| Links and coupons | Marketing: links and coupons; shop orders; visits of your own tracking | raw clicks: Marketing counts them without telling, so visits that arrived are used |
+| Links and coupons | Marketing: links, their clicks (`marketing.link-clicks.updated`) and coupons; shop orders; visits of your own tracking | clicks from before Analytics listened, and the visits of a link without campaign tags, which look like any other |
 
 ## App downloads
 

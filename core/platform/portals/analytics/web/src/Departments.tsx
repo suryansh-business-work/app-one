@@ -43,6 +43,6 @@ export const Forms = page(
 );
 export const Links = page(
   'links',
-  'Visits, goals and sales that came from your short links and coupons. Links and coupons come from Marketing, orders from the shop, visits from the tracking of your website.',
-  'No visit came from a link and no order used a coupon in this period.',
+  'Clicks, visits, goals and sales that came from your short links and coupons. Links, clicks and coupons come from Marketing, orders from the shop, visits from the tracking of your website.',
+  'Nobody opened a link and no order used a coupon in this period.',
 );
