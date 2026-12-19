@@ -753,7 +753,7 @@ async fn reports_are_read_and_kept_as_csv_without_pay() {
         let width = v["head"].as_array().unwrap().len();
         let mut rows = v["rows"].as_array().unwrap().iter();
         assert!(rows.all(|x| x.as_array().unwrap().len() == width), "{r}");
-        let text = v.to_string();
+        let text = portal_engine::testing::said(&v);
         assert!(!text.contains("100000") && !text.contains("9012"), "{text}");
     }
     let total = async |path: &str| w.get(path).await["total"].clone();
@@ -933,7 +933,10 @@ async fn tools_write_ask_and_report_without_showing_pay_or_codes() {
         let v = c.call(tool, extra).await;
         let v = v.unwrap_or_else(|e| panic!("{tool}: {e}"));
         assert!(!v[key].is_null(), "{tool}: {v}");
-        assert!(!v.to_string().contains("100000"), "{tool}");
+        assert!(
+            !portal_engine::testing::said(&v).contains("100000"),
+            "{tool}"
+        );
     }
     w.h.drop().await;
 }
