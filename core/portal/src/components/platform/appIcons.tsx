@@ -9,6 +9,7 @@ import ChatBubble from '@mui/icons-material/ChatBubbleOutlineOutlined';
 import CloudUpload from '@mui/icons-material/CloudUploadOutlined';
 import Code from '@mui/icons-material/CodeOutlined';
 import Description from '@mui/icons-material/DescriptionOutlined';
+import EventAvailable from '@mui/icons-material/EventAvailableOutlined';
 import FactCheck from '@mui/icons-material/FactCheckOutlined';
 import Gavel from '@mui/icons-material/GavelOutlined';
 import Groups from '@mui/icons-material/GroupsOutlined';
@@ -35,7 +36,7 @@ const ICONS: Record<string, SvgIconComponent> = {
   crm: Groups, marketing: Campaign, website: Web, communications: ChatBubble, finance: AccountBalance, legal: Gavel,
   support: HeadsetMic, tech: ViewInAr, developers: Code, hr: Badge, employee: Person, client: Handshake,
   ecomm: Storefront, uploads: CloudUpload, workflows: AccountTree, agents: SmartToy, intel: Insights,
-  localization: Translate, mcp: Hub, tests: FactCheck, tracker: Timer,
+  localization: Translate, mcp: Hub, tests: FactCheck, tracker: Timer, bookings: EventAvailable,
 };
 
 export function appIconFor(icon: string): SvgIconComponent {

@@ -43,6 +43,10 @@ const SPECIAL: Readonly<Record<string, (n: number) => unknown>> = {
   // Goals, trainings, documents and attendance are the owner's, and HR takes them only for a person on record.
   'employees.email': (n) => (n === 1 ? people.owner.email : `person${n}@customer.example`),
   'videos.url': (n) => `https://www.youtube.com/watch?v=sample0000${n}`,
+  // A visit is five minutes or longer, and the pages of Bookings tell times where they happen.
+  'services.duration': () => 60,
+  'places.timeZone': () => 'Europe/Lisbon',
+  'bookings.timeZone': () => 'Europe/Lisbon',
   'enrollments.history': () => JSON.stringify([{ at: day(-2), kind: 'enrolled', step: 0, text: 'Enrolled' }]),
 };
 /** A long text that holds JSON for the portal's own screens, as its help says: left out. */

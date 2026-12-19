@@ -110,7 +110,7 @@ export function PhoneInput({ label, value, dial = DEFAULT_DIAL, onChange, name, 
                 renderValue={(code) => (code === 'other' ? dial : `${code} ${dial}`)}
                 inputProps={{ 'aria-label': t('{{label}} country code', { label }) }}
                 MenuProps={{ slotProps: { paper: { sx: { maxHeight: 320 } } } }}
-                sx={{ fontSize: '0.8125rem', '& .MuiSelect-select': { py: 0, pr: '20px !important' } }}
+                sx={{ fontSize: '0.8125rem', '& .MuiSelect-select': { py: 0.5, pr: '20px !important' } }}
               >
                 {!known && <MenuItem value="other">{dial}</MenuItem>}
                 {COUNTRY_DIALS.map((c) => <MenuItem key={c.code} value={c.code}>{countryName(c.code, c.name)} ({c.dial})</MenuItem>)}

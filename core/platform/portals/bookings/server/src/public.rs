@@ -1,0 +1,784 @@
+//! The booking page: what anyone can see and do without an account once an organization opened it. No staff session
+//! counts here. Whoever books shows that an email address is theirs by a code ([`crate::proof`]); a booking is opened
+//! with the private key from a message and nothing else. Nobody learns who else booked: only how many places are left.
+
+use crate::bookings::{self, Ask, Booking, By, MODULE, Off, To};
+use crate::cx::{Cx, DAY, Read, Rec, VISITOR, amount, bad, iso, ms_of, now};
+use crate::setup::{Policy, Setup, questions};
+use crate::slots::{Crew, Plan};
+use crate::{door, events, notices, proof, ticket};
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use futures::AsyncReadExt;
+use mongodb::bson::{Bson, Document, doc};
+use portal_engine::calendar::add_days;
+use portal_engine::error::{ApiError, ApiResult};
+use portal_engine::files;
+use portal_engine::http::AppState;
+use portal_engine::ratelimit::{Limit, client_ip};
+use portal_engine::records::Actor;
+use portal_engine::tenancy::{self, ORGS};
+use portal_engine::values::is_date;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+type Answer = ApiResult<Json<Value>>;
+
+const LOOK: (&str, Limit) = ("bookings.look", Limit::per_minute(120, 6000));
+const PICTURE: (&str, Limit) = ("bookings.picture", Limit::per_minute(600, 30_000));
+/// Whatever writes or asks who somebody is.
+const WRITE: (&str, Limit) = ("bookings.write", Limit::per_minute(20, 600));
+/// Tries with a private key or a code.
+const KEY: (&str, Limit) = ("bookings.key", Limit::per_minute(60, 3000));
+/// How many days of times one request may ask for.
+const DAYS: i64 = 42;
+
+pub fn router() -> Router<AppState> {
+    let at = |path: &str| format!("/public/bookings/{{org}}{path}");
+    Router::new()
+        .route(&at(""), get(facts))
+        .route(&at("/logo"), get(logo))
+        .route(&at("/pictures/{id}"), get(picture))
+        .route(&at("/slots"), get(slots))
+        .route(&at("/events"), get(event_list))
+        .route(&at("/events/{id}"), get(event_one))
+        .route(&at("/code"), post(send_code))
+        .route(&at("/verify"), post(verify))
+        .route(&at("/quote"), post(quote))
+        .route(&at("/book"), post(book))
+        .route(&at("/wait"), post(wait))
+        .route(&at("/follow"), post(follow))
+        .route(&at("/unfollow"), post(unfollow))
+        .route(&at("/offer"), get(offer))
+        .route(&at("/my"), get(mine))
+        .route(&at("/my/cancel"), post(cancel))
+        .route(&at("/my/move"), post(move_mine))
+        .route(&at("/my/say"), post(say))
+        .route(&at("/my/names"), post(names))
+        .route(&at("/my/tickets"), get(tickets))
+        .route(&at("/my/calendar"), get(calendar))
+}
+
+/// The organization's page, if it is open.
+async fn enter<'a>(
+    st: &'a AppState,
+    h: &HeaderMap,
+    org: &'a str,
+    who: &'a Actor,
+    limit: (&str, Limit),
+) -> ApiResult<(Cx<'a>, Setup)> {
+    st.limiter
+        .check(limit.0, client_ip(h).as_deref(), org, limit.1)?;
+    let closed = || ApiError::not_found("This booking page is not open.");
+    let active = doc! { "_id": org, "status": { "$nin": ["suspended", "deleted", "disabled"] } };
+    let orgs = st.records.db.collection::<Document>(ORGS);
+    if orgs.find_one(active).await?.is_none() {
+        return Err(closed());
+    }
+    let cx = Cx {
+        r: &st.records,
+        org,
+        who,
+    };
+    let setup = Setup::load(cx).await?;
+    if setup.settings.page {
+        Ok((cx, setup))
+    } else {
+        Err(closed())
+    }
+}
+
+fn visitor() -> Actor {
+    Actor::person(VISITOR)
+}
+
+/// What a robot fills in and nobody else sees.
+fn human(trap: &str) -> ApiResult<()> {
+    if trap.is_empty() {
+        return Ok(());
+    }
+    Err(ApiError::bad_request(
+        "This could not be sent. Reload the page and try again.",
+    ))
+}
+
+fn policy_json(p: &Policy) -> Value {
+    json!({ "name": p.name, "lines": p.lines(), "text": p.text })
+}
+
+fn asks(v: &crate::cx::Values) -> Value {
+    questions(v)
+        .into_iter()
+        .map(|(q, needed)| json!({ "question": q, "needed": needed }))
+        .collect()
+}
+
+fn service_json(setup: &Setup, s: &Rec, crew: Crew) -> Value {
+    let v = &s.v;
+    let plan = Plan::new(setup, s, crew);
+    let people: Vec<Value> = plan
+        .people()
+        .iter()
+        .map(|r| {
+            let photo = r.v.get("photo").map_or(&Value::Null, |p| &p["id"]);
+            json!({ "id": r.id, "name": r.v.s("name"), "title": r.v.s("title"), "bio": r.v.s("bio"), "photo": photo })
+        })
+        .collect();
+    json!({
+        "id": s.id, "name": v.s("name"), "category": v.s("category"), "description": v.s("description"),
+        "image": v.get("image").map_or(&Value::Null, |i| &i["id"]), "duration": v.n("duration"), "seats": v.n("seats"),
+        "maxGuests": v.n("maxGuests").max(1), "price": amount(v.cents("price")), "perPerson": v.on("perPerson"),
+        "payment": v.s("payment"), "approval": v.on("approval"), "place": v.s("place"), "online": v.on("online"),
+        "timeZone": plan.zone.name, "people": people, "questions": asks(v), "policy": policy_json(&setup.policy(v.s("policy"))),
+        "until": plan.zone.day(plan.window().1 - DAY),
+    })
+}
+
+async fn facts(State(st): State<AppState>, Path(org): Path<String>, h: HeaderMap) -> Answer {
+    let who = visitor();
+    let (cx, setup) = enter(&st, &h, &org, &who, LOOK).await?;
+    let s = &setup.settings;
+    let shown = doc! { "values.active": true, "values.public": true };
+    let services = cx
+        .find(
+            "services",
+            shown,
+            doc! { "values.position": 1, "values.name": 1 },
+        )
+        .await?;
+    let mut crews = Crew::all(cx).await?;
+    let services: Vec<Value> = services
+        .iter()
+        .map(|x| service_json(&setup, x, crews.remove(&x.id).unwrap_or_default()))
+        .collect();
+    let options = |module: &str| -> Vec<Value> {
+        let all = cx.r.offered(&org, module, "category");
+        all.iter()
+            .map(|(value, label)| json!({ "value": value, "label": label }))
+            .collect()
+    };
+    let places: Vec<Value> = setup
+        .places
+        .values()
+        .filter(|p| p.v.on("active"))
+        .map(|p| {
+            let t = |k: &str| p.v.s(k).to_owned();
+            json!({ "id": p.id, "name": t("name"), "address": t("address"), "city": t("city"), "phone": t("phone"), "map": t("map"), "directions": t("directions") })
+        })
+        .collect();
+    let logo = tenancy::logo(&cx.r.db, &org).await?.is_some();
+    Ok(Json(json!({
+        "name": setup.name, "logo": logo, "headline": s.headline, "about": s.about, "colour": s.colour, "look": s.look,
+        "shape": s.shape, "email": s.email, "phone": s.phone, "website": s.website, "terms": s.terms,
+        "privacyUrl": s.privacy_url, "timeZone": setup.zone.name, "currency": setup.currency, "services": services, "places": places,
+        "serviceCategories": options("services"), "eventCategories": options(events::MODULE),
+        "cancelReasons": cx.r.offered(&org, MODULE, "cancelReason").iter().map(|(value, label)| json!({ "value": value, "label": label })).collect::<Vec<_>>(),
+    })))
+}
+
+fn still(mime: &str, seconds: u32, bytes: Vec<u8>) -> Response {
+    let mut res = bytes.into_response();
+    let text = |t: &str| HeaderValue::from_str(t).unwrap_or(HeaderValue::from_static("image/png"));
+    let h = res.headers_mut();
+    h.insert(header::CONTENT_TYPE, text(mime));
+    h.insert(
+        header::CACHE_CONTROL,
+        text(&format!("public, max-age={seconds}")),
+    );
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, text("nosniff"));
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        text("default-src 'none'; sandbox"),
+    );
+    res
+}
+
+async fn logo(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+) -> ApiResult<Response> {
+    let who = visitor();
+    enter(&st, &h, &org, &who, PICTURE).await?;
+    let logo = tenancy::logo(&st.records.db, &org).await?;
+    let (mime, bytes) = logo.ok_or_else(|| ApiError::not_found("No logo."))?;
+    Ok(still(&mime, 3600, bytes))
+}
+
+/// A picture of something that is on the page.
+async fn picture(
+    State(st): State<AppState>,
+    Path((org, id)): Path<(String, String)>,
+    h: HeaderMap,
+) -> ApiResult<Response> {
+    let who = visitor();
+    let (cx, _) = enter(&st, &h, &org, &who, PICTURE).await?;
+    let mut shown = false;
+    for (module, field, on) in [
+        (
+            "services",
+            "image",
+            doc! { "values.public": true, "values.active": true },
+        ),
+        (
+            "events",
+            "image",
+            doc! { "values.public": true, "values.status": { "$ne": "draft" } },
+        ),
+        (
+            "resources",
+            "photo",
+            doc! { "values.public": true, "values.active": true },
+        ),
+    ] {
+        let mut of = on;
+        of.insert(format!("values.{field}.id"), &id);
+        shown = shown || !cx.find(module, of, doc! {}).await?.is_empty();
+    }
+    let found = files::lookup(&cx.r.db, &org, std::slice::from_ref(&id))
+        .await?
+        .remove(&id);
+    let Some(meta) = found.filter(|m| shown && m.mime.starts_with("image/")) else {
+        return Err(ApiError::not_found("No such picture."));
+    };
+    let mut bytes = Vec::new();
+    let mut file = files::bucket(&cx.r.db)
+        .open_download_stream(Bson::String(id))
+        .await?;
+    file.read_to_end(&mut bytes)
+        .await
+        .map_err(|e| ApiError::internal(&e))?;
+    // Another picture has another id.
+    Ok(still(&meta.mime, 604_800, bytes))
+}
+
+#[derive(Deserialize)]
+#[serde(default)]
+struct Days {
+    service: String,
+    from: String,
+    days: i64,
+    guests: i64,
+    with: String,
+}
+
+impl Default for Days {
+    fn default() -> Self {
+        let none = String::new;
+        Self {
+            service: none(),
+            from: none(),
+            days: 7,
+            guests: 1,
+            with: none(),
+        }
+    }
+}
+
+async fn on_page(cx: Cx<'_>, module: &str, id: &str) -> ApiResult<Rec> {
+    let rec = cx.get(module, id).await?;
+    let on = rec.v.on("public")
+        && (module != "services" || rec.v.on("active"))
+        && rec.v.s("status") != "draft";
+    if on {
+        Ok(rec)
+    } else {
+        Err(ApiError::not_found(
+            "This is not on the booking page any more.",
+        ))
+    }
+}
+
+async fn slots(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    Query(q): Query<Days>,
+    h: HeaderMap,
+) -> Answer {
+    let who = visitor();
+    let (cx, setup) = enter(&st, &h, &org, &who, LOOK).await?;
+    let service = on_page(cx, "services", &q.service).await?;
+    let plan = Plan::new(&setup, &service, Crew::of(cx, &service.id).await?);
+    times(cx, &plan, &q).await.map(Json)
+}
+
+/// The free times of some days, each with its price.
+async fn times(cx: Cx<'_>, plan: &Plan<'_>, q: &Days) -> ApiResult<Value> {
+    let from = if q.from.is_empty() {
+        plan.zone.day(now())
+    } else {
+        q.from.clone()
+    };
+    if !is_date(&from) {
+        return Err(bad("from", "Use a date like 2026-12-31."));
+    }
+    let until = add_days(&from, q.days.clamp(1, DAYS) - 1);
+    let offers = plan
+        .offers(cx, &from, &until, q.guests.max(1), &q.with)
+        .await?;
+    let all: Vec<Value> = offers
+        .iter()
+        .map(|o| {
+            let (price, rule) = crate::price::of_start(plan.setup, plan.service, &plan.zone, o.start);
+            let local = plan.zone.local(o.start);
+            json!({ "start": iso(o.start), "end": iso(o.end), "day": local[..10], "time": local[11..], "left": o.left, "price": amount(price), "rule": rule })
+        })
+        .collect();
+    Ok(json!({ "from": from, "until": until, "timeZone": plan.zone.name, "slots": all }))
+}
+
+/// Free times for the team and its tools: the same as on the page, also of services that are not on it.
+pub async fn free(
+    cx: Cx<'_>,
+    setup: &Setup,
+    service: &str,
+    from: &str,
+    days: i64,
+    guests: i64,
+    with: &str,
+) -> ApiResult<Value> {
+    let rec = cx.get("services", service).await?;
+    let plan = Plan::new(setup, &rec, Crew::of(cx, service).await?);
+    let q = Days {
+        service: String::new(),
+        from: from.to_owned(),
+        days,
+        guests,
+        with: with.to_owned(),
+    };
+    times(cx, &plan, &q).await
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Search {
+    q: String,
+    category: String,
+    place: String,
+    from: String,
+    until: String,
+    page: usize,
+}
+
+async fn event_list(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    Query(q): Query<Search>,
+    h: HeaderMap,
+) -> Answer {
+    const PAGE: usize = 24;
+    let who = visitor();
+    let (cx, setup) = enter(&st, &h, &org, &who, LOOK).await?;
+    let open = doc! { "values.public": true, "values.status": "published", "values.startsAt": { "$gt": iso(now()) } };
+    let all = cx
+        .find(events::MODULE, open, doc! { "values.startsAt": 1 })
+        .await?;
+    let words = q.q.trim().to_lowercase();
+    let fits = |e: &&Rec| {
+        let v = &e.v;
+        let day = setup.zone_of(v.s("place")).day(v.at("startsAt"));
+        let said = format!("{} {}", v.s("title"), v.s("description")).to_lowercase();
+        (q.category.is_empty() || v.s("category") == q.category)
+            && (q.place.is_empty() || v.s("place") == q.place)
+            && (q.from.is_empty() || day >= q.from)
+            && (q.until.is_empty() || day <= q.until)
+            && said.contains(&words)
+    };
+    let kept = events::kept(cx).await?;
+    let found: Vec<&Rec> = all.iter().filter(fits).collect();
+    let shown = found
+        .iter()
+        .skip(q.page.saturating_sub(1) * PAGE)
+        .take(PAGE);
+    let shown: Vec<Value> = shown
+        .map(|e| events::card(&setup, e, kept.get(&e.id).copied().unwrap_or(0)))
+        .collect();
+    Ok(Json(
+        json!({ "total": found.len(), "pageSize": PAGE, "events": shown }),
+    ))
+}
+
+async fn event_one(
+    State(st): State<AppState>,
+    Path((org, id)): Path<(String, String)>,
+    h: HeaderMap,
+) -> Answer {
+    let who = visitor();
+    let (cx, setup) = enter(&st, &h, &org, &who, LOOK).await?;
+    let e = on_page(cx, events::MODULE, &id).await?;
+    let kept = events::kept(cx).await?.get(&id).copied().unwrap_or(0);
+    let mut out = events::card(&setup, &e, kept);
+    out["status"] = json!(e.v.s("status"));
+    out["questions"] = asks(&e.v);
+    out["policy"] = policy_json(&setup.policy(e.v.s("policy")));
+    out["prepare"] = json!(e.v.s("prepare"));
+    if !e.v.s("series").is_empty() {
+        let more = doc! {
+            "values.series": e.v.s("series"), "values.status": "published", "values.public": true, "_id": { "$ne": &id },
+            "values.startsAt": { "$gt": iso(now()) },
+        };
+        let more = cx
+            .find(events::MODULE, more, doc! { "values.startsAt": 1 })
+            .await?;
+        out["otherDates"] = more
+            .iter()
+            .take(12)
+            .map(|m| json!({ "id": m.id, "startsAt": m.v.s("startsAt") }))
+            .collect();
+    }
+    Ok(Json(out))
+}
+
+#[derive(Deserialize)]
+struct CodeAsk {
+    email: String,
+    #[serde(default)]
+    website2: String,
+}
+
+async fn send_code(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+    Json(b): Json<CodeAsk>,
+) -> Answer {
+    let who = visitor();
+    let (cx, setup) = enter(&st, &h, &org, &who, WRITE).await?;
+    human(&b.website2)?;
+    let ticket = proof::ask(cx, &setup, &b.email).await?;
+    Ok(Json(json!({ "ticket": ticket })))
+}
+
+#[derive(Deserialize)]
+struct CodeTry {
+    ticket: String,
+    code: String,
+}
+
+async fn verify(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+    Json(b): Json<CodeTry>,
+) -> Answer {
+    let who = visitor();
+    let (cx, _) = enter(&st, &h, &org, &who, KEY).await?;
+    let proof = proof::verify(cx, &b.ticket, &b.code).await?;
+    Ok(Json(json!({ "proof": proof })))
+}
+
+/// What the page sends to book.
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+struct Wish {
+    service: String,
+    start: String,
+    event: String,
+    guests: i64,
+    names: Vec<String>,
+    name: String,
+    phone: String,
+    note: String,
+    answers: Vec<String>,
+    coupon: String,
+    with: String,
+    /// Shows whose address it is: a proof, or the key of an offer from the waiting list.
+    proof: String,
+    offer: String,
+    accepted: bool,
+    overlap_ok: bool,
+    /// One attempt to book has one of these, however often it is sent.
+    attempt: String,
+}
+
+impl Wish {
+    fn ask(self, email: String) -> Ask {
+        Ask {
+            start: ms_of(&self.start).unwrap_or(0),
+            service: self.service,
+            event: self.event,
+            guests: self.guests.max(1),
+            names: self.names,
+            name: self.name,
+            email,
+            phone: self.phone,
+            note: self.note,
+            answers: self.answers,
+            coupon: self.coupon,
+            with: self.with,
+            channel: "online",
+            idem: self.attempt,
+            overlap: self.overlap_ok,
+            ..Ask::default()
+        }
+    }
+}
+
+/// The service or event of a wish, as long as it is on the page.
+async fn wanted(cx: Cx<'_>, w: &Wish) -> ApiResult<Rec> {
+    match (w.service.as_str(), w.event.as_str()) {
+        ("", "") => Err(ApiError::bad_request("Choose what you want to book.")),
+        ("", event) => on_page(cx, events::MODULE, event).await,
+        (service, _) => on_page(cx, "services", service).await,
+    }
+}
+
+async fn quote(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+    Json(w): Json<Wish>,
+) -> Answer {
+    let who = visitor();
+    let (cx, setup) = enter(&st, &h, &org, &who, KEY).await?;
+    wanted(cx, &w).await?;
+    let q = bookings::quote(cx, &setup, &w.ask(String::new())).await?;
+    Ok(Json(q.json()))
+}
+
+async fn book(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+    Json(w): Json<Wish>,
+) -> Answer {
+    let who = visitor();
+    let (cx, setup) = enter(&st, &h, &org, &who, WRITE).await?;
+    if !w.accepted {
+        return Err(bad("accepted", "Please accept the rules to book."));
+    }
+    let offer = match w.offer.as_str() {
+        "" => None,
+        key => Some(events::offer_of(cx, key).await?),
+    };
+    let (email, of) = match &offer {
+        Some(o) if o.v.s("event") == w.event => (o.v.s("email").to_owned(), o.id.clone()),
+        _ => (proof::email(cx, &w.proof).await?, String::new()),
+    };
+    wanted(cx, &w).await?;
+    let ask = Ask {
+        offer: of,
+        ..w.ask(email)
+    };
+    let (b, key) = bookings::make(cx, &setup, &ask).await?;
+    let mut out = my_json(cx, &setup, &b).await?;
+    out["key"] = json!(key);
+    Ok(Json(out))
+}
+
+async fn wait(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+    Json(w): Json<Wish>,
+) -> Answer {
+    let who = visitor();
+    let (cx, setup) = enter(&st, &h, &org, &who, WRITE).await?;
+    wanted(cx, &w).await?;
+    let email = proof::email(cx, &w.proof).await?;
+    let (_, place) = events::wait(cx, &setup, &w.ask(email)).await?;
+    Ok(Json(json!({ "place": place })))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Fan {
+    proof: String,
+    name: String,
+    event: String,
+    category: String,
+}
+
+async fn follow(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+    Json(f): Json<Fan>,
+) -> Answer {
+    let who = visitor();
+    let (cx, _) = enter(&st, &h, &org, &who, WRITE).await?;
+    let email = proof::email(cx, &f.proof).await?;
+    events::follow(cx, &f.name, &email, &f.event, &f.category).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// The private key of a request: in a header, so it is in no address and no log.
+fn key_of(h: &HeaderMap) -> &str {
+    h.get("x-booking-key")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+}
+
+async fn unfollow(State(st): State<AppState>, Path(org): Path<String>, h: HeaderMap) -> Answer {
+    let who = visitor();
+    let (cx, _) = enter(&st, &h, &org, &who, KEY).await?;
+    events::unfollow(cx, key_of(&h)).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn offer(State(st): State<AppState>, Path(org): Path<String>, h: HeaderMap) -> Answer {
+    let who = visitor();
+    let (cx, _) = enter(&st, &h, &org, &who, KEY).await?;
+    let w = events::offer_of(cx, key_of(&h)).await?;
+    let v = &w.v;
+    Ok(Json(
+        json!({ "event": v.s("event"), "name": v.s("name"), "phone": v.s("phone"), "guests": v.n("guests"), "until": v.s("offeredUntil") }),
+    ))
+}
+
+/// A booking as its visitor sees it.
+async fn my_json(cx: Cx<'_>, setup: &Setup, b: &Booking) -> ApiResult<Value> {
+    let v = &b.rec.v;
+    let d = &b.detail;
+    let sure = matches!(v.s("status"), "confirmed" | "completed");
+    let open = b.live() && d.policy.open(v.at("startsAt"), now());
+    let back = if d.free {
+        b.kept()
+    } else {
+        d.policy.back(b.kept(), v.at("startsAt"), now())
+    };
+    let guests: Vec<Value> = d
+        .guests
+        .iter()
+        .map(|g| json!({ "name": g.name, "code": if sure { &g.code } else { "" }, "qr": sure.then(|| qr_rows(&g.code)), "came": !g.came.is_empty() }))
+        .collect();
+    let with = setup.resources.get(v.s("resource")).map(|r| r.v.s("name"));
+    Ok(json!({
+        "number": v.s("number"), "kind": v.s("kind"), "what": v.s("what"), "service": v.s("service"), "event": v.s("event"),
+        "startsAt": v.s("startsAt"), "endsAt": v.s("endsAt"), "timeZone": v.s("timeZone"), "place": v.s("place"), "with": with,
+        "name": v.s("name"), "email": v.s("email"), "phone": v.s("phone"), "guests": guests, "status": v.s("status"),
+        "price": amount(v.cents("price")), "discount": amount(v.cents("discount")), "paid": amount(v.cents("paid")),
+        "refunded": amount(v.cents("refunded")), "refundDue": amount(v.cents("refundDue")), "payment": v.s("payment"),
+        "owed": amount(b.owed()), "holdUntil": v.s("holdUntil"), "payNote": setup.settings.pay_note, "payLink": notices::pay_link(setup, b),
+        "waitTeam": d.wait_team, "canCancel": open, "back": amount(back), "canMove": open && v.n("moves") < d.policy.moves,
+        "policy": policy_json(&d.policy), "prepare": d.prepare, "link": if sure { d.link.as_str() } else { "" },
+        "cancelNote": v.s("cancelNote"), "talk": door::talk(cx, &b.rec.id).await?,
+    }))
+}
+
+/// A code's QR picture as rows of 0 and 1, which the page draws.
+pub fn qr_rows(code: &str) -> Vec<String> {
+    let rows = ticket::qr(code);
+    rows.iter()
+        .map(|r| r.iter().map(|dark| if *dark { '1' } else { '0' }).collect())
+        .collect()
+}
+
+async fn mine(State(st): State<AppState>, Path(org): Path<String>, h: HeaderMap) -> Answer {
+    let who = visitor();
+    let (cx, setup) = enter(&st, &h, &org, &who, KEY).await?;
+    let b = bookings::by_key(cx, key_of(&h)).await?;
+    my_json(cx, &setup, &b).await.map(Json)
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Change {
+    reason: String,
+    note: String,
+    start: String,
+    with: String,
+    event: String,
+    text: String,
+    names: Vec<String>,
+}
+
+/// Runs a change of the visitor's own booking and answers the booking after it.
+macro_rules! own {
+    ($name:ident, |$cx:ident, $setup:ident, $b:ident, $c:ident| $change:expr) => {
+        async fn $name(
+            State(st): State<AppState>,
+            Path(org): Path<String>,
+            h: HeaderMap,
+            Json($c): Json<Change>,
+        ) -> Answer {
+            let who = visitor();
+            let ($cx, $setup) = enter(&st, &h, &org, &who, WRITE).await?;
+            let $b = bookings::by_key($cx, key_of(&h)).await?;
+            $change?;
+            let after = Booking::of($cx, &$b.rec.id).await?;
+            my_json($cx, &$setup, &after).await.map(Json)
+        }
+    };
+}
+
+own!(cancel, |cx, setup, b, c| {
+    let off = Off {
+        by: By::Visitor,
+        reason: &c.reason,
+        note: &c.note,
+        back: None,
+    };
+    bookings::cancel(cx, &setup, &b.rec.id, off).await
+});
+own!(move_mine, |cx, setup, b, c| {
+    let to = To {
+        start: ms_of(&c.start).unwrap_or(0),
+        with: c.with,
+        event: c.event,
+    };
+    if !to.event.is_empty() {
+        on_page(cx, events::MODULE, &to.event).await?;
+    }
+    bookings::move_to(cx, &setup, &b.rec.id, &to, By::Visitor).await
+});
+own!(say, |cx, setup, b, c| door::say(
+    cx,
+    &setup,
+    &b.rec.id,
+    By::Visitor,
+    b.rec.v.s("name"),
+    &c.text
+)
+.await);
+own!(names, |cx, setup, b, c| {
+    let e = bookings::Edit {
+        names: Some(c.names),
+        ..bookings::Edit::default()
+    };
+    bookings::edit(cx, &b.rec.id, &e).await
+});
+
+/// The tickets of a booking that is sure.
+pub fn tickets_pdf(setup: &Setup, b: &Booking) -> ApiResult<Response> {
+    if !matches!(b.rec.v.s("status"), "confirmed" | "completed") {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "There are tickets once the booking is confirmed.",
+        ));
+    }
+    let bytes = ticket::pdf(setup, b)?;
+    Ok(files::made(
+        &format!("{}.pdf", b.rec.v.s("number")),
+        "application/pdf",
+        bytes,
+    ))
+}
+
+async fn tickets(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+) -> ApiResult<Response> {
+    let who = visitor();
+    let (cx, setup) = enter(&st, &h, &org, &who, KEY).await?;
+    tickets_pdf(&setup, &bookings::by_key(cx, key_of(&h)).await?)
+}
+
+async fn calendar(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+) -> ApiResult<Response> {
+    let who = visitor();
+    let (cx, setup) = enter(&st, &h, &org, &who, KEY).await?;
+    let b = bookings::by_key(cx, key_of(&h)).await?;
+    Ok(files::made(
+        "booking.ics",
+        "text/calendar",
+        ticket::ics(&setup, &b).into_bytes(),
+    ))
+}

@@ -1,0 +1,53 @@
+/** What the Bookings portal's own API answers (`../../server/src/staff.rs`). Moments are ISO in UTC, days `YYYY-MM-DD`, amounts whole units of the currency. */
+import type { PortalRecord } from '@dashapp/platform-ui';
+
+export type BookingRow = {
+  id: string; number: string; kind: 'service' | 'event'; what: string; name: string; guests: number; startsAt: string; endsAt: string; timeZone: string; status: string;
+  attended: number; payment: string; resource: string; with: string | null; refundDue: number;
+};
+export type EventRow = {
+  id: string; title: string; startsAt: string; endsAt: string; timeZone: string; seats: number; booked: number; attended: number; waiting: number; minGuests: number; closesAt: string;
+};
+export type Load = { id: string; name: string; used: number; open: number };
+export type Today = {
+  day: string; timeZone: string; page: boolean; visits: BookingRow[]; events: EventRow[]; pending: BookingRow[]; refunds: BookingRow[]; refundsDue: number; atRisk: EventRow[];
+  lastWeek: number; weekBefore: number; load: Load[];
+};
+export type CalendarEvent = Pick<EventRow, 'id' | 'title' | 'startsAt' | 'endsAt' | 'timeZone' | 'seats' | 'booked'> & { status: string };
+export type Calendar = { timeZone: string; closed: string[]; visits: BookingRow[]; events: CalendarEvent[] };
+
+export type Slot = { start: string; end: string; day: string; time: string; left: number; price: number; rule: string };
+export type Slots = { from: string; until: string; timeZone: string; slots: Slot[] };
+export type Quote = { each: number; people: number; rule: string; discount: number; coupon: string; total: number; now: number };
+
+export type Said = { at: string; from: 'visitor' | 'team'; name: string; text: string };
+export type Payment = { id: string; number: string; kind: 'payment' | 'refund'; amount: number; method: string; reference: string; note: string; at: string };
+export type Booking = {
+  record: PortalRecord; guests: Array<{ name: string; code: string; came: string }>; answers: Array<{ question: string; answer: string }>; policy: { name: string; lines: string[] };
+  crew: string[]; place: string | null; rule: string; waitPay: boolean; waitTeam: boolean; owed: number; kept: number; back: number; accepted: string;
+  log: Array<{ at: string; by: string; what: string }>; payments: Payment[]; talk: Said[];
+};
+
+export type Plan = {
+  title: string; category: string; description: string; image: string; start: string; minutes: number; place: string; leader: string; room: string; link: string; seats: number; minGuests: number;
+  maxGuests: number; price: number; payment: string; closesHours: number; policy: string; questions: string; prepare: string; public: boolean;
+};
+export type EventBooking = BookingRow & { email: string; phone: string; price: number; people: Array<{ name: string; came: string }> };
+export type Waiting = { id: string; name: string; email: string; guests: number; status: string; offeredUntil: string };
+export type EventPage = {
+  record: PortalRecord; plan: Plan; place: string | null; leader: string | null; room: string | null; bookings: EventBooking[]; worth: number; waitlist: Waiting[]; page: string;
+};
+export type Rule = { every: string; interval: number; weekdays: string[]; until: string };
+export type SeriesPage = { record: PortalRecord; plan: Plan; rule: Rule; skipped: string[]; ahead: Array<{ id: string; startsAt: string; timeZone: string; booked: number; seats: number; status: string }> };
+
+export type Span = { from: string; until: string };
+export type Hours = { week: Span[][]; days: Array<{ date: string; spans: Span[]; note: string }> };
+export type HoursPage = { own: boolean; hours: Hours; timeZone: string };
+export type Crew = { people: string[]; rooms: string[]; equipment: string[] };
+
+export type Settings = {
+  page: boolean; name: string; headline: string; about: string; colour: string; look: string; shape: string; email: string; phone: string; website: string; terms: string; privacyUrl: string;
+  timeZone: string; payNote: string; payLink: string; holdMinutes: number; offerHours: number; reminders: number[]; whatsapp: boolean; teamEmail: string; seriesDays: number; version: number;
+};
+export type SettingsPage = Settings & { usedName: string; usedZone: string; address: string; canEdit: boolean };
+export type LetIn = { booking: string; number: string; what: string; name: string; came: number; of: number; startsAt: string; timeZone: string; unpaid: number };

@@ -72,7 +72,8 @@ here (`secrets.rs`). It is marked `secret` when it is written, and that mark can
 
 - by its sender, with `secret: true` in the values of the event that asks for it (this is what a portal should do);
 - by the reactions of `portal.json`, for the kinds of notice that always carry one (`ecomm.notices` of the kinds code,
-  gift-card and cart, `legal.notices` of the kinds signature and copy);
+  gift-card and cart, `legal.notices` of the kinds signature and copy,
+  `bookings.notices` of every kind but team);
 - else by its category (authentication), or by a code or a personal link in the text of a message that is not marketing.
 
 Its text never enters the record: `body` and `variables` stay empty and the subject says only what it is. The text waits in
@@ -96,6 +97,7 @@ record with status `queued`; Integrations sends it, and the source portal's own 
 | `analytics.deliveries` | an email in `messages` (reports and alerts) |
 | `finance.alert-messages` | email, WhatsApp: `messages` (category billing); Slack: `slack-messages` |
 | `ecomm.notices` (status queued) | email: `messages` (category transactional) |
+| `bookings.notices` (status queued) | email, WhatsApp: `messages` (category transactional; codes authentication) |
 | `website.notices` (status queued) | email: `messages` (transactional, marketing or internal, as the notice says) |
 | `logs.alert-messages` | email, SMS, WhatsApp: `messages` (category internal); Slack: `slack-messages` |
 | `ai.limit-alerts` | an email in `messages` |
