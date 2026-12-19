@@ -9,7 +9,7 @@ regexTarget = "match"
 regexes = [
   '''MC4CAQAwBQYDK2VwBCIEIAMX1HJTrm16I7I3LRxumyR4tRs9rv8kjp''',
   '''eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9\.eyJpc3MiOiJhcHAuZGFzaGFwcC5jbG91ZCIsImF1ZCI6ImRhc2hhcHAtcG9ydGFscyIsInN1YiI6InUxIi''',
-  '''-----BEGIN PRIVATE KEY-----(\\r)?\\n(\{\}|MIIabc)''',
+  '''-----BEGIN PRIVATE KEY-----(\\r)?\\n(\{\}|MIIabc|abc\\n-----END)''',
   '''MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgevZzL1gdAFr88hb2''',
   '''AKIAABCDEFGHIJKLMNOP''',
   '''YOUR_(API_KEY|MCP_TOKEN)''',
