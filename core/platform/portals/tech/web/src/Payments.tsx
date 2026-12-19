@@ -3,19 +3,15 @@
  * Secrets are write-only: the page shows whether each one is set, never its value. Saving seals them on the server and
  * the Client portal learns the new settings from the Tech portal's events.
  */
-import { ApiError, Card, formatDateTime, SectionHeader, useApi, usePortal } from '@dashapp/platform-ui';
+import { Card, Form, formatDateTime, FormPassword, FormSubmit, FormSwitch, FormText, notifySuccess, SectionHeader, useApi, usePortal, useSchemaForm } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
-import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { useState } from 'react';
 import { paymentsPath, savePayments, type PaymentSettings } from './api.ts';
-import { Loading, message, Problem } from './common.tsx';
+import { Loading, Problem } from './common.tsx';
+import { paymentsSchema } from './schemas.ts';
 
 export function Payments({ title }: Readonly<{ title: string }>) {
   const { org, session } = usePortal();
@@ -30,8 +26,6 @@ export function Payments({ title }: Readonly<{ title: string }>) {
   return <PaymentsForm title={title} org={org.slug} />;
 }
 
-type Draft = { keyId: string; keySecret: string; webhookSecret: string; enabled: boolean };
-
 function PaymentsForm({ title, org }: Readonly<{ title: string; org: string }>) {
   const data = useApi<PaymentSettings>(paymentsPath(org));
   if (data.loading && !data.data) return <Loading />;
@@ -45,7 +39,7 @@ function PaymentsForm({ title, org }: Readonly<{ title: string; org: string }>) 
       />
       {!s.configured && <Alert severity="warning">PAYMENTS_KEY is not set on the server yet, so keys cannot be stored. The next deploy sets it up.</Alert>}
       <Status s={s} />
-      <Form key={`${s.version ?? 'new'}`} org={org} s={s} onSaved={data.reload} />
+      <AccountForm key={`${s.version ?? 'new'}`} org={org} s={s} onSaved={data.reload} />
       <Card title="Razorpay webhook">
         <Stack spacing={1} sx={{ p: 2 }}>
           <Typography variant="body2">In Razorpay → Account &amp; Settings → Webhooks, add this URL with the event <b>payment_link.paid</b> and the same webhook secret as here:</Typography>
@@ -73,58 +67,25 @@ function Status({ s }: Readonly<{ s: PaymentSettings }>) {
   );
 }
 
-function Form({ org, s, onSaved }: Readonly<{ org: string; s: PaymentSettings; onSaved: () => void }>) {
-  const [draft, setDraft] = useState<Draft>({ keyId: s.keyId, keySecret: '', webhookSecret: '', enabled: s.version === null ? true : s.enabled });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
-  const disabled = !s.configured || busy;
-  const save = async () => {
-    setErrors({});
-    setNotice(null);
-    setBusy(true);
-    try {
-      await savePayments(org, {
-        keyId: draft.keyId.trim(),
-        enabled: draft.enabled,
-        ...(draft.keySecret.trim() ? { keySecret: draft.keySecret.trim() } : {}),
-        ...(draft.webhookSecret.trim() ? { webhookSecret: draft.webhookSecret.trim() } : {}),
-      });
-      setNotice({ tone: 'success', text: 'Saved. Clients see the change within a minute.' });
+function AccountForm({ org, s, onSaved }: Readonly<{ org: string; s: PaymentSettings; onSaved: () => void }>) {
+  const form = useSchemaForm(paymentsSchema(s), {
+    defaultValues: { keyId: s.keyId, keySecret: '', webhookSecret: '', enabled: s.version === null || s.enabled },
+    onSubmit: async ({ keySecret, webhookSecret, ...account }) => {
+      await savePayments(org, { ...account, ...(keySecret && { keySecret }), ...(webhookSecret && { webhookSecret }) });
+      notifySuccess('Saved. Clients see the change within a minute.');
       onSaved();
-    } catch (e) {
-      if (e instanceof ApiError && Object.keys(e.fields).length > 0) setErrors(e.fields);
-      setNotice({ tone: 'error', text: message(e) });
-    } finally {
-      setBusy(false);
-    }
-  };
-  const field = (key: 'keyId' | 'keySecret' | 'webhookSecret', label: string, help: string, secret: boolean) => (
-    <TextField
-      label={label}
-      value={draft[key]}
-      onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))}
-      error={Boolean(errors[key])}
-      helperText={errors[key] ?? help}
-      type={secret ? 'password' : 'text'}
-      autoComplete="off"
-      disabled={disabled}
-      size="small"
-      fullWidth
-    />
-  );
+    },
+  });
+  const disabled = !s.configured;
   return (
     <Card title="Razorpay account">
-      <Stack spacing={1.5} sx={{ p: 2, maxWidth: 560 }}>
-        {field('keyId', 'Key Id', 'Razorpay → Account & Settings → API Keys. rzp_test_… for test mode, rzp_live_… to take real money.', false)}
-        {field('keySecret', 'Key Secret', s.keySecretSet ? 'Set. Leave empty to keep it.' : 'Shown once when the key is generated.', true)}
-        {field('webhookSecret', 'Webhook secret', s.webhookSecretSet ? 'Set. Leave empty to keep it.' : 'The secret you choose when adding the webhook below.', true)}
-        <FormControlLabel control={<Switch checked={draft.enabled} disabled={disabled} onChange={(_, v) => setDraft((d) => ({ ...d, enabled: v }))} />} label="Clients can pay online" />
-        {notice && <Alert severity={notice.tone} onClose={() => setNotice(null)}>{notice.text}</Alert>}
-        <Box>
-          <Button variant="contained" disabled={disabled} onClick={() => void save()}>{busy ? 'Saving…' : 'Save'}</Button>
-        </Box>
-      </Stack>
+      <Form form={form} spacing={1.5} sx={{ p: 2, maxWidth: 560 }}>
+        <FormText name="keyId" label="Key Id" hint="Razorpay → Account & Settings → API Keys. rzp_test_… for test mode, rzp_live_… to take real money." autoComplete="off" disabled={disabled} />
+        <FormPassword name="keySecret" label="Key Secret" hint={s.keySecretSet ? 'Set. Leave empty to keep it.' : 'Shown once when the key is generated.'} autoComplete="off" disabled={disabled} />
+        <FormPassword name="webhookSecret" label="Webhook secret" hint={s.webhookSecretSet ? 'Set. Leave empty to keep it.' : 'The secret you choose when adding the webhook below.'} autoComplete="off" disabled={disabled} />
+        <FormSwitch name="enabled" label="Clients can pay online" disabled={disabled} />
+        <Box><FormSubmit disabled={disabled} /></Box>
+      </Form>
     </Card>
   );
 }

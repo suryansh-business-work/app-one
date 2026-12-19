@@ -1,6 +1,4 @@
 //! CRM data catalogues: AI call prompts (static content), the services offered catalogue and managed option lists.
-//! Duncit's CRM › AI Call Prompts and CRM › Data (Services Offered, the generic part of Venues › Amenities and Event
-//! Suitability), ported.
 
 pub mod call_prompts;
 mod mcp;
@@ -49,13 +47,13 @@ pub fn invalid_one(field: &str, message: impl Into<String>) -> ApiError {
     invalid(f)
 }
 
-/// 409 with a sentence (Duncit's CONFLICT), not a stale version.
+/// 409 with a sentence, not a stale version.
 pub fn clash(message: &str) -> ApiError {
     ApiError::new(StatusCode::CONFLICT, message)
 }
 
 /// "Sound & Lighting!" becomes "sound-lighting": the key duplicates are checked by. Letters and digits of any
-/// script are kept (Duncit kept only a-z and 0-9, which dropped titles written in Hindi).
+/// script are kept.
 pub fn slugify(title: &str) -> String {
     let mut out = String::new();
     let mut dash = false;
@@ -73,19 +71,27 @@ pub fn slugify(title: &str) -> String {
     out
 }
 
-/// The lead types (`leads.leadType` options), value and label, in their order.
-pub fn lead_types(records: &Records) -> Vec<(String, String)> {
-    records
-        .def
-        .module("leads")
-        .and_then(|m| m.field("leadType"))
-        .map(|f| {
-            f.options
-                .iter()
-                .map(|o| (o.value.clone(), o.label.clone()))
-                .collect()
-        })
-        .unwrap_or_default()
+/// The organization's lead types (`leads.leadType` options, hidden ones included), value and label, in their order.
+pub fn lead_types(records: &Records, org: &str) -> Vec<(String, String)> {
+    records.choices(org, "leads", "leadType")
+}
+
+/// The name of a lead type, or the value itself when the organization does not have it.
+pub fn type_label(records: &Records, org: &str, value: &str) -> String {
+    lead_types(records, org)
+        .into_iter()
+        .find(|(v, _)| v == value)
+        .map_or_else(|| value.to_owned(), |(_, l)| l)
+}
+
+/// The lead type of a lead that names none: "business" while the organization offers it, else its first type.
+pub fn default_lead_type(records: &Records, org: &str) -> String {
+    let offered = records.offered(org, "leads", "leadType");
+    offered
+        .iter()
+        .find(|(v, _)| v == "business")
+        .or(offered.first())
+        .map_or_else(|| "business".to_owned(), |(v, _)| v.clone())
 }
 
 pub fn s(values: &Map<String, Value>, key: &str) -> String {

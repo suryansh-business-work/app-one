@@ -72,8 +72,8 @@ function Harness({ onChange, start = graph }: Readonly<{ onChange?: (g: FlowGrap
 describe('FlowEditor', () => {
   it('shows the steps, their problems and the flow-wide ones', () => {
     renderPage(<Harness />);
-    expect(screen.getByRole('button', { name: 'Check c, 1 problem' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Send m' })).toHaveTextContent('Hello');
+    expect(screen.getByRole('button', { name: 'Check c 1 problem' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Send Hello' })).toBeInTheDocument();
     expect(screen.getByText('The flow is not on yet')).toBeInTheDocument();
     // A flow has one start: the palette offers no second one.
     expect(within(screen.getByRole('toolbar', { name: 'Add a step' })).getByRole('button', { name: 'Start' })).toBeDisabled();
@@ -90,7 +90,7 @@ describe('FlowEditor', () => {
   it('edits the selected step, its exits and deletes it', async () => {
     const onChange = vi.fn();
     renderPage(<Harness onChange={onChange} />);
-    fireEvent.pointerDown(screen.getByRole('button', { name: 'Check c, 1 problem' }));
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Check c 1 problem' }));
     const panel = screen.getByRole('region', { name: 'Step settings' });
     expect(within(panel).getByText('Pick an operator')).toBeInTheDocument();
     await userEvent.click(within(panel).getByRole('combobox', { name: /Then \(No\)/ }));
@@ -104,12 +104,12 @@ describe('FlowEditor', () => {
   it('fills in settings through the inspector and moves steps with the keyboard', async () => {
     const onChange = vi.fn();
     renderPage(<Harness onChange={onChange} />);
-    const card = screen.getByRole('button', { name: 'Send m' });
+    const card = screen.getByRole('button', { name: 'Send Hello' });
     card.focus();
     await userEvent.keyboard('{Enter}');
     await userEvent.type(screen.getByLabelText('Text'), '!');
     expect(onChange.mock.lastCall?.[0].nodes[2].config).toEqual({ text: 'Hello!' });
-    screen.getByRole('button', { name: 'Send m' }).focus();
+    screen.getByRole('button', { name: 'Send Hello!' }).focus();
     await userEvent.keyboard('{ArrowRight}');
     expect(onChange.mock.lastCall?.[0].nodes[2]).toMatchObject({ x: 30, y: 260 });
   });
@@ -134,13 +134,13 @@ describe('FlowEditor details', () => {
     // A move with no card held changes nothing.
     fireEvent.pointerMove(canvas, { clientX: 50, clientY: 50 });
     expect(onChange).not.toHaveBeenCalled();
-    fireEvent.pointerDown(screen.getByRole('button', { name: 'Send m' }), { clientX: 30, clientY: 270 });
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Send Hello' }), { clientX: 30, clientY: 270 });
     fireEvent.pointerMove(canvas, { clientX: 110, clientY: 300 });
     expect(onChange.mock.lastCall?.[0].nodes[2]).toMatchObject({ x: 100, y: 290 });
     fireEvent.pointerUp(canvas);
     fireEvent.pointerMove(canvas, { clientX: 200, clientY: 300 });
     expect(onChange).toHaveBeenCalledTimes(1);
-    fireEvent.pointerDown(screen.getByRole('button', { name: 'Send m' }), { clientX: 110, clientY: 300 });
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Send Hello' }), { clientX: 110, clientY: 300 });
     fireEvent.pointerLeave(canvas);
     fireEvent.pointerMove(canvas, { clientX: 200, clientY: 300 });
     expect(onChange).toHaveBeenCalledTimes(1);
@@ -149,7 +149,7 @@ describe('FlowEditor details', () => {
   it('deletes with the Delete key, ignores other keys, and clears the selection on a canvas click', () => {
     const onChange = vi.fn();
     renderPage(<Harness onChange={onChange} />);
-    const card = screen.getByRole('button', { name: 'Send m' });
+    const card = screen.getByRole('button', { name: 'Send Hello' });
     fireEvent.keyDown(card, { key: ' ' });
     expect(screen.getByRole('region', { name: 'Step settings' })).toHaveTextContent('Sends a message');
     fireEvent.keyDown(card, { key: 'a' });
@@ -194,7 +194,7 @@ describe('FlowEditor details', () => {
     );
     expect(screen.queryByRole('toolbar')).not.toBeInTheDocument();
     expect(screen.getByText('About a removed step')).toBeInTheDocument();
-    const card = screen.getByRole('button', { name: 'Check c, 2 problems' });
+    const card = screen.getByRole('button', { name: 'Check c 2 problems' });
     fireEvent.pointerDown(card, { clientX: 5, clientY: 5 });
     expect(onSelect).toHaveBeenCalledWith('c');
     fireEvent.keyDown(card, { key: 'ArrowDown' });

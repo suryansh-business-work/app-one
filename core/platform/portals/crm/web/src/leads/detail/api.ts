@@ -1,6 +1,6 @@
 /** The lead page's calls (`/api/o/:org/crm/leads/:id/view`, notes, comms, compose, calls) and their shapes. */
 import { request, type EmailStatus, type PortalRecord } from '@dashapp/platform-ui';
-import { crmPath, type CustomField, type Stage } from '../../api.ts';
+import { crmPath, type CustomField, type GroupId, type Shown, type Stage } from '../../api.ts';
 import type { Contact, Profile, QualitySummary } from '../api.ts';
 
 const enc = encodeURIComponent;
@@ -13,6 +13,8 @@ export type LeadView = {
   profile: Profile;
   customValues: Record<string, unknown>;
   fields: CustomField[];
+  /** Where the form's built-in details show. */
+  groups: Record<GroupId, Shown>;
   stages: Array<Stage & { allowed: boolean }>;
   assignee: { email: string; name: string };
   labels: { leadType: string; priority: string; leadSource: string; platform: string; lostReason: string };
@@ -24,9 +26,14 @@ export type LeadView = {
   counts: { contacts: number; social: number; services: number; notes: number; communications: number; media?: number; chats?: number; surveys?: number; formResponses?: number; websitePages?: number };
 };
 
-export type CampaignEvent = { id: string; event: 'queued' | 'sent' | 'delivered' | 'opened' | 'failed'; status: string; channel: string | null; recipient: string | null; subject: string | null; error: string | null; at: string };
+export type CampaignEvent = { id: string; event: 'queued' | 'sent' | 'delivered' | 'opened' | 'clicked' | 'failed'; status: string; channel: string | null; recipient: string | null; subject: string | null; error: string | null; at: string;
+  /** How often it was opened and clicked (Marketing campaigns only). */
+  opens?: number; clicks?: number;
+};
 export type Campaign = {
   id: string; name: string; channel: string | null; status: string | null; deleted: boolean; counts: Record<string, number>; events: CampaignEvent[];
+  /** One of the CRM's broadcasts, or a campaign of the Marketing portal. */
+  source?: 'crm' | 'marketing';
   /** replied or opted-out, when the lead answered this campaign. */
   outcome?: string | null;
   /** The lead reached a won stage after this campaign. */
@@ -35,7 +42,7 @@ export type Campaign = {
 };
 export type CampaignSummary = {
   campaigns: number; messages: number; sent: number; delivered: number; opened: number; failed: number; queued: number;
-  /** Clicks are not tracked yet: null. */
+  /** Null when there are broadcasts only: they do not track clicks. */
   clicked?: number | null; replied?: number; unsubscribed?: number; conversions?: number; revenue?: number; lastAt?: string | null;
   byChannel?: { channel: string; count: number }[];
 };
@@ -76,8 +83,11 @@ export type CallSummary = {
 export type CommLog = {
   id: string;
   type: 'EMAIL' | 'CALL';
+  /** INBOUND: the person wrote to us. */
   direction: string;
   lead: string;
+  /** File names of an email they sent; the files stay in the mailbox. */
+  attachments?: string[];
   providerName: string;
   contactName: string;
   contactValue: string;
@@ -96,6 +106,8 @@ export type CommLog = {
   costAmount: number | null;
   costCurrency: string | null;
   billedSeconds: number | null;
+  /** How long the two talked, once the phone carrier says so. */
+  talkSeconds?: number | null;
   hangupCause: string | null;
   muted: boolean;
   onHold: boolean;

@@ -7,14 +7,31 @@ import { render } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { vi } from 'vitest';
+import { ValidationError, type AnySchema, type InferType } from 'yup';
 import { PortalContext } from './context.ts';
 import { ColorModeProvider, type ColorChoice } from './colorMode.tsx';
 import { ConfirmProvider } from './feedback/confirm.tsx';
 import { ToastHost } from './feedback/notify.tsx';
+import type { FormErrors } from './forms/useSchemaForm.ts';
 import { definition as sampleDefinition, jsonResponse, record, session as sampleSession } from './test/fixtures.ts';
+import { translateDefinition } from './i18n/definition.ts';
+import { LanguageTheme } from './i18n/LanguageTheme.tsx';
+import { NO_TEXTS, setUiLanguage, t, type UiLanguage } from './i18n/texts.ts';
+import { applySetup, withSetup } from './setup.ts';
 import type { OrgRole, PortalDefinition, Session } from './types.ts';
 
 export { jsonResponse, record };
+
+/** What a form's schema makes of the values its inputs hold: `value`, or the first message of every wrong field by its path. */
+export function checkForm<S extends AnySchema>(schema: S, values: unknown): { value?: InferType<S>; errors: FormErrors } {
+  try {
+    return { value: schema.validateSync(values, { abortEarly: false, stripUnknown: true }), errors: {} };
+  } catch (failed) {
+    const errors: FormErrors = {};
+    for (const { path, message } of (failed as ValidationError).inner) errors[path!.replace(/\[(\d+)\]/g, '.$1')] ??= t(message);
+    return { errors };
+  }
+}
 export const sampleSessionValue = sampleSession;
 
 /** The sample session, signed in as `email` with `role` in the organization "acme" (which opens `portal`). */
@@ -27,25 +44,32 @@ export function sessionAs(portal: string, role: OrgRole = 'admin', email = 'asha
   };
 }
 
-type Options = { definition?: PortalDefinition; session?: Session; path?: string; mode?: ColorChoice };
+type Options = { definition?: PortalDefinition; session?: Session; path?: string; mode?: ColorChoice; reload?: () => void; language?: Partial<UiLanguage> | null };
 
-/** Renders `ui` inside the theme, a router and the organization "acme" of `session`. */
-export function renderPage(ui: ReactElement, { definition = sampleDefinition, session = sampleSession, path = '/o/acme', mode = 'light' }: Options = {}) {
+/**
+ * Renders `ui` inside the theme, a router and the organization "acme" of `session`. `language` shows it as someone
+ * who reads another language (`{ code: 'hi', texts: { Save: 'सहेजें' } }`).
+ */
+export function renderPage(ui: ReactElement, { definition = sampleDefinition, session = sampleSession, path = '/o/acme', mode = 'light', reload, language = null }: Options = {}) {
   const org = session.orgs[0]!;
+  applySetup(org.setup);
+  setUiLanguage(language && { code: 'en', rtl: false, dateFormat: null, timeFormat: null, ...NO_TEXTS, ...language });
   return render(
     <ColorModeProvider initial={mode}>
-      <ConfirmProvider>
-        <MemoryRouter initialEntries={[path]}>
-          <PortalContext.Provider value={{ definition, session, org }}>{ui}</PortalContext.Provider>
-        </MemoryRouter>
-        <ToastHost />
-      </ConfirmProvider>
+      <LanguageTheme>
+        <ConfirmProvider>
+          <MemoryRouter initialEntries={[path]}>
+            <PortalContext.Provider value={{ definition: translateDefinition(withSetup(definition, org.setup)), session, org, reload }}>{ui}</PortalContext.Provider>
+          </MemoryRouter>
+          <ToastHost />
+        </ConfirmProvider>
+      </LanguageTheme>
     </ColorModeProvider>,
   );
 }
 
 export type ApiCall = { method: string; path: string; query: URLSearchParams; body: unknown };
-/** An answer: a body (status 200), or `{ status, body }`, or a function of the call. */
+/** An answer: a body (status 200), or `{ status, body }`, or a function of the call (which may take its time). */
 export type ApiAnswer = unknown | { status: number; body?: unknown } | ((call: ApiCall) => unknown);
 type Routes = Record<string, ApiAnswer>;
 
@@ -68,7 +92,7 @@ export function mockApi(routes: Routes) {
     const key = `${method} ${url.pathname}`;
     if (!(key in table)) return jsonResponse({ error: `No mock for ${key}` }, 404);
     let answer = table[key];
-    if (typeof answer === 'function') answer = (answer as (c: ApiCall) => unknown)(call);
+    if (typeof answer === 'function') answer = await (answer as (c: ApiCall) => unknown)(call);
     if (answer instanceof Response) return answer;
     if (isStatus(answer)) return jsonResponse(answer.body ?? null, answer.status);
     return jsonResponse(answer);

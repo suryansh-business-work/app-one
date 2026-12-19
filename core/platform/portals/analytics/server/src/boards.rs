@@ -3,9 +3,12 @@
 //! the figure on the page it links to.
 
 use crate::business::{self, Board, Cost, Member, Payment, Run, Tile, tile};
+use crate::habits;
 use crate::period::{DAY_MS, Window, day_key, parse_instant};
 use crate::product::{self, Ev};
+use crate::settings;
 use crate::store::{self, EVENTS, Narrow};
+use crate::worktime;
 use futures::TryStreamExt;
 use mongodb::Database;
 use mongodb::bson::{Bson, DateTime, Document, doc};
@@ -13,13 +16,16 @@ use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 
 /// The dashboards, as alerts and mails name them.
-pub const AREAS: [(&str, &str); 5] = [
+pub const AREAS: [(&str, &str); 6] = [
     ("product", "Product"),
     ("growth", "Growth"),
     ("revenue", "Revenue"),
     ("costs", "Costs"),
     ("testing", "Testing"),
+    (WORK, "Time tracker"),
 ];
+/// The dashboard of everybody's working time: only owners and admins open it.
+pub const WORK: &str = "tracker";
 
 pub fn area_label(area: &str) -> &str {
     AREAS
@@ -122,28 +128,37 @@ pub fn run_of(v: &Map<String, Value>) -> Run {
     }
 }
 
-/// Both periods' calendar days, as a `values.<field>` range on a date field.
-fn date_range(field: &str, w: &Window) -> Document {
-    let mut f = Document::new();
-    f.insert(
-        format!("values.{field}"),
-        doc! { "$gte": day_key(w.prev_from, w.offset), "$lte": day_key(w.to - 1, w.offset) },
-    );
-    f
+/// Both periods' calendar days, as ranges on date fields: a record is read when any of `fields` is in either period
+/// (a year may lie between the two).
+fn date_ranges(fields: &[&str], w: &Window) -> Document {
+    let spans = [(w.from, w.to), (w.prev_from, w.prev_to)].map(|(from, to)| {
+        let (first, last) = business::day_span(from, to, w.offset);
+        doc! { "$gte": first, "$lte": last }
+    });
+    let mut or = Vec::new();
+    for field in fields {
+        for span in &spans {
+            let mut one = Document::new();
+            one.insert(format!("values.{field}"), span.clone());
+            or.push(one);
+        }
+    }
+    doc! { "$or": or }
+}
+
+/// Both periods, as ranges on an instant.
+fn instant_ranges(w: &Window) -> Vec<Document> {
+    [(w.from, w.to), (w.prev_from, w.prev_to)]
+        .map(|(from, to)| {
+            doc! { "occurredAt": { "$gte": DateTime::from_millis(from), "$lt": DateTime::from_millis(to) } }
+        })
+        .to_vec()
 }
 
 pub async fn revenue(db: &Database, org: &str, w: &Window) -> Result<Board, mongodb::error::Error> {
     // A refund in the period may belong to a payment made long before it, so payments are read by either day.
-    let mut f = Document::new();
-    let span = doc! { "$gte": day_key(w.prev_from, w.offset), "$lte": day_key(w.to - 1, w.offset) };
-    f.insert(
-        "$or",
-        vec![
-            doc! { "values.paidOn": span.clone() },
-            doc! { "values.refundedOn": span },
-        ],
-    );
-    let payments: Vec<Payment> = values_of(db, org, "revenue", f)
+    let either = date_ranges(&["paidOn", "refundedOn"], w);
+    let payments: Vec<Payment> = values_of(db, org, "revenue", either)
         .await?
         .iter()
         .map(payment_of)
@@ -152,7 +167,7 @@ pub async fn revenue(db: &Database, org: &str, w: &Window) -> Result<Board, mong
 }
 
 pub async fn costs(db: &Database, org: &str, w: &Window) -> Result<Board, mongodb::error::Error> {
-    let costs: Vec<Cost> = values_of(db, org, "costs", date_range("date", w))
+    let costs: Vec<Cost> = values_of(db, org, "costs", date_ranges(&["date"], w))
         .await?
         .iter()
         .map(cost_of)
@@ -167,11 +182,10 @@ pub async fn testing(
     suite: Option<&str>,
 ) -> Result<Board, mongodb::error::Error> {
     // Datetimes are stored as RFC 3339 text, which sorts as time does; a day either side covers any written offset.
-    let mut f = Document::new();
-    f.insert(
-        "values.startedAt",
-        doc! { "$gte": crate::period::iso(w.prev_from - DAY_MS), "$lte": crate::period::iso(w.to + DAY_MS) },
-    );
+    let near = [(w.from, w.to), (w.prev_from, w.prev_to)].map(|(from, to)| {
+        doc! { "values.startedAt": { "$gte": crate::period::iso(from - DAY_MS), "$lte": crate::period::iso(to + DAY_MS) } }
+    });
+    let f = doc! { "$or": near.to_vec() };
     let runs: Vec<Run> = values_of(db, org, "test-runs", f)
         .await?
         .iter()
@@ -189,8 +203,7 @@ pub async fn members(
     let c = store::coll(db, EVENTS);
     let signups: Vec<Document> = c
         .aggregate([
-            doc! { "$match": { "orgId": org, "eventName": SIGN_UP, "userId": { "$ne": Bson::Null },
-                "occurredAt": { "$gte": DateTime::from_millis(w.prev_from), "$lt": DateTime::from_millis(w.to) } } },
+            doc! { "$match": { "orgId": org, "eventName": SIGN_UP, "userId": { "$ne": Bson::Null }, "$or": instant_ranges(w) } },
             doc! { "$group": { "_id": "$userId", "at": { "$min": "$occurredAt" } } },
         ])
         .await?
@@ -296,6 +309,17 @@ pub fn product_tiles(now: &product::Figures, before: &product::Figures) -> Vec<T
         "Crashes, render and network failures",
     );
     errors.higher_is_better = false;
+    let mut frustration = tile(
+        "product-frustration",
+        "Frustrated sessions",
+        0.0,
+        0.0,
+        "percent",
+        "Sessions with a rage click, a dead click or repeated going back",
+    );
+    frustration.value = now.frustration_rate;
+    frustration.previous = before.frustration_rate;
+    frustration.higher_is_better = false;
     vec![
         tile(
             "product-active-users",
@@ -332,6 +356,7 @@ pub fn product_tiles(now: &product::Figures, before: &product::Figures) -> Vec<T
         avg,
         bounce,
         errors,
+        frustration,
     ]
 }
 
@@ -353,14 +378,15 @@ pub async fn product_figures(
 > {
     let (evs, truncated) =
         store::events_between(db, org, from, to, narrow, Document::new()).await?;
-    let sessions = store::sessions_between(db, org, from, to, narrow, Document::new()).await?;
+    let (sessions, capped) =
+        store::sessions_between(db, org, from, to, narrow, Document::new()).await?;
     let owners = store::owners_for(db, org, &evs).await?;
     Ok((
         product::figures(&evs, &sessions, &owners),
         evs,
         sessions,
         owners,
-        truncated,
+        truncated || capped,
     ))
 }
 
@@ -372,12 +398,21 @@ pub async fn product_board(
     let narrow = Narrow::default();
     let (now, ..) = product_figures(db, org, w.from, w.to, &narrow).await?;
     let (before, ..) = product_figures(db, org, w.prev_from, w.prev_to, &narrow).await?;
+    let goals = settings::load(db, org).await?.goal_events;
+    let (habits, _) = habits::load(db, org, w, &narrow, &goals).await?;
+    let mut tiles = product_tiles(&now, &before);
+    tiles.extend(habits);
     Ok(Board {
-        tiles: product_tiles(&now, &before),
+        tiles,
         trends: Vec::new(),
         breakdowns: Vec::new(),
         table: None,
     })
+}
+
+/// Whether a yes-or-no field says yes.
+pub fn flag(v: &Map<String, Value>, key: &str) -> bool {
+    v.get(key).and_then(Value::as_bool) == Some(true)
 }
 
 /// One dashboard by name; None for a name there is no dashboard of.
@@ -394,6 +429,7 @@ pub async fn load(
         "revenue" => revenue(db, org, w).await?,
         "costs" => costs(db, org, w).await?,
         "testing" => testing(db, org, w, None).await?,
+        WORK => worktime::board(db, org, w).await?,
         _ => return Ok(None),
     }))
 }

@@ -1,4 +1,4 @@
-//! Broadcasts with a sending plan (Duncit CRM › User leads › Broadcasts, without its WhatsApp Web transport): a
+//! Broadcasts with a sending plan: a
 //! broadcast goes from DRAFT to RUNNING ("I agree" ticked), can be PAUSED, RESUMED or CANCELLED, and is DONE when
 //! nothing is left to send. Each recipient waits in the engine's throttled queue (sender kind `broadcast`: daily and
 //! hourly caps, quiet hours, a random gap between two sends, "Pause all"); when its turn comes it becomes a
@@ -40,7 +40,7 @@ pub const MIN_SENT_FOR_RATE: u64 = 20;
 pub const GOAL_MAX: usize = 600;
 pub const SAMPLES: usize = 3;
 
-/// Duncit's WhatsApp safety defaults: 60 a day, a 45 to 120 second gap, quiet from 21:00 to 09:00.
+/// The WhatsApp safety defaults: 60 a day, a 45 to 120 second gap, quiet from 21:00 to 09:00.
 pub fn default_policy() -> SendPolicy {
     SendPolicy {
         daily_cap: 60,
@@ -240,7 +240,7 @@ pub fn state_of(values: &Map<String, Value>) -> String {
     }
 }
 
-/// Duncit's action matrix: DRAFT → START or CANCEL; RUNNING → PAUSE or CANCEL; PAUSED → RESUME or CANCEL.
+/// What can be done in each state: DRAFT → START or CANCEL; RUNNING → PAUSE or CANCEL; PAUSED → RESUME or CANCEL.
 pub fn allowed(state: &str) -> &'static [&'static str] {
     match state {
         "draft" => &["start", "cancel"],
@@ -250,7 +250,7 @@ pub fn allowed(state: &str) -> &'static [&'static str] {
     }
 }
 
-/// What a broadcast warns about before it starts (Duncit `whatsapp.broadcast.ts`).
+/// What a broadcast warns about before it starts.
 pub fn warnings(message: &str, recipients: usize, strangers: usize) -> Vec<&'static str> {
     let mut w = Vec::new();
     let lower = message.to_lowercase();
@@ -438,7 +438,7 @@ fn check_ready(b: &RecordView, subject: &str, body: &str) -> ApiResult<()> {
 }
 
 struct Renderer {
-    stages: Vec<crate::stages::Stage>,
+    pipelines: crate::stages::Pipelines,
     types: Vec<(String, String)>,
     from_name: String,
     signature: String,
@@ -447,14 +447,14 @@ struct Renderer {
 
 impl Renderer {
     async fn new(records: &Records, org: &str) -> ApiResult<Self> {
-        let (stages, _) = store::stages_of(&records.db, org).await?;
+        let pipelines = store::pipelines_of(&records.db, org).await?;
         let (data, _) = store::setting(&records.db, org, "email").await?;
         let d = data
             .and_then(|v| v.as_object().cloned())
             .unwrap_or_default();
         Ok(Self {
-            stages,
-            types: service::labelled(records, "leadType"),
+            pipelines,
+            types: service::labelled(records, org, "leadType"),
             from_name: text(&d, "fromName").unwrap_or_default(),
             signature: text(&d, "signature").unwrap_or_default(),
             footer: text(&d, "footer").unwrap_or_default(),
@@ -463,12 +463,8 @@ impl Renderer {
 
     fn render(&self, l: &RecordView, subject: &str, body: &str) -> (String, String) {
         let stage_key = text(&l.values, "pipelineStage").unwrap_or_default();
-        let stage = self
-            .stages
-            .iter()
-            .find(|s| s.key == stage_key)
-            .map_or(stage_key.clone(), |s| s.name.clone());
         let kind = text(&l.values, "leadType").unwrap_or_default();
+        let stage = self.pipelines.name(&kind, &stage_key);
         let label = self
             .types
             .iter()
@@ -961,7 +957,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_action_matrix_follows_duncit() {
+    fn each_state_allows_its_own_actions() {
         assert_eq!(allowed("draft"), &["start", "cancel"]);
         assert_eq!(allowed("running"), &["pause", "cancel"]);
         assert_eq!(allowed("paused"), &["resume", "cancel"]);
@@ -994,7 +990,7 @@ mod tests {
     }
 
     #[test]
-    fn the_default_plan_is_duncits() {
+    fn the_default_plan_is_careful() {
         let p = default_policy();
         assert_eq!(
             (p.daily_cap, p.min_gap_seconds, p.max_gap_seconds),

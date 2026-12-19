@@ -64,7 +64,7 @@ export function IntegrationCard({ def, target, state, onChange, onStates, onConf
         <BrandIcon def={def} size={32} />
         <Box sx={{ flexGrow: 1, minWidth: 0 }}>
           <Typography variant="body2" sx={{ fontWeight: 700 }} noWrap title={def.name}>{def.name}</Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ fontSize: 12.5, lineHeight: 1.45, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', minHeight: 36 }}>
+          <Typography variant="body2" color="text.secondary" sx={{ fontSize: 14, lineHeight: 1.45, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', minHeight: 36 }}>
             {def.description}
           </Typography>
         </Box>

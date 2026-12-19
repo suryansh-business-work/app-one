@@ -6,7 +6,7 @@ members = ["engine", "sdui/rust", "portals/*/server"]
 edition = "2024"
 publish = false
 
+# Fast to build: CI builds only the portals that changed and keeps their dependencies.
 [profile.release]
-lto = "thin"
-codegen-units = 1
+codegen-units = 16
 strip = true

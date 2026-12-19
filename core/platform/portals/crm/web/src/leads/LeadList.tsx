@@ -1,5 +1,5 @@
 /**
- * The leads table (Duncit's lead lists, one for every lead type): the page tools of Duncit's LeadsToolbar (Manage
+ * The leads table: the page tools (Manage
  * services, Fill with AI, Template, Import, Export), server-side search, filters, sort and pages, saved views, the
  * quality ring with its quick view, duplicate chips, email status badges, red rows under 50 points, Nearby (a
  * position, or a city and area of the location list), Locate leads and Recalculate scores (background jobs) and
@@ -26,7 +26,7 @@ import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { stagesPath, type StagesAnswer } from '../api.ts';
+import { allStagesPath, type Stage } from '../api.ts';
 import { labelOf, QualificationChip, StageChip, useLeadTypes } from '../common.tsx';
 import { deleteLead, emailStatuses, leadsPath, listLeads, metaPath, startLocate, startRescore, tableQuery, verifyEmail, type FormMeta, type LeadRow } from './api.ts';
 import { FileImport, FillWithAi, useImportFields } from './import/ImportPage.tsx';
@@ -52,17 +52,17 @@ export function firstMobile(row: LeadRow): string {
   }
 }
 
-/** Duncit's LeadsToolbar: the page tools beside the title. */
+/** The page tools beside the title. */
 export function LeadsToolbar({ onManageServices, onFillWithAi, onDownloadTemplate, onImport, onExport }: Readonly<{
   onManageServices: () => void; onFillWithAi: () => void; onDownloadTemplate: () => void; onImport: () => void; onExport: () => void;
 }>) {
   return (
     <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
-      <Tooltip title="Manage the catalogue of services offered"><Button variant="outlined" startIcon={<Handyman />} onClick={onManageServices}>Manage Services</Button></Tooltip>
-      <Tooltip title="Paste a free-text description and let AI populate the form"><Button variant="outlined" color="secondary" startIcon={<AutoFixHigh />} onClick={onFillWithAi}>Fill with AI</Button></Tooltip>
-      <Tooltip title="Download a blank Excel template with instructions"><Button variant="outlined" startIcon={<Description />} onClick={onDownloadTemplate}>Template</Button></Tooltip>
+      <Tooltip describeChild title="Manage the catalogue of services offered"><Button variant="outlined" startIcon={<Handyman />} onClick={onManageServices}>Manage Services</Button></Tooltip>
+      <Tooltip describeChild title="Paste a free-text description and let AI populate the form"><Button variant="outlined" color="secondary" startIcon={<AutoFixHigh />} onClick={onFillWithAi}>Fill with AI</Button></Tooltip>
+      <Tooltip describeChild title="Download a blank Excel template with instructions"><Button variant="outlined" startIcon={<Description />} onClick={onDownloadTemplate}>Template</Button></Tooltip>
       <Button variant="outlined" startIcon={<FileUpload />} onClick={onImport}>Import</Button>
-      <Tooltip title="Download every lead as an Excel file"><Button variant="outlined" startIcon={<FileDownload />} onClick={onExport}>Export all</Button></Tooltip>
+      <Tooltip describeChild title="Download every lead as an Excel file"><Button variant="outlined" startIcon={<FileDownload />} onClick={onExport}>Export all</Button></Tooltip>
     </Stack>
   );
 }
@@ -99,7 +99,7 @@ export function LeadList({ title, onOpen, onEdit, onNew }: Readonly<{ title: str
   const staff = useStaffSearch('', { limit: 50 });
   const [tool, setTool] = useState<'import' | 'ai' | null>(null);
   const confirm = useConfirm();
-  const stages = useApi<StagesAnswer>(stagesPath(org.slug));
+  const stages = useApi<{ stages: Stage[] }>(allStagesPath(org.slug));
   const types = useLeadTypes();
   const [near, setNear] = useState<NearSearch | null>(null);
   const [nearOpen, setNearOpen] = useState(false);
@@ -214,7 +214,7 @@ export function LeadList({ title, onOpen, onEdit, onNew }: Readonly<{ title: str
     { field: 'members', header: 'Members', type: 'number', hidden: true, value: (r) => r.members ?? null },
     ...(near ? [{
       field: 'distanceKm', header: 'Distance', type: 'number' as const, value: (r: LeadRow) => r.distanceKm,
-      render: (r: LeadRow) => (r.distanceKm === null ? '' : <Tooltip title={`Located by ${r.geoPrecision ?? 'pin'}`}><span>{distanceText(r.distanceKm)} · {(r.geoPrecision ?? 'pin').toUpperCase()}</span></Tooltip>),
+      render: (r: LeadRow) => (r.distanceKm === null ? '' : <Tooltip describeChild title={`Located by ${r.geoPrecision ?? 'pin'}`}><span>{distanceText(r.distanceKm)} · {(r.geoPrecision ?? 'pin').toUpperCase()}</span></Tooltip>),
     }] : []),
     {
       field: 'actions', header: 'Actions', type: 'actions', render: (r) => (

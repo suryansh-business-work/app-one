@@ -37,7 +37,7 @@ export function EmailForm({ user, onSaved }: Readonly<{ user: PublicUser; onSave
           Current email: <strong>{user.email}</strong>. Enter your password to confirm the change.
         </Typography>
         <form onSubmit={(event) => void onSubmit(event)} noValidate>
-          <Stack spacing={2}>
+          <Stack spacing={2.5}>
             <TextField label="New email" type="email" autoComplete="email" {...register('email')} error={!!errors.email} helperText={errors.email?.message} />
             <TextField
               label="Current password" type="password" autoComplete="current-password" {...register('currentPassword')}

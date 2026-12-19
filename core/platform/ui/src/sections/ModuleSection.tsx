@@ -4,14 +4,18 @@ import LinearProgress from '@mui/material/LinearProgress';
 import Skeleton from '@mui/material/Skeleton';
 import Snackbar from '@mui/material/Snackbar';
 import Stack from '@mui/material/Stack';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { t } from '../i18n/texts.ts';
 import { ApiError, boardQuery, errorMessage, listQuery, moduleApi, recordApi, request, useApi, withQuery } from '../api.ts';
 import { usePortal } from '../context.ts';
+import { useBulkDelete } from '../engine/bulk.ts';
+import { onRecordsChanged } from '../engine/happened.ts';
 import { recordTitle } from '../fields.ts';
 import { ModuleToolbar, type ModuleView } from '../records/ModuleToolbar.tsx';
 import { RecordBoard } from '../records/RecordBoard.tsx';
 import { RecordDialog } from '../records/RecordDialog.tsx';
 import { RecordTable } from '../records/RecordTable.tsx';
+import { ModuleDataTable } from '../table/moduleTable.tsx';
 import type { Board, Module, PortalRecord, RecordPage, Sort } from '../types.ts';
 import { useDebounced } from '../hooks.ts';
 import { SectionHeader } from './SectionHeader.tsx';
@@ -24,8 +28,9 @@ type Notice = { message: string; undo?: PortalRecord };
  * A module's records: search, filters, sort, table or board, create, edit, delete with undo, and restore.
  * `createUrl`: for a module written by its extension (`writes: 'extension'`), the extension's route that takes a new
  * record; its records stay read-only here, but "New" works through that route.
+ * `level`: 1 when it is the whole page; a part of a portal's own page has an h2.
  */
-export function ModuleSection({ module, title, createUrl }: Readonly<{ module: Module; title: string; createUrl?: string }>) {
+export function ModuleSection({ module, title, createUrl, level = 2 }: Readonly<{ module: Module; title: string; createUrl?: string; level?: 1 | 2 }>) {
   const { org, session } = usePortal();
   const base = moduleApi(org.slug, module.id);
   const [view, setView] = useState<ModuleView>('table');
@@ -39,11 +44,15 @@ export function ModuleSection({ module, title, createUrl }: Readonly<{ module: M
   const [notice, setNotice] = useState<Notice | null>(null);
   const search = useDebounced(query, 300);
 
+  const [selecting, setSelecting] = useState(false);
+  const bulkActions = useBulkDelete(module);
   const board = view === 'board' && !!module.boardField && !deleted;
-  const table = useApi<RecordPage>(board ? null : withQuery(base, listQuery({ q: search, filters, sort, page: paging.page, pageSize: paging.pageSize, deleted })));
+  const listed = listQuery({ q: search, filters, sort, page: paging.page, pageSize: paging.pageSize, deleted });
+  const table = useApi<RecordPage>(board || selecting ? null : withQuery(base, listed));
   const columns = useApi<Board>(board ? withQuery(`${base}/board`, boardQuery(search, filters)) : null);
   const active = board ? columns : table;
   const reload = active.reload;
+  useEffect(() => onRecordsChanged(module.id, reload), [module.id, reload]);
   const firstPage = () => setPaging((current) => ({ ...current, page: 1 }));
   const writable = module.writes !== 'extension';
   const name = (record: PortalRecord) => recordTitle(module.titleField, record, module.singular);
@@ -61,11 +70,11 @@ export function ModuleSection({ module, title, createUrl }: Readonly<{ module: M
 
   const restore = (record: PortalRecord) => run(async () => {
     await request(`${recordApi(org.slug, module.id, record.id)}/restore`, { method: 'POST' });
-    setNotice({ message: `Restored “${name(record)}”.` });
+    setNotice({ message: t('Restored “{{record}}”.', { record: name(record) }) });
   });
   const remove = (record: PortalRecord) => run(async () => {
     await request(withQuery(recordApi(org.slug, module.id, record.id), `version=${record.version}`), { method: 'DELETE' });
-    setNotice({ message: `Deleted “${name(record)}”.`, undo: record });
+    setNotice({ message: t('Deleted “{{record}}”.', { record: name(record) }), undo: record });
   });
   const undo = notice?.undo;
   const move = (record: PortalRecord, value: string) => run(() => request(recordApi(org.slug, module.id, record.id), {
@@ -75,23 +84,28 @@ export function ModuleSection({ module, title, createUrl }: Readonly<{ module: M
 
   return (
     <Stack spacing={1.5}>
-      <SectionHeader title={title} description={module.description} />
-      <ModuleToolbar
-        module={module}
+      <SectionHeader title={title} description={module.description} level={level} />
+      {selecting ? (
+        <ModuleDataTable
+          module={module} tableId={`select.${module.id}`} bulkActions={bulkActions} savedViews={false} onRowClick={setEditing}
+          toolbarActions={<Button variant="contained" color="inherit" onClick={() => { setSelecting(false); reload(); }}>{t('Done')}</Button>}
+        />
+      ) : <ModuleToolbar
+        module={module} listed={listed} onSelect={writable && !board && !deleted ? () => setSelecting(true) : undefined}
         query={query} onQuery={(value) => { setQuery(value); firstPage(); }}
         filters={filters} onFilter={(key, value) => { setFilters((current) => ({ ...current, [key]: value })); firstPage(); }}
         deleted={deleted} onDeleted={(value) => { setDeleted(value); firstPage(); }}
-        view={view} onView={setView} onCreate={writable || createUrl ? () => setEditing('new') : undefined}
-      />
+        view={view} onView={setView} onCreate={writable || (createUrl && !org.limits?.readOnly) ? () => setEditing('new') : undefined}
+      />}
       {problem && (
-        <Alert severity={problem.conflict ? 'warning' : 'error'} onClose={() => setProblem(null)} action={problem.conflict ? <Button color="inherit" onClick={() => { setProblem(null); reload(); }}>Reload</Button> : undefined}>
-          {problem.conflict ? 'Someone else changed this record. Reload to see the latest version.' : problem.message}
+        <Alert severity={problem.conflict ? 'warning' : 'error'} onClose={() => setProblem(null)} action={problem.conflict ? <Button color="inherit" onClick={() => { setProblem(null); reload(); }}>{t('Reload')}</Button> : undefined}>
+          {problem.conflict ? t('Someone else changed this record. Reload to see the latest version.') : problem.message}
         </Alert>
       )}
-      {active.error && <Alert severity="error" action={<Button color="inherit" onClick={reload}>Retry</Button>}>{active.error.message}</Alert>}
-      {active.loading && active.data && <LinearProgress aria-label={`Loading ${module.name}`} sx={{ height: 2 }} />}
-      {!active.data && !active.error && <Skeleton variant="rounded" height={280} />}
-      {!board && table.data && (
+      {active.error && <Alert severity="error" action={<Button color="inherit" onClick={reload}>{t('Retry')}</Button>}>{active.error.message}</Alert>}
+      {active.loading && active.data && <LinearProgress aria-label={t('Loading {{module}}', { module: module.name })} sx={{ height: 2 }} />}
+      {!selecting && !active.data && !active.error && <Skeleton variant="rounded" height={280} />}
+      {!board && !selecting && table.data && (
         <RecordTable
           module={module} page={table.data} apps={session.apps} deleted={deleted}
           sort={sort} onSort={(next) => { setSort(next); firstPage(); }}
@@ -104,14 +118,14 @@ export function ModuleSection({ module, title, createUrl }: Readonly<{ module: M
         <RecordDialog
           org={org.slug} module={module} record={editing === 'new' ? null : editing} apps={session.apps} createUrl={createUrl}
           onClose={() => setEditing(null)}
-          onSaved={(saved) => { setEditing(null); setNotice({ message: `Saved “${name(saved)}”.` }); reload(); }}
+          onSaved={(saved) => { setEditing(null); setNotice({ message: t('Saved “{{record}}”.', { record: name(saved) }) }); reload(); }}
         />
       )}
       <Snackbar
         open={!!notice} autoHideDuration={undo ? 8000 : 4000} onClose={(_, reason) => reason !== 'clickaway' && setNotice(null)}
         message={notice?.message}
         action={undo ? (
-          <Button size="small" sx={{ color: (t) => palettes[t.palette.mode === 'dark' ? 'light' : 'dark'].accentText }} onClick={() => { setNotice(null); void restore(undo); }}>Undo</Button>
+          <Button size="small" sx={{ color: (theme) => palettes[theme.palette.mode === 'dark' ? 'light' : 'dark'].accentText }} onClick={() => { setNotice(null); void restore(undo); }}>{t('Undo')}</Button>
         ) : undefined}
       />
     </Stack>

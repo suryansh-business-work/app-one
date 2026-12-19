@@ -1,9 +1,9 @@
-import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
+import { mockApi, record } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { exitsOf, kindsFor, lines, parseGraph, starter, summaryOf } from './flowKinds.tsx';
-import { admin, API, member } from './fixtures.ts';
+import { API, FAILED, member, pageOf, show } from './fixtures.ts';
 import { Flows } from './Flows.tsx';
 
 const LIST = `${API}/m/flows`;
@@ -15,7 +15,8 @@ const graph = {
   edges: [{ from: 'start', exit: 'next', to: 'reply' }],
 };
 const flow = record({ name: 'Price questions', channel: 'whatsapp', status: 'draft', trigger: 'inbound-message', graph: JSON.stringify(graph), issues: 0, runCount: 2 }, { id: 'w1' });
-const list = (items = [flow]) => ({ items, total: items.length, page: 1, pageSize: 100 });
+const list = (items = [flow]) => pageOf(items);
+const RUNS = `${API}/m/flow-runs`;
 
 describe('flow steps', () => {
   it('offers each channel its own steps and names exits like the server', () => {
@@ -34,20 +35,20 @@ describe('flow steps', () => {
 describe('Automation flows', () => {
   it('is for owners and admins', () => {
     mockApi({});
-    renderPage(<Flows title="Flows" />, { session: member });
+    show(<Flows title="Flows" />, { session: member });
     expect(screen.getByText('Only owners and admins see automation flows')).toBeInTheDocument();
   });
 
   it('says when there are no flows yet', async () => {
     mockApi({ [`GET ${LIST}`]: list([]) });
-    renderPage(<Flows title="Flows" />, { session: admin });
-    expect(await screen.findByText('No flows yet. Create one to answer messages automatically.')).toBeInTheDocument();
+    show(<Flows title="Flows" />);
+    expect(await screen.findByText('No flows yet. Create one to have emails written and sent step by step.')).toBeInTheDocument();
   });
 
   it('creates a flow with its start step and opens the builder', async () => {
     const created = record({ ...flow.values, name: 'Refunds', channel: 'email', trigger: 'inbound-email', graph: JSON.stringify(starter()) }, { id: 'w2' });
     const api = mockApi({ [`GET ${LIST}`]: list([]), [`POST ${LIST}`]: created });
-    renderPage(<Flows title="Flows" />, { session: admin });
+    show(<Flows title="Flows" />);
     await userEvent.click(await screen.findByRole('button', { name: 'New flow' }));
     const dialog = screen.getByRole('dialog');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Create' }));
@@ -68,7 +69,7 @@ describe('Automation flows', () => {
       [`GET ${LIST}`]: list(),
       [`POST ${API}/flows/w1/graph`]: { flow, issues: [{ node: 'send_text-3', message: 'Write the message' }] },
     });
-    renderPage(<Flows title="Flows" />, { session: admin });
+    show(<Flows title="Flows" />);
     await userEvent.click(await screen.findByRole('button', { name: 'Price questions' }));
     expect(screen.getByRole('button', { name: 'Saved' })).toBeDisabled();
     await userEvent.click(within(screen.getByRole('toolbar', { name: 'Add a step' })).getByRole('button', { name: 'Send a message' }));
@@ -77,7 +78,7 @@ describe('Automation flows', () => {
     const body = api.to(`POST ${API}/flows/w1/graph`)[0]?.body as { graph: { nodes: unknown[] }; trigger: string };
     expect(body.graph.nodes).toHaveLength(3);
     expect(body.trigger).toBe('inbound-message');
-    expect(screen.getByRole('button', { name: /Send a message send_text-3, 1 problem/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Send a message send_text-3 1 problem/ })).toBeInTheDocument();
   });
 
   it('refuses to switch on a flow with problems, listing them', async () => {
@@ -85,7 +86,7 @@ describe('Automation flows', () => {
       [`GET ${LIST}`]: list(),
       [`POST ${API}/flows/w1/status`]: { status: 422, body: { error: "Fix the flow's problems before you switch it on.", issues: [{ node: null, message: 'A flow has exactly one trigger' }] } },
     });
-    renderPage(<Flows title="Flows" />, { session: admin });
+    show(<Flows title="Flows" />);
     await userEvent.click(await screen.findByRole('button', { name: 'Price questions' }));
     await userEvent.click(screen.getByRole('button', { name: 'Switch on' }));
     expect(await screen.findByText("Fix the flow's problems before you switch it on.")).toBeInTheDocument();
@@ -94,9 +95,9 @@ describe('Automation flows', () => {
 
   it('switches a flow on and edits a step', async () => {
     const api = mockApi({ [`GET ${LIST}`]: list(), [`POST ${API}/flows/w1/status`]: record({ ...flow.values, status: 'active' }, { id: 'w1' }) });
-    renderPage(<Flows title="Flows" />, { session: admin });
+    show(<Flows title="Flows" />);
     await userEvent.click(await screen.findByRole('button', { name: 'Price questions' }));
-    fireEvent.pointerDown(screen.getByRole('button', { name: /^Send a message reply/ }));
+    fireEvent.pointerDown(screen.getByRole('button', { name: /^Send a message Hi/ }));
     const message = within(screen.getByRole('region', { name: 'Step settings' })).getByLabelText('Message');
     expect(message).toHaveValue('Hi {{ contact.name }}');
     await userEvent.click(screen.getByRole('button', { name: 'Switch on' }));
@@ -113,7 +114,7 @@ describe('Automation flows', () => {
         { node: 'reply', kind: 'send_text', exit: 'next', note: 'Would send: Hi Ravi' },
       ] } },
     });
-    renderPage(<Flows title="Flows" />, { session: admin });
+    show(<Flows title="Flows" />);
     await userEvent.click(await screen.findByRole('button', { name: 'Price questions' }));
     await userEvent.click(screen.getByRole('button', { name: 'Test' }));
     const dialog = screen.getByRole('dialog');
@@ -131,7 +132,7 @@ describe('Automation flows', () => {
   it('lists flows with their channel, description, defaults and last run', async () => {
     const mail = record({ name: 'Refunds', channel: 'email', status: 'archived', description: 'Answers refund emails', lastRunAt: '2026-12-02T10:00:00Z' }, { id: 'w3' });
     mockApi({ [`GET ${LIST}`]: list([mail]) });
-    renderPage(<Flows title="Flows" />, { session: admin });
+    show(<Flows title="Flows" />);
     const row = within(await screen.findByRole('table', { name: 'Flows' })).getAllByRole('row')[1]!;
     const cells = within(row).getAllByRole('cell');
     expect(cells[0]).toHaveTextContent('Answers refund emails');
@@ -143,14 +144,14 @@ describe('Automation flows', () => {
   });
 
   it('shows a failed load', async () => {
-    mockApi({ [`GET ${LIST}`]: { status: 500, body: { error: 'Something went wrong on our side. Try again.' } } });
-    renderPage(<Flows title="Flows" />, { session: admin });
+    mockApi({ [`GET ${LIST}`]: FAILED });
+    show(<Flows title="Flows" />);
     expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
 
   it('creates a WhatsApp flow with what it is for', async () => {
     const api = mockApi({ [`GET ${LIST}`]: list([]), [`POST ${LIST}`]: flow });
-    renderPage(<Flows title="Flows" />, { session: admin });
+    show(<Flows title="Flows" />);
     await userEvent.click(await screen.findByRole('button', { name: 'New flow' }));
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
@@ -171,7 +172,7 @@ describe('Automation flows', () => {
       [`POST ${API}/flows/w1/graph`]: { flow: plain, issues: [] },
       [`POST ${API}/flows/w1/status`]: (call: { body: unknown }) => ((call.body as { status: string }).status === 'active' ? active : plain),
     });
-    renderPage(<Flows title="Flows" />, { session: admin });
+    show(<Flows title="Flows" />);
     await userEvent.click(await screen.findByRole('button', { name: 'Price questions' }));
     const starts = screen.getByRole('combobox', { name: 'Starts when' });
     expect(starts).toHaveTextContent('A message comes in');
@@ -193,7 +194,7 @@ describe('Automation flows', () => {
 
   it('says when a saved flow is ready, or counts its problems', async () => {
     const api = mockApi({ [`GET ${LIST}`]: list(), [`POST ${API}/flows/w1/graph`]: { flow, issues: [] } });
-    renderPage(<Flows title="Flows" />, { session: admin });
+    show(<Flows title="Flows" />);
     await userEvent.click(await screen.findByRole('button', { name: 'Price questions' }));
     const pickTrigger = async (name: string) => {
       await userEvent.click(screen.getByRole('combobox', { name: 'Starts when' }));
@@ -209,8 +210,8 @@ describe('Automation flows', () => {
   });
 
   it('shows a failure that lists no problems', async () => {
-    mockApi({ [`GET ${LIST}`]: list(), [`POST ${API}/flows/w1/status`]: { status: 500, body: { error: 'Something went wrong on our side. Try again.' } } });
-    renderPage(<Flows title="Flows" />, { session: admin });
+    mockApi({ [`GET ${LIST}`]: list(), [`POST ${API}/flows/w1/status`]: FAILED });
+    show(<Flows title="Flows" />);
     await userEvent.click(await screen.findByRole('button', { name: 'Price questions' }));
     await userEvent.click(screen.getByRole('button', { name: 'Switch on' }));
     expect(await screen.findByText('Something went wrong on our side. Try again.')).toBeInTheDocument();
@@ -225,7 +226,7 @@ describe('Automation flows', () => {
         { node: 'check', kind: 'condition', exit: 'yes', note: '' },
       ] } },
     });
-    renderPage(<Flows title="Flows" />, { session: admin });
+    show(<Flows title="Flows" />);
     await userEvent.click(await screen.findByRole('button', { name: 'Refunds' }));
     await userEvent.click(screen.getByRole('button', { name: 'Test' }));
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
@@ -242,5 +243,92 @@ describe('Automation flows', () => {
     const steps = screen.getByRole('list', { name: 'Test run steps' });
     expect(steps).toHaveTextContent('condition');
     expect(steps).toHaveTextContent('1. check → yes');
+  });
+
+  it('shows the latest runs of the open flow, and one run step by step', async () => {
+    const live = record({ title: 'Price questions, Ravi', flow: 'w1', status: 'completed', mode: 'live', contactName: 'Ravi', steps: 2, message: 'price please', transcript: '1. Sent: Hi Ravi', finishedAt: '2026-12-02T10:00:00Z' }, { id: 'r1' });
+    const tried = record({ title: 'Price questions, test', flow: 'w1', status: 'failed', mode: 'test', contactEmail: 'ravi@acme.com', error: 'The web address did not answer' }, { id: 'r2' });
+    const api = mockApi({ [`GET ${LIST}`]: list(), [`GET ${RUNS}`]: list([live, tried, record({ status: 'running', contactPhone: '+44 20 7946 0000' }, { id: 'r3' }), record({ status: 'running' }, { id: 'r4' })]) });
+    show(<Flows title="Flows" />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Price questions' }));
+    const runs = within(await screen.findByRole('table', { name: 'Latest runs' })).getAllByRole('row');
+    expect(api.to(`GET ${RUNS}`)[0]?.query.get('f.flow')).toBe('w1');
+    expect(runs[1]).toHaveTextContent('Live');
+    expect(runs[3]).toHaveTextContent('+44 20 7946 0000');
+    expect(runs[4]).toHaveTextContent('—');
+    await userEvent.click(within(runs[1]!).getByText('Ravi'));
+    expect(within(screen.getByRole('dialog')).getByText('1. Sent: Hi Ravi')).toBeInTheDocument();
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(within(runs[2]!).getByText('ravi@acme.com'));
+    const drawer = within(screen.getByRole('dialog'));
+    expect(drawer.getByText('The web address did not answer')).toBeInTheDocument();
+    expect(drawer.getByText('Test')).toBeInTheDocument();
+  });
+
+  it('asks before unsaved changes are lost', async () => {
+    mockApi({ [`GET ${LIST}`]: list(), [`GET ${RUNS}`]: list([]) });
+    show(<Flows title="Flows" />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Price questions' }));
+    const closing = () => {
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(closing()).toBe(false);
+    await userEvent.click(within(screen.getByRole('toolbar', { name: 'Add a step' })).getByRole('button', { name: 'Send a message' }));
+    expect(closing()).toBe(true);
+    await userEvent.click(screen.getByRole('button', { name: 'All flows' }));
+    await userEvent.click(within(await screen.findByRole('dialog', { name: 'Leave without saving?' })).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.getByText('Price questions · WhatsApp')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'All flows' }));
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Leave' }));
+    expect(await screen.findByRole('table', { name: 'Flows' })).toBeInTheDocument();
+  });
+
+  /** Picks something from the menu of the flow in the list. */
+  const pick = async (what: string) => {
+    await userEvent.click(await screen.findByRole('button', { name: 'Change Price questions' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: what }));
+  };
+
+  it('renames a flow', async () => {
+    const api = mockApi({ [`GET ${LIST}`]: list(), [`PUT ${LIST}/w1`]: flow });
+    show(<Flows title="Flows" />);
+    await pick('Rename');
+    const dialog = screen.getByRole('dialog', { name: 'Rename Price questions' });
+    expect(within(dialog).queryByRole('combobox', { name: /Channel/ })).not.toBeInTheDocument();
+    await userEvent.type(within(dialog).getByLabelText(/Name/), ' 2');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.to(`GET ${LIST}`)).toHaveLength(2));
+    expect(api.to(`PUT ${LIST}/w1`)[0]?.body).toEqual({ version: 1, values: { ...flow.values, name: 'Price questions 2', description: null } });
+  });
+
+  it('copies and deletes a flow', async () => {
+    const api = mockApi({ [`GET ${LIST}`]: list(), [`POST ${LIST}`]: flow, [`DELETE ${LIST}/w1`]: {} });
+    show(<Flows title="Flows" />);
+    await pick('Duplicate');
+    expect(await screen.findByText('The flow is copied as a draft.')).toBeInTheDocument();
+    expect(api.to(`POST ${LIST}`)[0]?.body).toMatchObject({ values: { name: 'Price questions (copy)', channel: 'whatsapp', graph: flow.values.graph, status: 'draft', testMode: true } });
+
+    await pick('Delete');
+    await userEvent.click(within(await screen.findByRole('dialog', { name: 'Delete Price questions?' })).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(`DELETE ${LIST}/w1`)).toHaveLength(0);
+    await pick('Delete');
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(api.to(`GET ${LIST}`)).toHaveLength(3));
+    expect(api.to(`DELETE ${LIST}/w1`)).toHaveLength(1);
+  });
+
+  it('closes the menu of a flow without picking, and says when a copy fails', async () => {
+    mockApi({ [`GET ${LIST}`]: list(), [`POST ${LIST}`]: FAILED });
+    show(<Flows title="Flows" />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Change Price questions' }));
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+    await pick('Duplicate');
+    expect(await screen.findByText('Something went wrong on our side. Try again.')).toBeInTheDocument();
   });
 });

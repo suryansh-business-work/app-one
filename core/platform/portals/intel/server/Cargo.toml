@@ -1,0 +1,22 @@
+[package]
+name = "portal-intel"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "dashapp.cloud Intel portal: Ask questions about the business in plain words: answers come from the organization's own records and notes, and every statement names the record it comes from."
+
+[dependencies]
+axum = "0.8.9"
+futures = "0.3.34"
+mongodb = { version = "3.11.0", default-features = false, features = ["compat-3-0-0", "rustls-tls"] }
+portal-engine = { path = "../../../engine" }
+regex = "1.13.2"
+schemars = "1.2.3"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "sync", "time"] }
+tracing = "0.1.44"
+uuid = { version = "1.29.3", features = ["v4"] }
+
+[dev-dependencies]
+portal-engine = { path = "../../../engine", features = ["testing"] }

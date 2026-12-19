@@ -1,0 +1,754 @@
+{
+  "id": "agents",
+  "name": "Agents",
+  "description": "Chat bots that answer customers on WhatsApp: build them on a canvas, link numbers, watch live chats, take over from the bot, and read every run.",
+  "modules": [
+    {
+      "id": "bots",
+      "name": "Bots",
+      "singular": "Bot",
+      "description": "Chat bots, the numbers they answer on and whether they answer.",
+      "writes": "extension",
+      "titleField": "name",
+      "boardField": "status",
+      "defaultSort": {
+        "field": "updatedAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "options": [
+            {
+              "value": "draft",
+              "label": "Draft"
+            },
+            {
+              "value": "live",
+              "label": "Live"
+            },
+            {
+              "value": "paused",
+              "label": "Paused"
+            }
+          ],
+          "defaultValue": "draft",
+          "list": true,
+          "filter": true,
+          "required": true
+        },
+        {
+          "key": "description",
+          "label": "Description",
+          "type": "longtext",
+          "search": true
+        },
+        {
+          "key": "keywords",
+          "label": "Trigger words",
+          "type": "tags",
+          "list": true,
+          "help": "A message with one of these words starts the bot. Without words it answers every message no other bot of the number takes."
+        },
+        {
+          "key": "match",
+          "label": "Match",
+          "type": "select",
+          "options": [
+            {
+              "value": "contains",
+              "label": "The word is in the message"
+            },
+            {
+              "value": "exact",
+              "label": "The whole message is the word"
+            }
+          ],
+          "defaultValue": "contains",
+          "required": true
+        },
+        {
+          "key": "interrupts",
+          "label": "Words start it at any time",
+          "type": "boolean",
+          "help": "Its words start it even while another bot waits for an answer."
+        },
+        {
+          "key": "numbers",
+          "label": "Numbers",
+          "type": "tags",
+          "list": true,
+          "help": "The business numbers it answers on."
+        },
+        {
+          "key": "testMode",
+          "label": "Test mode",
+          "type": "boolean",
+          "list": true,
+          "filter": true,
+          "help": "Answers only the test contacts."
+        },
+        {
+          "key": "testContacts",
+          "label": "Test contacts",
+          "type": "tags",
+          "help": "Phone numbers it answers in test mode."
+        },
+        {
+          "key": "takeoverHours",
+          "label": "Quiet hours after a person answers",
+          "type": "number",
+          "help": "How long the bot stays quiet after a person answers in the chat; empty takes the organization setting, 0 keeps it quiet until the chat is given back."
+        }
+      ]
+    },
+    {
+      "id": "numbers",
+      "name": "Numbers",
+      "singular": "Number",
+      "description": "The business numbers connected in Integrations, and the bot that answers by default on each.",
+      "writes": "extension",
+      "titleField": "number",
+      "unique": [
+        [
+          "number"
+        ]
+      ],
+      "defaultSort": {
+        "field": "createdAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "number",
+          "label": "Number",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "label",
+          "label": "Label",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "provider",
+          "label": "Provider",
+          "type": "text",
+          "list": true
+        },
+        {
+          "key": "connection",
+          "label": "Connection",
+          "type": "text",
+          "help": "The connection in Integrations that sends for it."
+        },
+        {
+          "key": "active",
+          "label": "Connected",
+          "type": "boolean",
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "defaultBot",
+          "label": "Default bot",
+          "type": "ref",
+          "module": "bots",
+          "list": true,
+          "help": "Answers the messages no other bot takes."
+        }
+      ]
+    },
+    {
+      "id": "contacts",
+      "name": "Contacts",
+      "singular": "Contact",
+      "description": "The people who wrote to a number, their tags and whether they opted out.",
+      "titleField": "phone",
+      "unique": [
+        [
+          "phone"
+        ]
+      ],
+      "defaultSort": {
+        "field": "updatedAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "phone",
+          "label": "Phone",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true,
+          "help": "With its country code: +91 98765 43210."
+        },
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "tags",
+          "label": "Tags",
+          "type": "tags",
+          "list": true,
+          "help": "Bots add and take away tags too."
+        },
+        {
+          "key": "optedOut",
+          "label": "Opted out",
+          "type": "boolean",
+          "list": true,
+          "filter": true,
+          "help": "Bots never write to someone who opted out."
+        },
+        {
+          "key": "optedOutAt",
+          "label": "Opted out at",
+          "type": "datetime",
+          "help": "Filled by itself."
+        },
+        {
+          "key": "notes",
+          "label": "Notes",
+          "type": "longtext"
+        }
+      ]
+    },
+    {
+      "id": "messages",
+      "name": "Messages",
+      "singular": "Message",
+      "description": "Everything bots and people sent, and what became of it. Integrations sends the queued ones.",
+      "writes": "extension",
+      "titleField": "recipient",
+      "defaultSort": {
+        "field": "createdAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "recipient",
+          "label": "To",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "channel",
+          "label": "Channel",
+          "type": "text",
+          "required": true
+        },
+        {
+          "key": "kind",
+          "label": "Kind",
+          "type": "select",
+          "options": [
+            {
+              "value": "text",
+              "label": "Text"
+            },
+            {
+              "value": "buttons",
+              "label": "Buttons"
+            },
+            {
+              "value": "list",
+              "label": "List"
+            },
+            {
+              "value": "media",
+              "label": "Media"
+            },
+            {
+              "value": "template",
+              "label": "Template"
+            }
+          ],
+          "defaultValue": "text",
+          "list": true,
+          "filter": true,
+          "required": true
+        },
+        {
+          "key": "body",
+          "label": "Message",
+          "type": "longtext",
+          "list": true,
+          "search": true,
+          "help": "For a template, each line fills one parameter."
+        },
+        {
+          "key": "template",
+          "label": "Template",
+          "type": "text",
+          "search": true
+        },
+        {
+          "key": "buttons",
+          "label": "Buttons",
+          "type": "longtext",
+          "help": "JSON: [{ id, title }]."
+        },
+        {
+          "key": "list",
+          "label": "List",
+          "type": "longtext",
+          "help": "JSON: { button, rows: [{ id, title, description }] }."
+        },
+        {
+          "key": "mediaUrl",
+          "label": "File",
+          "type": "url"
+        },
+        {
+          "key": "mediaType",
+          "label": "File type",
+          "type": "select",
+          "options": [
+            {
+              "value": "image",
+              "label": "Image"
+            },
+            {
+              "value": "video",
+              "label": "Video"
+            },
+            {
+              "value": "audio",
+              "label": "Audio"
+            },
+            {
+              "value": "document",
+              "label": "Document"
+            }
+          ]
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "options": [
+            {
+              "value": "queued",
+              "label": "Queued"
+            },
+            {
+              "value": "sent",
+              "label": "Sent"
+            },
+            {
+              "value": "delivered",
+              "label": "Delivered"
+            },
+            {
+              "value": "read",
+              "label": "Read"
+            },
+            {
+              "value": "failed",
+              "label": "Failed"
+            }
+          ],
+          "defaultValue": "queued",
+          "list": true,
+          "filter": true,
+          "required": true
+        },
+        {
+          "key": "origin",
+          "label": "Sent by",
+          "type": "select",
+          "options": [
+            {
+              "value": "bot",
+              "label": "Bot"
+            },
+            {
+              "value": "person",
+              "label": "Person"
+            },
+            {
+              "value": "system",
+              "label": "Opt-out notice"
+            }
+          ],
+          "defaultValue": "bot",
+          "list": true,
+          "filter": true,
+          "required": true
+        },
+        {
+          "key": "bot",
+          "label": "Bot",
+          "type": "text",
+          "search": true
+        },
+        {
+          "key": "person",
+          "label": "Person",
+          "type": "text"
+        },
+        {
+          "key": "number",
+          "label": "From number",
+          "type": "text",
+          "search": true
+        },
+        {
+          "key": "connection",
+          "label": "Connection",
+          "type": "text"
+        },
+        {
+          "key": "run",
+          "label": "Run",
+          "type": "text"
+        },
+        {
+          "key": "provider",
+          "label": "Provider",
+          "type": "text"
+        },
+        {
+          "key": "reference",
+          "label": "Provider reference",
+          "type": "text",
+          "search": true
+        },
+        {
+          "key": "sentAt",
+          "label": "Sent at",
+          "type": "datetime",
+          "list": true
+        },
+        {
+          "key": "error",
+          "label": "Error",
+          "type": "text",
+          "help": "Why it was not sent, as the provider says it."
+        }
+      ]
+    },
+    {
+      "id": "handovers",
+      "name": "Handovers",
+      "singular": "Handover",
+      "description": "Chats a bot gave to a person, with what the bot learned first.",
+      "writes": "extension",
+      "titleField": "contact",
+      "defaultSort": {
+        "field": "createdAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "contact",
+          "label": "Contact",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "phone",
+          "label": "Phone",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "number",
+          "label": "Number",
+          "type": "text",
+          "search": true
+        },
+        {
+          "key": "bot",
+          "label": "Bot",
+          "type": "text",
+          "list": true
+        },
+        {
+          "key": "note",
+          "label": "Note",
+          "type": "longtext",
+          "list": true
+        },
+        {
+          "key": "answers",
+          "label": "Answers",
+          "type": "longtext",
+          "help": "What the person told the bot, one answer a line."
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "options": [
+            {
+              "value": "waiting",
+              "label": "Waiting"
+            },
+            {
+              "value": "taken",
+              "label": "Taken"
+            },
+            {
+              "value": "done",
+              "label": "Done"
+            }
+          ],
+          "defaultValue": "waiting",
+          "list": true,
+          "filter": true,
+          "required": true
+        },
+        {
+          "key": "takenBy",
+          "label": "Taken by",
+          "type": "text",
+          "list": true
+        },
+        {
+          "key": "takenAt",
+          "label": "Taken at",
+          "type": "datetime"
+        }
+      ]
+    }
+  ],
+  "kpis": [
+    {
+      "id": "live",
+      "label": "Live bots",
+      "module": "bots",
+      "kind": "count",
+      "where": [
+        {
+          "field": "status",
+          "op": "eq",
+          "value": "live"
+        }
+      ],
+      "format": "number",
+      "hint": "Bots that answer customers now",
+      "featured": true
+    },
+    {
+      "id": "waiting",
+      "label": "Waiting for a person",
+      "module": "handovers",
+      "kind": "count",
+      "where": [
+        {
+          "field": "status",
+          "op": "eq",
+          "value": "waiting"
+        }
+      ],
+      "format": "number",
+      "hint": "Chats a bot gave to a person that nobody took yet",
+      "featured": true
+    },
+    {
+      "id": "failed",
+      "label": "Failed messages",
+      "module": "messages",
+      "kind": "count",
+      "where": [
+        {
+          "field": "status",
+          "op": "eq",
+          "value": "failed"
+        }
+      ],
+      "format": "number",
+      "hint": "Messages WhatsApp or the connection refused",
+      "featured": true
+    },
+    {
+      "id": "opted-out",
+      "label": "Opted out",
+      "module": "contacts",
+      "kind": "count",
+      "where": [
+        {
+          "field": "optedOut",
+          "op": "eq",
+          "value": true
+        }
+      ],
+      "format": "number",
+      "hint": "People who asked for no more messages"
+    }
+  ],
+  "widgets": [
+    {
+      "id": "messages-by-day",
+      "title": "Messages sent",
+      "module": "messages",
+      "kind": "trend",
+      "field": "createdAt",
+      "chart": "line",
+      "description": "Messages bots and people sent each day.",
+      "featured": true
+    },
+    {
+      "id": "by-status",
+      "title": "Messages by status",
+      "module": "messages",
+      "kind": "group",
+      "field": "status",
+      "chart": "doughnut",
+      "description": "What became of the messages.",
+      "featured": true
+    },
+    {
+      "id": "handovers-by-bot",
+      "title": "Handovers by status",
+      "module": "handovers",
+      "kind": "group",
+      "field": "status",
+      "chart": "bar",
+      "description": "Chats given to people, by where they are."
+    }
+  ],
+  "sections": [
+    {
+      "id": "overview",
+      "label": "Overview",
+      "kind": "overview"
+    },
+    {
+      "id": "bots",
+      "label": "Bots",
+      "kind": "custom",
+      "module": "bots",
+      "group": "Build"
+    },
+    {
+      "id": "numbers",
+      "label": "Numbers",
+      "kind": "custom",
+      "module": "numbers",
+      "group": "Build"
+    },
+    {
+      "id": "settings",
+      "label": "Settings",
+      "kind": "custom",
+      "group": "Build",
+      "admin": true
+    },
+    {
+      "id": "chats",
+      "label": "Live chats",
+      "kind": "custom",
+      "group": "Answer"
+    },
+    {
+      "id": "handovers",
+      "label": "Handovers",
+      "kind": "module",
+      "module": "handovers",
+      "group": "Answer"
+    },
+    {
+      "id": "contacts",
+      "label": "Contacts",
+      "kind": "module",
+      "module": "contacts",
+      "group": "Answer"
+    },
+    {
+      "id": "runs",
+      "label": "Runs",
+      "kind": "custom",
+      "group": "History"
+    },
+    {
+      "id": "messages",
+      "label": "Messages",
+      "kind": "module",
+      "module": "messages",
+      "group": "History"
+    },
+    {
+      "id": "log",
+      "label": "Event log",
+      "kind": "custom",
+      "group": "History"
+    }
+  ],
+  "reactions": [
+    {
+      "on": "integrations.deliveries.created",
+      "when": [
+        {
+          "field": "status",
+          "op": "in",
+          "value": [
+            "sent",
+            "delivered",
+            "read",
+            "failed"
+          ]
+        }
+      ],
+      "action": "update",
+      "module": "messages",
+      "set": {
+        "status": "$values.status",
+        "error": "$values.error",
+        "sentAt": "$values.sentAt",
+        "provider": "$values.provider",
+        "reference": "$values.reference"
+      }
+    },
+    {
+      "on": "integrations.deliveries.updated",
+      "when": [
+        {
+          "field": "status",
+          "op": "in",
+          "value": [
+            "sent",
+            "delivered",
+            "read",
+            "failed"
+          ]
+        }
+      ],
+      "action": "update",
+      "module": "messages",
+      "set": {
+        "status": "$values.status",
+        "error": "$values.error",
+        "sentAt": "$values.sentAt",
+        "provider": "$values.provider",
+        "reference": "$values.reference"
+      }
+    }
+  ]
+}

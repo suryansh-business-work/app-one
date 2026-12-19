@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { tile } from './fixtures.ts';
-import { changeLine, changeOf, formatDuration, formatFigure, personLabel, when } from './format.ts';
+import { changeLine, changeOf, formatDuration, formatFigure, originLabel, personLabel, when } from './format.ts';
 
 describe('figures', () => {
   it('writes durations in the largest short unit', () => {
@@ -28,6 +28,7 @@ describe('figures', () => {
     expect(changeLine(tile('a', 'A', 5, null)).text).toBe('No earlier figure to compare');
     expect(changeLine(tile('a', 'A', 10, 10))).toEqual({ text: 'Same as the period before', tone: 'neutral' });
     expect(changeLine(tile('a', 'A', 5, 10))).toEqual({ text: '-50% vs the period before', tone: 'bad' });
+    expect(changeLine(tile('a', 'A', 5, 10), 'year').text).toBe('-50% vs the same time last year');
   });
 
   it('names visitors by their device', () => {
@@ -39,5 +40,17 @@ describe('figures', () => {
     expect(when(null)).toBe('—');
     expect(when('not a time')).toBe('not a time');
     expect(when('2026-12-01T10:00:00Z')).toContain('2026');
+  });
+});
+
+describe('originLabel', () => {
+  it('words channels, places and devices', () => {
+    expect(originLabel('channel', 'ai')).toBe('AI assistants');
+    expect(originLabel('channel', 'new-one')).toBe('new-one');
+    expect(originLabel('country', 'IN')).toBe('India');
+    expect(originLabel('language', 'hi')).toBe('Hindi');
+    expect(originLabel('device', 'phone')).toBe('Phone');
+    expect(originLabel('campaign', 'Diwali')).toBe('Diwali');
+    expect([originLabel('os', ''), originLabel('os', '(none)')]).toEqual(['Not known', 'Not known']);
   });
 });

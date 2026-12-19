@@ -1,6 +1,5 @@
 /**
- * The candidate drawer (Duncit `CandidateDrawer.tsx`, `CandidateFacts.tsx`, `CandidateLinks.tsx`, `CandidateBreakdown.tsx`,
- * `CandidateEvidence.tsx`): score, outcome, duplicates, facts, sources, the breakdown, the evidence, what is still
+ * The candidate drawer: score, outcome, duplicates, facts, sources, the breakdown, the evidence, what is still
  * missing, the checks that could not run, and the decision. Reject and Add to CRM while it is new.
  */
 import { DetailDrawer, formatDateTime, Loading, PanelSection, ScoreRing, StatusChip } from '@dashapp/platform-ui';
@@ -89,8 +88,8 @@ export function CandidateDrawer({ org, id, onClose, onApprove, onReject, leadHre
               {data.facts.category && <Fact label="Category">{data.facts.category}</Fact>}
               {data.facts.phones.length > 0 && <Fact label="Phones">{data.facts.phones.join(', ')}</Fact>}
               {data.facts.emails.length > 0 && <Fact label="Emails">{data.facts.emails.join(', ')}</Fact>}
-              {data.facts.website && <Fact label="Website"><Link href={data.facts.website} target="_blank" rel="noreferrer">{data.facts.website}</Link></Fact>}
-              {data.facts.socialProfile && <Fact label="Social profile"><Link href={data.facts.socialProfile} target="_blank" rel="noreferrer">{data.facts.socialProfile}</Link></Fact>}
+              {data.facts.website && <Fact label="Website"><Link variant="body2" href={data.facts.website} target="_blank" rel="noreferrer">{data.facts.website}</Link></Fact>}
+              {data.facts.socialProfile && <Fact label="Social profile"><Link variant="body2" href={data.facts.socialProfile} target="_blank" rel="noreferrer">{data.facts.socialProfile}</Link></Fact>}
               {data.facts.description && <Fact label="Description">{data.facts.description}</Fact>}
             </Stack>
           </PanelSection>

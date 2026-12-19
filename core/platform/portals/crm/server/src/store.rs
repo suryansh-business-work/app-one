@@ -3,12 +3,13 @@
 
 use crate::quality::{self, Config};
 use crate::rules::CustomField;
-use crate::stages::{self, Stage};
+use crate::stages::{self, Pipeline, Pipelines};
 use futures::TryStreamExt;
 use mongodb::bson::{self, Bson, Document, doc};
 use mongodb::options::IndexOptions;
 use mongodb::{Collection, Database, IndexModel};
 use portal_engine::error::{ApiError, ApiResult};
+use portal_engine::records::Records;
 use serde_json::{Map, Value};
 
 pub const SETTINGS: &str = "crm_settings";
@@ -44,7 +45,9 @@ pub async fn ensure_indexes(db: &Database) -> Result<(), mongodb::error::Error> 
     crate::leads::website::ensure_indexes(db).await?;
     crate::leads::ai::ensure_indexes(db).await?;
     crate::leads::social::ensure_indexes(db).await?;
+    crate::leads::campaigns::ensure_indexes(db).await?;
     crate::leads::surveys::ensure_indexes(db).await?;
+    crate::leads::activity::ensure_indexes(db).await?;
     Ok(())
 }
 
@@ -122,28 +125,62 @@ pub async fn save_setting(
     Ok(revision + 1)
 }
 
-/// The organization's location list (the main Indian cities until an admin saves theirs) and its revision.
+/// The organization's location list and its revision. Until an admin saves theirs, one that works in rupees starts
+/// with the main Indian cities and any other with an empty list.
 pub async fn locations_of(
-    db: &Database,
+    records: &Records,
     org: &str,
 ) -> ApiResult<(Vec<crate::leads::places::Location>, i64)> {
-    let (data, revision) = setting(db, org, "locations").await?;
+    let (data, revision) = setting(&records.db, org, "locations").await?;
+    let list = data.and_then(|d| serde_json::from_value(d).ok());
     Ok((
-        data.and_then(|d| serde_json::from_value(d).ok())
-            .unwrap_or_else(crate::leads::places::defaults),
+        list.unwrap_or_else(|| {
+            if records.currency(org) == "INR" {
+                crate::leads::places::defaults()
+            } else {
+                Vec::new()
+            }
+        }),
         revision,
     ))
 }
 
-/// The organization's pipeline (the default one until an admin saves theirs) and its revision.
-pub async fn stages_of(db: &Database, org: &str) -> ApiResult<(Vec<Stage>, i64)> {
-    let (data, revision) = setting(db, org, "stages").await?;
-    Ok((
-        data.as_ref()
-            .and_then(stages::from_value)
-            .unwrap_or_else(stages::defaults),
-        revision,
-    ))
+/// The settings kind a pipeline is kept under: the shared one, or a lead type's own.
+pub fn stages_kind(lead_type: Option<&str>) -> String {
+    lead_type.map_or_else(|| "stages".to_owned(), |t| format!("stages:{t}"))
+}
+
+/// The organization's pipelines: the shared one (the default until an admin saves theirs) and the lead types' own.
+pub async fn pipelines_of(db: &Database, org: &str) -> ApiResult<Pipelines> {
+    let prefix = format!("{org}:stages");
+    let docs: Vec<Document> = coll(db, SETTINGS)
+        .find(doc! { "_id": { "$gte": &prefix, "$lt": format!("{org}:staget") } })
+        .await?
+        .try_collect()
+        .await?;
+    let mut out = Pipelines {
+        shared: Pipeline {
+            stages: stages::defaults(),
+            revision: 0,
+        },
+        own: std::collections::BTreeMap::new(),
+    };
+    for d in docs {
+        let Some(list) = stages::from_value(&to_json(d.get("data"))) else {
+            continue;
+        };
+        let p = Pipeline {
+            stages: list,
+            revision: int(&d, "revision"),
+        };
+        let kind = d.get_str("kind").unwrap_or_default();
+        if kind == "stages" {
+            out.shared = p;
+        } else if let Some(t) = kind.strip_prefix("stages:") {
+            out.own.insert(t.to_owned(), p);
+        }
+    }
+    Ok(out)
 }
 
 pub async fn fields_of(db: &Database, org: &str) -> ApiResult<(Vec<CustomField>, i64)> {
@@ -227,10 +264,6 @@ pub async fn published(db: &Database, org: &str, lead_type: &str) -> ApiResult<D
         .ok_or_else(|| ApiError::not_found("No published scoring model for this lead type."))
 }
 
-pub async fn draft(db: &Database, org: &str, lead_type: &str) -> ApiResult<Option<Document>> {
-    latest(db, org, lead_type, "draft").await
-}
-
 pub async fn versions(db: &Database, org: &str, lead_type: &str) -> ApiResult<Vec<Document>> {
     Ok(coll(db, QUALITY)
         .find(doc! { "org": org, "leadType": lead_type })
@@ -250,15 +283,6 @@ pub async fn next_version(db: &Database, org: &str, lead_type: &str) -> ApiResul
 }
 
 // ---- Evidence ----
-
-/// The evidence recorded for a lead: item key → `{ status, note, source, by, at, auto }`.
-pub async fn evidence(db: &Database, org: &str, lead: &str) -> ApiResult<Map<String, Value>> {
-    let d = coll(db, EVIDENCE)
-        .find_one(doc! { "_id": format!("{org}:{lead}") })
-        .await?;
-    Ok(d.and_then(|d| to_json(d.get("items")).as_object().cloned())
-        .unwrap_or_default())
-}
 
 pub async fn evidence_all(
     db: &Database,
@@ -282,23 +306,6 @@ pub async fn evidence_all(
             )
         })
         .collect())
-}
-
-pub async fn save_evidence(
-    db: &Database,
-    org: &str,
-    lead: &str,
-    items: &Map<String, Value>,
-    result: &Value,
-) -> ApiResult<()> {
-    coll(db, EVIDENCE)
-        .update_one(
-            doc! { "_id": format!("{org}:{lead}") },
-            doc! { "$set": { "org": org, "lead": lead, "items": to_bson(&Value::Object(items.clone()))?, "result": to_bson(result)?, "updatedAt": bson::DateTime::now() } },
-        )
-        .upsert(true)
-        .await?;
-    Ok(())
 }
 
 // ---- Stage history ----

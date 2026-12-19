@@ -1,22 +1,31 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { MongoServerError, ObjectId } from 'mongodb';
+import { MongoServerError, ObjectId, type WithId } from 'mongodb';
 import { passwordChangeSchema, signInSchema, signUpSchema } from './authSchemas.ts';
 import { getDb } from './db.ts';
 import { DUMMY_HASH, hashPassword, verifyPassword } from './password.ts';
 import { cookieSecurity, PUBLIC_MODE, requestIp, signupAllowed } from './publicMode.ts';
 import { describeDevice } from './userAgent.ts';
-import { clearSso, issueSso, signToken, SSO_TTL_SECONDS } from './platform/sso.ts';
+import { setupNeeded } from './account/orgSecurity.ts';
+import { checkSignUp, recordConsent } from './account/policy.ts';
+import { endSessions } from './account/sessions.ts';
+import { checkCurrentPassword } from './account/twoFactor.ts';
+import { seenSoon } from './platform/seen.ts';
+import { clearSso, issueSso, type SsoUser } from './platform/sso.ts';
 import { invited, isPlatformAdmin } from './platform/tenants.ts';
 import { HttpError, parseInput } from './validate.ts';
 
-export type PublicUser = { id: string; name: string; email: string; dob: string | null; photoVersion: number | null; createdAt: number };
+export type PublicUser = { id: string; name: string; email: string; phone: string | null; dob: string | null; photoVersion: number | null; createdAt: number };
 export type UserDoc = {
   _id: ObjectId; name: string; email: string; passwordHash: string; createdAt: Date; updatedAt: Date;
   dob?: string | null; photoUpdatedAt?: Date | null;
+  /** A number that was proved with a code (account/contact.ts). */
+  phone?: string | null;
 };
-type SessionDoc = { tokenHash: string; userId: ObjectId; createdAt: Date; lastSeenAt: Date; expiresAt: Date; userAgent: string };
-export type LoginOutcome = 'signup' | 'success' | 'failed';
+/** `app`: a sign-in of the mobile app, which holds a token of its own and never this session's. */
+export type SessionDoc = { tokenHash: string; userId: ObjectId; createdAt: Date; lastSeenAt: Date; expiresAt: Date; userAgent: string; ip?: string; app?: boolean };
+/** `code-needed`: the password was right and the second step did not follow (yet); `code-failed`: it was wrong. */
+export type LoginOutcome = 'signup' | 'success' | 'failed' | 'code-needed' | 'code-failed';
 export type LoginEventDoc = { userId: ObjectId; at: Date; outcome: LoginOutcome; ip: string; device: string; expiresAt: Date };
 
 const COOKIE = 'portal_session';
@@ -36,7 +45,7 @@ export const loginEvents = () => getDb().collection<LoginEventDoc>('loginEvents'
 
 export function toPublic(user: UserDoc): PublicUser {
   return {
-    id: user._id.toHexString(), name: user.name, email: user.email, dob: user.dob ?? null,
+    id: user._id.toHexString(), name: user.name, email: user.email, phone: user.phone ?? null, dob: user.dob ?? null,
     photoVersion: user.photoUpdatedAt ? user.photoUpdatedAt.getTime() : null, createdAt: user.createdAt.getTime(),
   };
 }
@@ -72,12 +81,18 @@ export function recordFailure(ip: string, accountKey: string): void {
   for (const key of [`a:${accountKey}`, `i:${ip}`]) failures.set(key, [...recentFailures(key, now), now]);
 }
 
-export async function recordLogin(req: IncomingMessage, userId: ObjectId, outcome: LoginOutcome): Promise<void> {
+/** After a new password: earlier wrong ones no longer count against the account. */
+export function clearFailures(accountKey: string): void {
+  failures.delete(`a:${accountKey}`);
+}
+
+export async function recordLogin(req: IncomingMessage, userId: ObjectId, outcome: LoginOutcome): Promise<ObjectId> {
   const at = new Date();
-  await loginEvents().insertOne({
+  const { insertedId } = await loginEvents().insertOne({
     userId, at, outcome, ip: clientIp(req), device: describeDevice(String(req.headers['user-agent'] ?? '')),
     expiresAt: new Date(at.getTime() + LOGIN_HISTORY_TTL_MS),
   });
+  return insertedId;
 }
 
 function readCookie(req: IncomingMessage): string | null {
@@ -98,41 +113,61 @@ function setCookie(res: ServerResponse, token: string, maxAgeSeconds: number): v
   res.setHeader('set-cookie', `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAgeSeconds}${cookieSecurity(PUBLIC_MODE)}`);
 }
 
-async function startSession(req: IncomingMessage, res: ServerResponse, userId: ObjectId): Promise<void> {
+/** Writes a new session down and answers its id and token. The app's sign-ins keep only the id. */
+export async function newSession(req: IncomingMessage, userId: ObjectId, ttlMs: number, { id = new ObjectId(), app = false } = {}): Promise<{ id: ObjectId; token: string }> {
   const token = randomBytes(32).toString('base64url');
   const now = new Date();
   await sessions().insertOne({
-    tokenHash: sha256(token), userId, createdAt: now, lastSeenAt: now,
-    expiresAt: new Date(now.getTime() + ABSOLUTE_TTL_MS), userAgent: String(req.headers['user-agent'] ?? '').slice(0, 300),
+    _id: id, tokenHash: sha256(token), userId, createdAt: now, lastSeenAt: now,
+    expiresAt: new Date(now.getTime() + ttlMs), userAgent: String(req.headers['user-agent'] ?? '').slice(0, 300), ip: clientIp(req), ...(app ? { app } : {}),
   });
-  setCookie(res, token, ABSOLUTE_TTL_MS / 1000);
-  const user = await users().findOne({ _id: userId });
-  if (user) refreshSso(res, user);
+  return { id, token };
 }
 
-/** Sets the organization portals' sign-in cookie for this person (core/platform/README.md "Sign-in"). */
-export function refreshSso(res: ServerResponse, user: UserDoc): void {
-  issueSso(res, { id: user._id.toHexString(), email: user.email, name: user.name, admin: isPlatformAdmin(user.email) }, PUBLIC_MODE.origin !== null);
+export async function startSession(req: IncomingMessage, res: ServerResponse, user: UserDoc): Promise<void> {
+  const { id, token } = await newSession(req, user._id, ABSOLUTE_TTL_MS);
+  setCookie(res, token, ABSOLUTE_TTL_MS / 1000);
+  await refreshSso(res, user, id);
+}
+
+export const ssoUser = (user: UserDoc, session: ObjectId): SsoUser => ({
+  id: user._id.toHexString(), email: user.email, name: user.name, admin: isPlatformAdmin(user.email), session: session.toHexString(),
+});
+
+/**
+ * Sets the organization portals' sign-in cookie for this person (core/platform/README.md "Sign-in"). While their
+ * organization still waits for a second step the cookie is taken away instead; the answer says what is missing.
+ */
+export async function refreshSso(res: ServerResponse, user: UserDoc, session: ObjectId) {
+  const setup = await setupNeeded(user);
+  if (setup) clearSso(res, PUBLIC_MODE.origin !== null);
+  else {
+    issueSso(res, ssoUser(user, session), PUBLIC_MODE.origin !== null);
+    seenSoon(user.email);
+  }
+  return setup;
 }
 
 export async function signUp(req: IncomingMessage, res: ServerResponse, body: unknown): Promise<PublicUser> {
   const input = parseInput(signUpSchema, body);
   if (!signupAllowed(PUBLIC_MODE, input.email) && !isPlatformAdmin(input.email) && !(await invited(input.email))) throw new HttpError(403, 'email: Sign-up on this portal is by invitation only');
+  await checkSignUp(input.email, input.dob ?? '');
   const now = new Date();
-  const doc: UserDoc = { _id: new ObjectId(), name: input.name, email: input.email, passwordHash: await hashPassword(input.password), createdAt: now, updatedAt: now, dob: null, photoUpdatedAt: null };
+  const doc: UserDoc = { _id: new ObjectId(), name: input.name, email: input.email, passwordHash: await hashPassword(input.password), createdAt: now, updatedAt: now, dob: input.dob || null, photoUpdatedAt: null };
   try {
     await users().insertOne(doc);
   } catch (error) {
     if (error instanceof MongoServerError && error.code === 11000) throw new HttpError(409, 'email: An account with this email already exists');
     throw error;
   }
+  await recordConsent(doc._id, clientIp(req), 'sign-up');
   await recordLogin(req, doc._id, 'signup');
-  await startSession(req, res, doc._id);
+  await startSession(req, res, doc);
   return toPublic(doc);
 }
 
-/** Checks an email and password (rate limited, timing-safe for unknown emails); answers the account. */
-async function checkPassword(req: IncomingMessage, body: unknown): Promise<UserDoc> {
+/** Checks an email and password (rate limited, timing-safe for unknown emails); answers the account. The caller writes the history line. */
+export async function checkPassword(req: IncomingMessage, body: unknown): Promise<UserDoc> {
   const input = parseInput(signInSchema, body);
   const ip = clientIp(req);
   assertNotRateLimited(ip, input.email);
@@ -143,52 +178,30 @@ async function checkPassword(req: IncomingMessage, body: unknown): Promise<UserD
     if (user) await recordLogin(req, user._id, 'failed');
     throw new HttpError(401, 'Email or password is incorrect');
   }
-  failures.delete(`a:${input.email}`);
-  await recordLogin(req, user._id, 'success');
+  clearFailures(input.email);
   return user;
-}
-
-export async function signIn(req: IncomingMessage, res: ServerResponse, body: unknown): Promise<PublicUser> {
-  const user = await checkPassword(req, body);
-  await startSession(req, res, user._id);
-  return toPublic(user);
-}
-
-/**
- * `POST /api/auth/token`: the mobile app's email and password sign-in. Answers the portals' sign-in token (the same
- * Ed25519 JWT as the SSO cookie, 12 hours) for the app to send as `Authorization: Bearer`.
- */
-export async function issueAppToken(req: IncomingMessage, body: unknown) {
-  const user = await checkPassword(req, body);
-  const admin = isPlatformAdmin(user.email);
-  const now = Math.floor(Date.now() / 1000);
-  const token = signToken({ id: user._id.toHexString(), email: user.email, name: user.name, admin }, now);
-  if (!token) throw new HttpError(503, 'Sign-in for the app is not set up on this server yet');
-  return { token, expiresAt: now + SSO_TTL_SECONDS, user: { email: user.email, name: user.name, admin } };
 }
 
 /** Changes the signed-in person's password after checking the current one; their other sessions end. */
 export async function changePassword(req: IncomingMessage, body: unknown): Promise<{ changed: true; signedOut: number }> {
   const user = await requireUserDoc(req);
   const input = parseInput(passwordChangeSchema, body);
-  if (!(await verifyPassword(input.currentPassword, user.passwordHash))) throw new HttpError(400, 'currentPassword: The password is incorrect');
+  await checkCurrentPassword(req, user, input.currentPassword);
   if (input.currentPassword === input.newPassword) throw new HttpError(400, 'newPassword: Choose a password different from the current one');
   await users().updateOne({ _id: user._id }, { $set: { passwordHash: await hashPassword(input.newPassword), updatedAt: new Date() } });
-  const current = currentTokenHash(req);
-  const removed = await sessions().deleteMany({ userId: user._id, ...(current ? { tokenHash: { $ne: current } } : {}) });
-  return { changed: true, signedOut: removed.deletedCount };
+  return { changed: true, signedOut: await endSessions(user, { except: currentTokenHash(req) }) };
 }
 
 export async function signOut(req: IncomingMessage, res: ServerResponse): Promise<{ signedOut: true }> {
-  const tokenHash = currentTokenHash(req);
-  if (tokenHash) await sessions().deleteOne({ tokenHash });
+  const open = await currentSession(req);
+  if (open) await endSessions(open.user, { only: open.session._id });
   setCookie(res, '', 0);
   clearSso(res, PUBLIC_MODE.origin !== null);
   return { signedOut: true };
 }
 
-/** Returns the signed-in user document, or null. Expires sessions after the idle or absolute timeout. */
-export async function currentUserDoc(req: IncomingMessage): Promise<UserDoc | null> {
+/** The caller's session and account, or null. Expires sessions after the idle or absolute timeout. */
+export async function currentSession(req: IncomingMessage): Promise<{ user: UserDoc; session: WithId<SessionDoc> } | null> {
   const tokenHash = currentTokenHash(req);
   if (!tokenHash) return null;
   const now = Date.now();
@@ -199,9 +212,14 @@ export async function currentUserDoc(req: IncomingMessage): Promise<UserDoc | nu
     return null;
   }
   if (now - session.lastSeenAt.getTime() > TOUCH_INTERVAL_MS) {
-    await sessions().updateOne({ tokenHash }, { $set: { lastSeenAt: new Date(now) } });
+    await sessions().updateOne({ tokenHash }, { $set: { lastSeenAt: new Date(now), ip: clientIp(req) } });
   }
-  return users().findOne({ _id: session.userId });
+  const user = await users().findOne({ _id: session.userId });
+  return user && { user, session };
+}
+
+export async function currentUserDoc(req: IncomingMessage): Promise<UserDoc | null> {
+  return (await currentSession(req))?.user ?? null;
 }
 
 export async function currentUser(req: IncomingMessage): Promise<PublicUser | null> {

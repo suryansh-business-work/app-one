@@ -3,8 +3,9 @@
 //! PBKDF2-HMAC-SHA256. Without a passphrase the file holds settings only, and imported connections ask for their
 //! secrets again.
 
+use crate::inbound;
 use crate::providers::{self, AuthKind};
-use crate::routes::{Ext, check_name, manager, settle_default, views};
+use crate::routes::{Ext, check_name, find, manager, settle_default, views};
 use crate::store::{self, Conn, Status};
 use axum::Json;
 use axum::extract::{Path, State};
@@ -113,6 +114,7 @@ pub async fn export(
             "name": conn.name,
             "config": conn.config,
             "portals": d.get_array("portals").map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect::<Vec<_>>()).unwrap_or_default(),
+            "notes": d.get_str("notes").unwrap_or_default(),
             "isDefault": d.get_bool("isDefault").unwrap_or(false),
             "active": d.get_bool("active").unwrap_or(true),
             "account": conn.account,
@@ -144,6 +146,8 @@ pub async fn export(
 pub struct ImportBody {
     file: Value,
     passphrase: String,
+    /// Only say what an upload would add and replace; nothing is saved.
+    preview: bool,
 }
 
 /// What one entry of the file says, checked.
@@ -152,6 +156,7 @@ struct Entry {
     name: String,
     config: Map<String, Value>,
     portals: Vec<String>,
+    notes: String,
     is_default: bool,
     active: bool,
     account: Map<String, Value>,
@@ -175,7 +180,8 @@ fn entry(v: &Value, seal: Option<&Sealer>) -> Result<Entry, String> {
                 .collect()
         })
         .unwrap_or_default();
-    if let Err(e) = check_name(&name, &portals) {
+    let notes = v["notes"].as_str().unwrap_or_default().trim().to_owned();
+    if let Err(e) = check_name(&name, &portals, &notes) {
         return Err(e
             .values()
             .filter_map(Value::as_str)
@@ -219,6 +225,7 @@ fn entry(v: &Value, seal: Option<&Sealer>) -> Result<Entry, String> {
         name,
         config,
         portals,
+        notes,
         is_default: v["isDefault"].as_bool().unwrap_or(false),
         active: v["active"].as_bool().unwrap_or(true),
         account: obj(&v["account"]),
@@ -272,6 +279,7 @@ pub async fn import(
         None
     };
     let (mut created, mut updated, mut skipped) = (0_u32, 0_u32, Vec::new());
+    let mut planned: Vec<Value> = Vec::new();
     let db = &state.records.db;
     for v in list {
         let label = v["name"].as_str().unwrap_or("(no name)").to_owned();
@@ -285,10 +293,23 @@ pub async fn import(
         let existing = store::coll(db)
             .find_one(doc! { "org": &org, "provider": &e.provider.id, "name": &e.name })
             .await?;
+        if b.preview {
+            // The same connection twice in one file: the second replaces the first.
+            let again = planned
+                .iter()
+                .any(|p| p["provider"] == e.provider.id.as_str() && p["name"] == e.name.as_str());
+            planned.push(json!({
+                "name": e.name,
+                "provider": e.provider.id,
+                "providerName": e.provider.name,
+                "action": if existing.is_some() || again { "replace" } else { "add" },
+            }));
+            continue;
+        }
         let id = match existing {
             Some(d) => {
                 let id = d.get_str("_id").unwrap_or_default().to_owned();
-                let mut set = doc! { "config": bson::to_document(&e.config).unwrap_or_default(), "portals": &e.portals, "active": e.active, "updatedAt": store::now() };
+                let mut set = doc! { "config": bson::to_document(&e.config).unwrap_or_default(), "portals": &e.portals, "notes": &e.notes, "active": e.active, "updatedAt": store::now() };
                 if let Some(s) = &e.secrets {
                     let mut secrets = store::open(&ext.vault, &d)
                         .map(|c| c.secrets)
@@ -323,6 +344,7 @@ pub async fn import(
                     name: &e.name,
                     config: &e.config,
                     portals: &e.portals,
+                    notes: &e.notes,
                     active: e.active,
                     by: &user.email,
                 };
@@ -342,12 +364,26 @@ pub async fn import(
             }
         };
         settle_default(&state, &org, e.provider.slot(), &id, e.is_default).await?;
+        let saved = find(&state, &org, &id).await?;
+        inbound::tell_number(&ext, &state.records, &saved, "updated").await;
+    }
+    let secrets = if seal.is_some() {
+        "restored"
+    } else if sealed {
+        "passphrase-needed"
+    } else {
+        "left-out"
+    };
+    if b.preview {
+        return Ok(Json(
+            json!({ "planned": planned, "skipped": skipped, "secrets": secrets }),
+        ));
     }
     Ok(Json(json!({
         "created": created,
         "updated": updated,
         "skipped": skipped,
-        "secrets": if seal.is_some() { "restored" } else if sealed { "passphrase-needed" } else { "left-out" },
+        "secrets": secrets,
         "connections": views(&state, &ext, &org).await?,
     })))
 }

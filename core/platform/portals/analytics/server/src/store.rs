@@ -4,6 +4,7 @@
 
 use crate::ingest::{SessionDelta, StoredEvent};
 use crate::product::{Ev, Sess};
+use crate::visit::Visit;
 use futures::TryStreamExt;
 use mongodb::bson::{Bson, DateTime, Document, doc};
 use mongodb::options::IndexOptions;
@@ -27,7 +28,7 @@ pub fn coll(db: &Database, name: &str) -> mongodb::Collection<Document> {
     db.collection::<Document>(name)
 }
 
-fn index(keys: Document, unique: bool) -> IndexModel {
+pub fn index(keys: Document, unique: bool) -> IndexModel {
     IndexModel::builder()
         .keys(keys)
         .options(IndexOptions::builder().unique(unique).build())
@@ -43,6 +44,10 @@ pub async fn ensure_indexes(db: &Database) -> Result<(), mongodb::error::Error> 
             index(doc! { "orgId": 1, "sessionId": 1, "occurredAt": 1 }, false),
             index(doc! { "orgId": 1, "userId": 1, "occurredAt": -1 }, false),
             index(doc! { "orgId": 1, "deviceId": 1, "occurredAt": -1 }, false),
+            index(
+                doc! { "orgId": 1, "screenName": 1, "occurredAt": -1 },
+                false,
+            ),
         ])
         .await?;
     coll(db, SESSIONS)
@@ -50,6 +55,7 @@ pub async fn ensure_indexes(db: &Database) -> Result<(), mongodb::error::Error> 
             index(doc! { "orgId": 1, "sessionId": 1 }, true),
             index(doc! { "orgId": 1, "startedAt": -1 }, false),
             index(doc! { "orgId": 1, "userId": 1, "startedAt": -1 }, false),
+            index(doc! { "orgId": 1, "deviceId": 1, "startedAt": 1 }, false),
         ])
         .await?;
     coll(db, KEYS)
@@ -66,7 +72,16 @@ pub async fn ensure_indexes(db: &Database) -> Result<(), mongodb::error::Error> 
     coll(db, MAIL_SETTINGS)
         .create_index(index(doc! { "orgId": 1 }, true))
         .await?;
-    Ok(())
+    crate::activity::ensure_indexes(db).await?;
+    crate::worktime::ensure_indexes(db).await?;
+    crate::dashboards::ensure_indexes(db).await?;
+    coll(db, crate::history::VERSIONS)
+        .create_index(index(doc! { "orgId": 1, "version": 1 }, true))
+        .await?;
+    coll(db, crate::access::GRANTS)
+        .create_index(index(doc! { "orgId": 1, "email": 1, "endsAt": -1 }, false))
+        .await?;
+    crate::health::ensure_indexes(db).await
 }
 
 /// An organization the super-admin deleted: its keys stop working and its mails stop. Its data stays until purged,
@@ -123,6 +138,13 @@ pub fn uuid_like() -> String {
     hex::encode(b)
 }
 
+/// Two requests that make the same document at once: one wins, the other is told so.
+pub fn is_duplicate(e: &mongodb::error::Error) -> bool {
+    use mongodb::error::{ErrorKind, WriteFailure};
+    matches!(e.kind.as_ref(), ErrorKind::Write(WriteFailure::WriteError(w)) if w.code == 11000)
+        || matches!(e.kind.as_ref(), ErrorKind::Command(c) if c.code == 11000)
+}
+
 /// Stores a batch, one upsert per (device, client id); answers the events that were new.
 pub async fn store_events(
     db: &Database,
@@ -139,9 +161,13 @@ pub async fn store_events(
                 doc! { "$setOnInsert": event_doc(org, source, e) },
             )
             .upsert(true)
-            .await?;
-        if r.upserted_id.is_some() {
-            fresh.push(e.clone());
+            .await;
+        match r {
+            Ok(r) if r.upserted_id.is_some() => fresh.push(e.clone()),
+            Ok(_) => {}
+            // The same event in two requests at once: the other one stored it.
+            Err(e) if is_duplicate(&e) => {}
+            Err(e) => return Err(e),
         }
     }
     Ok(fresh)
@@ -190,8 +216,44 @@ fn screen_fields(set: &mut Document, at: Option<&crate::ingest::ScreenAt>, kind:
     );
 }
 
+/// How the visit arrived is told once: the first batch that says so decides, and its fields stay together.
+fn visit_fields(set: &mut Document, v: &Visit, browser: bool) {
+    let told = doc! { "$gt": [{ "$ifNull": ["$channel", ""] }, ""] };
+    for (field, value) in [
+        ("channel", &v.channel),
+        ("source", &v.source),
+        ("medium", &v.medium),
+        ("campaign", &v.campaign),
+        ("term", &v.term),
+        ("content", &v.content),
+        ("referrer", &v.referrer),
+        ("landing", &v.landing),
+    ] {
+        let kept = doc! { "$ifNull": [format!("${field}"), ""] };
+        set.insert(
+            field,
+            doc! { "$cond": [told.clone(), kept, lit(value.as_str())] },
+        );
+    }
+    set.insert("country", or_keep(&v.country, "country"));
+    set.insert("language", or_keep(&v.language, "language"));
+    let (b, os) = if browser {
+        (v.browser.as_str(), v.os.as_str())
+    } else {
+        ("", "")
+    };
+    set.insert("browser", or_keep(b, "browser"));
+    set.insert("os", or_keep(os, "os"));
+}
+
 /// The update pipeline that folds one delta into its session: an upsert, so the first batch creates it.
-pub fn session_update(org: &str, source: &str, d: &SessionDelta) -> Vec<Document> {
+pub fn session_update(org: &str, source: &str, d: &SessionDelta, visit: &Visit) -> Vec<Document> {
+    // Only a browser's User-Agent describes the person's device; a server's describes the server.
+    let browser = matches!(d.platform.as_str(), "web" | "mweb");
+    let device = match (d.device_type.as_str(), browser) {
+        ("", true) => visit.device.as_str(),
+        (told, _) => told,
+    };
     let first = DateTime::from_millis(d.first);
     let last = DateTime::from_millis(d.last);
     let mut set = doc! {
@@ -202,7 +264,7 @@ pub fn session_update(org: &str, source: &str, d: &SessionDelta) -> Vec<Document
         "platform": or_keep(&d.platform, "platform"),
         "appVersion": or_keep(&d.app_version, "appVersion"),
         "osVersion": or_keep(&d.os_version, "osVersion"),
-        "deviceType": or_keep(&d.device_type, "deviceType"),
+        "deviceType": or_keep(device, "deviceType"),
         "startedAt": { "$min": [{ "$ifNull": ["$startedAt", lit(first)] }, lit(first)] },
         "endedAt": { "$max": [{ "$ifNull": ["$endedAt", lit(last)] }, lit(last)] },
         "events": added("events", d.events),
@@ -212,6 +274,7 @@ pub fn session_update(org: &str, source: &str, d: &SessionDelta) -> Vec<Document
         "frustrationCount": added("frustrationCount", d.frustrations),
         "foregroundMs": added("foregroundMs", d.foreground),
     };
+    visit_fields(&mut set, visit, browser);
     screen_fields(&mut set, d.entry.as_ref(), "entry");
     screen_fields(&mut set, d.exit.as_ref(), "exit");
     vec![
@@ -225,30 +288,37 @@ pub async fn roll_up(
     org: &str,
     source: &str,
     deltas: &[SessionDelta],
+    visit: &Visit,
 ) -> Result<(), mongodb::error::Error> {
     let c = coll(db, SESSIONS);
     for d in deltas {
-        c.update_one(
-            doc! { "orgId": org, "sessionId": &d.session_id },
-            session_update(org, source, d),
-        )
-        .upsert(true)
-        .await?;
+        let fold = || {
+            c.update_one(
+                doc! { "orgId": org, "sessionId": &d.session_id },
+                session_update(org, source, d, visit),
+            )
+            .upsert(true)
+        };
+        match fold().await {
+            // Another request made the session in this moment: the second try adds to it.
+            Err(e) if is_duplicate(&e) => fold().await?,
+            other => other?,
+        };
     }
     Ok(())
 }
 
 // ---- Reads ----
 
-fn s(d: &Document, k: &str) -> String {
+pub fn s(d: &Document, k: &str) -> String {
     d.get_str(k).unwrap_or_default().to_owned()
 }
 
-fn ms(d: &Document, k: &str) -> i64 {
+pub fn ms(d: &Document, k: &str) -> i64 {
     d.get_datetime(k).map_or(0, |t| t.timestamp_millis())
 }
 
-fn int(d: &Document, k: &str) -> i64 {
+pub fn int(d: &Document, k: &str) -> i64 {
     match d.get(k) {
         Some(Bson::Int64(n)) => *n,
         Some(Bson::Int32(n)) => i64::from(*n),
@@ -298,6 +368,21 @@ pub fn sess_of(d: &Document) -> Sess {
         frustrations: int(d, "frustrationCount"),
         entry: s(d, "entryScreen"),
         exit: s(d, "exitScreen"),
+        visit: Visit {
+            channel: s(d, "channel"),
+            source: s(d, "source"),
+            medium: s(d, "medium"),
+            campaign: s(d, "campaign"),
+            term: s(d, "term"),
+            content: s(d, "content"),
+            referrer: s(d, "referrer"),
+            landing: s(d, "landing"),
+            browser: s(d, "browser"),
+            os: s(d, "os"),
+            device: String::new(),
+            country: s(d, "country"),
+            language: s(d, "language"),
+        },
     }
 }
 
@@ -309,7 +394,7 @@ pub struct Narrow {
 }
 
 impl Narrow {
-    fn apply(&self, f: &mut Document) {
+    pub fn apply(&self, f: &mut Document) {
         if let Some(p) = &self.platform {
             f.insert("platform", p);
         }
@@ -363,7 +448,8 @@ pub async fn events_between(
     Ok((rows.iter().map(ev_of).collect(), truncated))
 }
 
-/// Sessions that began in `[from, to)`, narrowed and matched by `extra`.
+/// Sessions that began in `[from, to)`, narrowed and matched by `extra`, newest first; and whether the read stopped
+/// at the cap.
 pub async fn sessions_between(
     db: &Database,
     org: &str,
@@ -371,7 +457,7 @@ pub async fn sessions_between(
     to: i64,
     narrow: &Narrow,
     extra: Document,
-) -> Result<Vec<Sess>, mongodb::error::Error> {
+) -> Result<(Vec<Sess>, bool), mongodb::error::Error> {
     let mut f = doc! { "orgId": org, "startedAt": { "$gte": DateTime::from_millis(from), "$lt": DateTime::from_millis(to) } };
     narrow.apply(&mut f);
     f.extend(extra);
@@ -382,7 +468,8 @@ pub async fn sessions_between(
         .await?
         .try_collect()
         .await?;
-    Ok(rows.iter().map(sess_of).collect())
+    let truncated = rows.len() as i64 >= MAX_ROWS;
+    Ok((rows.iter().map(sess_of).collect(), truncated))
 }
 
 /// The person each of these devices was last signed in on, over the whole kept history.
@@ -431,6 +518,22 @@ pub async fn owners_for(
         .collect();
     owners.extend(device_owners(db, org, &unowned).await?);
     Ok(owners)
+}
+
+/// Device owners for a set of sessions.
+pub async fn session_owners(
+    db: &Database,
+    org: &str,
+    sessions: &[Sess],
+) -> Result<HashMap<String, String>, mongodb::error::Error> {
+    let devices: Vec<String> = sessions
+        .iter()
+        .filter(|s| s.user.is_none())
+        .map(|s| s.device.clone())
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    device_owners(db, org, &devices).await
 }
 
 /// Of these people, the ones the app saw before `before`, by person or by device.

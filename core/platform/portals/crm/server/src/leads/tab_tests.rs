@@ -122,7 +122,7 @@ async fn site() -> String {
 }
 
 #[tokio::test]
-async fn reminders_calendar_with_follow_ups_and_duncit_rules() {
+async fn reminders_calendar_with_follow_ups_and_rules() {
     let w = world(false).await;
     let id = w.lead(json!({ "nextFollowUp": "2026-12-20" })).await;
     let (s, v) = w

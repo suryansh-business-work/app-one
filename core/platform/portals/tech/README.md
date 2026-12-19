@@ -8,46 +8,194 @@ Engineering issues, releases and incidents, plus the technical records an organi
 
 | Module | What it holds |
 | --- | --- |
-| `issues`, `releases`, `incidents` | Engineering work, versions shipped, outages (Support bug tickets become issues by reaction). |
-| `status-reports` | Reports of something not working, with screenshots. |
+| `issues`, `releases` | Engineering work and versions shipped (Support bug tickets become issues by reaction). |
+| `monitors`, `incidents`, `maintenance` | Addresses checked around the clock, outages with their updates, planned work. `public` puts each on the status page. |
+| `error-groups` | The errors of the organization's own apps, the same one counted together (written by the extension, from the Logs portal's events). |
+| `status-reports` | Reports of something not working, with screenshots; visitors of the status page write them too. |
 | `runtime-errors` | Errors, crashes and warnings the apps report. |
 | `feature-flags` | Flags with a group (one level deep), rollout share, environments and email/domain targeting. |
-| `package-updates` | Declared dependency ranges against the newest published version. |
+| `package-updates` | Declared dependency ranges (npm or crates.io) against the newest published version. |
 | `env-keys` | Configuration keys per service and environment, by name only. Values are never stored. |
 | `domains`, `dns-records`, `ssl-certificates` | Registrations, records (staging twins are named `staging.<host>`; a proxy target maps a host to a port), certificates. |
 | `rate-limit-rules`, `blocked-clients` | Limits per surface, app, operation or path; callers a rule blocked. |
-| `login-verifications` | Sign-in checks and the exceptions people ask for when one fails. |
-| `deletion-requests` | Account deletions, each waiting the organization's retention days. |
+| `login-verifications` | Sign-ins the organization's apps report, with shortened addresses, and the exceptions people ask for when a check fails. Written by the extension; members see their own. |
+| `deletion-requests` | Account deletions, each waiting the organization's retention days, closed once the person is gone from every place. |
 | `backups` | Database backups: when each ran, its size and where it is kept. |
+
+**The server itself is for dashapp's platform admins only.** Runtime health, package updates, environments, staging
+hosts, port mapping, certificates, rate limits (with systems and blocked clients), backups, server keys, the server and
+its database describe the one server every organization shares, so an organization's owners and admins do not see those sections and get 403 from
+their routes and records. Of the settings they see and change only their own (deletions, sign-ins and the status page). Portal health is for platform admins too.
+
+## Status page and monitors
+
+- The schedule `tech.monitors` runs every minute and asks each monitor that is due (every 1 to 60 minutes, at most 50
+  monitors per organization). Only public internet addresses are asked: an address that leads to a private network is
+  refused, also after a redirect or a changed DNS answer. Two failed checks in a row are an outage: it opens an
+  incident (`autoIncident`) unless planned work covers the service, and the first good check resolves that incident.
+- Results stay in `tech_monitor_state`, `tech_monitor_days` (uptime per day) and `tech_monitor_checks`, so a check
+  writes no record version. Going down and coming back publish `tech.monitor-changes.created`.
+- The same schedule starts and completes `maintenance` at its times.
+- The page itself is an engine link (`/s/<token>`, kind `status`), without sign-in. Owners and admins publish it, give
+  it a new address or take it offline. It shows public monitors, incidents and planned work only, and no internal
+  addresses, names of people or error texts. Visitors may report a problem when Settings allows it, with up to three
+  pictures (the browser makes them at most 240 KB each).
+
+## Problem reports
+
+`status-reports` holds what visitors and colleagues say is broken. Closing a report (resolved or dismissed) needs the
+words that help the next person (`resolution`), also when it is saved with the plain form, and keeps the moment
+(`closedAt`). From a report one incident and one issue are made and linked. Every step is a line of its history.
+
+## Sign-ins and exceptions
+
+An app reports each sign-in with a `sign-ins` key. When a check failed, the person may ask for an exception; an owner
+or admin who is not that person decides it once, and it counts for the hours set in Settings. The app asks
+`/sign-ins/check` before it lets somebody in. Records keep a shortened IP address; the whole one and the point on the map
+are in `tech_sign_in_details`, for owners and admins only, and whoever opens the log or one sign-in is written down
+(`tech_trail`). `tech.sign-ins` runs daily and deletes sign-ins and looks older than the organization keeps them.
+DashApp's own sign-in does not report here.
+
+## Account deletions
+
+The organization lists the places it keeps customers in (Settings). Each is ticked when the person is gone from it
+(`tech_deletion_ticks`); only then can the request be closed as deleted. At that moment Tech erases what it knows itself:
+the person's sign-ins, their name on reports and issues, their place in flag targeting and their table token. Other
+portals are places to tick: they hear `tech.deletion-requests.updated`, but Tech does not delete there. `tech.deletions`
+runs hourly, writes into the history that a day has come, and closes a due request by itself when Settings says so and
+every place is ticked.
+
+## Errors and releases
+
+`logs.error-reports.created` (one event per kind of error and batch, with a `fingerprint` and `count`) feeds
+`error-groups`. A resolved error that comes again opens by itself and counts as a regression; an ignored one stays
+ignored. "Create an issue" writes an issue here. "Create a bug" publishes `tech.bug-requests.created` with `title`,
+`description`, `severity`, `reportedBy`, `app`, `page`, `component`, `environment`, `release`, `fingerprint` and
+`error` (the group's id): the Tests portal can make its bug from it. dashapp's own `runtime-errors` stay apart.
+
+## Domains from the internet
+
+Once a day (`tech.domains`), and on "Check now", each domain is asked for its website and certificate, and the public
+registry service `rdap.org` for the end of its registration. Only the domain name is sent there.
+
+With the same schedule every DNS record is looked up at `dns.google` (DNS over HTTPS; only the host name is sent).
+`tech_dns_checks` keeps the answer next to the record: as written, different, not there, behind a proxy or no answer.
+The usual names of a domain can be looked up to write down the records nobody did. Nothing is changed at the provider.
+
+## Rate limits at work
+
+A server asks `POST /api/tech/v1/limits/check` before it answers a request, and answers 429 itself when it hears
+`allowed: false`. Only dashapp's platform team makes `limits` keys.
+
+```json
+{ "channel": "rest", "surface": "website", "app": "shop", "method": "POST", "path": "/login", "ip": "203.0.113.7", "userId": "…", "deviceId": "…", "roles": [] }
+```
+
+The answer is `{allowed, outcome, rule, message, retryAfter, headers}`: pass `headers` (`RateLimit-*`, `Retry-After`) and
+`message` on. Outcomes are `passed`, `over` (a rule that only watches), `limited`, `blocked`, `allow-listed`,
+`block-listed` and `off`. Counters live in the memory of this process, as the engine's own limiter does; a caller over a
+limit becomes a record of `blocked-clients` until its cool-off or window ends, so a restart forgets nobody, and a block
+written by hand counts too. Rules, settings and blocks are read again after 5 seconds, or at once when they change here.
+A server that gets no answer should let the request through.
+
+`tech.limits` runs every minute: it adds the counts to `tech_limit_hours` (kept 7 days), closes blocks whose time is up
+and deletes old ones after `logDays`. A rule with "Notify the team" publishes `tech.rate-limit-alerts.created` once an
+hour when it refused `alertAfter` requests; an alert rule in Logs sends that on.
+
+DashApp's own portals ask nobody: with "These rules count for DashApp's own portals too" on (settings, rate limits), the
+rules, settings and blocks go to every portal with `tech.traffic-rules.snapshot`, after each change and when a portal
+starts, and each portal counts in its own memory ("Rate limits" in `core/platform/README.md`). What they refuse comes back
+as `<portal>.blocked-requests.created` (a record of `blocked-clients` here, a blocked request in Logs) and
+`<portal>.traffic.snapshot` (the counts of a minute).
+
+## Lists that fill themselves
+
+`tech.upkeep` runs daily. It opens every host with a certificate record (wildcards are kept by hand) and writes down the
+issuer and dates it shows, and asks `registry.npmjs.org` and `crates.io` for the newest version of every package (only the
+package names are sent; 300 a run, the ones asked longest ago first). A project's packages come from its
+`package.json` or `Cargo.toml`. Key names come from an example `.env` (the browser sends the names alone) or from this
+server's keys file.
+
+## The server and its database
+
+`tech.server` runs every five minutes and keeps processor, memory and load (from `/proc`, which in a container is the
+machine's own) and disk (as MongoDB measures the disk it writes to) in `tech_server_samples` for 31 days. The advice on
+the page comes from plain rules over these readings. The database page shows the databases this portal's sign-in may
+see, with sizes and counts only.
+
+## API keys
+
+`dtk_…` keys, made by owners and admins, stored hashed and shown once. A key opens one thing:
+
+| Route | Use | Does |
+| --- | --- | --- |
+| `POST /api/tech/v1/flags` | `flags` | `{email?, environment?}` → `{flags: {key: true or false}}`. |
+| `POST /api/tech/v1/releases` | `releases` | `{release, environment?, status?, name?, notes?, releaseDate?}`: makes or updates that release. |
+| `POST /api/tech/v1/sign-ins` | `sign-ins` | `{email, outcome, method?, name?, app?, ip?, location?, latitude?, longitude?, accuracy?, device?, locationError?, exceptionReason?, attemptedAt?}` → `{id, allowed, exception, validUntil?, note?}`. |
+| `POST /api/tech/v1/sign-ins/check` | `sign-ins` | `{email}` → whether an exception lets this person in now. |
+| `POST /api/tech/v1/sign-ins/{id}/exception` | `sign-ins` | `{reason}`: the person asks for an exception after a failed sign-in. |
+| `POST /api/tech/v1/limits/check` | `limits` | One request in, whether it may pass out ("Rate limits at work"). |
+
+Send it as `Authorization: Bearer dtk_…`. Keep it on a server, not in a page.
+
+Without a key: `POST /api/tech/status/{token}/screenshots` takes one picture of a visitor of the status page as the whole
+body (10 a minute per visitor) and answers the id the report names in `screenshots`.
 
 ## Extension API (`/api/o/{org}/tech/...`)
 
 | Route | Does |
 | --- | --- |
 | `GET/POST flags`, `PUT/DELETE flags/{id}`, `POST flags/{id}/toggle` | Flags with their effective state; key rules, one-level groups, a group with children cannot be deleted. |
-| `GET flags/export`, `POST flags/import`, `POST flags/evaluate` | JSON file matched on keys; what one person gets and why (exclusions, targeting, stable rollout bucket). |
-| `GET expiry` | Days left and level for domains (30/90 days) and certificates (14/30 days); warns when auto-renew is off. |
-| `GET dns/staging?domain=`, `POST dns/staging/sync` | Production/staging host pairs; makes one host's staging records equal production's. |
+| `GET flags/export`, `POST flags/import`, `POST flags/evaluate` | JSON file matched on keys (`?preview=true` only says what would change); what one person gets and why (exclusions, targeting, stable rollout bucket). A `protected` flag is changed by owners and admins only. |
+| `GET status`, `POST/DELETE status/link` | The status page as visitors see it, its address and the open incidents; publishing and taking it offline (owners and admins). |
+| `GET monitors`, `GET monitors/{id}`, `POST monitors/{id}/check` | State, uptime and 90 days per monitor; one with its last checks and incidents; a check now (20 a minute). |
+| `GET/POST incidents/{id}/updates`, `PUT/DELETE incidents/{id}/updates/{update}` | The updates of an incident; posting one also moves the incident. |
+| `GET errors/summary`, `GET/PUT errors/{id}`, `POST errors/{id}/issue`, `POST errors/{id}/bug` | Errors per day and what is new; one error with its days; assigning, resolving, ignoring; an issue or a bug from it. |
+| `GET releases/compare` | Errors three days before and after each release, and which errors began with it. |
+| `POST domains/check` | Looks every domain up now (once a minute). |
+| `GET/POST dns/live` | Every DNS record with what the internet answered last; asks again now (4 a minute). |
+| `GET dns/found?domain=`, `POST dns/found` | The records of a domain nobody wrote down; writes the chosen ones down. |
+| `GET reports/summary`, `GET/PUT reports/{id}`, `POST reports/{id}/incident`, `POST reports/{id}/issue` | Figures of the problem reports; one with its history and like reports; moving it along; an incident or an issue from it. |
+| `GET/POST keys`, `DELETE keys/{id}` | API keys (owners and admins make and revoke them). |
+| `GET portals` | Platform admins: every portal's `/health` with its database, events and cache. |
+| `GET expiry` | What the last look-up found, and days left and level for domains (30/90 days) and certificates (14/30 days); warns when auto-renew is off. |
+| `GET dns/staging?domain=`, `POST dns/staging/sync`, `POST dns/staging/sync-all` | Production/staging host pairs; makes one host's, or every host's, staging records equal production's. |
+| `POST certificates/check` | Opens the listed hosts now; with `find`, also the hosts of DNS records nobody listed. |
 | `GET dns/routes` | Hosts with a proxy target, as host, location, address and port. |
-| `POST rate-limits/rules`, `PUT rate-limits/rules/{id}` | The rule editor's checks. |
-| `POST rate-limits/test`, `POST rate-limits/simulate`, `GET rate-limits/systems`, `POST blocked/{id}/lift` | Which rules count a request; a rule played against request times (fixed window, sliding window, token bucket, cool-off); systems; lifting a block. |
-| `GET settings`, `PUT settings/{rate-limits,authentication,deletions,backups}` | Organization settings (owners and admins change them). |
-| `GET/POST deletions`, `POST deletions/{id}/complete`, `POST deletions/{id}/reject` | Requests scheduled by the retention days, with days remaining; closing them. |
+| `POST rate-limits/rules`, `PUT/DELETE rate-limits/rules/{id}`, `POST rate-limits/rules/{id}/switch` | The rule editor's checks; deleting a rule; on or off. |
+| `GET rate-limits/stats` | The last 24 hours: requests and refusals per hour, per rule, and the busiest callers. |
+| `POST rate-limits/test`, `POST rate-limits/simulate`, `GET rate-limits/systems`, `POST blocked/{id}/lift`, `POST blocked/lift-all` | Which rules count a request; a rule played against request times (fixed window, sliding window, token bucket, cool-off); systems with their requests; lifting a block, or all. |
+| `GET settings`, `PUT settings/{rate-limits,authentication,deletions,sign-ins,backups,status-page}` | Organization settings (owners and admins change them). |
+| `GET/POST deletions`, `GET deletions/{id}`, `POST deletions/{id}/{complete,reject,cancel}`, `PUT deletions/{id}/schedule`, `POST deletions/{id}/places` | Requests scheduled by the retention days, with days remaining; one with its places, traces and history; closing, moving and ticking (owners and admins; anyone records and cancels). |
+| `GET sign-ins`, `GET sign-ins/{id}`, `GET sign-ins/seen` | Owners and admins: the sign-in log with search and figures, one sign-in with its whole address, and who looked. |
 | `GET backups/summary`, `POST backups/prune` | Last and next scheduled run at the organization's UTC offset, whether one is owed; expiring old scheduled backups. |
-| `GET runtime?hours=` | Totals, per app, failing routes and operations, hourly or daily trend and releases in the window (1 to 720 hours). |
-| `GET packages`, `POST packages/refresh`, `POST packages/check` | npm range grading (major, minor, patch, up to date, internal, unknown). |
-| `GET verifications`, `POST verifications/{id}/decide` | Exception requests; decided once, never by the person who asked. |
-| `GET environments` | Keys by service and environment: set, missing or not used. |
+| `GET runtime?hours=` | Totals, per app, failing routes and operations, hourly or daily trend and releases in the window (1 to 720 hours). `GET runtime/failures?page=` or `?operation=` opens one failing route. |
+| `GET packages`, `POST packages/refresh`, `POST packages/import`, `POST packages/check` | Grades (major, minor, patch, up to date, internal, unknown) and packages projects declare differently; asking the registries; a project's manifest `{project, text}`. |
+| `GET verifications`, `POST verifications/{id}/decide` | Exception requests (members: their own); decided once, never by the person who asked. |
+| `GET environments`, `POST environments/names`, `POST environments/server` | Keys by service and environment: set, missing or not used; adding names; comparing with this server's keys file. |
+| `GET server?days=`, `GET database?name=` | The machine now and over 1, 7 or 30 days, with advice; health, sizes and collections of the database. |
 | `GET/POST/DELETE table-token`, `GET /api/tech/table/{org}/{module}?token=` | A personal token (stored hashed, shown once) that reads a module's records as its owner. |
-
 | `GET secrets`, `POST secrets/{id}/reveal` | The server's keys (Server keys page): name, service, file, fingerprint; the value only on reveal. Platform admins only. |
 
 Settings live in `tech_settings` (one document per organization) and tokens in `tech_table_tokens`.
 
+## MCP tools
+
+Besides the engine's record tools: `status_page`, `publish_status_page` (confirmed), `monitors_now`,
+`check_monitor`, `post_incident_update`, `errors_summary`, `error_details`, `triage_error`,
+`create_issue_from_error`, `create_bug_from_error`, `releases_compared`, `domains_expiry`,
+`check_domains`, `check_flags`, `deletion_requests`, `deletion_request`, `record_deletion_request`,
+`cancel_deletion_request`, `reject_deletion_request`, `move_deletion_request`, `tick_deletion_place`,
+`complete_deletion_request` (confirmed), `sign_in_log`, `sign_in_details`, `sign_in_exceptions`,
+`decide_sign_in_exception` (confirmed), `problem_reports_summary`, `problem_report`, `move_problem_report`,
+`create_incident_from_report`, `create_issue_from_report`, `dns_seen`, `check_dns`, `find_dns_records`,
+`write_down_dns_records`, `api_keys`, `create_api_key` and `revoke_api_key` (both
+confirmed). Each asks for the same rights as its page.
+
 ## Server keys
 
 Every password, key and token `deploy.sh` generated (database and RabbitMQ passwords, MCP tokens, `INTEGRATIONS_KEY`, `PAYMENTS_KEY`,
-`HR_SEAL_KEY`, the sign-in signing key) for dashapp's platform admins. The keys belong to the whole server, so
+`HR_SEAL_KEY`, `FINANCE_SEAL_KEY`, `BANK_TRANSIT_KEY`, the sign-in signing key) for dashapp's platform admins. The keys belong to the whole server, so
 organization owners and admins get 403. `deploy.sh` rewrites them on every deploy into `platform/tech-secrets.list`
 (mode 400, owned by the container's user), mounted read-only at `TECH_SECRETS_FILE`. Values are read from that file
 only when revealed and are never stored in the database; each reveal is logged in `_secret_reveals` and shown on the
@@ -64,5 +212,5 @@ add the webhook `https://client.dashapp.cloud/api/client/razorpay/webhook` with 
 
 ## Tests
 
-- `server/src/*.rs`: unit tests for every calculation; `server/src/tests.rs`: the API end to end (needs `TEST_MONGODB_URI`).
+- `server/src/*.rs`: unit tests for every calculation; `server/src/*tests.rs`: the API end to end (needs `TEST_MONGODB_URI`).
 - `web/src/*.test.tsx`: the custom pages (`npx vitest run --root portals/tech/web` from `core/platform`).

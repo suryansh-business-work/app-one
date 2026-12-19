@@ -1,27 +1,116 @@
 //! The AI portal (ai.dashapp.cloud). The definition (`../portal.json`) holds the records: AI features, the prompt
 //! library, automation flows and their runs, usage limits and requests, upload checks and the log of every model
-//! call. This crate adds what records alone cannot do: the usage dashboards, the limit checks a call goes through
-//! before it runs, answering requests for more, the flow checks and test runs, and filing upload verdicts.
+//! call. This crate adds what records alone cannot do: filling that log from the other portals' events, the usage
+//! dashboards, the limit checks a call goes through before it runs, answering requests for more, the versions,
+//! reviews and public pages of prompts, the flow checks and test runs, and filing upload verdicts.
 
+mod allowances;
+mod assistant;
+mod automation;
+mod calls;
+mod desk;
 mod flows;
+mod intake;
+mod library;
 mod limits;
+mod mcp;
 mod monitor;
+mod prices;
 mod prompts;
+mod reports;
+mod reviews;
 mod routes;
+mod runs;
+mod scan;
 mod stats;
 #[cfg(test)]
 mod tests;
+mod uploads;
 mod util;
+mod versions;
 
-use portal_engine::extension::Extension;
+use portal_engine::ai::PromptDef;
+use portal_engine::error::ApiResult;
+use portal_engine::events::Envelope;
+use portal_engine::extension::{BoxFuture, Draft, Extension};
+use portal_engine::http::AppState;
+use portal_engine::links::PublicPage;
+use portal_engine::mcp::McpTool;
+use portal_engine::records::Records;
+use portal_engine::schedule::Schedule;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 pub struct Ai;
 
 impl Extension for Ai {
-    fn routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
-        routes::router(self)
+    fn init<'a>(&'a self, records: &'a Records) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            let fail = |e: mongodb::error::Error| e.to_string();
+            calls::ensure_indexes(records).await.map_err(fail)?;
+            intake::ensure_indexes(records).await.map_err(fail)?;
+            library::ensure_indexes(records).await.map_err(fail)?;
+            versions::ensure_indexes(records).await.map_err(fail)?;
+            assistant::ensure_indexes(records).await.map_err(fail)?;
+            runs::ensure_indexes(records).await.map_err(fail)
+        })
+    }
+
+    fn bindings(&self) -> Vec<String> {
+        intake::bindings()
+    }
+
+    fn on_event<'a>(
+        &'a self,
+        records: &'a Records,
+        ev: &'a Envelope,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(intake::on_event(records, ev))
+    }
+
+    /// The help knows the pages of every portal from what the portals say they are made of.
+    fn definitions(&self) -> bool {
+        true
+    }
+
+    fn before_write<'a>(
+        &'a self,
+        records: &'a Records,
+        draft: &'a mut Draft,
+    ) -> BoxFuture<'a, ApiResult<()>> {
+        prices::before_write(draft);
+        Box::pin(library::before_write(records, draft))
+    }
+
+    fn routes(self: Arc<Self>) -> axum::Router<AppState> {
+        routes::router().merge(assistant::routes::router())
+    }
+
+    fn mcp_tools(self: Arc<Self>) -> Vec<McpTool> {
+        mcp::tools()
+    }
+
+    fn schedules(self: Arc<Self>) -> Vec<Schedule> {
+        let day = Duration::from_secs(24 * 3600);
+        vec![
+            Schedule::every("ai.tidy-calls", day, calls::tidy),
+            Schedule::every("ai.flow-runs", Duration::from_secs(60), runs::resume),
+            Schedule::every("ai.upload-checks", Duration::from_secs(60), scan::waiting),
+        ]
+    }
+
+    fn ai_prompts(&self) -> Vec<PromptDef> {
+        let mut all = reviews::ai_prompts();
+        all.extend(assistant::turn::ai_prompts());
+        all.extend(assistant::help::ai_prompts());
+        all.extend(runs::ai_prompts());
+        all.extend(scan::ai_prompts());
+        all
+    }
+
+    fn public_pages(self: Arc<Self>) -> Vec<PublicPage> {
+        vec![library::public_page()]
     }
 }
 

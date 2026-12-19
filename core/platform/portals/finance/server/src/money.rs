@@ -74,7 +74,7 @@ pub fn compensation_status(amount: f64, compensated: f64, rejected: bool) -> &'s
 
 // ---- Rentals ----
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum RentalOutcome {
     Returned,
@@ -147,7 +147,9 @@ pub fn settle_rental(
 // ---- Profit calculator ----
 
 /// Who pays an expense out of what they were already paid.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default, schemars::JsonSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum Bearer {
     #[default]
@@ -156,7 +158,7 @@ pub enum Bearer {
     Supplier,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, Default)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, Default, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProfitExpense {
     pub key: String,
@@ -166,13 +168,41 @@ pub struct ProfitExpense {
     pub borne_by: Bearer,
 }
 
-/// One offering: `units` sold at `unit_price` (tax included), of which `free_units` are given away. The collection
+/// What a price holds already.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum PriceIncludes {
+    #[default]
+    Both,
+    Tax,
+    Commission,
+    None,
+}
+
+impl PriceIncludes {
+    /// Tax, platform fee.
+    fn parts(self) -> (bool, bool) {
+        (
+            matches!(self, Self::Both | Self::Tax),
+            matches!(self, Self::Both | Self::Commission),
+        )
+    }
+}
+
+/// One offering: `units` sold at `unit_price`, of which `free_units` are given away. The collection
 /// pays tax, the platform fee and the channel's cut; the supplier is paid its fixed `supplier_amount`, the partner
 /// keeps the rest; the business takes a commission from each. `batches` repeats the whole thing.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProfitInputs {
+    /// What the offering is called.
+    pub label: String,
     pub unit_price: f64,
+    /// What `unit_price` holds already: both (tax and the platform fee), tax, commission or none. The rest goes on
+    /// top of it.
+    pub price_includes: PriceIncludes,
     pub units: f64,
     pub free_units: f64,
     pub batches: f64,
@@ -188,7 +218,9 @@ pub struct ProfitInputs {
 impl Default for ProfitInputs {
     fn default() -> Self {
         Self {
+            label: String::new(),
             unit_price: 1000.0,
+            price_includes: PriceIncludes::Both,
             units: 30.0,
             free_units: 0.0,
             batches: 1.0,
@@ -294,11 +326,20 @@ pub fn calculate_profit(inputs: &ProfitInputs) -> ProfitResults {
     let total_units = whole(inputs.units).max(0);
     let batches = whole(inputs.batches).max(1);
     let payable = (total_units - whole(inputs.free_units).max(0)).max(0);
-    let amount = to_paise(inputs.unit_price) * payable;
+    let priced = to_paise(inputs.unit_price) * payable;
+    let (tax_inside, fee_inside) = inputs.price_includes.parts();
     let tax_pct = clamp_pct(inputs.tax_pct);
-    let tax = whole(amount as f64 * tax_pct / (100.0 + tax_pct));
-    let net = amount - tax;
-    let fee = pct_of(net, clamp_pct(inputs.platform_fee_pct));
+    let tax_in_price = if tax_inside {
+        whole(priced as f64 * tax_pct / (100.0 + tax_pct))
+    } else {
+        0
+    };
+    let fee = pct_of(priced - tax_in_price, clamp_pct(inputs.platform_fee_pct));
+    let on_top = if fee_inside { 0 } else { fee };
+    let net = priced - tax_in_price + on_top;
+    let tax = tax_in_price + pct_of(if tax_inside { on_top } else { net }, tax_pct);
+    // What customers pay in all.
+    let amount = net + tax;
     let pool = net - fee;
     let channel = pool.min(pct_of(pool, clamp_pct(inputs.channel_cut_pct)));
     let split = pool - channel;

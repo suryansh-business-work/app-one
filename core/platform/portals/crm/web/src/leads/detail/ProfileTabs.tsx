@@ -23,6 +23,7 @@ import Typography from '@mui/material/Typography';
 import type { ReactNode } from 'react';
 import type { Contact } from '../api.ts';
 import type { LeadValues } from '../api.ts';
+import { groupOn } from '../model.ts';
 import type { LeadView } from './api.ts';
 
 const join = (xs: readonly string[]) => xs.filter(Boolean).join(', ');
@@ -51,15 +52,17 @@ export function MapEmbed({ query }: Readonly<{ query: string }>) {
 function profileRows(v: LeadValues, view: LeadView): Array<[string, ReactNode]> {
   const p = view.profile;
   const rows: Array<[string, ReactNode]> = [['Lead type', view.labels.leadType], ['Category', v.category], ['Company', v.company]];
-  if (v.leadType === 'creator') {
+  if (groupOn(view.groups, 'online', v)) rows.push(['Handle', p.handle], ['Platform', view.labels.platform]);
+  if (groupOn(view.groups, 'creator', v)) {
     rows.push(
-      ['Handle', p.handle], ['Platform', view.labels.platform], ['Niches', join(p.niches)], ['Followers', num(p.followers)],
+      ['Niches', join(p.niches)], ['Followers', num(p.followers)],
       ['Engagement', p.engagementRate === null ? '' : `${p.engagementRate}%`], ['Collaboration types', join(p.collaborationTypes)], ['Rate card', p.rateCard],
       ['Profile links', p.profileLinks.length ? <Stack>{p.profileLinks.map((l) => <ExternalLink key={l} href={l} />)}</Stack> : ''],
     );
-  } else if (v.leadType === 'community') {
+  }
+  if (groupOn(view.groups, 'community', v)) {
     rows.push(
-      ['Community type', p.communityType], ['Platform', view.labels.platform], ['Members', num(p.members)], ['Meetup frequency', p.meetupFrequency],
+      ['Community type', p.communityType], ['Members', num(p.members)], ['Meetup frequency', p.meetupFrequency],
       ['Community link', p.communityLink ? <ExternalLink href={p.communityLink} /> : ''], ['Interests', join(p.interests)], ['Partnership interests', join(p.partnershipInterests)],
     );
   }
@@ -116,7 +119,7 @@ export function OverviewTab({ view, values, onOpenUser }: Readonly<{ view: LeadV
             {v.lostReason && <Typography variant="body2" color="text.secondary">Lost: {view.labels.lostReason}</Typography>}
           </Stack>
           {current?.exitCriteria && <Typography variant="body2" color="text.secondary">To move on: {current.exitCriteria}</Typography>}
-          <Typography variant="caption" color="text.secondary">A lead only moves forward. Change the stage from Edit.</Typography>
+          <Typography variant="caption" color="text.secondary">A lead only moves forward, with Change stage at the top of the page.</Typography>
         </Stack>
       </Card>
       <Card title="Stage history">

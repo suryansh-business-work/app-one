@@ -1,6 +1,6 @@
 import { formatDate } from '@dashapp/platform-ui';
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { screen, within } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { member, ME } from './fixtures.ts';
@@ -30,18 +30,20 @@ describe('Targets', () => {
     page();
     await userEvent.click(await screen.findByRole('button', { name: 'Report progress' }));
     const dialog = screen.getByRole('dialog');
-    await userEvent.type(within(dialog).getByLabelText('How much is done (%)'), '120');
     await userEvent.type(within(dialog).getByLabelText('What you achieved'), 'ok');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Send to HR' }));
-    expect(await within(dialog).findByText('Completion must be between 0 and 100')).toBeInTheDocument();
-    expect(within(dialog).getByText('Say what you achieved')).toBeInTheDocument();
-    await userEvent.clear(within(dialog).getByLabelText('How much is done (%)'));
-    await userEvent.type(within(dialog).getByLabelText('How much is done (%)'), '80');
+    expect(await within(dialog).findByText('Say what you achieved')).toBeInTheDocument();
+    fireEvent.change(within(dialog).getByLabelText('How much is done'), { target: { value: 80 } });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Add an achievement' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Send to HR' }));
+    expect(await within(dialog).findByText('Name it')).toBeInTheDocument();
+    await userEvent.type(within(dialog).getByLabelText('Achievement'), 'Big client');
+    await userEvent.type(within(dialog).getByLabelText('Details'), 'for a year');
     await userEvent.type(within(dialog).getByLabelText('Achieved value'), '8');
     await userEvent.type(within(dialog).getByLabelText('What you achieved'), ' and closed eight deals');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Send to HR' }));
     await screen.findByText('Close 10 deals · 2026-12');
-    expect(api.to(`POST ${ME}/targets/t1/submit`)[0]?.body).toEqual({ selfPercent: 80, achievedValue: 8, selfComment: 'ok and closed eight deals' });
+    expect(api.to(`POST ${ME}/targets/t1/submit`)[0]?.body).toEqual({ selfPercent: 80, achievedValue: 8, selfComment: 'ok and closed eight deals', achievements: [{ title: 'Big client', details: 'for a year' }], version: 1 });
   });
 
   it('shows a failed load with a retry', async () => {
@@ -65,14 +67,15 @@ describe('Targets', () => {
     expect(screen.getByText('One joined')).toBeInTheDocument();
   });
 
-  it('needs a completion figure, and closes without sending', async () => {
-    const api = mockApi({ [`GET ${ME}/records/targets`]: { items: [open] } });
+  it('lets a sent report be corrected until the review, and closes without sending', async () => {
+    const sent = record({ title: 'Hire two', month: '2026-12', status: 'submitted', selfPercent: 75, achievedValue: 1, reportNote: 'One joined', selfComment: 'One joined\n1. Ravi', achievements: '[{"title":"Ravi","details":""}]' }, { id: 't1', version: 4 });
+    const api = mockApi({ [`GET ${ME}/records/targets`]: { items: [sent] } });
     page();
-    await userEvent.click(await screen.findByRole('button', { name: 'Report progress' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Correct my report' }));
     const dialog = screen.getByRole('dialog');
-    await userEvent.type(within(dialog).getByLabelText('What you achieved'), 'Closed six deals');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Send to HR' }));
-    expect(await within(dialog).findByText('Completion must be between 0 and 100')).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('What you achieved')).toHaveValue('One joined');
+    expect(within(dialog).getByLabelText('Achievement')).toHaveValue('Ravi');
+    expect(within(dialog).getByLabelText('How much is done')).toHaveValue('75');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(api.to(`POST ${ME}/targets/t1/submit`)).toHaveLength(0);

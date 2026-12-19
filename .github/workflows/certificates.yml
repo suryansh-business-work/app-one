@@ -1,0 +1,39 @@
+name: Certificates
+# Checks the certificate of every public host on each push and every morning. With 5 days or fewer left it asks the
+# server to renew now, and fails if that did not help. The server itself renews twice a day (certbot.timer).
+on:
+  push:
+    branches: [staging, main]
+  schedule:
+    - cron: '30 3 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: certificates
+jobs:
+  certificates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        run: |
+          code=0; bash core/ci/certificates.sh || code=$?
+          [ "$code" -ne 3 ] || echo "renew=true" >> "$GITHUB_OUTPUT"
+          [ "$code" -eq 3 ] || exit "$code"
+      - name: Renew on the server and check again
+        if: steps.check.outputs.renew == 'true'
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "root@$DEPLOY_HOST" renew-certificates
+          rm -f ~/.ssh/deploy_key
+          sleep 5
+          bash core/ci/certificates.sh

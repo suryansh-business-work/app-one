@@ -34,7 +34,7 @@ describe('OrgSwitcher', () => {
   it('searches and keeps the section when switching', async () => {
     const user = userEvent.setup();
     renderAt('/o/acme/deals', 'deals');
-    await user.click(screen.getByRole('button', { name: 'Switch organization' }));
+    await user.click(screen.getByRole('button', { description: 'Switch organization' }));
     await user.type(screen.getByRole('textbox', { name: 'Search organizations' }), 'glo');
     expect(screen.queryByText('Initech')).not.toBeInTheDocument();
     await user.click(screen.getByText('Globex'));
@@ -44,7 +44,7 @@ describe('OrgSwitcher', () => {
   it('opens the overview of the new organization from the overview', async () => {
     const user = userEvent.setup();
     renderAt('/o/acme', 'overview');
-    await user.click(screen.getByRole('button', { name: 'Switch organization' }));
+    await user.click(screen.getByRole('button', { description: 'Switch organization' }));
     await user.click(screen.getByText('Initech'));
     expect(screen.getByTestId('where')).toHaveTextContent(/^\/o\/initech$/);
   });

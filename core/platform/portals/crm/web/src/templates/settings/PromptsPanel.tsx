@@ -1,16 +1,16 @@
 /**
  * Prompt Injection: the two prompts behind "Seed MJML with AI" and "Create / update with AI" (CRM only), each with
- * its placeholders, a character count, save and reset. Duncit's `PromptsPanel`.
+ * its placeholders, a character count, save and reset.
  */
-import { Card, Loading, notifyError, notifySuccess, Problem, useConfirm, usePortal } from '@dashapp/platform-ui';
+import { Card, Form, FormSubmit, FormText, Loading, notifyError, notifySuccess, Problem, useConfirm, usePortal, useSchemaForm } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import { useCallback, useEffect, useState } from 'react';
+import { promptSchema } from '../../schemas.ts';
 import { getPrompts, resetPrompt, savePrompt, type AiPrompt } from '../api.ts';
 
 const COPY: Record<string, { title: string; hint: string }> = {
@@ -18,36 +18,19 @@ const COPY: Record<string, { title: string; hint: string }> = {
   'crm.email_mjml.user': { title: 'Request format', hint: "How a request, the audience, brand images and the current template reach the AI." },
 };
 
-/** Why a prompt text cannot be saved, or null. */
-export function promptProblem(text: string, prompt: Pick<AiPrompt, 'required' | 'maxLength'>): string | null {
-  if (!text.trim()) return 'The prompt cannot be empty';
-  if (text.length > prompt.maxLength) return `Keep the prompt under ${prompt.maxLength} characters`;
-  const missing = prompt.required.filter((name) => !new RegExp(`\\{\\{\\s*${name.replace(/[.]/g, '\\.')}\\s*\\}\\}`).test(text));
-  if (missing.length) return `Keep ${missing.map((m) => `{{${m}}}`).join(', ')} in the prompt; the CRM fills them in.`;
-  return null;
-}
-
 function PromptCard({ prompt, canManage, onChange }: Readonly<{ prompt: AiPrompt; canManage: boolean; onChange: (p: AiPrompt) => void }>) {
   const { org } = usePortal();
   const confirm = useConfirm();
-  const [text, setText] = useState(prompt.content);
   const [busy, setBusy] = useState(false);
-  useEffect(() => setText(prompt.content), [prompt.content]);
-  const copy = COPY[prompt.key] ?? { title: prompt.name, hint: prompt.description };
-  const problem = promptProblem(text, prompt);
-  const dirty = text !== prompt.content;
-
-  const save = async () => {
-    setBusy(true);
-    try {
-      onChange(await savePrompt(org.slug, prompt.key, text, prompt.version));
+  const form = useSchemaForm(promptSchema(prompt), {
+    defaultValues: { content: prompt.content },
+    values: { content: prompt.content },
+    onSubmit: async ({ content }) => {
+      onChange(await savePrompt(org.slug, prompt.key, content, prompt.version));
       notifySuccess('Prompt saved');
-    } catch (e) {
-      notifyError(e instanceof Error ? e.message : 'Saving failed');
-    } finally {
-      setBusy(false);
-    }
-  };
+    },
+  });
+  const copy = COPY[prompt.key] ?? { title: prompt.name, hint: prompt.description };
 
   const reset = async () => {
     const yes = await confirm({ title: 'Reset this prompt?', message: 'Your edits to this prompt are replaced with the shipped default.', confirmLabel: 'Reset to default', destructive: true });
@@ -75,19 +58,19 @@ function PromptCard({ prompt, canManage, onChange }: Readonly<{ prompt: AiPrompt
           ))}
         </Stack>
       )}
-      <TextField
-        label="Prompt" fullWidth multiline minRows={prompt.role === 'system' ? 12 : 6} maxRows={28} value={text} disabled={!canManage || busy}
-        onChange={(e) => setText(e.target.value)}
-        error={dirty && Boolean(problem)}
-        helperText={dirty && problem ? problem : `${text.length} / ${prompt.maxLength} characters`}
-        slotProps={{ htmlInput: { 'aria-label': copy.title, style: { fontFamily: 'monospace', fontSize: 13 } } }}
-      />
-      {canManage && (
-        <Stack direction="row" spacing={1} sx={{ justifyContent: 'flex-end', mt: 1 }}>
-          <Button color="inherit" disabled={busy || prompt.isDefault} onClick={() => void reset()}>Reset to default</Button>
-          <Button variant="contained" disabled={busy || !dirty || Boolean(problem)} onClick={() => void save()}>Save prompt</Button>
-        </Stack>
-      )}
+      <Form form={form} spacing={1}>
+        <FormText
+          name="content" label="Prompt" multiline minRows={prompt.role === 'system' ? 12 : 6} maxRows={28} disabled={!canManage}
+          hint={`${form.watch('content').length} / ${prompt.maxLength} characters`}
+          slotProps={{ htmlInput: { 'aria-label': copy.title, style: { fontFamily: 'monospace', fontSize: 13 } } }}
+        />
+        {canManage && (
+          <Stack direction="row" spacing={1} sx={{ justifyContent: 'flex-end' }}>
+            <Button color="inherit" disabled={busy || form.busy || prompt.isDefault} onClick={() => void reset()}>Reset to default</Button>
+            <FormSubmit disabled={busy || !form.changed}>Save prompt</FormSubmit>
+          </Stack>
+        )}
+      </Form>
     </Card>
   );
 }

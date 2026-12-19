@@ -3,48 +3,163 @@
 
 mod adapters;
 mod ai;
+mod ai_catalogue;
+#[cfg(test)]
+mod ai_catalogue_tests;
+mod ai_defaults;
+mod ai_limits;
+#[cfg(test)]
+mod ai_limits_tests;
+#[cfg(test)]
+mod ai_tests;
+mod ai_tools;
 mod analytics;
+mod attachments;
+mod calls;
+mod carrier;
+#[cfg(test)]
+mod carrier_tests;
 mod chat;
 mod code;
 mod dispatch;
 mod domains;
 mod email;
+#[cfg(test)]
+mod email_tests;
+mod gateway;
+mod health;
+#[cfg(test)]
+mod health_tests;
 mod http;
+mod inbound;
+#[cfg(test)]
+mod inbound_tests;
+mod lookups;
+#[cfg(test)]
+mod lookups_tests;
+mod mailbox;
+#[cfg(test)]
+mod mailbox_tests;
 mod maps;
 mod messaging;
 #[cfg(test)]
+mod messaging_tests;
+#[cfg(test)]
 mod mock_tests;
+mod models;
 mod oauth;
+#[cfg(test)]
+mod oauth_tests;
+mod payments;
+#[cfg(test)]
+mod payments_tests;
+mod payments_tools;
+mod portals_map;
+#[cfg(test)]
+mod probe_tests;
 mod providers;
+mod push;
+#[cfg(test)]
+mod push_tests;
+mod razorpay;
+mod receipts;
+#[cfg(test)]
+mod receipts_tests;
+mod reconcile;
 mod requests;
 mod routes;
+#[cfg(test)]
+mod routes_tests;
+mod sends;
+#[cfg(test)]
+mod sends_tests;
+mod services;
+#[cfg(test)]
+mod services_tests;
+mod services_tools;
+mod shipping;
+#[cfg(test)]
+mod shipping_tests;
+mod shipping_tools;
+mod shiprocket;
+mod signatures;
+mod slack;
+mod social;
+#[cfg(test)]
+mod social_tests;
 mod storage;
 mod store;
 mod stores;
+mod stripe;
+mod template_shape;
+mod templates;
+#[cfg(test)]
+mod templates_tests;
+mod tools;
 mod transfer;
+#[cfg(test)]
+mod transfer_tests;
 mod vault;
 mod voice;
+mod webhooks;
+mod whatsapp;
+#[cfg(test)]
+mod workspace_tests;
 
 use portal_engine::events::Envelope;
 use portal_engine::extension::{BoxFuture, Extension};
+use portal_engine::mcp::McpTool;
 use portal_engine::records::Records;
+use portal_engine::schedule::Schedule;
+use portal_engine::seal::Sealer;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
+#[derive(Clone)]
 pub struct Integrations {
     pub vault: vault::Vault,
     pub ctx: http::Ctx,
+    /// How many questions to models and lookups run at once; the rest wait their turn.
+    pub asking: Arc<tokio::sync::Semaphore>,
+    /// How many customers' notifications go to their devices at once.
+    pub pushing: Arc<tokio::sync::Semaphore>,
+    /// Opens the bank accounts Finance sends along with a payout; without it none can be paid or checked.
+    pub transit: Option<Sealer>,
+    /// This portal's public address: where providers report what becomes of a message.
+    pub origin: String,
 }
+
+/// Questions to models answered at the same time.
+pub const ASKING: usize = 32;
+/// Customers notified at the same time.
+const PUSHING: usize = 8;
 
 impl Extension for Integrations {
     fn init<'a>(&'a self, records: &'a Records) -> BoxFuture<'a, Result<(), String>> {
-        Box::pin(async move { store::init(&records.db).await.map_err(|e| e.to_string()) })
+        Box::pin(async move {
+            let db = &records.db;
+            store::init(db).await.map_err(|e| e.to_string())?;
+            receipts::init(db).await.map_err(|e| e.to_string())?;
+            webhooks::init(db).await.map_err(|e| e.to_string())?;
+            calls::init(db).await.map_err(|e| e.to_string())?;
+            push::init(db).await.map_err(|e| e.to_string())?;
+            ai_limits::init(db).await.map_err(|e| e.to_string())?;
+            reconcile::init(db).await.map_err(|e| e.to_string())?;
+            shipping::init(db).await.map_err(|e| e.to_string())?;
+            payments::init(db).await.map_err(|e| e.to_string())?;
+            mailbox::init(db).await.map_err(|e| e.to_string())?;
+            sends::init(db).await.map_err(|e| e.to_string())
+        })
     }
 
     /// Send requests from other portals. The super admin's answers to integration requests (`superadmin.#`) come
     /// to every portal already.
     fn bindings(&self) -> Vec<String> {
-        dispatch::bindings()
+        let mut all = dispatch::bindings();
+        all.extend(push::bindings());
+        all.extend(ai_limits::bindings());
+        all
     }
 
     fn on_event<'a>(
@@ -53,8 +168,61 @@ impl Extension for Integrations {
         ev: &'a Envelope,
     ) -> BoxFuture<'a, Result<(), String>> {
         Box::pin(async move {
+            if ev.kind == inbound::SNAPSHOT {
+                return inbound::on_snapshot(self, records, ev).await;
+            }
             if ev.kind == requests::ANSWER {
                 return requests::answer(records, ev).await;
+            }
+            if ev.kind.starts_with("marketing.push-devices.") {
+                return push::on_device(self, records, ev).await;
+            }
+            if ai_limits::is_one(ev) {
+                return ai_limits::hear(&records.db, ev).await;
+            }
+            if dispatch::is_ai_request(ev) {
+                // A model takes up to two minutes: answer on the side, so codes and messages are not held up.
+                let (ext, records, ev) = (self.clone(), records.clone(), ev.clone());
+                tokio::spawn(async move {
+                    let _turn = ext.asking.clone().acquire_owned().await;
+                    if let Err(e) = dispatch::answer(&ext, &records, &ev).await {
+                        tracing::error!(org = %ev.org_id, request = %ev.id, error = %e, "answering an AI request failed");
+                    }
+                });
+                return Ok(());
+            }
+            if dispatch::is_lookup(ev) {
+                // On the side too: a mailbox's own server may keep an email check waiting for a minute.
+                let (ext, records, ev) = (self.clone(), records.clone(), ev.clone());
+                tokio::spawn(async move {
+                    if let Err(e) = dispatch::look_up(&ext, &records, &ev).await {
+                        tracing::error!(org = %ev.org_id, request = %ev.id, error = %e, "answering a lookup failed");
+                    }
+                });
+                return Ok(());
+            }
+            if ev.kind == social::REMOVALS {
+                return social::on_removal(self, records, ev).await;
+            }
+            if payments::is_request(ev) {
+                // A gateway may take a minute. What breaks off here is taken up again by the schedule.
+                let (ext, records, ev) = (self.clone(), records.clone(), ev.clone());
+                tokio::spawn(async move {
+                    if let Err(e) = payments::on_request(&ext, &records, &ev).await {
+                        tracing::error!(org = %ev.org_id, request = %ev.id, error = %e, "handling a payment request failed");
+                    }
+                });
+                return Ok(());
+            }
+            if shipping::is_request(ev) {
+                // Booking takes the courier several calls.
+                let (ext, records, ev) = (self.clone(), records.clone(), ev.clone());
+                tokio::spawn(async move {
+                    if let Err(e) = shipping::on_request(&ext, &records, &ev).await {
+                        tracing::error!(org = %ev.org_id, request = %ev.id, error = %e, "answering a courier request failed");
+                    }
+                });
+                return Ok(());
             }
             dispatch::handle(self, records, ev).await
         })
@@ -66,7 +234,105 @@ impl Extension for Integrations {
     }
 
     fn routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
-        routes::router(self)
+        routes::router(self.clone())
+            .merge(inbound::routes(self.clone()))
+            .merge(webhooks::routes(self.clone()))
+            .merge(templates::routes(self.clone()))
+            .merge(calls::routes(self.clone()))
+            .merge(carrier::routes(self.clone()))
+            .merge(slack::routes(self.clone()))
+            .merge(models::routes(self.clone()))
+            .merge(ai_catalogue::routes(self.clone()))
+            .merge(ai_defaults::routes(self.clone()))
+            .merge(whatsapp::routes(self.clone()))
+            .merge(reconcile::routes(self.clone()))
+            .merge(shipping::routes(self.clone()))
+            .merge(mailbox::routes(self.clone()))
+            .merge(portals_map::routes())
+            .merge(health::routes(self))
+    }
+
+    /// Where providers post the messages people send and what became of ours.
+    fn public_routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
+        webhooks::public_routes(self)
+    }
+
+    fn mcp_tools(self: Arc<Self>) -> Vec<McpTool> {
+        tools::tools(&self)
+    }
+
+    fn schedules(self: Arc<Self>) -> Vec<Schedule> {
+        let (sending, reading, asking, listing, following, opening, paying, settling, testing) = (
+            self.clone(),
+            self.clone(),
+            self.clone(),
+            self.clone(),
+            self.clone(),
+            self.clone(),
+            self.clone(),
+            self.clone(),
+            self,
+        );
+        vec![
+            Schedule::every("sends.retry", Duration::from_secs(20), move |records| {
+                let ext = sending.clone();
+                async move { sends::sweep(&ext, &records).await }
+            }),
+            Schedule::every("templates.sync", Duration::from_secs(300), move |records| {
+                let ext = reading.clone();
+                async move { templates::sweep(&ext, &records).await }
+            }),
+            Schedule::every(
+                "deliveries.reconcile",
+                Duration::from_secs(1800),
+                move |records| {
+                    let ext = asking.clone();
+                    async move { reconcile::sweep(&ext, &records).await }
+                },
+            ),
+            Schedule::every("models.sync", Duration::from_secs(900), move |records| {
+                let ext = listing.clone();
+                async move { ai_catalogue::sweep(&ext, &records).await }
+            })
+            .lease(Duration::from_secs(1800)),
+            Schedule::every("mailboxes.read", Duration::from_secs(60), move |records| {
+                let ext = opening.clone();
+                async move { mailbox::sweep(&ext, &records).await }
+            })
+            .lease(Duration::from_secs(900)),
+            Schedule::every(
+                "shipments.track",
+                Duration::from_secs(900),
+                move |records| {
+                    let ext = following.clone();
+                    async move { shipping::sweep(&ext, &records).await }
+                },
+            )
+            .lease(Duration::from_secs(1800)),
+            Schedule::every("payments.follow", Duration::from_secs(60), move |records| {
+                let ext = paying.clone();
+                async move { payments::sweep(&ext, &records).await }
+            })
+            .lease(Duration::from_secs(1800)),
+            Schedule::every(
+                "settlements.read",
+                Duration::from_secs(900),
+                move |records| {
+                    let ext = settling.clone();
+                    async move { payments::sweep_settlements(&ext, &records).await }
+                },
+            )
+            .lease(Duration::from_secs(1800)),
+            Schedule::every(
+                "connections.retest",
+                Duration::from_secs(600),
+                move |records| {
+                    let ext = testing.clone();
+                    async move { health::sweep(&ext, &records).await }
+                },
+            )
+            .lease(Duration::from_secs(1800)),
+        ]
     }
 }
 
@@ -102,12 +368,29 @@ fn main() -> ExitCode {
             std::env::var("PORT").unwrap_or_else(|_| "9116".into())
         )
     });
+    // A key that is there must be a right one; without it Finance pays by hand.
+    let transit = match Sealer::from_env(payments::TRANSIT) {
+        Ok(s) => Some(s),
+        Err(e) if std::env::var(payments::TRANSIT).is_ok_and(|v| !v.is_empty()) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+        Err(_) => None,
+    };
     voice::init(&origin, key.as_bytes());
     portal_engine::run_with(
         DEFINITION,
         Some(Arc::new(Integrations {
             vault,
-            ctx: http::Ctx::new(),
+            ctx: if dev {
+                http::Ctx::local()
+            } else {
+                http::Ctx::new()
+            },
+            asking: Arc::new(tokio::sync::Semaphore::new(ASKING)),
+            pushing: Arc::new(tokio::sync::Semaphore::new(PUSHING)),
+            transit,
+            origin,
         })),
     )
 }

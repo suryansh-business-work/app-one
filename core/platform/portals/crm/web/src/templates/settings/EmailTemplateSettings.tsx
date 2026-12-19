@@ -1,6 +1,6 @@
 /**
- * CRM › Settings › Email: the brand images, theme and AI instructions every CRM email uses, and the sender, as tabs
- * kept in `?selectedtab=`. Duncit's `email-templates/settings`.
+ * CRM › Settings › Email: the brand images, theme and AI instructions every CRM email uses, the sender, and incoming emails, as tabs
+ * kept in `?selectedtab=`.
  */
 import { Loading, Problem, SectionHeader, sectionPath, UrlTabs, usePortal } from '@dashapp/platform-ui';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
@@ -12,6 +12,7 @@ import { useNavigate } from 'react-router-dom';
 import { EmailSettings } from '../../EmailSettings.tsx';
 import { getSettings, type EmailSettingsView } from '../api.ts';
 import { BrandAssets } from './BrandAssets.tsx';
+import { IncomingMail } from './IncomingMail.tsx';
 import { PromptsPanel } from './PromptsPanel.tsx';
 import { ThemePanel } from './ThemePanel.tsx';
 
@@ -42,6 +43,7 @@ export function EmailTemplateSettings({ title }: Readonly<{ title: string }>) {
           { value: 'theme', label: 'Theme Configuration', content: <ThemePanel view={view} onSaved={load} /> },
           { value: 'prompts', label: 'Prompt Injection', content: <PromptsPanel /> },
           { value: 'sender', label: 'Sender', content: <EmailSettings title="Sender" /> },
+          { value: 'incoming', label: 'Incoming', content: <IncomingMail /> },
         ]}
       />
     );

@@ -1,6 +1,9 @@
 import { createTheme, type Theme } from '@mui/material/styles';
+import { DialogArea } from './kit/ScrollBox.tsx';
 
 export type Mode = 'light' | 'dark';
+/** How much room controls, tables and cards get: comfortable unless the person chose Compact. */
+export type Density = 'comfortable' | 'compact';
 
 /** Concrete colours of one mode, from the dashapp.cloud website (core/dashapp/website/src/styles/base/_tokens.scss). */
 export type Palette = {
@@ -39,36 +42,96 @@ export const palettes: Readonly<Record<Mode, Palette>> = {
 
 const kebab = (key: string) => key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
 
-/** `--dash-<token>` for every colour of a mode: CssBaseline puts the active mode's set on `:root`. */
-export function cssVariables(mode: Mode): Record<string, string> {
-  return Object.fromEntries(Object.entries(palettes[mode]).map(([k, v]) => [`--dash-${kebab(k)}`, v]));
+/** Phones, and tablets that are used with a finger. */
+export const TOUCH = '@media (max-width: 599.95px), (pointer: coarse)';
+/** The least height and width of what people tap most (buttons, menus), on touch screens. */
+const TAP = 44;
+
+/**
+ * Spacing of the comfortable density: `spacing(1)` stays 8px, and the steps above it grow with the screen, so a card's
+ * `p: 2` is 16px on a phone and 24px on a desktop.
+ */
+export function roomySpacing(factor: number | string): string {
+  if (typeof factor === 'string') return factor;
+  const size = Math.abs(factor);
+  const small = size * 8;
+  const large = size <= 1 ? small : small + Math.min(size - 1, 1) * 8;
+  const value = small === large ? `${small}px` : `clamp(${small}px, calc(${small}px + (100vw - 600px) * ${((large - small) / 600).toFixed(4)}), ${large}px)`;
+  return factor < 0 ? `calc(-1 * ${value})` : value;
+}
+
+/** What differs between the densities. */
+const SIZES = {
+  comfortable: {
+    spacing: roomySpacing, size: 'medium', dense: false, fontSize: 14,
+    button: 44, buttonSmall: 36, buttonPadding: '8px 18px', buttonPaddingSmall: '5px 12px', icon: 40, iconSmall: 36, toggle: 40, togglePadding: '3px 12px',
+    menuItem: 40, navItem: 44, tab: 48, chip: 28,
+    row: 52, cellPadding: '8px 16px', headSize: '0.8125rem', card: roomySpacing(2),
+    body1: '1rem', body2: '0.9375rem', caption: '0.8125rem', label: '0.9375rem',
+    h1: 'clamp(1.5rem, calc(1.25rem + 1vw), 1.75rem)', h2: '1.25rem', h3: '1.0625rem',
+    dialogTitle: `${roomySpacing(2)} ${roomySpacing(2)} 12px`, dialogContent: `20px ${roomySpacing(2)}`, dialogActions: `16px ${roomySpacing(2)}`, dialogTitleSize: '1.25rem',
+    header: '64px', headerPhone: '56px', nav: '264px', navIcons: '72px', section: roomySpacing(2.5), page: roomySpacing(2.5), alert: '6px 16px',
+  },
+  compact: {
+    spacing: 8, size: 'small', dense: true, fontSize: 13,
+    button: 30, buttonSmall: 28, buttonPadding: '4px 10px', buttonPaddingSmall: '3px 8px', icon: 30, iconSmall: 28, toggle: 28, togglePadding: '3px 7px',
+    menuItem: 32, navItem: 32, tab: 40, chip: 24,
+    row: 'auto', cellPadding: '6px 16px', headSize: '0.75rem', card: '12px',
+    body1: '0.9375rem', body2: '0.8125rem', caption: '0.75rem', label: '0.8125rem',
+    h1: '1.25rem', h2: '1.125rem', h3: '0.9375rem',
+    dialogTitle: '12px 16px', dialogContent: '12px 16px', dialogActions: '8px 16px', dialogTitleSize: '1rem',
+    header: '48px', headerPhone: '48px', nav: '220px', navIcons: '60px', section: '12px', page: '16px', alert: '0 16px',
+  },
+} as const;
+
+/** `--dash-<token>` for every colour of a mode and the frame's sizes: CssBaseline puts the active set on `:root`. */
+export function cssVariables(mode: Mode, density: Density = 'comfortable'): Record<string, string> {
+  const { header, nav, navIcons, section, page } = SIZES[density];
+  return {
+    ...Object.fromEntries(Object.entries(palettes[mode]).map(([k, v]) => [`--dash-${kebab(k)}`, v])),
+    '--dash-header': header, '--dash-nav': nav, '--dash-nav-icons': navIcons, '--dash-section': section, '--dash-page-padding': page,
+  };
 }
 
 type ColorTokens = { readonly [K in keyof Palette]: string };
+type FrameTokens = { readonly header: string; readonly nav: string; readonly navIcons: string; readonly section: string; readonly pagePadding: string };
 
 /**
  * Semantic tokens for `sx` and styles. Colours are CSS variables (`var(--dash-card)`), so one value follows the
  * active light or dark mode; never pass them to code that needs a concrete colour (Chart.js, canvas, MUI's
- * `alpha()`): use `palettes[theme.palette.mode]` there.
+ * `alpha()`): use `palettes[theme.palette.mode]` there. The frame's sizes follow the density the same way: the header's
+ * height, the menu's widths, the room between a page's sections and around the page.
  */
-export const tokens: ColorTokens & { radius: number; font: string; mono: string } = {
+export const tokens: ColorTokens & FrameTokens & { radius: number; font: string; mono: string } = {
   ...(Object.fromEntries(Object.keys(palettes.light).map((k) => [k, `var(--dash-${kebab(k)})`])) as ColorTokens),
+  header: 'var(--dash-header)', nav: 'var(--dash-nav)', navIcons: 'var(--dash-nav-icons)', section: 'var(--dash-section)', pagePadding: 'var(--dash-page-padding)',
   radius: 4,
   font: "'Inter Variable', 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
   mono: "ui-monospace, 'SFMono-Regular', 'Cascadia Mono', 'Segoe UI Mono', Menlo, Consolas, monospace",
 };
+
+/** `sx` of text that only screen readers get. */
+export const hiddenText = { position: 'absolute', width: '1px', height: '1px', overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' } as const;
 
 /** The concrete colours of the theme's mode. */
 export function paletteOf(theme: Theme): Palette {
   return palettes[theme.palette.mode === 'dark' ? 'dark' : 'light'];
 }
 
-/** Compact theme of one mode: small controls and dense tables by default, 4px corners, thin borders and no shadows. */
-export function makeTheme(mode: Mode): Theme {
+/**
+ * The theme of one mode and density, with thin borders, 4px corners and no shadows. Components leave sizes to it:
+ * a `size="small"` button is the smaller button of the density, and on touch screens every button, menu item and input
+ * is at least 44px high in both densities.
+ */
+export function makeTheme(mode: Mode, density: Density = 'comfortable'): Theme {
   const p = palettes[mode];
+  const d = SIZES[density];
+  const comfortable = density === 'comfortable';
+  const dense = { defaultProps: { dense: d.dense } };
+  const square = (size: number) => ({ minWidth: size, minHeight: size });
   return createTheme({
     palette: {
-      mode,
+      mode, contrastThreshold: 4.5,
       primary: { main: p.accent, dark: p.accentText, contrastText: p.onAccent },
       secondary: { main: p.violet, contrastText: mode === 'dark' ? p.page : '#ffffff' },
       error: { main: p.error },
@@ -80,22 +143,28 @@ export function makeTheme(mode: Mode): Theme {
       action: { hover: p.hover, selected: p.accentSoft },
     },
     shape: { borderRadius: tokens.radius },
-    spacing: 8,
+    spacing: d.spacing,
     typography: {
       fontFamily: tokens.font,
-      fontSize: 13,
-      h1: { fontSize: '1.25rem', fontWeight: 700, letterSpacing: '-0.01em' },
-      h2: { fontSize: '1.125rem', fontWeight: 700, letterSpacing: '-0.01em' },
-      h3: { fontSize: '0.9375rem', fontWeight: 600 },
-      h6: { fontSize: '0.9375rem', fontWeight: 600 },
-      subtitle2: { fontWeight: 600 },
-      button: { textTransform: 'none', fontWeight: 600 },
-      caption: { color: p.textMuted },
+      fontSize: d.fontSize,
+      h1: { fontSize: d.h1, fontWeight: 700, letterSpacing: '-0.01em', lineHeight: 1.25 },
+      // Page titles of the portals that were written with these two.
+      h4: { fontSize: d.h1, fontWeight: 700, letterSpacing: '-0.01em', lineHeight: 1.25 },
+      h5: { fontSize: d.h1, fontWeight: 700, letterSpacing: '-0.01em', lineHeight: 1.25 },
+      h2: { fontSize: d.h2, fontWeight: 700, letterSpacing: '-0.01em', lineHeight: 1.35 },
+      h3: { fontSize: d.h3, fontWeight: 600, lineHeight: 1.4 },
+      h6: { fontSize: d.h3, fontWeight: 600, lineHeight: 1.4 },
+      body1: { fontSize: d.body1, lineHeight: 1.5 },
+      body2: { fontSize: d.body2, lineHeight: 1.5 },
+      subtitle2: { fontSize: d.body2, fontWeight: 600, lineHeight: 1.5 },
+      button: { textTransform: 'none', fontWeight: 600, fontSize: d.label, lineHeight: 1.5 },
+      caption: { color: p.textMuted, fontSize: d.caption, lineHeight: 1.5 },
+      overline: { fontSize: d.caption, lineHeight: 1.6 },
     },
     components: {
       MuiCssBaseline: {
         styleOverrides: {
-          ':root': cssVariables(mode),
+          ':root': { ...cssVariables(mode, density), '@media (max-width: 599.95px)': { '--dash-header': d.headerPhone } },
           html: { colorScheme: mode },
           body: { backgroundColor: p.page },
           '*': { scrollbarWidth: 'thin', scrollbarColor: `${p.borderStrong} transparent` },
@@ -104,49 +173,134 @@ export function makeTheme(mode: Mode): Theme {
       },
       MuiPaper: { defaultProps: { elevation: 0 }, styleOverrides: { root: { backgroundImage: 'none' } } },
       MuiCard: { defaultProps: { variant: 'outlined' }, styleOverrides: { root: { borderColor: p.border } } },
-      MuiCardContent: { styleOverrides: { root: { padding: 12, '&:last-child': { paddingBottom: 12 } } } },
+      MuiCardContent: { styleOverrides: { root: { padding: d.card, '&:last-child': { paddingBottom: d.card } } } },
       MuiPopover: { defaultProps: { slotProps: { paper: { variant: 'outlined' } } } },
       MuiMenu: { defaultProps: { slotProps: { paper: { variant: 'outlined' } } } },
+      // MUI only pulses a focused button; a ring says where the keyboard is on every background.
+      MuiButtonBase: { styleOverrides: { root: { '&:focus-visible, &.Mui-focusVisible': { outline: `2px solid ${p.focus}`, outlineOffset: 1 } } } },
       MuiButton: {
-        defaultProps: { size: 'small', disableElevation: true },
+        defaultProps: { size: d.size, disableElevation: true },
         styleOverrides: {
           root: {
+            minHeight: d.button, padding: d.buttonPadding, fontSize: d.label,
             variants: [
-              { props: { variant: 'contained', color: 'inherit' }, style: { backgroundColor: p.button, color: p.onButton, '&:hover': { backgroundColor: p.buttonHover } } },
-              { props: { variant: 'outlined', color: 'inherit' }, style: { borderColor: p.borderStrong } },
+              { props: { size: 'small' }, style: { minHeight: d.buttonSmall, padding: d.buttonPaddingSmall, fontSize: comfortable ? '0.875rem' : d.label } },
+              // Main actions are the website's near-black button; the accent stays for links and highlights.
+              ...(['inherit', 'primary'] as const).flatMap((color) => [
+                { props: { variant: 'contained' as const, color }, style: { backgroundColor: p.button, color: p.onButton, '&:hover': { backgroundColor: p.buttonHover } } },
+                { props: { variant: 'outlined' as const, color }, style: { borderColor: p.borderStrong, color: p.text, '&:hover': { borderColor: p.text, backgroundColor: p.hover } } },
+              ]),
+              { props: { variant: 'text', color: 'primary' }, style: { color: p.accentText } },
+              { props: () => true, style: { [TOUCH]: { minHeight: TAP } } },
             ],
           },
         },
       },
-      MuiIconButton: { defaultProps: { size: 'small' } },
-      MuiToggleButton: { defaultProps: { size: 'small' }, styleOverrides: { root: { textTransform: 'none', paddingTop: 3, paddingBottom: 3 } } },
+      MuiIconButton: {
+        defaultProps: { size: d.size },
+        styleOverrides: {
+          root: {
+            ...square(d.icon),
+            variants: [
+              { props: { size: 'small' }, style: square(d.iconSmall) },
+              { props: () => true, style: { [TOUCH]: square(TAP) } },
+            ],
+          },
+        },
+      },
+      MuiToggleButton: {
+        defaultProps: { size: 'small' },
+        styleOverrides: { root: { textTransform: 'none', padding: d.togglePadding, fontSize: d.label, color: p.textSecondary, ...square(d.toggle), [TOUCH]: square(TAP) } },
+      },
       MuiTextField: { defaultProps: { size: 'small' } },
       MuiSelect: { defaultProps: { size: 'small' } },
       MuiFormControl: { defaultProps: { size: 'small' } },
-      MuiOutlinedInput: { styleOverrides: { root: { backgroundColor: p.card }, notchedOutline: { borderColor: p.borderStrong } } },
+      MuiFormHelperText: { styleOverrides: { root: { fontSize: d.caption, lineHeight: 1.5 } } },
+      MuiOutlinedInput: {
+        styleOverrides: {
+          root: {
+            backgroundColor: p.card, minHeight: comfortable ? TAP : undefined, [TOUCH]: { minHeight: TAP },
+            // The accent is red, which reads as an error around a field.
+            '&.Mui-focused:not(.Mui-error) .MuiOutlinedInput-notchedOutline': { borderColor: p.focus },
+          },
+          input: comfortable ? { variants: [{ props: ({ ownerState }) => !ownerState.multiline, style: { paddingTop: 10.5, paddingBottom: 10.5 } }] } : {},
+          notchedOutline: { borderColor: p.borderStrong, ...(comfortable && { '& legend': { fontSize: '0.8125em' } }) },
+        },
+      },
+      MuiFormLabel: { styleOverrides: { root: { '&.Mui-focused:not(.Mui-error)': { color: p.focus } } } },
+      MuiInputLabel: {
+        styleOverrides: {
+          outlined: comfortable ? {
+            transform: 'translate(14px, 10.5px) scale(1)',
+            '&.MuiInputLabel-shrink': { transform: 'translate(14px, -9px) scale(0.8125)', maxWidth: 'calc(123% - 32px)' },
+          } : { [TOUCH]: { '&:not(.MuiInputLabel-shrink)': { transform: 'translate(14px, 11px) scale(1)' } } },
+        },
+      },
+      MuiAutocomplete: {
+        styleOverrides: {
+          root: {
+            [TOUCH]: {
+              '& .MuiAutocomplete-endAdornment': { top: '50%', transform: 'translateY(-50%)' },
+              '&.MuiAutocomplete-hasPopupIcon .MuiOutlinedInput-root, &.MuiAutocomplete-hasClearIcon .MuiOutlinedInput-root': { paddingRight: 50 },
+              '&.MuiAutocomplete-hasPopupIcon.MuiAutocomplete-hasClearIcon .MuiOutlinedInput-root': { paddingRight: 94 },
+            },
+          },
+        },
+      },
       MuiTable: { defaultProps: { size: 'small' } },
       MuiTableCell: {
         styleOverrides: {
-          root: { borderColor: p.border, paddingTop: 6, paddingBottom: 6 },
-          head: { color: p.textSecondary, fontWeight: 600, fontSize: '0.75rem', backgroundColor: p.card, whiteSpace: 'nowrap' },
+          root: {
+            borderColor: p.border, padding: d.cellPadding, height: d.row, fontSize: d.body2, lineHeight: 1.5,
+            variants: [{ props: { padding: 'checkbox' }, style: { padding: '0 0 0 4px' } }],
+          },
+          head: { color: p.textSecondary, fontWeight: 600, fontSize: d.headSize, backgroundColor: p.card, whiteSpace: 'nowrap' },
         },
       },
-      MuiTablePagination: { styleOverrides: { toolbar: { minHeight: 40, paddingLeft: 8, flexWrap: 'wrap' }, spacer: { flexBasis: 0 } } },
-      MuiList: { defaultProps: { dense: true } },
-      MuiMenuItem: { defaultProps: { dense: true } },
-      MuiListItemButton: { defaultProps: { dense: true } },
-      MuiChip: { defaultProps: { size: 'small' }, styleOverrides: { root: { borderRadius: tokens.radius, fontWeight: 500 } } },
+      MuiTableSortLabel: { styleOverrides: { root: { minHeight: 24, [TOUCH]: square(TAP) } } },
+      MuiTablePagination: { styleOverrides: { toolbar: { minHeight: comfortable ? 52 : 40, paddingLeft: 8, flexWrap: 'wrap' }, spacer: { flexBasis: 0 } } },
+      MuiPaginationItem: { styleOverrides: { root: { [TOUCH]: square(TAP) } } },
+      MuiList: dense,
+      MuiMenuItem: { ...dense, styleOverrides: { root: { minHeight: d.menuItem, fontSize: d.body2, '&:focus-visible': { outlineOffset: -2 }, [TOUCH]: { minHeight: TAP } } } },
+      MuiListItemButton: { ...dense, styleOverrides: { root: { minHeight: d.navItem, '&:focus-visible': { outlineOffset: -2 }, [TOUCH]: { minHeight: TAP } } } },
+      MuiTabs: { styleOverrides: { root: { minHeight: d.tab }, scrollButtons: { [TOUCH]: { width: TAP } } } },
+      MuiTab: { styleOverrides: { root: { minHeight: d.tab, fontSize: d.label, '&.Mui-selected': { color: p.text }, '&:focus-visible': { outlineOffset: -2 }, [TOUCH]: { minHeight: TAP } } } },
+      MuiCheckbox: { styleOverrides: { root: { [TOUCH]: square(TAP) } } },
+      MuiSlider: { styleOverrides: { thumb: { [TOUCH]: { width: 24, height: 24 } } } },
+      MuiRadio: { styleOverrides: { root: { [TOUCH]: square(TAP) } } },
+      // A link inside a sentence stays text. One that stands alone (a cell, a value, or with its own text style) is at least 24px to tap.
+      MuiLink: {
+        styleOverrides: {
+          root: {
+            '&.MuiLink-button': { minHeight: 24 },
+            'td &, th &, dd &, &:not(.MuiTypography-inherit)': { display: 'inline-block', minHeight: 24, minWidth: 24, lineHeight: '24px' },
+            variants: [{ props: { color: 'primary' }, style: { color: p.accentText } }],
+          },
+        },
+      },
+      MuiChip: {
+        defaultProps: { size: 'small' },
+        styleOverrides: { root: { borderRadius: tokens.radius, fontWeight: 500, height: d.chip, '&.MuiChip-clickable': { [TOUCH]: square(TAP) } } },
+      },
       MuiAvatar: { styleOverrides: { rounded: { borderRadius: tokens.radius } } },
-      MuiAlert: { styleOverrides: { root: { paddingTop: 0, paddingBottom: 0, alignItems: 'center' } } },
-      MuiTooltip: { styleOverrides: { tooltip: { backgroundColor: p.button, color: p.onButton, fontSize: '0.75rem' } } },
-      MuiDialogTitle: { styleOverrides: { root: { fontSize: '1rem', fontWeight: 700, padding: '12px 16px' } } },
-      MuiDialogContent: { styleOverrides: { root: { padding: '12px 16px' } } },
-      MuiDialogActions: { styleOverrides: { root: { padding: '8px 16px' } } },
+      MuiAlert: { styleOverrides: { root: { padding: d.alert, alignItems: 'center', fontSize: d.body2 } } },
+      MuiTooltip: { styleOverrides: { tooltip: { backgroundColor: p.button, color: p.onButton, fontSize: d.caption } } },
+      MuiDialogTitle: { styleOverrides: { root: { overflowWrap: 'anywhere', fontSize: d.dialogTitleSize, fontWeight: 700, lineHeight: 1.35, padding: d.dialogTitle } } },
+      MuiDialogContent: {
+        defaultProps: { as: DialogArea } as object,
+        styleOverrides: { root: { padding: d.dialogContent, '&:focus-visible': { outlineOffset: -2 } } },
+      },
+      MuiDialogActions: { styleOverrides: { root: { padding: d.dialogActions } } },
     },
   });
 }
 
-export const themes: Readonly<Record<Mode, Theme>> = { light: makeTheme('light'), dark: makeTheme('dark') };
+/** The ready themes, by density and mode. */
+export const allThemes: Readonly<Record<Density, Readonly<Record<Mode, Theme>>>> = {
+  comfortable: { light: makeTheme('light'), dark: makeTheme('dark') },
+  compact: { light: makeTheme('light', 'compact'), dark: makeTheme('dark', 'compact') },
+};
+export const themes: Readonly<Record<Mode, Theme>> = allThemes.comfortable;
 
 /** The light theme (kept for code that imports `theme`). */
 export const theme = themes.light;

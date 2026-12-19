@@ -2,27 +2,35 @@
 //! every decision that moves money, and every setting, needs an owner or admin of the organization.
 
 use crate::Finance;
-use crate::dashboard::{self, Entry};
+use crate::accounts::{self, Account};
+use crate::bank;
+use crate::dashboard;
+use crate::ledger::LedgerQuery;
 use crate::money::{self, ProfitInputs, RentalOutcome, RentalRules, round2};
+use crate::payees;
 use crate::rules::{
     self, LedgerInput, LedgerRefund, RefundInput, ReleaseReview, TransferInput, WithdrawalDecision,
     flag, number, text,
 };
 use crate::startup::{self, Constants, Pay, Spend};
+use crate::tax;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{delete, get, post, put};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::http::AppState;
 use portal_engine::records::{Actor, Outcome, RecordView, Records};
+use portal_engine::seal::Sealer;
 use portal_engine::values::FieldErrors;
+use portal_engine::{tenancy, vault};
+use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub fn router(_ext: Arc<Finance>) -> Router<AppState> {
+pub fn router(ext: Arc<Finance>) -> Router<AppState> {
     Router::new()
         .route(
             "/o/{org}/finance/settings",
@@ -31,8 +39,15 @@ pub fn router(_ext: Arc<Finance>) -> Router<AppState> {
         .route("/o/{org}/finance/startup", get(startup_dashboard))
         .route("/o/{org}/finance/expense-options", get(expense_options))
         .route("/o/{org}/finance/ledger/dashboard", get(ledger_dashboard))
-        .route("/o/{org}/finance/ledger", post(ledger_create))
-        .route("/o/{org}/finance/ledger/{id}", put(ledger_update))
+        .route(
+            "/o/{org}/finance/ledger",
+            get(ledger_list).post(ledger_create),
+        )
+        .route("/o/{org}/finance/ledger/names", get(ledger_names))
+        .route(
+            "/o/{org}/finance/ledger/{id}",
+            put(ledger_update).delete(ledger_delete),
+        )
         .route("/o/{org}/finance/ledger/{id}/refunds", post(ledger_refund))
         .route(
             "/o/{org}/finance/ledger/{id}/refunds/{refund}",
@@ -43,10 +58,8 @@ pub fn router(_ext: Arc<Finance>) -> Router<AppState> {
             post(expense_review),
         )
         .route("/o/{org}/finance/expenses/{id}/paid", post(expense_paid))
-        .route(
-            "/o/{org}/finance/payments/{id}/refund",
-            post(payment_refund),
-        )
+        .route("/o/{org}/finance/expenses/summary", get(expense_summary))
+        .route("/o/{org}/finance/due", get(due_payments))
         .route("/o/{org}/finance/round-offs", get(round_offs))
         .route(
             "/o/{org}/finance/failed-payments/{id}/review",
@@ -66,6 +79,14 @@ pub fn router(_ext: Arc<Finance>) -> Router<AppState> {
             "/o/{org}/finance/withdrawals/{id}/settle",
             post(withdrawal_settle),
         )
+        .route(
+            "/o/{org}/finance/withdrawals/{id}/account",
+            post(withdrawal_account),
+        )
+        .route(
+            "/o/{org}/finance/transfers/{id}/account",
+            post(transfer_account),
+        )
         .route("/o/{org}/finance/accounts", get(accounts))
         .route("/o/{org}/finance/transfers", post(transfer_create))
         .route(
@@ -77,25 +98,34 @@ pub fn router(_ext: Arc<Finance>) -> Router<AppState> {
             post(payroll_release),
         )
         .route("/o/{org}/finance/payroll/{id}/return", post(payroll_return))
+        .route("/o/{org}/finance/payroll/{id}", get(payroll_page))
+        .route(
+            "/o/{org}/finance/payroll/{id}/salaries",
+            post(payroll_salaries),
+        )
+        .route("/o/{org}/finance/payroll/{id}/paid", post(payroll_paid))
         .route("/o/{org}/finance/rentals/{id}/close", post(rental_close))
         .route("/o/{org}/finance/profit/calculate", post(profit_calculate))
         .route("/o/{org}/finance/profit-scenarios", post(profit_save))
+        .route("/o/{org}/finance/profit-scenarios/{id}", put(profit_update))
         .route("/o/{org}/finance/new/{module}", post(intake))
+        // Seals and opens the account numbers money goes to.
+        .layer(Extension(ext.sealer.clone()))
 }
 
 // ---- Shared ----
 
-fn refuse(message: impl Into<String>) -> ApiError {
+pub(crate) fn refuse(message: impl Into<String>) -> ApiError {
     ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message)
 }
 
-fn one_error(field: &str, message: &str) -> ApiError {
+pub(crate) fn one_error(field: &str, message: &str) -> ApiError {
     let mut e = FieldErrors::new();
     e.insert(field.into(), message.into());
     ApiError::invalid(e)
 }
 
-fn check(errors: FieldErrors) -> ApiResult<()> {
+pub(crate) fn check(errors: FieldErrors) -> ApiResult<()> {
     if errors.is_empty() {
         Ok(())
     } else {
@@ -104,12 +134,19 @@ fn check(errors: FieldErrors) -> ApiResult<()> {
 }
 
 /// Any member of the organization with this portal: their email.
-async fn member(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<String> {
+pub(crate) async fn member(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<String> {
     Ok(state.org(headers, org).await?.0.email)
 }
 
+/// A member who may change things: not one who only reads (`access.rs`).
+pub(crate) async fn writer(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<String> {
+    let email = member(state, headers, org).await?;
+    crate::access::may_write(&state.records, org, &email).await?;
+    Ok(email)
+}
+
 /// An owner or admin of the organization (or a platform admin): their email.
-async fn manager(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<String> {
+pub(crate) async fn manager(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<String> {
     let (user, access) = state.org(headers, org).await?;
     if !user.admin && access.role == "member" {
         return Err(ApiError::forbidden(
@@ -119,11 +156,33 @@ async fn manager(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<
     Ok(user.email)
 }
 
-async fn every(records: &Records, org: &str, module: &str) -> ApiResult<Vec<RecordView>> {
+/// Refuses a decision on the actor's own money unless nobody else in the organization could decide it.
+pub(crate) async fn not_own(
+    records: &Records,
+    org: &str,
+    email: &str,
+    current: &RecordView,
+    owner: &str,
+    what: &str,
+) -> ApiResult<()> {
+    let owner = text(&current.values, owner).unwrap_or_default();
+    tenancy::not_your_own(&records.db, org, email, &owner, what).await
+}
+
+pub(crate) async fn every(
+    records: &Records,
+    org: &str,
+    module: &str,
+) -> ApiResult<Vec<RecordView>> {
     records.all(org, module, &Map::new()).await
 }
 
-async fn one(records: &Records, org: &str, module: &str, id: &str) -> ApiResult<RecordView> {
+pub(crate) async fn one(
+    records: &Records,
+    org: &str,
+    module: &str,
+    id: &str,
+) -> ApiResult<RecordView> {
     records
         .get(org, module, id)
         .await?
@@ -131,7 +190,7 @@ async fn one(records: &Records, org: &str, module: &str, id: &str) -> ApiResult<
         .ok_or_else(|| ApiError::not_found("That record no longer exists."))
 }
 
-async fn save(
+pub(crate) async fn save(
     records: &Records,
     org: &str,
     module: &str,
@@ -141,6 +200,7 @@ async fn save(
 ) -> ApiResult<RecordView> {
     let mut values = current.values.clone();
     values.extend(set);
+    let values = rules::stamped(module, values, Some(&current.values));
     match records
         .update(
             org,
@@ -161,27 +221,34 @@ async fn save(
     }
 }
 
-fn view(r: &RecordView) -> Value {
+pub(crate) fn view(r: &RecordView) -> Value {
     serde_json::to_value(r).unwrap_or(Value::Null)
 }
 
-fn status_of(r: &RecordView) -> String {
+pub(crate) fn status_of(r: &RecordView) -> String {
     text(&r.values, "status").unwrap_or_default()
 }
 
-fn obj(v: Value) -> Map<String, Value> {
+pub(crate) fn obj(v: Value) -> Map<String, Value> {
     match v {
         Value::Object(m) => m,
         _ => Map::new(),
     }
 }
 
-fn opt_text(s: &str) -> Value {
+/// A list kept as JSON text in a field of a record; empty when there is none.
+pub(crate) fn jsons<T: serde::de::DeserializeOwned>(r: &RecordView, key: &str) -> Vec<T> {
+    text(&r.values, key)
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+pub(crate) fn opt_text(s: &str) -> Value {
     let s = s.trim();
     if s.is_empty() { Value::Null } else { json!(s) }
 }
 
-fn fresh_id() -> String {
+pub(crate) fn fresh_id() -> String {
     let n = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
@@ -281,6 +348,28 @@ pub fn intake_values(
     Some(values)
 }
 
+/// A withdrawal's values with its account checked and written the one way it is kept.
+fn with_account(mut values: Map<String, Value>) -> ApiResult<Map<String, Value>> {
+    let word = |k: &str| text(&values, k).unwrap_or_default();
+    let account = accounts::tidy(&Account {
+        method: word("method"),
+        holder: word("accountHolder"),
+        number: word("accountNumber"),
+        ifsc: word("ifsc"),
+        upi: word("upiId"),
+    });
+    check(accounts::problems(&account))?;
+    for (key, value) in [
+        ("accountHolder", &account.holder),
+        ("accountNumber", &account.number),
+        ("ifsc", &account.ifsc),
+        ("upiId", &account.upi),
+    ] {
+        values.insert(key.into(), opt_text(value));
+    }
+    Ok(values)
+}
+
 #[derive(Deserialize)]
 struct NewBody {
     values: Map<String, Value>,
@@ -291,18 +380,23 @@ struct NewBody {
 /// be set by hand.
 async fn intake(
     State(state): State<AppState>,
+    Extension(sealer): Extension<Sealer>,
     headers: HeaderMap,
     Path((org, module)): Path<(String, String)>,
     Json(body): Json<NewBody>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let (user, access) = state.org(&headers, &org).await?;
+    crate::access::may_write(&state.records, &org, &user.email).await?;
     let manager = user.admin || access.role != "member";
     let values = intake_values(&module, body.values, manager)
         .ok_or_else(|| ApiError::not_found("New requests are not taken for this module."))?;
-    let saved = state
-        .records
-        .create(&org, &module, &values, None, &Actor::person(&user.email))
-        .await?;
+    let values = if module == "withdrawals" {
+        with_account(values)?
+    } else {
+        values
+    };
+    let actor = Actor::person(&user.email);
+    let saved = bank::create(&state.records, &sealer, &org, &module, values, &actor).await?;
     Ok((StatusCode::CREATED, Json(view(&saved))))
 }
 
@@ -349,9 +443,28 @@ async fn settings_record(records: &Records, org: &str) -> ApiResult<Option<Recor
     Ok(every(records, org, "settings").await?.into_iter().next())
 }
 
-async fn settings_of(records: &Records, org: &str) -> ApiResult<Map<String, Value>> {
+pub(crate) async fn settings_of(records: &Records, org: &str) -> ApiResult<Map<String, Value>> {
     let saved = settings_record(records, org).await?;
-    Ok(rules::effective_settings(saved.as_ref().map(|r| &r.values)))
+    Ok(effective(records, org, saved.as_ref().map(|r| &r.values)))
+}
+
+/// Saved settings over the defaults. A tax that was never named has the name it goes by in the organization's country,
+/// as far as its currency says.
+fn effective(
+    records: &Records,
+    org: &str,
+    saved: Option<&Map<String, Value>>,
+) -> Map<String, Value> {
+    let mut s = rules::effective_settings(saved);
+    if text(&s, "taxName").is_none() {
+        let name = if records.currency(org) == "INR" {
+            "GST"
+        } else {
+            "Tax"
+        };
+        s.insert("taxName".into(), json!(name));
+    }
+    s
 }
 
 async fn get_settings(
@@ -362,7 +475,7 @@ async fn get_settings(
     member(&state, &headers, &org).await?;
     let saved = settings_record(&state.records, &org).await?;
     Ok(Json(json!({
-        "settings": rules::effective_settings(saved.as_ref().map(|r| &r.values)),
+        "settings": effective(&state.records, &org, saved.as_ref().map(|r| &r.values)),
         "id": saved.as_ref().map(|r| r.id.clone()),
     })))
 }
@@ -374,12 +487,29 @@ async fn put_settings(
     Json(mut input): Json<Map<String, Value>>,
 ) -> ApiResult<Json<Value>> {
     let email = manager(&state, &headers, &org).await?;
-    check(rules::check_settings(&input))?;
-    if let Some(g) = input.get("gstin").and_then(Value::as_str) {
-        let g = g.trim().to_uppercase();
-        input.insert("gstin".into(), opt_text(&g));
+    let mut errors = rules::check_settings(&input);
+    let records = &state.records;
+    let before = settings_record(records, &org).await?;
+    if ["taxName", "gstRegistered", "gstin"]
+        .iter()
+        .any(|k| input.contains_key(*k))
+    {
+        for (key, upper) in [("gstin", true), ("taxName", false)] {
+            if let Some(v) = input.get(key).and_then(Value::as_str) {
+                let v = if upper {
+                    v.to_uppercase()
+                } else {
+                    v.to_owned()
+                };
+                input.insert(key.into(), opt_text(&v));
+            }
+        }
+        let mut next = effective(records, &org, before.as_ref().map(|r| &r.values));
+        next.extend(input.clone());
+        errors.extend(tax::check(&next, &records.currency(&org)));
     }
-    let saved = match settings_record(&state.records, &org).await? {
+    check(errors)?;
+    let saved = match before {
         Some(current) => save(&state.records, &org, "settings", &current, input, &email).await?,
         None => {
             let mut values = rules::setting_defaults();
@@ -391,16 +521,55 @@ async fn put_settings(
         }
     };
     Ok(Json(
-        json!({ "settings": rules::effective_settings(Some(&saved.values)), "id": saved.id }),
+        json!({ "settings": effective(records, &org, Some(&saved.values)), "id": saved.id }),
     ))
 }
 
 // ---- Startup dashboard ----
 
-fn day_of(v: &Map<String, Value>, key: &str) -> Option<String> {
+pub(crate) fn day_of(v: &Map<String, Value>, key: &str) -> Option<String> {
     text(v, key)
         .and_then(|s| s.get(..10).map(str::to_owned))
         .filter(|d| rules::is_day(d))
+}
+
+/// Everything the business spent, by day: ledger expenses less refunds, approved claims and released payroll.
+pub(crate) async fn spends(records: &Records, org: &str) -> ApiResult<Vec<Spend>> {
+    let mut all: Vec<Spend> = every(records, org, "ledger")
+        .await?
+        .iter()
+        .filter_map(|r| {
+            Some(Spend {
+                day: day_of(&r.values, "date")?,
+                amount: number(&r.values, "amount") - number(&r.values, "refundTotal"),
+            })
+        })
+        .collect();
+    all.extend(
+        every(records, org, "expenses")
+            .await?
+            .iter()
+            .filter(|r| matches!(status_of(r).as_str(), "approved" | "paid"))
+            .filter_map(|r| {
+                Some(Spend {
+                    day: day_of(&r.values, "date")?,
+                    amount: number(&r.values, "amount"),
+                })
+            }),
+    );
+    all.extend(
+        every(records, org, "payroll")
+            .await?
+            .iter()
+            .filter(|r| matches!(status_of(r).as_str(), "released" | "completed"))
+            .filter_map(|r| {
+                Some(Spend {
+                    day: day_of(&r.values, "payOn")?,
+                    amount: number(&r.values, "gross") + number(&r.values, "employer"),
+                })
+            }),
+    );
+    Ok(all)
 }
 
 async fn startup_dashboard(
@@ -430,40 +599,7 @@ async fn startup_dashboard(
             customer: text(&r.values, "customerEmail").or_else(|| text(&r.values, "customer")),
         })
         .collect();
-    let mut spends: Vec<Spend> = every(records, &org, "ledger")
-        .await?
-        .iter()
-        .filter_map(|r| {
-            Some(Spend {
-                day: day_of(&r.values, "date")?,
-                amount: number(&r.values, "amount") - number(&r.values, "refundTotal"),
-            })
-        })
-        .collect();
-    spends.extend(
-        every(records, &org, "expenses")
-            .await?
-            .iter()
-            .filter(|r| matches!(status_of(r).as_str(), "approved" | "paid"))
-            .filter_map(|r| {
-                Some(Spend {
-                    day: day_of(&r.values, "date")?,
-                    amount: number(&r.values, "amount"),
-                })
-            }),
-    );
-    spends.extend(
-        every(records, &org, "payroll")
-            .await?
-            .iter()
-            .filter(|r| status_of(r) == "released")
-            .filter_map(|r| {
-                Some(Spend {
-                    day: day_of(&r.values, "payOn")?,
-                    amount: number(&r.values, "gross") + number(&r.values, "employer"),
-                })
-            }),
-    );
+    let spends = spends(records, &org).await?;
     let settings = settings_record(records, &org).await?;
     let s = rules::effective_settings(settings.as_ref().map(|r| &r.values));
     let k = Constants {
@@ -471,14 +607,14 @@ async fn startup_dashboard(
         fixed_monthly: number(&s, "fixedExpensesMonthly"),
     };
     let metrics = startup::compute(&pays, &spends, &from, &to, &today, k);
-    let manual = startup::manual_metrics(settings.as_ref().map(|r| &r.values));
+    let own = crate::metrics::in_period(records, &org, &from, &to).await?;
     Ok(Json(startup::answer(
         &from,
         &to,
         &metrics,
         k,
         number(&s, "adSpend"),
-        &manual,
+        &own,
     )))
 }
 
@@ -495,26 +631,78 @@ async fn expense_options(
         .into_iter()
         .map(|r| (r.id, r.values))
         .collect();
-    Ok(Json(dashboard::merged_options(&saved)))
+    let options = dashboard::merged_options(&saved);
+    crate::ledger::with_usage(&state.records, &org, options)
+        .await
+        .map(Json)
 }
 
 async fn ledger_dashboard(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(org): Path<String>,
-    Query(q): Query<Range>,
+    Query(q): Query<LedgerQuery>,
 ) -> ApiResult<Json<Value>> {
     member(&state, &headers, &org).await?;
-    let entries: Vec<Entry> = every(&state.records, &org, "ledger")
-        .await?
-        .iter()
-        .map(|r| Entry::from_values(&r.values))
-        .collect();
-    let (from, to) = (Range::day(q.from.as_ref()), Range::day(q.to.as_ref()));
-    Ok(Json(json!({
+    ledger_figures(&state.records, &org, &q).await.map(Json)
+}
+
+/// The expense dashboard for the expenses a query chooses.
+pub(crate) async fn ledger_figures(
+    records: &Records,
+    org: &str,
+    q: &LedgerQuery,
+) -> ApiResult<Value> {
+    let entries = crate::ledger::entries(records, org, q).await?;
+    let day = |d: &String| rules::is_day(d).then(|| d.clone());
+    let (from, to) = (day(&q.from), day(&q.to));
+    let today = day(&q.today).unwrap_or_else(rules::today);
+    let (from, to) = (from.as_deref(), to.as_deref());
+    Ok(json!({
         "summary": dashboard::summary(&entries, from, to),
-        "dashboard": dashboard::dashboard(&entries, from, to, &q.today()),
-    })))
+        "dashboard": dashboard::dashboard(&entries, from, to, &today),
+    }))
+}
+
+async fn ledger_list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Query(q): Query<LedgerQuery>,
+) -> ApiResult<Json<Value>> {
+    member(&state, &headers, &org).await?;
+    crate::ledger::page(&state.records, &org, &q)
+        .await
+        .map(Json)
+}
+
+async fn ledger_names(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+) -> ApiResult<Json<Value>> {
+    member(&state, &headers, &org).await?;
+    crate::ledger::names(&state.records, &org).await.map(Json)
+}
+
+#[derive(Deserialize)]
+struct Version {
+    version: i64,
+}
+
+async fn ledger_delete(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+    Query(q): Query<Version>,
+) -> ApiResult<Json<Value>> {
+    let (user, access) = state.org(&headers, &org).await?;
+    crate::access::may_write(&state.records, &org, &user.email).await?;
+    let manager = user.admin || access.role != "member";
+    let records = &state.records;
+    crate::ledger::delete(records, &org, &user.email, manager, &id, q.version)
+        .await
+        .map(Json)
 }
 
 async fn ledger_create(
@@ -523,13 +711,23 @@ async fn ledger_create(
     Path(org): Path<String>,
     Json(input): Json<LedgerInput>,
 ) -> ApiResult<Json<Value>> {
-    let email = member(&state, &headers, &org).await?;
-    let values = rules::check_ledger(&input, &[]).map_err(ApiError::invalid)?;
-    let saved = state
-        .records
-        .create(&org, "ledger", &values, None, &Actor::person(&email))
+    let email = writer(&state, &headers, &org).await?;
+    do_ledger_create(&state.records, &org, &email, &input)
+        .await
+        .map(Json)
+}
+
+pub(crate) async fn do_ledger_create(
+    records: &Records,
+    org: &str,
+    email: &str,
+    input: &LedgerInput,
+) -> ApiResult<Value> {
+    let values = rules::check_ledger(input, &[]).map_err(ApiError::invalid)?;
+    let saved = records
+        .create(org, "ledger", &values, None, &Actor::person(email))
         .await?;
-    Ok(Json(json!({ "record": view(&saved) })))
+    Ok(json!({ "record": view(&saved) }))
 }
 
 #[derive(Deserialize)]
@@ -545,7 +743,7 @@ async fn ledger_update(
     Path((org, id)): Path<(String, String)>,
     Json(body): Json<Versioned<LedgerInput>>,
 ) -> ApiResult<Json<Value>> {
-    let email = member(&state, &headers, &org).await?;
+    let email = writer(&state, &headers, &org).await?;
     let current = one(&state.records, &org, "ledger", &id).await?;
     if current.version != body.version {
         return Err(ApiError::conflict(view(&current)));
@@ -570,7 +768,7 @@ async fn ledger_refund(
     Path((org, id)): Path<(String, String)>,
     Json(input): Json<RefundInput>,
 ) -> ApiResult<Json<Value>> {
-    let email = member(&state, &headers, &org).await?;
+    let email = writer(&state, &headers, &org).await?;
     let current = one(&state.records, &org, "ledger", &id).await?;
     let amount = number(&current.values, "amount");
     let mut refunds = rules::refunds_of(&current.values);
@@ -597,7 +795,7 @@ async fn ledger_refund_remove(
     headers: HeaderMap,
     Path((org, id, refund)): Path<(String, String, String)>,
 ) -> ApiResult<Json<Value>> {
-    let email = member(&state, &headers, &org).await?;
+    let email = writer(&state, &headers, &org).await?;
     let current = one(&state.records, &org, "ledger", &id).await?;
     let mut refunds = rules::refunds_of(&current.values);
     let before = refunds.len();
@@ -617,11 +815,11 @@ async fn ledger_refund_remove(
 
 // ---- Employee expense claims ----
 
-#[derive(Deserialize, Default)]
+#[derive(Debug, Clone, JsonSchema, Deserialize, Default)]
 #[serde(default)]
-struct Decision {
-    decision: String,
-    note: String,
+pub(crate) struct Decision {
+    pub decision: String,
+    pub note: String,
 }
 
 async fn expense_review(
@@ -631,10 +829,24 @@ async fn expense_review(
     Json(d): Json<Decision>,
 ) -> ApiResult<Json<Value>> {
     let email = manager(&state, &headers, &org).await?;
-    let current = one(&state.records, &org, "expenses", &id).await?;
+    do_expense_review(&state.records, &org, &email, &id, &d)
+        .await
+        .map(Json)
+}
+
+pub(crate) async fn do_expense_review(
+    records: &Records,
+    org: &str,
+    email: &str,
+    id: &str,
+    d: &Decision,
+) -> ApiResult<Value> {
+    let current = one(records, org, "expenses", id).await?;
     if status_of(&current) != "submitted" {
         return Err(refuse("Only a submitted claim can be reviewed."));
     }
+    let what = "decide your own expense claim";
+    not_own(records, org, email, &current, "submittedBy", what).await?;
     if !matches!(d.decision.as_str(), "approved" | "rejected") {
         return Err(one_error("decision", "Choose approve or reject."));
     }
@@ -650,15 +862,15 @@ async fn expense_review(
     let set = obj(
         json!({ "status": d.decision, "reviewNote": opt_text(&d.note), "reviewedBy": email, "reviewedAt": rules::now_rfc3339() }),
     );
-    let saved = save(&state.records, &org, "expenses", &current, set, &email).await?;
-    Ok(Json(json!({ "record": view(&saved) })))
+    let saved = save(records, org, "expenses", &current, set, email).await?;
+    Ok(json!({ "record": view(&saved) }))
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Debug, Clone, JsonSchema, Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
-struct Paid {
-    paid_on: String,
-    reference: String,
+pub(crate) struct Paid {
+    pub paid_on: String,
+    pub reference: String,
 }
 
 async fn expense_paid(
@@ -668,138 +880,162 @@ async fn expense_paid(
     Json(p): Json<Paid>,
 ) -> ApiResult<Json<Value>> {
     let email = manager(&state, &headers, &org).await?;
-    let current = one(&state.records, &org, "expenses", &id).await?;
+    do_expense_paid(&state.records, &org, &email, &id, &p)
+        .await
+        .map(Json)
+}
+
+pub(crate) async fn do_expense_paid(
+    records: &Records,
+    org: &str,
+    email: &str,
+    id: &str,
+    p: &Paid,
+) -> ApiResult<Value> {
+    let current = one(records, org, "expenses", id).await?;
     if status_of(&current) != "approved" {
         return Err(refuse("Only an approved claim can be paid."));
     }
+    let what = "pay your own expense claim";
+    not_own(records, org, email, &current, "submittedBy", what).await?;
     if !rules::is_day(p.paid_on.trim()) {
         return Err(one_error("paidOn", "Pick the day it was paid."));
     }
     let set = obj(
         json!({ "status": "paid", "paidOn": p.paid_on.trim(), "paymentReference": opt_text(&p.reference) }),
     );
-    let saved = save(&state.records, &org, "expenses", &current, set, &email).await?;
-    Ok(Json(json!({ "record": view(&saved) })))
+    let saved = save(records, org, "expenses", &current, set, email).await?;
+    Ok(json!({ "record": view(&saved) }))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Month {
+    today: Option<String>,
+}
+
+/// How many claims wait, are to be paid, were paid this month and were turned down, with their amounts.
+async fn expense_summary(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Query(q): Query<Month>,
+) -> ApiResult<Json<Value>> {
+    member(&state, &headers, &org).await?;
+    let today = Range::day(q.today.as_ref()).map_or_else(rules::today, str::to_owned);
+    claims_summary(&state.records, &org, &today).await.map(Json)
+}
+
+pub(crate) async fn claims_summary(records: &Records, org: &str, today: &str) -> ApiResult<Value> {
+    let claims = every(records, org, "expenses").await?;
+    let month = &today[..7];
+    let sum = |pick: &dyn Fn(&RecordView) -> bool| {
+        let some: Vec<i64> = claims
+            .iter()
+            .filter(|r| pick(r))
+            .map(|r| crate::billing::minor(number(&r.values, "amount")))
+            .collect();
+        json!({ "count": some.len(), "total": crate::billing::major(some.iter().sum()) })
+    };
+    let is = |r: &RecordView, s: &str| status_of(r) == s;
+    Ok(json!({
+        "submitted": sum(&|r| is(r, "submitted")),
+        "approved": sum(&|r| is(r, "approved")),
+        "paidThisMonth": sum(&|r| is(r, "paid") && day_of(&r.values, "paidOn").is_some_and(|d| d.starts_with(month))),
+        "rejected": sum(&|r| is(r, "rejected")),
+    }))
+}
+
+// ---- What to pay when ----
+
+async fn due_payments(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Query(q): Query<Month>,
+) -> ApiResult<Json<Value>> {
+    member(&state, &headers, &org).await?;
+    let today = Range::day(q.today.as_ref()).map_or_else(rules::today, str::to_owned);
+    due_of(&state.records, &org, &today).await.map(Json)
+}
+
+/// Approved releases and withdrawals nobody paid yet, by the day they are to be paid.
+pub(crate) async fn due_of(records: &Records, org: &str, today: &str) -> ApiResult<Value> {
+    let mut rows = Vec::new();
+    for (module, open) in [
+        ("payouts", &["approved"][..]),
+        ("withdrawals", &["approved", "partially-approved"][..]),
+    ] {
+        for r in every(records, org, module).await? {
+            if !open.contains(&status_of(&r).as_str()) {
+                continue;
+            }
+            let v = &r.values;
+            // Approved before payees had a day: due since.
+            let day = day_of(v, "dueOn")
+                .or_else(|| day_of(v, "reviewedAt"))
+                .or_else(|| day_of(v, "decidedAt"))
+                .unwrap_or_else(|| today.to_owned());
+            let kind = text(v, "kind").or_else(|| text(v, "payeeType"));
+            rows.push(json!({
+                "module": module, "id": r.id, "payee": v.get("payee"), "kind": kind,
+                "amount": v.get("approvedAmount").filter(|a| !a.is_null()).or_else(|| v.get("amountRequested")),
+                "dueOn": day, "late": day.as_str() < today, "due": day.as_str() <= today,
+            }));
+        }
+    }
+    rows.sort_by(|a, b| a["dueOn"].as_str().cmp(&b["dueOn"].as_str()));
+    let total = |pick: &dyn Fn(&Value) -> bool| {
+        let some: Vec<i64> = rows
+            .iter()
+            .filter(|r| pick(r))
+            .map(|r| crate::billing::minor(r["amount"].as_f64().unwrap_or(0.0)))
+            .collect();
+        json!({ "count": some.len(), "total": crate::billing::major(some.iter().sum()) })
+    };
+    Ok(json!({
+        "today": total(&|r| r["due"] == true), "later": total(&|r| r["due"] == false), "rows": rows,
+    }))
 }
 
 // ---- Payments and refunds ----
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
-struct PaymentRefund {
-    amount: f64,
-    note: String,
-    mode: String,
-    kind: String,
-}
-
-async fn payment_refund(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((org, id)): Path<(String, String)>,
-    Json(r): Json<PaymentRefund>,
-) -> ApiResult<Json<Value>> {
-    let email = manager(&state, &headers, &org).await?;
-    let payment = one(&state.records, &org, "payments", &id).await?;
-    if !matches!(
-        status_of(&payment).as_str(),
-        "success" | "partially-refunded"
-    ) {
-        return Err(refuse("Only a successful payment can be refunded."));
-    }
-    let total = number(&payment.values, "total");
-    let refunded = number(&payment.values, "refundedAmount");
-    let amount = round2(r.amount);
-    let mut e = rules::check_refund_note(&r.note);
-    if amount.is_nan() || amount <= 0.0 {
-        e.insert("amount".into(), "Enter an amount greater than 0.".into());
-    } else if amount > round2(total - refunded) {
-        e.insert(
-            "amount".into(),
-            format!("At most {:.2} is left to refund.", round2(total - refunded)),
-        );
-    }
-    let mode = if r.mode.is_empty() {
-        "to-source".to_owned()
-    } else {
-        r.mode.clone()
-    };
-    if !matches!(
-        mode.as_str(),
-        "to-source" | "bank-transfer" | "upi" | "cash" | "manual"
-    ) {
-        e.insert("mode".into(), "Choose how the money goes back.".into());
-    }
-    let kind = if r.kind.is_empty() {
-        "order".to_owned()
-    } else {
-        r.kind.clone()
-    };
-    if !matches!(
-        kind.as_str(),
-        "order" | "cancellation" | "goodwill" | "other"
-    ) {
-        e.insert("kind".into(), "Choose what the refund is for.".into());
-    }
-    check(e)?;
-    let reference = text(&payment.values, "reference").unwrap_or_default();
-    let refund = state
-        .records
-        .create(
-            &org,
-            "refunds",
-            &obj(json!({
-                "reference": format!("{reference}-R{}", fresh_id()),
-                "payment": payment.id,
-                "customer": payment.values.get("customer"),
-                "customerEmail": payment.values.get("customerEmail"),
-                "kind": kind,
-                "orderTotal": total,
-                "amount": amount,
-                "mode": mode,
-                "status": "requested",
-                "reason": r.note.trim(),
-                "initiatedBy": email,
-            })),
-            None,
-            &Actor::person(&email),
-        )
-        .await?;
-    let now_refunded = round2(refunded + amount);
-    let status = if now_refunded >= total {
-        "refunded"
-    } else {
-        "partially-refunded"
-    };
-    let saved = save(
-        &state.records,
-        &org,
-        "payments",
-        &payment,
-        obj(json!({ "refundedAmount": now_refunded, "status": status })),
-        &email,
-    )
-    .await?;
-    Ok(Json(
-        json!({ "payment": view(&saved), "refund": view(&refund) }),
-    ))
+struct RoundQuery {
+    from: Option<String>,
+    to: Option<String>,
+    status: String,
+    method: String,
+    q: String,
 }
 
 async fn round_offs(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(org): Path<String>,
-    Query(q): Query<Range>,
+    Query(q): Query<RoundQuery>,
 ) -> ApiResult<Json<Value>> {
     member(&state, &headers, &org).await?;
     let (from, to) = (Range::day(q.from.as_ref()), Range::day(q.to.as_ref()));
+    let words = q.q.trim().to_lowercase();
     let mut rows = Vec::new();
-    let mut total = 0.0;
+    let mut total = 0_i64;
     for r in every(&state.records, &org, "payments").await? {
         if !matches!(
             status_of(&r).as_str(),
             "success" | "partially-refunded" | "refunded"
         ) {
+            continue;
+        }
+        let method = text(&r.values, "method").unwrap_or_default();
+        if (!q.status.is_empty() && status_of(&r) != q.status)
+            || (!q.method.is_empty() && method != q.method)
+            || !(words.is_empty()
+                || ["reference", "customer", "customerEmail"]
+                    .iter()
+                    .any(|k| text(&r.values, k).is_some_and(|t| t.to_lowercase().contains(&words))))
+        {
             continue;
         }
         let day = day_of(&r.values, "paidAt")
@@ -823,15 +1059,15 @@ async fn round_offs(
         if round_off <= 0.0 {
             continue;
         }
-        total += round_off;
+        total += crate::billing::minor(round_off);
         rows.push(json!({
             "id": r.id, "day": day, "reference": r.values.get("reference"), "customer": r.values.get("customer"),
-            "total": number(&r.values, "total"), "roundOff": round_off,
+            "total": number(&r.values, "total"), "roundOff": round_off, "status": status_of(&r), "method": method,
         }));
     }
     rows.sort_by(|a, b| b["day"].as_str().cmp(&a["day"].as_str()));
     Ok(Json(
-        json!({ "count": rows.len(), "total": round2(total), "rows": rows }),
+        json!({ "count": rows.len(), "total": crate::billing::major(total), "rows": rows }),
     ))
 }
 
@@ -842,7 +1078,19 @@ async fn failed_review(
     Json(d): Json<Decision>,
 ) -> ApiResult<Json<Value>> {
     let email = manager(&state, &headers, &org).await?;
-    let current = one(&state.records, &org, "failed-payments", &id).await?;
+    do_failed_review(&state.records, &org, &email, &id, &d)
+        .await
+        .map(Json)
+}
+
+pub(crate) async fn do_failed_review(
+    records: &Records,
+    org: &str,
+    email: &str,
+    id: &str,
+    d: &Decision,
+) -> ApiResult<Value> {
+    let current = one(records, org, "failed-payments", id).await?;
     if status_of(&current) != "open" {
         return Err(refuse("This case is already decided."));
     }
@@ -856,24 +1104,66 @@ async fn failed_review(
     let set = obj(
         json!({ "status": status, "decisionNote": opt_text(&d.note), "decidedBy": email, "decidedAt": rules::now_rfc3339() }),
     );
-    let saved = save(
-        &state.records,
-        &org,
-        "failed-payments",
-        &current,
-        set,
-        &email,
-    )
-    .await?;
-    Ok(Json(json!({ "record": view(&saved) })))
+    let mut saved = save(records, org, "failed-payments", &current, set, email).await?;
+    if status == "approved" {
+        // The money goes back like any other refund: asked now, finished on the Refunds page or on the case.
+        let refund = case_refund(records, org, email, &saved).await?;
+        let set = obj(json!({ "refundReference": text(&refund.values, "reference") }));
+        saved = save(records, org, "failed-payments", &saved, set, email).await?;
+    }
+    crate::payments::tell_decided(records, org, email, &saved).await;
+    Ok(json!({ "record": view(&saved) }))
 }
 
-#[derive(Deserialize, Default)]
+/// The refund of an approved case; asking again answers the same one.
+async fn case_refund(
+    records: &Records,
+    org: &str,
+    email: &str,
+    case: &RecordView,
+) -> ApiResult<RecordView> {
+    let source = format!("{}{}", crate::payments::CASE, case.id);
+    if let Some(done) = records.find_by_source(org, "refunds", &source).await? {
+        return Ok(done);
+    }
+    let v = &case.values;
+    let payment = match text(v, "payment") {
+        Some(id) => records.get(org, "payments", &id).await?,
+        None => None,
+    };
+    let at = rules::now_rfc3339();
+    let values = obj(json!({
+        "reference": format!("FP-{}", fresh_id()),
+        "payment": v.get("payment"),
+        "paymentReference": payment.and_then(|p| text(&p.values, "reference")),
+        "customer": v.get("customer"),
+        "customerEmail": v.get("customerEmail"),
+        "kind": "failed-payment",
+        "amount": number(v, "amount"),
+        "mode": "to-source",
+        "status": "requested",
+        "attempts": 0,
+        "reason": text(v, "decisionNote").unwrap_or_else(|| "A failed payment whose money was taken".into()),
+        "initiatedBy": email,
+        "log": json!([{ "at": at, "by": email, "action": "asked", "note": null }]).to_string(),
+    }));
+    records
+        .create(
+            org,
+            "refunds",
+            &rules::stamped("refunds", values, None),
+            Some(source),
+            &Actor::person(email),
+        )
+        .await
+}
+
+#[derive(Debug, Clone, JsonSchema, Deserialize, Default)]
 #[serde(default)]
-struct Settle {
-    reference: String,
-    note: String,
-    outcome: String,
+pub(crate) struct Settle {
+    pub reference: String,
+    pub note: String,
+    pub outcome: String,
 }
 
 async fn failed_refund(
@@ -883,48 +1173,33 @@ async fn failed_refund(
     Json(s): Json<Settle>,
 ) -> ApiResult<Json<Value>> {
     let email = manager(&state, &headers, &org).await?;
-    let current = one(&state.records, &org, "failed-payments", &id).await?;
+    do_failed_refund(&state.records, &org, &email, &id, &s)
+        .await
+        .map(Json)
+}
+
+pub(crate) async fn do_failed_refund(
+    records: &Records,
+    org: &str,
+    email: &str,
+    id: &str,
+    s: &Settle,
+) -> ApiResult<Value> {
+    let current = one(records, org, "failed-payments", id).await?;
     if status_of(&current) != "approved" {
         return Err(refuse("Approve the case before refunding it."));
     }
     check(rules::check_refund_note(&s.note))?;
-    let reference = s.reference.trim();
-    let refund = state
-        .records
-        .create(
-            &org,
-            "refunds",
-            &obj(json!({
-                "reference": if reference.is_empty() { format!("FP-{}", fresh_id()) } else { reference.to_owned() },
-                "payment": current.values.get("payment"),
-                "customer": current.values.get("customer"),
-                "customerEmail": current.values.get("customerEmail"),
-                "kind": "failed-payment",
-                "amount": number(&current.values, "amount"),
-                "mode": "to-source",
-                "status": "refunded",
-                "reason": s.note.trim(),
-                "initiatedBy": email,
-                "refundedAt": rules::now_rfc3339(),
-            })),
-            None,
-            &Actor::person(&email),
-        )
-        .await?;
-    let set =
-        obj(json!({ "status": "refunded", "refundReference": text(&refund.values, "reference") }));
-    let saved = save(
-        &state.records,
-        &org,
-        "failed-payments",
-        &current,
-        set,
-        &email,
-    )
-    .await?;
-    Ok(Json(
-        json!({ "record": view(&saved), "refund": view(&refund) }),
-    ))
+    let refund = case_refund(records, org, email, &current).await?;
+    let step = crate::payments::RefundStep {
+        outcome: "refunded".into(),
+        reference: s.reference.trim().into(),
+        note: s.note.trim().into(),
+    };
+    // Finishing the refund finishes its case.
+    let refund = crate::payments::refund_step(records, org, email, &refund.id, &step).await?;
+    let saved = one(records, org, "failed-payments", id).await?;
+    Ok(json!({ "record": view(&saved), "refund": view(&refund) }))
 }
 
 // ---- Payment releases ----
@@ -936,10 +1211,24 @@ async fn release_review(
     Json(r): Json<ReleaseReview>,
 ) -> ApiResult<Json<Value>> {
     let email = manager(&state, &headers, &org).await?;
-    let current = one(&state.records, &org, "payouts", &id).await?;
+    do_release_review(&state.records, &org, &email, &id, &r)
+        .await
+        .map(Json)
+}
+
+pub(crate) async fn do_release_review(
+    records: &Records,
+    org: &str,
+    email: &str,
+    id: &str,
+    r: &ReleaseReview,
+) -> ApiResult<Value> {
+    let current = one(records, org, "payouts", id).await?;
     if status_of(&current) != "pending" {
         return Err(refuse("This release is already reviewed."));
     }
+    let what = "approve a release to yourself";
+    not_own(records, org, email, &current, "payeeEmail", what).await?;
     let requested = number(&current.values, "amountRequested");
     let approved = if r.status == "approved" && r.approval_type == "partial" {
         r.approved_amount.unwrap_or(0.0)
@@ -948,7 +1237,7 @@ async fn release_review(
     };
     let collected = current.values.get("collected").and_then(Value::as_f64);
     let shortfall = collected.map_or(0.0, |c| round2((approved - c).max(0.0)));
-    let mut set = rules::check_release(&r, requested, shortfall).map_err(ApiError::invalid)?;
+    let mut set = rules::check_release(r, requested, shortfall).map_err(ApiError::invalid)?;
     set.insert(
         "fundingShortfall".into(),
         if r.status == "approved" && shortfall > 0.0 {
@@ -959,8 +1248,18 @@ async fn release_review(
     );
     set.insert("reviewedBy".into(), json!(email));
     set.insert("reviewedAt".into(), json!(rules::now_rfc3339()));
-    let saved = save(&state.records, &org, "payouts", &current, set, &email).await?;
-    Ok(Json(json!({ "record": view(&saved) })))
+    set.insert(
+        "log".into(),
+        log_line(&current, email, &r.status, &r.approval_reason),
+    );
+    if r.status == "approved" {
+        let settings = settings_of(records, org).await?;
+        let due = payees::due_day(records, org, &settings, &current.values).await?;
+        set.insert("dueOn".into(), json!(due));
+    }
+    let saved = save(records, org, "payouts", &current, set, email).await?;
+    crate::notices::payee(records, org, email, "payouts", &saved).await;
+    Ok(json!({ "record": view(&saved) }))
 }
 
 async fn release_paid(
@@ -970,29 +1269,68 @@ async fn release_paid(
     Json(s): Json<Settle>,
 ) -> ApiResult<Json<Value>> {
     let email = manager(&state, &headers, &org).await?;
-    let current = one(&state.records, &org, "payouts", &id).await?;
-    if status_of(&current) != "approved" {
-        return Err(refuse("Only an approved release can be paid."));
+    do_release_paid(&state.records, &org, &email, &id, &s)
+        .await
+        .map(Json)
+}
+
+pub(crate) async fn do_release_paid(
+    records: &Records,
+    org: &str,
+    email: &str,
+    id: &str,
+    s: &Settle,
+) -> ApiResult<Value> {
+    let current = one(records, org, "payouts", id).await?;
+    crate::gateway::free(records, org, email, "payouts", id).await?;
+    let retry = s.outcome == "retry";
+    let may = if retry {
+        &["failed"][..]
+    } else {
+        &["approved", "processing"][..]
+    };
+    if !may.contains(&status_of(&current).as_str()) {
+        return Err(refuse(if retry {
+            "Only a failed release can be paid again."
+        } else {
+            "Only an approved release can be paid."
+        }));
+    }
+    let what = "pay a release to yourself";
+    not_own(records, org, email, &current, "payeeEmail", what).await?;
+    let tries = number(&current.values, "attempts");
+    if retry {
+        let set = obj(json!({
+            "status": "approved", "attempts": tries.max(1.0) + 1.0, "dueOn": rules::today(),
+            "log": log_line(&current, email, "to pay again", &s.note),
+        }));
+        let saved = save(records, org, "payouts", &current, set, email).await?;
+        return Ok(json!({ "record": view(&saved) }));
     }
     let failed = s.outcome == "failed";
     if !failed && s.reference.trim().is_empty() {
-        return Err(one_error("reference", "Enter the bank reference (UTR)."));
+        return Err(one_error("reference", "Enter the bank reference."));
     }
     let set = if failed {
-        obj(json!({ "status": "failed", "notes": opt_text(&s.note) }))
+        obj(json!({
+            "status": "failed", "notes": opt_text(&s.note), "attempts": tries.max(1.0),
+            "log": log_line(&current, email, "failed", &s.note),
+        }))
     } else {
-        obj(
-            json!({ "status": "paid", "payoutReference": s.reference.trim(), "paidAt": rules::now_rfc3339() }),
-        )
+        obj(json!({
+            "status": "paid", "payoutReference": s.reference.trim(), "paidAt": rules::now_rfc3339(),
+            "attempts": tries.max(1.0), "log": log_line(&current, email, "paid", s.reference.trim()),
+        }))
     };
-    let saved = save(&state.records, &org, "payouts", &current, set, &email).await?;
-    Ok(Json(json!({ "record": view(&saved) })))
+    let saved = save(records, org, "payouts", &current, set, email).await?;
+    crate::notices::payee(records, org, email, "payouts", &saved).await;
+    Ok(json!({ "record": view(&saved) }))
 }
 
 // ---- Withdrawals ----
 
 /// One line in a withdrawal's log (`log`, JSON array).
-fn log_line(current: &RecordView, by: &str, action: &str, note: &str) -> Value {
+pub(crate) fn log_line(current: &RecordView, by: &str, action: &str, note: &str) -> Value {
     let mut log: Vec<Value> = text(&current.values, "log")
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
@@ -1009,20 +1347,38 @@ async fn withdrawal_decide(
     Json(d): Json<WithdrawalDecision>,
 ) -> ApiResult<Json<Value>> {
     let email = manager(&state, &headers, &org).await?;
-    let current = one(&state.records, &org, "withdrawals", &id).await?;
+    do_withdrawal_decide(&state.records, &org, &email, &id, &d)
+        .await
+        .map(Json)
+}
+
+pub(crate) async fn do_withdrawal_decide(
+    records: &Records,
+    org: &str,
+    email: &str,
+    id: &str,
+    d: &WithdrawalDecision,
+) -> ApiResult<Value> {
+    let current = one(records, org, "withdrawals", id).await?;
     if status_of(&current) != "pending" {
         return Err(refuse("This withdrawal is already decided."));
     }
+    let what = "decide your own withdrawal";
+    not_own(records, org, email, &current, "payeeEmail", what).await?;
     let requested = number(&current.values, "amountRequested");
     let verified = flag(&current.values, "accountVerified") == Some(true);
-    let mut set = rules::check_withdrawal(&d, requested, verified).map_err(ApiError::invalid)?;
+    let mut set = rules::check_withdrawal(d, requested, verified).map_err(ApiError::invalid)?;
     let approved = set.get("approvedAmount").and_then(Value::as_f64);
     let payee_type = text(&current.values, "payeeType").unwrap_or_default();
-    let minimum = rules::minimum_for(&settings_of(&state.records, &org).await?, &payee_type);
+    let settings = settings_of(records, org).await?;
+    let minimum = rules::minimum_for(&settings, &payee_type);
     if approved.is_some_and(|a| a < minimum) {
         return Err(one_error(
             "approvedAmount",
-            &format!("The minimum withdrawal for a {payee_type} is {minimum:.0}."),
+            &format!(
+                "The minimum withdrawal for a {payee_type} is {}.",
+                portal_engine::money::money(minimum, &records.currency(org))
+            ),
         ));
     }
     let status = set
@@ -1032,12 +1388,17 @@ async fn withdrawal_decide(
         .to_owned();
     set.insert("decidedBy".into(), json!(email));
     set.insert("decidedAt".into(), json!(rules::now_rfc3339()));
-    set.insert("log".into(), log_line(&current, &email, &status, &d.reason));
-    let saved = save(&state.records, &org, "withdrawals", &current, set, &email).await?;
-    Ok(Json(json!({ "record": view(&saved) })))
+    set.insert("log".into(), log_line(&current, email, &status, &d.reason));
+    if status != "rejected" {
+        let due = payees::due_day(records, org, &settings, &current.values).await?;
+        set.insert("dueOn".into(), json!(due));
+    }
+    let saved = save(records, org, "withdrawals", &current, set, email).await?;
+    crate::notices::payee(records, org, email, "withdrawals", &saved).await;
+    Ok(json!({ "record": view(&saved) }))
 }
 
-/// Records what the bank did with an approved withdrawal: paid (with its UTR) or failed (with why).
+/// Records what the bank did with an approved withdrawal: paid (with its reference) or failed (with why).
 async fn withdrawal_settle(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1045,42 +1406,67 @@ async fn withdrawal_settle(
     Json(s): Json<Settle>,
 ) -> ApiResult<Json<Value>> {
     let email = manager(&state, &headers, &org).await?;
-    let current = one(&state.records, &org, "withdrawals", &id).await?;
-    if !matches!(
-        status_of(&current).as_str(),
-        "approved" | "partially-approved" | "processing"
-    ) {
+    do_withdrawal_settle(&state.records, &org, &email, &id, &s)
+        .await
+        .map(Json)
+}
+
+pub(crate) async fn do_withdrawal_settle(
+    records: &Records,
+    org: &str,
+    email: &str,
+    id: &str,
+    s: &Settle,
+) -> ApiResult<Value> {
+    let current = one(records, org, "withdrawals", id).await?;
+    crate::gateway::free(records, org, email, "withdrawals", id).await?;
+    let status = status_of(&current);
+    // A failed one may be sent again.
+    let again = status == "failed" && s.outcome == "processing";
+    if !again
+        && !matches!(
+            status.as_str(),
+            "approved" | "partially-approved" | "processing"
+        )
+    {
         return Err(refuse("Only an approved withdrawal can be settled."));
     }
+    let tries = number(&current.values, "attempts");
+    let what = "pay your own withdrawal";
+    not_own(records, org, email, &current, "payeeEmail", what).await?;
     let set = match s.outcome.as_str() {
         "paid" if s.reference.trim().is_empty() => {
-            return Err(one_error("reference", "Enter the bank reference (UTR)."));
+            return Err(one_error("reference", "Enter the bank reference."));
         }
-        "paid" => obj(
-            json!({ "status": "paid", "utr": s.reference.trim(), "log": log_line(&current, &email, "paid", s.reference.trim()) }),
-        ),
+        "paid" => obj(json!({
+            "status": "paid", "utr": s.reference.trim(), "paidAt": rules::now_rfc3339(), "attempts": tries.max(1.0),
+            "failureReason": null, "log": log_line(&current, email, "paid", s.reference.trim()),
+        })),
         "failed" => {
             check(rules::required_note(
                 &s.note,
                 500,
                 "Say why the payout failed.",
             ))?;
-            obj(
-                json!({ "status": "failed", "failureReason": s.note.trim(), "log": log_line(&current, &email, "failed", &s.note) }),
-            )
+            obj(json!({
+                "status": "failed", "failureReason": s.note.trim(), "attempts": tries.max(1.0),
+                "log": log_line(&current, email, "failed", &s.note),
+            }))
         }
-        "processing" => obj(
-            json!({ "status": "processing", "log": log_line(&current, &email, "processing", "") }),
-        ),
+        "processing" => obj(json!({
+            "status": "processing", "attempts": if again { tries + 1.0 } else { tries.max(1.0) }, "failureReason": null,
+            "log": log_line(&current, email, if again { "sent again" } else { "processing" }, ""),
+        })),
         _ => return Err(one_error("outcome", "Choose paid, failed or processing.")),
     };
-    let saved = save(&state.records, &org, "withdrawals", &current, set, &email).await?;
-    Ok(Json(json!({ "record": view(&saved) })))
+    let saved = save(records, org, "withdrawals", &current, set, email).await?;
+    crate::notices::payee(records, org, email, "withdrawals", &saved).await;
+    Ok(json!({ "record": view(&saved) }))
 }
 
-fn account_of(r: &RecordView) -> rules::Account {
+fn account_of(r: &RecordView) -> Account {
     let v = &r.values;
-    rules::Account {
+    Account {
         method: text(v, "method").unwrap_or_default(),
         holder: text(v, "accountHolder").unwrap_or_default(),
         number: text(v, "accountNumber").unwrap_or_default(),
@@ -1089,17 +1475,46 @@ fn account_of(r: &RecordView) -> rules::Account {
     }
 }
 
-fn masked(number: &str) -> String {
-    let n = number.chars().count();
-    let tail: String = number.chars().skip(n.saturating_sub(4)).collect();
-    format!("••••{tail}")
+/// Shows an owner or admin the full account number of a withdrawal or transfer, and writes down that they saw it.
+async fn show_account(
+    state: &AppState,
+    sealer: &Sealer,
+    headers: &HeaderMap,
+    org: &str,
+    module: &str,
+    id: &str,
+) -> ApiResult<Json<Value>> {
+    let email = manager(state, headers, org).await?;
+    one(&state.records, org, module, id).await?;
+    let db = &state.records.db;
+    let number = vault::number(db, sealer, org, module, id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("No bank account number is on file."))?;
+    vault::revealed(db, org, module, id, &email).await?;
+    Ok(Json(json!({ "accountNumber": number })))
 }
 
-/// Verified payout accounts (from withdrawals whose account is verified), one per payee and account.
-async fn verified_accounts(
-    records: &Records,
-    org: &str,
-) -> ApiResult<Vec<(RecordView, rules::Account)>> {
+async fn withdrawal_account(
+    State(state): State<AppState>,
+    Extension(sealer): Extension<Sealer>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    show_account(&state, &sealer, &headers, &org, "withdrawals", &id).await
+}
+
+async fn transfer_account(
+    State(state): State<AppState>,
+    Extension(sealer): Extension<Sealer>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    show_account(&state, &sealer, &headers, &org, "transfers", &id).await
+}
+
+/// Verified payout accounts (from withdrawals whose account is verified), one per payee and account. Their numbers
+/// are masked; [`with_number`] opens one.
+async fn verified_accounts(records: &Records, org: &str) -> ApiResult<Vec<(RecordView, Account)>> {
     let mut seen = std::collections::BTreeSet::new();
     let mut out = Vec::new();
     for r in every(records, org, "withdrawals").await?.into_iter().rev() {
@@ -1110,6 +1525,7 @@ async fn verified_accounts(
         let key = (
             text(&r.values, "payee").unwrap_or_default(),
             a.number.clone(),
+            a.ifsc.clone(),
             a.upi.clone(),
         );
         if (a.number.is_empty() && a.upi.is_empty()) || !seen.insert(key) {
@@ -1120,72 +1536,111 @@ async fn verified_accounts(
     Ok(out)
 }
 
+/// A verified account with its full number, to pay into.
+async fn with_number(
+    records: &Records,
+    sealer: &Sealer,
+    org: &str,
+    (from, mut account): (RecordView, Account),
+) -> ApiResult<Account> {
+    if account.method != "upi" {
+        account.number = vault::number(&records.db, sealer, org, "withdrawals", &from.id)
+            .await?
+            .ok_or_else(|| {
+                one_error(
+                    "accountId",
+                    "The full number of that account is not on file. Type the account in instead.",
+                )
+            })?;
+    }
+    Ok(account)
+}
+
 async fn accounts(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(org): Path<String>,
 ) -> ApiResult<Json<Value>> {
     member(&state, &headers, &org).await?;
-    let list: Vec<Value> = verified_accounts(&state.records, &org)
+    accounts_of(&state.records, &org).await.map(Json)
+}
+
+pub(crate) async fn accounts_of(records: &Records, org: &str) -> ApiResult<Value> {
+    let list: Vec<Value> = verified_accounts(records, org)
         .await?
         .iter()
         .map(|(r, a)| {
             json!({
                 "id": r.id, "payee": r.values.get("payee"), "payeeEmail": r.values.get("payeeEmail"), "method": a.method,
-                "holder": a.holder, "account": if a.upi.is_empty() { masked(&a.number) } else { a.upi.clone() }, "ifsc": a.ifsc,
+                "holder": a.holder, "account": if a.upi.is_empty() { a.number.clone() } else { a.upi.clone() }, "ifsc": a.ifsc,
             })
         })
         .collect();
-    Ok(Json(json!({ "accounts": list })))
+    Ok(json!({ "accounts": list }))
 }
 
 // ---- Send money ----
 
 async fn transfer_create(
     State(state): State<AppState>,
+    Extension(sealer): Extension<Sealer>,
     headers: HeaderMap,
     Path(org): Path<String>,
     Json(t): Json<TransferInput>,
 ) -> ApiResult<Json<Value>> {
     let email = manager(&state, &headers, &org).await?;
-    let records = &state.records;
+    do_transfer_create(&state.records, &sealer, &org, &email, &t)
+        .await
+        .map(Json)
+}
+
+pub(crate) async fn do_transfer_create(
+    records: &Records,
+    sealer: &Sealer,
+    org: &str,
+    email: &str,
+    t: &TransferInput,
+) -> ApiResult<Value> {
     let request_id = t.request_id.trim();
     if !request_id.is_empty() {
         let mut matching = Map::new();
         matching.insert("requestId".into(), json!(request_id));
         if let Some(done) = records
-            .all(&org, "transfers", &matching)
+            .all(org, "transfers", &matching)
             .await?
             .into_iter()
             .next()
         {
-            return Ok(Json(json!({ "record": view(&done), "repeated": true })));
+            return Ok(json!({ "record": view(&done), "repeated": true }));
         }
     }
     let account_id = t.account_id.trim();
     let verified = if account_id.is_empty() {
         None
     } else {
-        verified_accounts(records, &org)
+        let found = verified_accounts(records, org)
             .await?
             .into_iter()
-            .find(|(r, _)| r.id == account_id)
-            .map(|(_, a)| a)
+            .find(|(r, _)| r.id == account_id);
+        match found {
+            Some(account) => Some(with_number(records, sealer, org, account).await?),
+            None => None,
+        }
     };
-    let mut values = rules::check_transfer(&t, verified.as_ref()).map_err(ApiError::invalid)?;
+    let mut values = rules::check_transfer(t, verified.as_ref()).map_err(ApiError::invalid)?;
     if let Some(a) = &verified {
-        if !matches!(a.method.as_str(), "upi" | "imps" | "neft") {
+        if !accounts::METHODS.contains(&a.method.as_str()) {
             return Err(one_error("accountId", "That account has no payout method."));
         }
-        if a.method != "upi" && matches!(t.method.as_str(), "imps" | "neft") {
+        let indian = |m: &str| matches!(m, "imps" | "neft");
+        if indian(&a.method) && indian(&t.method) {
             values.insert("method".into(), json!(t.method));
         }
     }
     values.insert("initiatedBy".into(), json!(email));
-    let saved = records
-        .create(&org, "transfers", &values, None, &Actor::person(&email))
-        .await?;
-    Ok(Json(json!({ "record": view(&saved), "repeated": false })))
+    let actor = Actor::person(email);
+    let saved = bank::create(records, sealer, org, "transfers", values, &actor).await?;
+    Ok(json!({ "record": view(&saved), "repeated": false }))
 }
 
 async fn transfer_settle(
@@ -1195,16 +1650,35 @@ async fn transfer_settle(
     Json(s): Json<Settle>,
 ) -> ApiResult<Json<Value>> {
     let email = manager(&state, &headers, &org).await?;
-    let current = one(&state.records, &org, "transfers", &id).await?;
+    do_transfer_settle(&state.records, &org, &email, &id, &s)
+        .await
+        .map(Json)
+}
+
+pub(crate) async fn do_transfer_settle(
+    records: &Records,
+    org: &str,
+    email: &str,
+    id: &str,
+    s: &Settle,
+) -> ApiResult<Value> {
+    let current = one(records, org, "transfers", id).await?;
+    crate::gateway::free(records, org, email, "transfers", id).await?;
     let status = status_of(&current);
-    let set = match (s.outcome.as_str(), status.as_str()) {
-        ("processing", "queued") => obj(json!({ "status": "processing" })),
+    let tries = number(&current.values, "attempts");
+    let mut set = match (s.outcome.as_str(), status.as_str()) {
+        ("processing", "queued") => {
+            obj(json!({ "status": "processing", "attempts": tries.max(1.0) }))
+        }
+        ("processing", "failed") => obj(json!({
+            "status": "processing", "attempts": tries.max(1.0) + 1.0, "failureReason": null,
+        })),
         ("paid", "queued" | "processing") if s.reference.trim().is_empty() => {
-            return Err(one_error("reference", "Enter the bank reference (UTR)."));
+            return Err(one_error("reference", "Enter the bank reference."));
         }
-        ("paid", "queued" | "processing") => {
-            obj(json!({ "status": "paid", "utr": s.reference.trim() }))
-        }
+        ("paid", "queued" | "processing") => obj(json!({
+            "status": "paid", "utr": s.reference.trim(), "paidAt": rules::now_rfc3339(), "attempts": tries.max(1.0),
+        })),
         ("failed", "queued" | "processing") | ("reversed", "paid") => {
             check(rules::required_note(&s.note, 500, "Say what went wrong."))?;
             obj(json!({ "status": s.outcome, "failureReason": s.note.trim() }))
@@ -1216,18 +1690,30 @@ async fn transfer_settle(
             )));
         }
     };
-    let saved = save(&state.records, &org, "transfers", &current, set, &email).await?;
-    Ok(Json(json!({ "record": view(&saved) })))
+    let action = if status == "failed" {
+        "sent again"
+    } else {
+        s.outcome.as_str()
+    };
+    let note = if s.note.trim().is_empty() {
+        s.reference.trim()
+    } else {
+        s.note.trim()
+    };
+    set.insert("log".into(), log_line(&current, email, action, note));
+    let saved = save(records, org, "transfers", &current, set, email).await?;
+    crate::notices::payee(records, org, email, "transfers", &saved).await;
+    Ok(json!({ "record": view(&saved) }))
 }
 
 // ---- Payroll ----
 
-#[derive(Deserialize, Default)]
+#[derive(Debug, Clone, JsonSchema, Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
-struct Release {
-    pay_on: String,
-    note: String,
-    today: Option<String>,
+pub(crate) struct Release {
+    pub pay_on: String,
+    pub note: String,
+    pub today: Option<String>,
 }
 
 async fn payroll_release(
@@ -1237,10 +1723,24 @@ async fn payroll_release(
     Json(r): Json<Release>,
 ) -> ApiResult<Json<Value>> {
     let email = manager(&state, &headers, &org).await?;
-    let current = one(&state.records, &org, "payroll", &id).await?;
+    do_payroll_release(&state.records, &org, &email, &id, &r)
+        .await
+        .map(Json)
+}
+
+pub(crate) async fn do_payroll_release(
+    records: &Records,
+    org: &str,
+    email: &str,
+    id: &str,
+    r: &Release,
+) -> ApiResult<Value> {
+    let current = one(records, org, "payroll", id).await?;
     if status_of(&current) != "awaiting-release" {
         return Err(refuse("Only a run waiting for release can be released."));
     }
+    let what = "release a payroll run you approved in HR";
+    not_own(records, org, email, &current, "approvedBy", what).await?;
     // The viewer's own date (their time zone may be a day off UTC), never more than a day from the server's.
     let server_today = rules::today();
     let today = r
@@ -1257,8 +1757,8 @@ async fn payroll_release(
         "status": "released", "payOn": r.pay_on.trim(), "releaseNote": opt_text(&r.note),
         "releasedBy": email, "releasedAt": rules::now_rfc3339(),
     }));
-    let saved = save(&state.records, &org, "payroll", &current, set, &email).await?;
-    Ok(Json(json!({ "record": view(&saved) })))
+    let saved = save(records, org, "payroll", &current, set, email).await?;
+    Ok(json!({ "record": view(&saved) }))
 }
 
 async fn payroll_return(
@@ -1268,7 +1768,19 @@ async fn payroll_return(
     Json(r): Json<Release>,
 ) -> ApiResult<Json<Value>> {
     let email = manager(&state, &headers, &org).await?;
-    let current = one(&state.records, &org, "payroll", &id).await?;
+    do_payroll_return(&state.records, &org, &email, &id, &r)
+        .await
+        .map(Json)
+}
+
+pub(crate) async fn do_payroll_return(
+    records: &Records,
+    org: &str,
+    email: &str,
+    id: &str,
+    r: &Release,
+) -> ApiResult<Value> {
+    let current = one(records, org, "payroll", id).await?;
     if status_of(&current) != "awaiting-release" {
         return Err(refuse("Only a run waiting for release can be sent back."));
     }
@@ -1279,20 +1791,57 @@ async fn payroll_return(
     ))?;
     let set =
         obj(json!({ "status": "returned", "returnNote": r.note.trim(), "returnedBy": email }));
-    let saved = save(&state.records, &org, "payroll", &current, set, &email).await?;
-    Ok(Json(json!({ "record": view(&saved) })))
+    let saved = save(records, org, "payroll", &current, set, email).await?;
+    Ok(json!({ "record": view(&saved) }))
+}
+
+/// A run with its salaries; the amounts of single salaries only for owners and admins.
+async fn payroll_page(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    let (user, access) = state.org(&headers, &org).await?;
+    let money = user.admin || access.role != "member";
+    crate::salaries::page(&state.records, &org, &id, money)
+        .await
+        .map(Json)
+}
+
+async fn payroll_salaries(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+    Json(s): Json<crate::salaries::SalaryStep>,
+) -> ApiResult<Json<Value>> {
+    let email = manager(&state, &headers, &org).await?;
+    crate::salaries::step(&state.records, &org, &email, &id, &s)
+        .await
+        .map(Json)
+}
+
+async fn payroll_paid(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+    Json(p): Json<crate::salaries::RunPaid>,
+) -> ApiResult<Json<Value>> {
+    let email = manager(&state, &headers, &org).await?;
+    crate::salaries::run_paid(&state.records, &org, &email, &id, &p)
+        .await
+        .map(Json)
 }
 
 // ---- Rentals ----
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, JsonSchema, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Close {
-    outcome: RentalOutcome,
+pub(crate) struct Close {
+    pub outcome: RentalOutcome,
     #[serde(default)]
-    damage_claim: f64,
+    pub damage_claim: f64,
     #[serde(default)]
-    notes: String,
+    pub notes: String,
 }
 
 async fn rental_close(
@@ -1302,14 +1851,26 @@ async fn rental_close(
     Json(c): Json<Close>,
 ) -> ApiResult<Json<Value>> {
     let email = manager(&state, &headers, &org).await?;
-    let current = one(&state.records, &org, "rentals", &id).await?;
+    do_rental_close(&state.records, &org, &email, &id, &c)
+        .await
+        .map(Json)
+}
+
+pub(crate) async fn do_rental_close(
+    records: &Records,
+    org: &str,
+    email: &str,
+    id: &str,
+    c: &Close,
+) -> ApiResult<Value> {
+    let current = one(records, org, "rentals", id).await?;
     if status_of(&current) != "booked" {
         return Err(refuse("This rental is already closed."));
     }
     if c.outcome == RentalOutcome::Damaged && (c.damage_claim.is_nan() || c.damage_claim <= 0.0) {
         return Err(one_error("damageClaim", "Enter what the damage costs."));
     }
-    let s = settings_of(&state.records, &org).await?;
+    let s = settings_of(records, org).await?;
     let rules_now = RentalRules {
         commission_pct: number(&s, "rentalCommissionPct"),
         deposit_refundable: flag(&s, "depositRefundable") != Some(false),
@@ -1335,21 +1896,21 @@ async fn rental_close(
     if !c.notes.trim().is_empty() {
         set.insert("notes".into(), json!(c.notes.trim()));
     }
-    let saved = save(&state.records, &org, "rentals", &current, set, &email).await?;
-    Ok(Json(json!({ "record": view(&saved), "money": m })))
+    let saved = save(records, org, "rentals", &current, set, email).await?;
+    Ok(json!({ "record": view(&saved), "money": m }))
 }
 
 // ---- Profit calculator ----
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, JsonSchema)]
 #[serde(default)]
-struct Scenario {
-    name: String,
-    entries: Vec<ProfitInputs>,
-    notes: String,
+pub(crate) struct Scenario {
+    pub name: String,
+    pub entries: Vec<ProfitInputs>,
+    pub notes: String,
 }
 
-fn calculate(
+pub(crate) fn calculate(
     entries: &[ProfitInputs],
 ) -> ApiResult<(Vec<money::ProfitResults>, money::ProfitTotals)> {
     if entries.is_empty() || entries.len() > 20 {
@@ -1377,7 +1938,36 @@ async fn profit_save(
     Path(org): Path<String>,
     Json(s): Json<Scenario>,
 ) -> ApiResult<Json<Value>> {
-    let email = member(&state, &headers, &org).await?;
+    let email = writer(&state, &headers, &org).await?;
+    do_profit_save(&state.records, &org, &email, None, &s)
+        .await
+        .map(Json)
+}
+
+async fn profit_update(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+    Json(body): Json<Versioned<Scenario>>,
+) -> ApiResult<Json<Value>> {
+    let email = writer(&state, &headers, &org).await?;
+    let current = one(&state.records, &org, "profit-scenarios", &id).await?;
+    if current.version != body.version {
+        return Err(ApiError::conflict(view(&current)));
+    }
+    do_profit_save(&state.records, &org, &email, Some(&current), &body.input)
+        .await
+        .map(Json)
+}
+
+/// Saves a scenario: a new one, or over the one it was opened from.
+pub(crate) async fn do_profit_save(
+    records: &Records,
+    org: &str,
+    email: &str,
+    current: Option<&RecordView>,
+    s: &Scenario,
+) -> ApiResult<Value> {
     let name = s.name.trim();
     if name.is_empty() || name.chars().count() > 120 {
         return Err(one_error(
@@ -1397,17 +1987,14 @@ async fn profit_save(
         "supplierNet": totals.supplier_net,
         "notes": opt_text(&s.notes),
     }));
-    let saved = state
-        .records
-        .create(
-            &org,
-            "profit-scenarios",
-            &values,
-            None,
-            &Actor::person(&email),
-        )
-        .await?;
-    Ok(Json(
-        json!({ "record": view(&saved), "results": results, "totals": totals }),
-    ))
+    let saved = match current {
+        Some(r) => save(records, org, "profit-scenarios", r, values, email).await?,
+        None => {
+            let by = Actor::person(email);
+            records
+                .create(org, "profit-scenarios", &values, None, &by)
+                .await?
+        }
+    };
+    Ok(json!({ "record": view(&saved), "results": results, "totals": totals }))
 }

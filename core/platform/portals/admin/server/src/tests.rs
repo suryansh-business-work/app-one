@@ -6,10 +6,19 @@ use crate::Admin;
 use crate::email::tests::Fake;
 use crate::email::{Rcpt, SmtpAnswer};
 use axum::http::{Method, StatusCode};
+use portal_engine::events::Envelope;
 use portal_engine::records::Actor;
+use portal_engine::setup;
 use portal_engine::testing::{Harness, member_event, org_event, sso};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
+
+mod areas;
+mod awards;
+mod people;
+mod requests;
+mod roles;
+mod signals;
 
 const DEFINITION: &str = include_str!("../../portal.json");
 const ORG: &str = "acme";
@@ -52,6 +61,11 @@ impl World {
 }
 
 async fn world() -> World {
+    world_with(false).await
+}
+
+/// `events`: a world that speaks to other portals, which asking the AI needs.
+async fn world_with(events: bool) -> World {
     let mut fake = Fake::with(
         "acme.com",
         Some(SmtpAnswer {
@@ -71,7 +85,7 @@ async fn world() -> World {
     let ext = Admin {
         verifier: Arc::new(fake),
     };
-    let h = Harness::with_ext(DEFINITION, true, false, Some(Arc::new(ext))).await;
+    let h = Harness::with_ext(DEFINITION, true, events, Some(Arc::new(ext))).await;
     h.send(org_event(ORG, 1, "Acme")).await;
     for (email, role) in [
         ("owner@acme.com", "owner"),
@@ -267,43 +281,25 @@ async fn settings_records_are_created_then_kept() {
     w.h.drop().await;
 }
 
+/// The Uploads portal owns the upload limits now: what was saved here can still be read, but never changed.
 #[tokio::test]
-async fn upload_settings_are_clamped_per_surface() {
+async fn old_upload_settings_are_only_read() {
     let w = world().await;
-    let (s, v) = w
-        .call(&w.member, Method::GET, "/settings/uploads", None)
-        .await;
-    assert_eq!(s, StatusCode::OK);
-    assert_eq!(v["items"].as_array().unwrap().len(), 3);
-    assert_eq!(v["items"][0]["settings"]["maxImageMb"], 15);
-
+    let old = json!({ "name": "Portals", "surface": "portals", "maxImageMb": 40 });
+    let (id, version) = w.seed("upload-settings", "owner@acme.com", old).await;
+    let one = format!("/api/o/{ORG}/m/upload-settings/{id}");
+    let (s, v) = w.h.call(Method::GET, &one, None, Some(&w.owner)).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["values"]["maxImageMb"], 40);
+    let body = json!({ "values": { "name": "Portals", "surface": "portals" }, "version": version });
+    let (s, _) =
+        w.h.call(Method::PUT, &one, Some(body), Some(&w.owner))
+            .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
     let (s, _) = w
-        .call(&w.member, Method::GET, "/settings/uploads/tv", None)
+        .call(&w.owner, Method::GET, "/settings/uploads", None)
         .await;
     assert_eq!(s, StatusCode::NOT_FOUND);
-
-    let body = json!({ "values": { "maxImageMb": 500, "imageQuality": 72.6 } });
-    let (s, v) = w
-        .call(
-            &w.owner,
-            Method::PUT,
-            "/settings/uploads/mobile",
-            Some(body),
-        )
-        .await;
-    assert_eq!(s, StatusCode::OK, "{v}");
-    assert_eq!(v["settings"]["maxImageMb"], 100);
-    assert_eq!(v["settings"]["imageQuality"], 73);
-
-    let bad = json!({ "values": { "defaultCrop": "PANORAMA" }, "version": v["version"] });
-    let (s, e) = w
-        .call(&w.owner, Method::PUT, "/settings/uploads/mobile", Some(bad))
-        .await;
-    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{e}");
-    let (_, v) = w
-        .call(&w.member, Method::GET, "/settings/uploads/mobile", None)
-        .await;
-    assert_eq!(v["settings"]["maxImageMb"], 100, "stored");
     w.h.drop().await;
 }
 
@@ -592,5 +588,35 @@ async fn admin_records_change_only_through_the_admin_api() {
     assert_eq!(raised["values"]["status"], "pending");
     assert_eq!(raised["values"]["requestedBy"], "member@acme.com");
     assert!(raised["values"]["reviewedBy"].is_null());
+    w.h.drop().await;
+}
+
+/// A portal that starts asks for a snapshot: it gets the currency of the organizations that chose their own.
+#[tokio::test]
+async fn a_portal_that_starts_hears_the_organizations_currency() {
+    let w = world().await;
+    let ask = || Envelope::new(setup::SNAPSHOT_REQUEST, "crm", "", "", 0, json!({}));
+    let outbox = w.h.records.coll("_outbox");
+    w.h.send(ask()).await;
+    assert!(outbox.find_one(Default::default()).await.unwrap().is_none());
+
+    let body = json!({ "values": { "name": "App settings", "dateFormat": "dd MMM yyyy", "timeFormat": "HH:mm",
+        "timeZone": "Asia/Dubai", "currency": "AED", "minSignupAge": 18 } });
+    let (s, v) = w
+        .call(&w.owner, Method::PUT, "/settings/app", Some(body))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    w.h.send(ask()).await;
+    w.h.send(ask()).await; // the same version of the settings is one event, however often portals ask
+    assert_eq!(outbox.count_documents(Default::default()).await.unwrap(), 1);
+    let row = outbox.find_one(Default::default()).await.unwrap().unwrap();
+    let ev: Envelope = serde_json::from_str(row.get_str("body").unwrap()).unwrap();
+    assert_eq!(ev.kind, "admin.app-settings.snapshot");
+    assert_eq!(
+        (ev.org_id.as_str(), &ev.data["values"]),
+        (ORG, &json!({ "currency": "AED" }))
+    );
+    w.h.send(ev).await;
+    assert_eq!(w.h.records.currency(ORG), "AED");
     w.h.drop().await;
 }

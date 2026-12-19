@@ -1,11 +1,11 @@
 import { sectionPath, usePortal, type CustomSections } from '@dashapp/platform-ui';
 import { browserFetcher, SduiScreen } from '@dashapp/sdui';
 import { useCallback } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 
 /** The section a screen route belongs to: `project/<id>` stays under Projects, `ticket/<id>` under Support. */
 export function sectionOf(route: string): string {
-  const head = route.split('/')[0] ?? '';
+  const head = route.replace(/\/.*$/, '');
   if (head === 'project' || head === 'projects') return 'projects';
   if (head === 'invoice' || head === 'payment' || head === 'payments') return 'payments';
   if (head === 'ticket' || head === 'support') return 'support';
@@ -22,7 +22,6 @@ export const safeRoute = (route: string | null): string | null => (route && /^[a
  */
 function ScreenSection({ home }: Readonly<{ home: string }>) {
   const { org } = usePortal();
-  const params = useParams();
   const [search] = useSearchParams();
   const go = useNavigate();
   const route = safeRoute(search.get('r')) ?? home;
@@ -36,7 +35,7 @@ function ScreenSection({ home }: Readonly<{ home: string }>) {
   const api = `/api/o/${encodeURIComponent(org.slug)}/client`;
   return (
     <SduiScreen
-      key={`${org.slug}/${params.section ?? ''}`}
+      key={`${org.slug}/${home}`}
       screensUrl={`${api}/screens`}
       route={route}
       signalsUrl={`${api}/signals`}

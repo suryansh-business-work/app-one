@@ -2,6 +2,7 @@
 //! the preference analytics (opt-outs, people who came back, by category and by where the change was made).
 
 use crate::api_public::{escape, page, signing_key};
+use crate::campaign_engine;
 use crate::common::{PREFERENCE_EVENTS, every, manager, refuse, save, viewer};
 use crate::rules;
 use crate::util::{DAY_MS, instant, list, now_ms, text};
@@ -86,6 +87,8 @@ struct UnsubscribeQuery {
     c: Option<String>,
     confirm: Option<String>,
     back: Option<String>,
+    /// The campaign recipient whose email the link was in.
+    r: Option<String>,
 }
 
 /// The page an unsubscribe link opens. Nothing changes until the person presses a button, so mail scanners that open
@@ -116,7 +119,10 @@ async fn unsubscribe(
     if !rules::OPTIONAL.contains(&category) && category != "all" {
         return Ok(invalid());
     }
-    let base = format!("/api/p/{org}/unsubscribe?e={}&t={sig}", url_encode(email));
+    let mut base = format!("/api/p/{org}/unsubscribe?e={}&t={sig}", url_encode(email));
+    if let Some(r) = &q.r {
+        base.push_str(&format!("&r={}", url_encode(r)));
+    }
     if q.confirm.as_deref() == Some("1") {
         let enabled = q.back.as_deref() == Some("1");
         let cats: Vec<&str> = if category == "all" {
@@ -126,6 +132,12 @@ async fn unsubscribe(
         };
         for c in &cats {
             change(&state.records, &org, email, c, enabled, "link", email, None).await?;
+        }
+        if let Some(r) = &q.r
+            && cats.contains(&"marketing")
+        {
+            let now = now_ms();
+            campaign_engine::unsubscribed(&state.records, &org, r, email, !enabled, now).await?;
         }
         let what = if category == "all" {
             "any optional email".to_owned()

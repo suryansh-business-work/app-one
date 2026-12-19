@@ -3,8 +3,8 @@
  * a place (x, y) and a size (w, h) in cells. Pure functions, so the grid component stays small and testable.
  */
 export const GRID_COLUMNS = 12;
-export const CELL_HEIGHT = 76;
-export const GRID_GAP = 12;
+export const CELL_HEIGHT = 88;
+export const GRID_GAP = 16;
 
 export type LayoutItem = { id: string; x: number; y: number; w: number; h: number };
 export type SizeLimits = { minW?: number; minH?: number; maxW?: number; maxH?: number };

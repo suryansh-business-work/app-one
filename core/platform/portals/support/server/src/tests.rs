@@ -10,16 +10,16 @@ use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
 const DEFINITION: &str = include_str!("../../portal.json");
-const ORG: &str = "acme";
+pub const ORG: &str = "acme";
 
-struct World {
-    h: Harness,
-    owner: String,
-    agent: String,
+pub struct World {
+    pub h: Harness,
+    pub owner: String,
+    pub agent: String,
 }
 
 impl World {
-    async fn call(
+    pub async fn call(
         &self,
         who: &str,
         method: Method,
@@ -36,11 +36,15 @@ impl World {
             .await
     }
 
-    async fn post(&self, path: &str, body: Value) -> (StatusCode, Value) {
+    pub async fn get(&self, path: &str) -> (StatusCode, Value) {
+        self.call(&self.agent, Method::GET, path, None).await
+    }
+
+    pub async fn post(&self, path: &str, body: Value) -> (StatusCode, Value) {
         self.call(&self.agent, Method::POST, path, Some(body)).await
     }
 
-    async fn seed(&self, module: &str, values: Value) -> String {
+    pub async fn seed(&self, module: &str, values: Value) -> String {
         let values: Map<String, Value> = values.as_object().unwrap().clone();
         self.h
             .records
@@ -50,7 +54,7 @@ impl World {
             .id
     }
 
-    async fn all(&self, module: &str) -> Vec<Value> {
+    pub async fn all(&self, module: &str) -> Vec<Value> {
         self.h
             .records
             .all(ORG, module, &Map::new())
@@ -63,7 +67,12 @@ impl World {
 }
 
 async fn world() -> World {
-    let h = Harness::with_ext(DEFINITION, true, false, Some(Arc::new(Support))).await;
+    world_with(false).await
+}
+
+/// `events`: the broker runs, so AI can be asked and answered.
+pub async fn world_with(events: bool) -> World {
+    let h = Harness::with_ext(DEFINITION, true, events, Some(Arc::new(Support))).await;
     h.send(org_event(ORG, 1, "Acme")).await;
     h.send(member_event(
         ORG,
@@ -88,7 +97,7 @@ async fn world() -> World {
     }
 }
 
-fn new_ticket() -> Value {
+pub fn new_ticket() -> Value {
     json!({ "subject": "Refund not received", "customer": "Asha", "email": "asha@example.com", "channel": "email",
             "category": "billing", "priority": "high", "description": "I was charged twice." })
 }
@@ -167,9 +176,13 @@ async fn a_ticket_is_numbered_timed_and_threaded() {
     assert_eq!(after["ticket"]["values"]["status"], "waiting-on-customer");
     assert_eq!(after["sla"]["state"], "met");
     assert_eq!(after["ticket"]["values"]["assignee"], "agent@acme.com");
-    let outbox = w.all("outbox").await;
+    let outbox: Vec<Value> = w
+        .all("outbox")
+        .await
+        .into_iter()
+        .filter(|o| o["values"]["kind"] == "agent-reply")
+        .collect();
     assert_eq!(outbox.len(), 1);
-    assert_eq!(outbox[0]["values"]["kind"], "agent-reply");
     assert_eq!(outbox[0]["values"]["to"], "asha@example.com");
 
     // A note changes nothing; the customer's answer opens it again.
@@ -263,7 +276,7 @@ async fn status_triage_reopen_and_feedback() {
         .all("outbox")
         .await
         .into_iter()
-        .filter(|o| o["values"]["kind"] == "alert")
+        .filter(|o| o["values"]["kind"] == "alert" && o["values"]["channel"] == "slack")
         .collect();
     assert_eq!(alerts.len(), 1);
     assert_eq!(alerts[0]["values"]["channel"], "slack");

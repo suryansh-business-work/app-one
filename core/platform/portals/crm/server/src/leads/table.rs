@@ -1,4 +1,4 @@
-//! The leads list (Duncit `CrmLeadsTable`, table id `crm-leads`): search, column filters, sort and paging over the
+//! The leads list: search, column filters, sort and paging over the
 //! organization's leads, with the duplicate flag, the assignee's name, the quality summary and, during a nearby
 //! search, the distance. Pure: the route gathers the rows.
 
@@ -10,7 +10,7 @@ use std::cmp::Ordering;
 
 /// Page sizes the table offers.
 pub const PAGE_SIZES: [usize; 4] = [10, 25, 50, 100];
-/// Rows tinted red below this score (Duncit `lowQualityRow`).
+/// Rows tinted red below this score.
 pub const LOW_QUALITY: f64 = 50.0;
 
 /// One column filter, as the table sends it (`ui` `ColumnFilter`).

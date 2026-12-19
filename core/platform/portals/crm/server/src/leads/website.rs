@@ -1,4 +1,4 @@
-//! A lead's website pages (Duncit's `websitePage` module): "Scrape pages" discovers up to N pages of the lead's
+//! A lead's website pages: "Scrape pages" discovers up to N pages of the lead's
 //! website (its `/sitemap.xml` first, one level of sitemap index, else the homepage's links; only the site's own
 //! origin) and saves them as DISCOVERED; "Fetch content" reads one page into readable text (FETCHED, or ERROR with
 //! why). The text feeds Ask AI. Pages are listed oldest first and go when the lead is deleted.
@@ -15,15 +15,16 @@ use serde_json::{Value, json};
 use std::sync::LazyLock;
 
 pub const PAGES: &str = "crm_website_pages";
-/// Pages one scrape may discover (Duncit `CRM_WEBSITE_SCRAPE_LIMIT`).
+/// Pages one scrape may discover.
 pub const LIMIT_MIN: u32 = 1;
 pub const LIMIT_MAX: u32 = 200;
 pub const LIMIT_INITIAL: u32 = 20;
 /// Readable text kept per page.
 pub const MAX_CONTENT_CHARS: usize = 50_000;
 pub const TITLE_MAX: usize = 300;
-/// The CRM pages' Content-Security-Policy: the engine's default plus the Google Maps embed on the lead page.
-pub const CSP: &str = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; \
+/// The CRM pages' Content-Security-Policy: the engine's default plus the Google Maps embed on the lead page and
+/// what an email template shows from elsewhere: its logo and banner are addresses, its fonts come from Google.
+pub const CSP: &str = "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; \
 connect-src 'self'; frame-src https://www.google.com https://maps.google.com; frame-ancestors 'none'; base-uri 'self'; \
 form-action 'self'; object-src 'none'";
 

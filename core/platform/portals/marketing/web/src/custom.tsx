@@ -1,27 +1,48 @@
 import type { CustomSections } from '@dashapp/platform-ui';
 import { Activity } from './Activity.tsx';
+import { Alerts, AlertsBell } from './Alerts.tsx';
 import { Analytics } from './Analytics.tsx';
 import { Approvals } from './Approvals.tsx';
 import { Audiences } from './Audiences.tsx';
 import { Banners } from './Banners.tsx';
 import { Calendar } from './Calendar.tsx';
+import { Campaigns } from './campaigns/Campaigns.tsx';
+import { Competitors } from './competitors/Competitors.tsx';
 import { Coupons } from './Coupons.tsx';
+import { CustomerInbox } from './CustomerInbox.tsx';
+import { Enrollments } from './Enrollments.tsx';
 import { Inbox } from './Inbox.tsx';
 import { Links } from './Links.tsx';
+import { Notifications } from './Notifications.tsx';
+import { Posts } from './planner/Posts.tsx';
 import { Preferences } from './Preferences.tsx';
+import { PushDevices } from './PushDevices.tsx';
 import { Sequences } from './Sequences.tsx';
+import { Tasks } from './Tasks.tsx';
+import { Website } from './website/Website.tsx';
 
-/** Pages for the `custom` sections in portal.json. */
+/** Pages for the `custom` sections in portal.json, and the bell in the header. */
 export const custom: CustomSections = {
+  header: AlertsBell,
+  alerts: Alerts,
+  campaigns: Campaigns,
   calendar: Calendar,
   approvals: Approvals,
+  tasks: Tasks,
   audiences: Audiences,
   preferences: Preferences,
   sequences: Sequences,
+  enrollments: Enrollments,
   links: Links,
   coupons: Coupons,
+  posts: Posts,
   inbox: Inbox,
+  notifications: Notifications,
+  'customer-notifications': CustomerInbox,
+  'push-devices': PushDevices,
   banners: Banners,
+  website: Website,
+  competitors: Competitors,
   analytics: Analytics,
   activity: Activity,
 };

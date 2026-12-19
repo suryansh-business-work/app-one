@@ -1,5 +1,7 @@
 import type { CustomSections } from '@dashapp/platform-ui';
+import { AlertRules } from './AlertRules.tsx';
 import { Callbacks } from './Callbacks.tsx';
+import { Customers } from './Customers.tsx';
 import { FaqSubmissions } from './FaqSubmissions.tsx';
 import { LearningInsights } from './LearningInsights.tsx';
 import { Learnings } from './Learnings.tsx';
@@ -7,17 +9,35 @@ import { LiveChat } from './LiveChat.tsx';
 import { MailAutomation } from './MailAutomation.tsx';
 import { Problems } from './Problems.tsx';
 import { Settings } from './Settings.tsx';
+import { SosAlerts, SosBanner } from './SosAlerts.tsx';
 import { Tickets } from './Tickets.tsx';
 
-/** Pages for the `custom` sections in portal.json. */
-export const custom: CustomSections = {
+export const PAGES: CustomSections = {
+  sos: SosAlerts,
   tickets: Tickets,
   callbacks: Callbacks,
   'live-chat': LiveChat,
   problems: Problems,
+  customers: Customers,
   'faq-submissions': FaqSubmissions,
   learnings: Learnings,
   'learning-insights': LearningInsights,
   'mail-automation': MailAutomation,
+  'alert-rules': AlertRules,
   settings: Settings,
 };
+
+/** A page under the banner of the urgent alerts that nobody took yet. */
+function withAlerts(Page: CustomSections[string]): CustomSections[string] {
+  return function Section(props) {
+    return (
+      <>
+        <SosBanner />
+        <Page {...props} />
+      </>
+    );
+  };
+}
+
+/** Pages for the `custom` sections in portal.json. */
+export const custom: CustomSections = Object.fromEntries(Object.entries(PAGES).map(([id, Page]) => [id, withAlerts(Page)]));

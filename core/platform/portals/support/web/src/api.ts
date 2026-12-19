@@ -1,5 +1,5 @@
 /** The Support portal's own API (`/api/o/:org/support/...`), the module lists the pages read, and the answers' shapes. */
-import { listQuery, moduleApi, orgApi, recordApi, request, withQuery, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
+import { listQuery, moduleApi, orgApi, recordApi, request, withQuery, type FileValue, type PortalRecord, type RecordPage, type TableQuery, type TableSelection } from '@dashapp/platform-ui';
 
 export const supportApi = (org: string) => `${orgApi(org)}/support`;
 const id = (v: string) => encodeURIComponent(v);
@@ -9,6 +9,37 @@ export const listPath = (org: string, module: string, filters: Record<string, st
   withQuery(moduleApi(org, module), listQuery({ q, filters, sort, pageSize: 100 }));
 export type { RecordPage };
 
+// ---- tables ----
+
+/** What the server's tables take: the DataTable's query, and "most urgent first" for tickets. */
+export const tableBody = (q: TableQuery, urgentFirst = false) => ({
+  q: q.search, page: q.page, pageSize: q.pageSize, filters: q.filters, urgentFirst, ...(q.sort ? { sort: q.sort.field, dir: q.sort.dir } : {}),
+});
+export const tableRows = (org: string, module: string, body: ReturnType<typeof tableBody>, signal?: AbortSignal) =>
+  request<{ items: PortalRecord[]; total: number }>(`${supportApi(org)}/table/${id(module)}`, { method: 'POST', body, signal });
+
+// ---- urgent alerts ----
+
+type AlertAnswer = { alert: PortalRecord };
+const sosPath = (org: string) => `${supportApi(org)}/sos`;
+export type UrgentInput = { name: string; phone: string; email: string; message: string; place: string };
+export const raiseAlert = (org: string, body: UrgentInput) => request<AlertAnswer>(sosPath(org), { method: 'POST', body });
+export const takeAlert = (org: string, alert: string) => request<AlertAnswer>(`${sosPath(org)}/${id(alert)}/acknowledge`, { method: 'POST', body: {} });
+export const resolveAlert = (org: string, alert: string, resolution: string) =>
+  request<AlertAnswer>(`${sosPath(org)}/${id(alert)}/resolve`, { method: 'POST', body: { resolution } });
+export const alertToTicket = (org: string, alert: string) =>
+  request<AlertAnswer & { ticket: PortalRecord }>(`${sosPath(org)}/${id(alert)}/ticket`, { method: 'POST', body: {} });
+
+export type TicketChange = { status?: string; priority?: string; assignee?: string };
+export type BulkAnswer = { changed: number; failed: Array<{ id: string; error: string }> };
+/** Changes the tickets a table selection covers. */
+export function changeTickets(org: string, selection: TableSelection<PortalRecord>, change: TicketChange, urgentFirst = false) {
+  const body = selection.kind === 'rows'
+    ? { ids: selection.ids }
+    : { query: tableBody(selection.query, urgentFirst), ...(selection.kind === 'range' ? { from: selection.from, to: selection.to } : {}) };
+  return request<BulkAnswer>(`${supportApi(org)}/tickets/bulk`, { method: 'POST', body: { selection: body, change } });
+}
+
 // ---- settings ----
 
 export type Category = { key: string; label: string; active: boolean; sortOrder: number };
@@ -16,6 +47,12 @@ export type SupportSettings = {
   sla: { urgent: number; high: number; medium: number; low: number };
   reopenDays: number;
   utcOffsetMinutes: number;
+  customerWhatsapp: boolean;
+  callbackAiCheck: boolean;
+  publicHelp: boolean;
+  helpExtras: string[];
+  chatAi: boolean;
+  chatWelcome: string;
   problem: { categories: Category[]; question: string; hint: string; minLength: number; screenshots: boolean; maxScreenshots: number };
   learning: {
     maxVideoMb: number;
@@ -57,10 +94,11 @@ export type NewTicket = {
   priority: string;
   description: string;
   assignee: string;
+  attachments?: FileValue[];
 };
 export const ticketPath = (org: string, ticket: string) => `${supportApi(org)}/tickets/${id(ticket)}`;
 export const openTicket = (org: string, body: NewTicket) => request<{ ticket: PortalRecord }>(`${supportApi(org)}/tickets`, { method: 'POST', body });
-export const replyToTicket = (org: string, ticket: string, body: { body: string; role: 'agent' | 'note' | 'customer' }) =>
+export const replyToTicket = (org: string, ticket: string, body: { body: string; role: 'agent' | 'note' | 'customer'; attachments: FileValue[] }) =>
   request<TicketDetail>(`${ticketPath(org, ticket)}/replies`, { method: 'POST', body });
 export const setTicketStatus = (org: string, ticket: string, status: string) =>
   request<TicketDetail>(`${ticketPath(org, ticket)}/status`, { method: 'POST', body: { status } });
@@ -70,7 +108,29 @@ export const reopenTicket = (org: string, ticket: string, reason: string) =>
   request<TicketDetail>(`${ticketPath(org, ticket)}/reopen`, { method: 'POST', body: { reason } });
 export const rateTicket = (org: string, ticket: string, body: { rating: number; comment: string }) =>
   request<TicketDetail>(`${ticketPath(org, ticket)}/feedback`, { method: 'POST', body });
-export const ticketTranscript = (org: string, ticket: string) => `${ticketPath(org, ticket)}/transcript`;
+/** Says which payment, refund or order a ticket is about; '' takes it off. */
+export const linkPayment = (org: string, ticket: string, reference: string) =>
+  request<TicketDetail>(`${ticketPath(org, ticket)}/payment`, { method: 'PUT', body: { reference } });
+export const ratingLink = (org: string, ticket: string) =>
+  request<{ url: string }>(`${ticketPath(org, ticket)}/rating-link`, { method: 'POST', body: {} });
+/** Emails a transcript (`path` is the ticket's or the chat's); the address it went to. */
+export const emailTranscript = (path: string, to: string) => request<{ to: string }>(`${path}/transcript/email`, { method: 'POST', body: { to } });
+
+// ---- customers ----
+
+export type HistoryItem = { module: 'tickets' | 'callbacks' | 'chats' | 'problems' | 'faq-submissions'; id: string; no: string | null; title: string; status: string; at: string };
+export type CustomerHistory = {
+  name: string | null;
+  email: string | null;
+  phone: string | null;
+  firstSeen: string | null;
+  lastSeen: string | null;
+  openTickets: number;
+  rating: number | null;
+  counts: Record<HistoryItem['module'], number>;
+  items: HistoryItem[];
+};
+export const customerPath = (org: string, email: string, phone: string) => `${supportApi(org)}/customer?${new URLSearchParams({ email, phone }).toString()}`;
 
 // ---- callbacks ----
 
@@ -79,17 +139,25 @@ export const requestCallback = (org: string, body: { name: string; phone: string
 export const callbackOutcome = (org: string, callback: string, body: { action: 'contacted' | 'close'; durationMinutes: number | null; conclusion: string }) =>
   request<{ callback: PortalRecord }>(`${supportApi(org)}/callbacks/${id(callback)}/outcome`, { method: 'POST', body });
 
+export const checkReason = (org: string, reason: string) =>
+  request<{ clear: boolean; message: string }>(`${supportApi(org)}/callbacks/check`, { method: 'POST', body: { reason } });
+
 // ---- chats ----
 
-export type ChatDetail = { chat: PortalRecord; messages: PortalRecord[]; ticket?: PortalRecord };
+/** `presence`: whether the visitor is there and typing; null for a chat an agent logged. */
+export type Presence = { online: boolean; typing: boolean };
+export type ChatDetail = { chat: PortalRecord; messages: PortalRecord[]; ticket?: PortalRecord; presence?: Presence | null };
 export const chatPath = (org: string, chat: string) => `${supportApi(org)}/chats/${id(chat)}`;
-export const sendChatMessage = (org: string, chat: string, body: string) =>
-  request<ChatDetail>(`${chatPath(org, chat)}/messages`, { method: 'POST', body: { body, role: 'agent' } });
+export const sendChatMessage = (org: string, chat: string, body: string, attachments: FileValue[]) =>
+  request<ChatDetail>(`${chatPath(org, chat)}/messages`, { method: 'POST', body: { body, role: 'agent', attachments } });
 export const chatAction = (org: string, chat: string, action: 'claim' | 'close' | 'read' | 'ticket') =>
   request<ChatDetail>(`${chatPath(org, chat)}/${action}`, { method: 'POST', body: {} });
+/** Shows the visitor that an agent is typing. */
+export const sayTyping = (org: string, chat: string) => request<null>(`${chatPath(org, chat)}/typing`, { method: 'POST', body: {} });
+export const nameVisitor = (org: string, chat: string, body: { visitor: string; email: string; phone: string }) =>
+  request<ChatDetail>(`${chatPath(org, chat)}/visitor`, { method: 'PUT', body });
 export const reopenChat = (org: string, chat: string, reason: string) =>
   request<ChatDetail>(`${chatPath(org, chat)}/reopen`, { method: 'POST', body: { reason } });
-export const chatTranscript = (org: string, chat: string) => `${chatPath(org, chat)}/transcript`;
 
 // ---- FAQ submissions ----
 
@@ -123,6 +191,11 @@ export const createLearning = (org: string, body: LearningInput) => request<{ le
 export const updateLearning = (org: string, learning: string, body: LearningInput & { version: number }) =>
   request<{ learning: PortalRecord }>(`${supportApi(org)}/learnings/${id(learning)}`, { method: 'PUT', body });
 
+const learningPath = (org: string, learning: string) => `${supportApi(org)}/learnings/${id(learning)}`;
+export const publishLearning = (org: string, learning: string, status: 'draft' | 'published') =>
+  request<{ learning: PortalRecord }>(`${learningPath(org, learning)}/status`, { method: 'POST', body: { status } });
+export const deleteLearning = (org: string, learning: string) => request<null>(learningPath(org, learning), { method: 'DELETE' });
+
 export type Metrics = { views: number; plays: number; likes: number; comments: number; saves: number; shares: number; downloads: number; helpful: number; notHelpful: number };
 export type Insights = Metrics & {
   from: string;
@@ -143,11 +216,49 @@ export const insightsPath = (org: string, from: string, to: string, learning = '
 
 // ---- mail automation ----
 
-export type MailRule = { replyTemplate: string; aiEnabled: boolean; ticketType: string; active: boolean; slaMinHours: number; slaMaxHours: number };
+export type MailRule = { replyTemplate: string; aiEnabled: boolean; ticketType: string; active: boolean; slaMinHours: number; slaMaxHours: number; fromInbox: boolean };
 export const saveMailRule = (org: string, mailbox: string, body: MailRule & { version: number }) =>
   request<{ mailbox: PortalRecord }>(`${supportApi(org)}/mailboxes/${id(mailbox)}/rule`, { method: 'PUT', body });
-export const previewMail = (org: string, body: { mailbox: string; replyTemplate: string; slaMinHours: number; slaMaxHours: number }) =>
-  request<{ text: string; byAi: boolean }>(`${supportApi(org)}/mail/preview`, { method: 'POST', body });
+export const previewMail = (org: string, body: { mailbox: string; replyTemplate: string; slaMinHours: number; slaMaxHours: number; aiEnabled: boolean }) =>
+  request<{ text: string; byAi: boolean; note?: string }>(`${supportApi(org)}/mail/preview`, { method: 'POST', body });
+
+export type MailThread = {
+  id: string;
+  fromName: string | null;
+  fromEmail: string | null;
+  subject: string | null;
+  mailbox: string | null;
+  reference: string | null;
+  byAi: boolean;
+  reply: string | null;
+  at: string;
+  ticket: string | null;
+  problem: string | null;
+  status: string | null;
+};
+export const threadsPath = (org: string) => `${supportApi(org)}/mail/threads`;
+
+/** "When an email says one of these words, file its ticket like this." Empty values leave the ticket as it is. */
+export type WordRule = { words: string[]; category: string; priority: string; assignee: string };
+export const mailboxPath = (org: string, mailbox: string) => `${supportApi(org)}/mailboxes/${id(mailbox)}`;
+export const saveWords = (org: string, mailbox: string, rules: WordRule[]) =>
+  request<{ mailbox: PortalRecord }>(`${mailboxPath(org, mailbox)}/words`, { method: 'PUT', body: { rules } });
+/** The mailboxes with an incoming address. The address itself is shown once, when it is made. */
+export type MailAddress = { mailbox: string; since: string; lastUsedAt: string | null };
+/** An inbox connected in Integrations that mails were told of, and whether a support mailbox takes them. */
+export type ConnectedInbox = { mailbox: string; taken: boolean; lastAt: string };
+export type MailSources = { items: MailAddress[]; inboxes?: ConnectedInbox[] };
+export const addressesPath = (org: string) => `${supportApi(org)}/mail/addresses`;
+export const makeAddress = (org: string, mailbox: string) => request<{ url: string }>(`${mailboxPath(org, mailbox)}/address`, { method: 'POST', body: {} });
+export const stopAddress = (org: string, mailbox: string) => request<null>(`${mailboxPath(org, mailbox)}/address`, { method: 'DELETE' });
+
+// ---- alert rules ----
+
+/** How the last message of each rule went, by the rule's id. */
+export type AlertResult = { status: string | null; error: string | null; at: string };
+export const alertResultsPath = (org: string) => `${supportApi(org)}/alert-rules/results`;
+export const testAlert = (org: string, rule: string) =>
+  request<{ message: PortalRecord }>(`${supportApi(org)}/alert-rules/${id(rule)}/test`, { method: 'POST', body: {} });
 
 // ---- values ----
 

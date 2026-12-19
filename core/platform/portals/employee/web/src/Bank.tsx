@@ -2,21 +2,20 @@
  * Bank account: the salary account on my HR record, and asking HR to change it. A change needs proof (a cancelled
  * cheque or the first page of the passbook) and waits for HR; one change waits at a time.
  */
-import { Card, check, errorMessage, FormDialog, type FileValue, formatDateTime, KeyValues, SectionHeader, uploadFile, useApi, usePortal } from '@dashapp/platform-ui';
+import { Card, FormDialog, FormText, formatDateTime, KeyValues, ScrollBox, SectionHeader, useApi, usePortal, useSchemaForm, type FileValue, type PortalRecord } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
-import LinearProgress from '@mui/material/LinearProgress';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
-import { mePath, minePath, requestBankChange, str, type Me, type Mine } from './api.ts';
+import { mePath, minePath, requestBankChange, str, withdrawBankChange, type Me, type Mine } from './api.ts';
 import { Empty, Loading, NoRecord, Problem, Status } from './common.tsx';
+import { FormUpload } from './FormUpload.tsx';
 import { bankSchema } from './schemas.ts';
 
 const masked = (n: string) => (n.length > 4 ? `••••${n.slice(-4)}` : n);
@@ -26,6 +25,7 @@ export function Bank({ title }: Readonly<{ title: string }>) {
   const me = useApi<Me>(mePath(org.slug));
   const changes = useApi<Mine>(minePath(org.slug, 'bank-changes'));
   const [asking, setAsking] = useState(false);
+  const [withdrawing, setWithdrawing] = useState<PortalRecord | null>(null);
 
   if (me.loading && !me.data) return <Loading />;
   if (me.error && !me.data) return <Problem error={me.error} retry={me.reload} />;
@@ -53,31 +53,54 @@ export function Bank({ title }: Readonly<{ title: string }>) {
       <Card title="Changes you asked for">
         {changes.error && <Problem error={changes.error} retry={changes.reload} />}
         {history.length === 0 ? <Empty>No changes yet.</Empty> : (
-          <Table size="small">
-            <TableHead>
-              <TableRow>
-                <TableCell>Asked on</TableCell>
-                <TableCell>Account</TableCell>
-                <TableCell>IFSC</TableCell>
-                <TableCell>Status</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {history.map((c) => (
-                <TableRow key={c.id}>
-                  <TableCell>{formatDateTime(c.createdAt)}</TableCell>
-                  <TableCell>{str(c.values.accountName)} · {masked(str(c.values.accountNumber))}</TableCell>
-                  <TableCell>{str(c.values.ifsc)}</TableCell>
-                  <TableCell>
-                    <Status value={c.values.status} rejected="Rejected" />
-                    {str(c.values.hrNote) && <Typography variant="caption" color="text.secondary" component="div">HR: {str(c.values.hrNote)}</Typography>}
-                  </TableCell>
+          <ScrollBox label="Changes you asked for">
+            <Table size="small" aria-label="Changes you asked for">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Asked on</TableCell>
+                  <TableCell>Account</TableCell>
+                  <TableCell>IFSC</TableCell>
+                  <TableCell>Status</TableCell>
+                  <TableCell />
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHead>
+              <TableBody>
+                {history.map((c) => (
+                  <TableRow key={c.id}>
+                    <TableCell>{formatDateTime(c.createdAt)}</TableCell>
+                    <TableCell>{str(c.values.accountName)} · {masked(str(c.values.accountNumber))}</TableCell>
+                    <TableCell>{str(c.values.ifsc)}</TableCell>
+                    <TableCell>
+                      <Status value={c.values.status} rejected="Rejected" />
+                      {str(c.values.hrNote) && <Typography variant="caption" color="text.secondary" component="div">HR: {str(c.values.hrNote)}</Typography>}
+                    </TableCell>
+                    <TableCell align="right">
+                      {c.values.status === 'pending' && <Button size="small" color="inherit" onClick={() => setWithdrawing(c)}>Withdraw</Button>}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
         )}
       </Card>
+      {withdrawing && (
+        <FormDialog
+          title="Withdraw this change?"
+          description="Your salary stays in the account you have now, and you can ask for another change."
+          submitLabel="Withdraw"
+          busyLabel="Withdrawing…"
+          danger
+          onClose={() => setWithdrawing(null)}
+          onSubmit={async () => {
+            await withdrawBankChange(org.slug, withdrawing.id);
+            setWithdrawing(null);
+            changes.reload();
+          }}
+        >
+          <span />
+        </FormDialog>
+      )}
       {asking && (
         <BankChangeDialog
           onClose={() => setAsking(false)}
@@ -91,35 +114,19 @@ export function Bank({ title }: Readonly<{ title: string }>) {
   );
 }
 
-type Draft = { accountName: string; accountNumber: string; ifsc: string; bankName: string; reason: string };
+const DIGITS = { htmlInput: { inputMode: 'numeric' } } as const;
+const TYPED = { htmlInput: { inputMode: 'numeric', onPaste: (e: { preventDefault: () => void }) => e.preventDefault() } } as const;
 
 export function BankChangeDialog({ onClose, onDone }: Readonly<{ onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
-  const [draft, setDraft] = useState<Draft>({ accountName: '', accountNumber: '', ifsc: '', bankName: '', reason: '' });
-  const [proof, setProof] = useState<FileValue | null>(null);
-  const [progress, setProgress] = useState<number | null>(null);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const set = (key: keyof Draft) => (e: { target: { value: string } }) => setDraft((old) => ({ ...old, [key]: e.target.value }));
-  const field = (key: keyof Draft, label: string, extra: object = {}) => (
-    <TextField label={label} value={draft[key]} onChange={set(key)} error={Boolean(errors[key])} helperText={errors[key]} size="small" fullWidth {...extra} />
-  );
-
-  const upload = async (file: File | undefined) => {
-    if (!file) return;
-    setErrors((e) => ({ ...e, proof: '' }));
-    if (!(file.type.startsWith('image/') || file.type === 'application/pdf')) {
-      setErrors((e) => ({ ...e, proof: 'Upload the proof as an image or a PDF' }));
-      return;
-    }
-    setProgress(0);
-    try {
-      setProof(await uploadFile(org.slug, file, { module: 'bank-changes', field: 'proof' }, setProgress));
-    } catch (error) {
-      setErrors((e) => ({ ...e, proof: errorMessage(error) }));
-    } finally {
-      setProgress(null);
-    }
-  };
+  const [uploading, setUploading] = useState(false);
+  const form = useSchemaForm(bankSchema, {
+    defaultValues: { accountName: '', accountNumber: '', confirmNumber: '', ifsc: '', bankName: '', reason: '', proof: null as FileValue | null },
+    onSubmit: async (values) => {
+      await requestBankChange(org.slug, values);
+      onDone();
+    },
+  });
 
   return (
     <FormDialog
@@ -127,32 +134,17 @@ export function BankChangeDialog({ onClose, onDone }: Readonly<{ onClose: () => 
       description="HR checks the proof before your salary goes to the new account."
       submitLabel="Send to HR"
       busyLabel="Sending…"
-      disabled={progress !== null}
+      disabled={uploading}
+      form={form}
       onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(bankSchema, draft);
-        const fields: Record<string, string> = checked.ok ? {} : { ...checked.errors };
-        if (!proof) fields.proof = 'Upload a cancelled cheque or the first page of your passbook';
-        if (!checked.ok || !proof) return { fields };
-        setErrors({});
-        await requestBankChange(org.slug, { ...checked.value, proof });
-        onDone();
-      }}
     >
-      {field('accountName', 'Name on the account')}
-      {field('accountNumber', 'Account number', { slotProps: { htmlInput: { inputMode: 'numeric' } } })}
-      {field('ifsc', 'IFSC')}
-      {field('bankName', 'Bank')}
-      {field('reason', 'Why it changes', { multiline: true, minRows: 2 })}
-      <Stack spacing={0.5}>
-        <Button component="label" variant="outlined" color="inherit">
-          {proof ? `Proof: ${proof.name}` : 'Upload proof (image or PDF)'}
-          <input hidden type="file" accept="image/*,application/pdf" aria-label="Proof" onChange={(e) => void upload(e.target.files?.[0])} />
-        </Button>
-        {progress !== null && <LinearProgress variant="determinate" value={progress * 100} />}
-        {errors.proof && <Typography variant="caption" color="error">{errors.proof}</Typography>}
-      </Stack>
+      <FormText name="accountName" label="Name on the account" />
+      <FormText name="accountNumber" label="Account number" slotProps={DIGITS} />
+      <FormText name="confirmNumber" label="Account number again" autoComplete="off" slotProps={TYPED} />
+      <FormText name="ifsc" label="IFSC" />
+      <FormText name="bankName" label="Bank" />
+      <FormText name="reason" label="Why it changes" multiline minRows={2} />
+      <FormUpload name="proof" label="Proof" empty="Upload proof (image or PDF)" module="bank-changes" onBusy={setUploading} />
     </FormDialog>
   );
 }

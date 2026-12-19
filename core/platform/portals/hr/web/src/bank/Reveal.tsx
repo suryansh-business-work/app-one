@@ -1,9 +1,5 @@
-/** A sealed bank account number: the masked tail, and for owners and admins a Reveal action (each reveal is audited). */
-import { canManage, errorMessage, usePortal } from '@dashapp/platform-ui';
-import Button from '@mui/material/Button';
-import Stack from '@mui/material/Stack';
-import Typography from '@mui/material/Typography';
-import { useState } from 'react';
+/** A sealed bank account number of HR: the masked tail, and for owners and admins a Reveal action (each is audited). */
+import { RevealNumber as Sealed, usePortal } from '@dashapp/platform-ui';
 import { hrPost } from '../api.ts';
 
 type Props = Readonly<{
@@ -14,32 +10,12 @@ type Props = Readonly<{
 }>;
 
 export function RevealNumber({ masked, path }: Props) {
-  const { session, org } = usePortal();
-  const [shown, setShown] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const reveal = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      const r = await hrPost<{ accountNumber: string }>(org.slug, path);
-      setShown(r.accountNumber);
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const { org } = usePortal();
   return (
-    <Stack component="span" direction="row" sx={{ alignItems: 'center', gap: 1, display: 'inline-flex' }}>
-      <span>{shown ?? masked}</span>
-      {shown === null && masked && canManage(session, org) && (
-        <Button size="small" disabled={busy} onClick={() => void reveal()} title="Shows the full number; the view is recorded in the employee's history">
-          Reveal
-        </Button>
-      )}
-      {shown !== null && <Button size="small" onClick={() => setShown(null)}>Hide</Button>}
-      {error && <Typography component="span" variant="caption" color="error">{error}</Typography>}
-    </Stack>
+    <Sealed
+      masked={masked}
+      reveal={async () => (await hrPost<{ accountNumber: string }>(org.slug, path)).accountNumber}
+      hint="Shows the full number; the view is recorded in the employee's history"
+    />
   );
 }

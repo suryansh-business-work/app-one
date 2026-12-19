@@ -1,5 +1,5 @@
 //! AI call prompts ("Static content"): the `call-scripts` module. Its records are written through the engine's
-//! module API and MCP tools, where `portal.json` patterns hold Duncit's lengths (name 2-80, description up to 200,
+//! module API and MCP tools, where `portal.json` patterns hold the lengths (name 2-80, description up to 200,
 //! static content 10-5,000); this adds the list page (search across the content, active first) and the context an
 //! AI call speaks from.
 
@@ -12,7 +12,6 @@ use serde_json::{Map, Value, json};
 pub const PROMPTS: &str = "call-scripts";
 pub const NOT_FOUND: &str = "Call prompt not found";
 
-/// Duncit's `CALL_PROMPT_TABLE_CONFIG`; the default order is active first, then by name.
 const ALLOW: Allow = Allow {
     search: &["name", "description", "script"],
     sort: &[

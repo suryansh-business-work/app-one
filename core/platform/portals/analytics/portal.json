@@ -193,7 +193,7 @@
       "id": "reports",
       "name": "Reports",
       "singular": "Report",
-      "description": "Saved report definitions and who receives them.",
+      "description": "Dashboards saved under a name, opened any time and emailed on a schedule.",
       "titleField": "name",
       "boardField": "schedule",
       "defaultSort": {
@@ -211,9 +211,8 @@
         },
         {
           "key": "portal",
-          "label": "Portal",
+          "label": "About",
           "type": "select",
-          "required": true,
           "list": true,
           "filter": true,
           "options": [
@@ -277,13 +276,64 @@
               "value": "employee",
               "label": "Employee"
             }
-          ]
+          ],
+          "defaultValue": "analytics"
         },
         {
           "key": "description",
           "label": "What it shows",
           "type": "longtext",
           "search": true
+        },
+        {
+          "key": "pages",
+          "label": "Dashboards",
+          "type": "multiselect",
+          "list": true,
+          "help": "What the report holds.",
+          "options": [
+            {
+              "value": "product",
+              "label": "Product"
+            },
+            {
+              "value": "growth",
+              "label": "Growth"
+            },
+            {
+              "value": "revenue",
+              "label": "Revenue"
+            },
+            {
+              "value": "costs",
+              "label": "Costs"
+            }
+          ]
+        },
+        {
+          "key": "days",
+          "label": "Period",
+          "type": "select",
+          "defaultValue": "30",
+          "list": true,
+          "options": [
+            {
+              "value": "7",
+              "label": "7 days"
+            },
+            {
+              "value": "30",
+              "label": "30 days"
+            },
+            {
+              "value": "90",
+              "label": "90 days"
+            },
+            {
+              "value": "365",
+              "label": "365 days"
+            }
+          ]
         },
         {
           "key": "chart",
@@ -335,7 +385,8 @@
               "value": "monthly",
               "label": "Monthly"
             }
-          ]
+          ],
+          "help": "Sent at the time of the analytics mails: weekly on their weekday, monthly on the first."
         },
         {
           "key": "recipients",
@@ -354,6 +405,12 @@
           "key": "url",
           "label": "Link",
           "type": "url"
+        },
+        {
+          "key": "aiSummary",
+          "label": "AI summary",
+          "type": "boolean",
+          "help": "Two or three sentences by the AI at the top, written only from the figures in the mail. Needs an AI connection in Integrations."
         }
       ]
     },
@@ -1050,6 +1107,54 @@
               "label": "Product: bounce rate (%)"
             },
             {
+              "value": "product-errors",
+              "label": "Product: errors"
+            },
+            {
+              "value": "product-frustration",
+              "label": "Product: frustrated sessions (%)"
+            },
+            {
+              "value": "product-daily-average",
+              "label": "Product: people per day"
+            },
+            {
+              "value": "product-weekly",
+              "label": "Product: people per week"
+            },
+            {
+              "value": "product-monthly",
+              "label": "Product: people per month"
+            },
+            {
+              "value": "product-stickiness",
+              "label": "Product: stickiness (%)"
+            },
+            {
+              "value": "product-day1",
+              "label": "Product: back after 1 day (%)"
+            },
+            {
+              "value": "product-day7",
+              "label": "Product: back after 7 days (%)"
+            },
+            {
+              "value": "product-day30",
+              "label": "Product: back after 30 days (%)"
+            },
+            {
+              "value": "product-churn",
+              "label": "Product: stopped coming (%)"
+            },
+            {
+              "value": "product-new-devices",
+              "label": "Product: new devices"
+            },
+            {
+              "value": "product-conversion",
+              "label": "Product: reached a goal (%)"
+            },
+            {
               "value": "growth-signups",
               "label": "Growth: sign-ups"
             },
@@ -1120,8 +1225,18 @@
             {
               "value": "testing-stress-p95",
               "label": "Testing: stress p95 latency (ms)"
+            },
+            {
+              "value": "dashboard-figure",
+              "label": "A figure of a dashboard of ours"
             }
           ]
+        },
+        {
+          "key": "figure",
+          "label": "Figure of the dashboard",
+          "type": "text",
+          "help": "Filled in by Watch on a dashboard's card; only for a figure of a dashboard of ours."
         },
         {
           "key": "condition",
@@ -1312,6 +1427,12 @@
           "defaultValue": true,
           "list": true,
           "filter": true
+        },
+        {
+          "key": "aiSummary",
+          "label": "AI summary",
+          "type": "boolean",
+          "help": "Two or three sentences by the AI at the top, written only from the figures in the mail. Needs an AI connection in Integrations."
         }
       ]
     },
@@ -1320,7 +1441,8 @@
       "name": "Deliveries",
       "singular": "Delivery",
       "description": "Analytics mails and alert notices waiting to be sent, and how they went.",
-      "titleField": "subject", "writes": "extension",
+      "titleField": "subject",
+      "writes": "extension",
       "boardField": "status",
       "defaultSort": {
         "field": "createdAt",
@@ -1386,6 +1508,10 @@
               "label": "Sent"
             },
             {
+              "value": "skipped",
+              "label": "Skipped"
+            },
+            {
               "value": "failed",
               "label": "Failed"
             }
@@ -1401,6 +1527,40 @@
           "key": "error",
           "label": "Error",
           "type": "text"
+        }
+      ]
+    },
+    {
+      "id": "chart-notes",
+      "name": "Chart notes",
+      "singular": "Note",
+      "description": "What happened on a day, shown under every chart that has the day in it.",
+      "titleField": "text",
+      "defaultSort": {
+        "field": "date",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "text",
+          "label": "What happened",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true,
+          "help": "Short, e.g. \"New prices\" or \"Website was down\"."
+        },
+        {
+          "key": "date",
+          "label": "Day",
+          "type": "date",
+          "required": true,
+          "list": true
+        },
+        {
+          "key": "details",
+          "label": "Details",
+          "type": "longtext"
         }
       ]
     }
@@ -1692,8 +1852,30 @@
       "kind": "overview"
     },
     {
+      "id": "dashboards",
+      "label": "Dashboards",
+      "kind": "custom"
+    },
+    {
+      "id": "insights",
+      "label": "Insights",
+      "kind": "custom"
+    },
+    {
       "id": "product",
       "label": "Product overview",
+      "kind": "custom",
+      "group": "Product"
+    },
+    {
+      "id": "visitors",
+      "label": "Visitors",
+      "kind": "custom",
+      "group": "Product"
+    },
+    {
+      "id": "live",
+      "label": "Live",
       "kind": "custom",
       "group": "Product"
     },
@@ -1712,6 +1894,12 @@
     {
       "id": "screens",
       "label": "Screens",
+      "kind": "custom",
+      "group": "Product"
+    },
+    {
+      "id": "journeys",
+      "label": "Journeys",
       "kind": "custom",
       "group": "Product"
     },
@@ -1747,10 +1935,34 @@
       "group": "Product"
     },
     {
+      "id": "predictions",
+      "label": "Predictions",
+      "kind": "custom",
+      "group": "Product"
+    },
+    {
       "id": "tracking",
       "label": "Tracking setup",
       "kind": "custom",
       "module": "sources",
+      "group": "Product"
+    },
+    {
+      "id": "tracking-health",
+      "label": "Tracking health",
+      "kind": "custom",
+      "group": "Product"
+    },
+    {
+      "id": "tracking-rules",
+      "label": "Tracking rules",
+      "kind": "custom",
+      "group": "Product"
+    },
+    {
+      "id": "data-access",
+      "label": "Data access",
+      "kind": "custom",
       "group": "Product"
     },
     {
@@ -1774,6 +1986,12 @@
       "group": "Business"
     },
     {
+      "id": "working-time",
+      "label": "Working time",
+      "kind": "custom",
+      "group": "Business"
+    },
+    {
       "id": "goals",
       "label": "Goals",
       "kind": "module",
@@ -1785,7 +2003,8 @@
       "label": "Testing",
       "kind": "custom",
       "module": "test-runs",
-      "group": "Testing"
+      "group": "Testing",
+      "admin": true
     },
     {
       "id": "activity",
@@ -1810,8 +2029,15 @@
     {
       "id": "reports",
       "label": "Reports",
-      "kind": "module",
+      "kind": "custom",
       "module": "reports",
+      "group": "Settings"
+    },
+    {
+      "id": "notes",
+      "label": "Chart notes",
+      "kind": "module",
+      "module": "chart-notes",
       "group": "Settings"
     },
     {
@@ -1827,7 +2053,43 @@
   ],
   "store": "stats",
   "reactions": [
-    {"on":"communications.messages.updated","when":[{"field":"status","op":"in","value":["sent","failed"]}],"action":"update","module":"deliveries","set":{"status":"$values.status","sentAt":"$values.sentAt","error":"$values.error"}},
+    {
+      "on": "communications.messages.updated",
+      "when": [
+        {
+          "field": "status",
+          "op": "in",
+          "value": [
+            "sent",
+            "failed",
+            "skipped"
+          ]
+        }
+      ],
+      "action": "update",
+      "module": "deliveries",
+      "set": {
+        "status": "$values.status",
+        "sentAt": "$values.sentAt",
+        "error": "$values.error"
+      }
+    },
+    {
+      "on": "communications.messages.created",
+      "when": [
+        {
+          "field": "status",
+          "op": "eq",
+          "value": "skipped"
+        }
+      ],
+      "action": "update",
+      "module": "deliveries",
+      "set": {
+        "status": "$values.status",
+        "error": "$values.error"
+      }
+    },
     {
       "on": "finance.invoices.updated",
       "when": [

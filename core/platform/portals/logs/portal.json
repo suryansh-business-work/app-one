@@ -8,7 +8,8 @@
       "name": "Telemetry logs",
       "singular": "Telemetry log",
       "description": "Logs the organization apps send: the level, the error and stack, and the person, device and build behind each one.",
-      "titleField": "summary", "writes": "extension",
+      "titleField": "summary",
+      "writes": "extension",
       "boardField": "level",
       "unique": [
         [
@@ -226,6 +227,12 @@
           "type": "text"
         },
         {
+          "key": "group",
+          "label": "Error group",
+          "type": "text",
+          "help": "Errors that are the same one share this. See Error groups."
+        },
+        {
           "key": "logId",
           "label": "Log id",
           "type": "text",
@@ -247,6 +254,7 @@
       "description": "Requests a rate limit refused, and the ones a monitoring rule would have refused.",
       "titleField": "summary",
       "boardField": "mode",
+      "writes": "extension",
       "defaultSort": {
         "field": "createdAt",
         "dir": "desc"
@@ -294,6 +302,13 @@
           "list": true,
           "search": true,
           "help": "The IP address, person or API key the limit counts."
+        },
+        {
+          "key": "app",
+          "label": "Portal",
+          "type": "text",
+          "list": true,
+          "search": true
         },
         {
           "key": "surface",
@@ -376,7 +391,8 @@
       "name": "Message logs",
       "singular": "Message log",
       "description": "Every email, SMS, OTP and WhatsApp message sent for the organization, and what became of it.",
-      "titleField": "summary", "writes": "extension",
+      "titleField": "summary",
+      "writes": "extension",
       "boardField": "status",
       "defaultSort": {
         "field": "createdAt",
@@ -549,7 +565,8 @@
       "name": "Payment logs",
       "singular": "Payment log",
       "description": "Payments taken, failed and refunded, with the gateway reference of each.",
-      "titleField": "summary", "writes": "extension",
+      "titleField": "summary",
+      "writes": "extension",
       "boardField": "status",
       "defaultSort": {
         "field": "createdAt",
@@ -719,7 +736,7 @@
       "id": "alert-rules",
       "name": "Alert rules",
       "singular": "Alert rule",
-      "description": "Who is told, and how, when matching events happen in any portal.",
+      "description": "Who is told, and how, when something happens too often: events of any portal, errors in the logs, or messages that fail.",
       "titleField": "name",
       "boardField": "severity",
       "unique": [
@@ -741,15 +758,167 @@
           "search": true
         },
         {
+          "key": "watch",
+          "label": "Watch",
+          "type": "select",
+          "required": true,
+          "defaultValue": "events",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "events",
+              "label": "Events of the portals"
+            },
+            {
+              "value": "logs",
+              "label": "Logs of the apps"
+            },
+            {
+              "value": "groups",
+              "label": "One kind of error"
+            },
+            {
+              "value": "new-errors",
+              "label": "New kinds of errors"
+            },
+            {
+              "value": "messages",
+              "label": "Messages that fail"
+            }
+          ],
+          "help": "One kind of error counts the error seen most. New kinds also counts resolved errors that came back. Ignored errors never count."
+        },
+        {
           "key": "pattern",
           "label": "Event pattern",
           "type": "text",
-          "required": true,
           "list": true,
           "search": true,
           "pattern": "^[a-z#*][a-z0-9.*#-]*$",
           "patternMessage": "Use a routing pattern such as crm.deals.* or finance.#",
-          "help": "<portal>.<module>.<action>; * matches one word, # any number."
+          "help": "Only for events: <portal>.<module>.<action>; * matches one word, # any number."
+        },
+        {
+          "key": "level",
+          "label": "Log level",
+          "type": "select",
+          "defaultValue": "error",
+          "help": "Only for logs.",
+          "options": [
+            {
+              "value": "error",
+              "label": "Errors"
+            },
+            {
+              "value": "warn",
+              "label": "Warnings"
+            }
+          ]
+        },
+        {
+          "key": "environment",
+          "label": "Environment",
+          "type": "select",
+          "help": "Only for logs and errors. Empty for every environment.",
+          "options": [
+            {
+              "value": "production",
+              "label": "Production"
+            },
+            {
+              "value": "staging",
+              "label": "Staging"
+            },
+            {
+              "value": "development",
+              "label": "Development"
+            }
+          ]
+        },
+        {
+          "key": "app",
+          "label": "App",
+          "type": "text",
+          "help": "Only for logs and errors. Empty for every app."
+        },
+        {
+          "key": "when",
+          "label": "Tell when",
+          "type": "select",
+          "required": true,
+          "defaultValue": "count",
+          "list": true,
+          "options": [
+            {
+              "value": "count",
+              "label": "It happens so many times"
+            },
+            {
+              "value": "rise",
+              "label": "It rises by so many percent"
+            }
+          ]
+        },
+        {
+          "key": "threshold",
+          "label": "How many",
+          "type": "number",
+          "required": true,
+          "defaultValue": 1,
+          "list": true,
+          "help": "Times, or percent above the usual number (the average of the 24 periods before)."
+        },
+        {
+          "key": "minutes",
+          "label": "Within",
+          "type": "select",
+          "required": true,
+          "defaultValue": "5",
+          "list": true,
+          "options": [
+            {
+              "value": "5",
+              "label": "5 minutes"
+            },
+            {
+              "value": "15",
+              "label": "15 minutes"
+            },
+            {
+              "value": "60",
+              "label": "1 hour"
+            },
+            {
+              "value": "1440",
+              "label": "1 day"
+            }
+          ]
+        },
+        {
+          "key": "quiet",
+          "label": "Then stay quiet for",
+          "type": "select",
+          "required": true,
+          "defaultValue": "60",
+          "options": [
+            {
+              "value": "15",
+              "label": "15 minutes"
+            },
+            {
+              "value": "60",
+              "label": "1 hour"
+            },
+            {
+              "value": "360",
+              "label": "6 hours"
+            },
+            {
+              "value": "1440",
+              "label": "1 day"
+            }
+          ]
         },
         {
           "key": "severity",
@@ -798,10 +967,6 @@
             {
               "value": "whatsapp",
               "label": "WhatsApp"
-            },
-            {
-              "value": "webhook",
-              "label": "Webhook"
             }
           ]
         },
@@ -811,7 +976,7 @@
           "type": "text",
           "list": true,
           "search": true,
-          "help": "Email, phone, Slack channel or webhook URL."
+          "help": "Email, phone or Slack channel; several with commas."
         },
         {
           "key": "enabled",
@@ -825,6 +990,147 @@
           "key": "notes",
           "label": "Notes",
           "type": "longtext"
+        }
+      ]
+    },
+    {
+      "id": "alert-messages",
+      "name": "Raised alerts",
+      "singular": "Alert",
+      "description": "Every alert a rule raised, queued for the Communications portal to send.",
+      "titleField": "subject",
+      "writes": "extension",
+      "boardField": "status",
+      "defaultSort": {
+        "field": "createdAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "subject",
+          "label": "Alert",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "severity",
+          "label": "Severity",
+          "type": "select",
+          "required": true,
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "info",
+              "label": "Info"
+            },
+            {
+              "value": "warning",
+              "label": "Warning"
+            },
+            {
+              "value": "critical",
+              "label": "Critical"
+            }
+          ]
+        },
+        {
+          "key": "rule",
+          "label": "Rule",
+          "type": "ref",
+          "module": "alert-rules",
+          "list": true
+        },
+        {
+          "key": "count",
+          "label": "Times",
+          "type": "number",
+          "list": true
+        },
+        {
+          "key": "usual",
+          "label": "Usual",
+          "type": "number"
+        },
+        {
+          "key": "channel",
+          "label": "Channel",
+          "type": "select",
+          "required": true,
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "email",
+              "label": "Email"
+            },
+            {
+              "value": "slack",
+              "label": "Slack"
+            },
+            {
+              "value": "sms",
+              "label": "SMS"
+            },
+            {
+              "value": "whatsapp",
+              "label": "WhatsApp"
+            }
+          ]
+        },
+        {
+          "key": "copy",
+          "label": "Copy",
+          "type": "boolean",
+          "help": "The same alert to one more address."
+        },
+        {
+          "key": "to",
+          "label": "To",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "body",
+          "label": "Message",
+          "type": "longtext",
+          "required": true
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "required": true,
+          "defaultValue": "queued",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "queued",
+              "label": "Queued"
+            },
+            {
+              "value": "sent",
+              "label": "Sent"
+            },
+            {
+              "value": "failed",
+              "label": "Failed"
+            }
+          ]
+        },
+        {
+          "key": "sentAt",
+          "label": "Sent at",
+          "type": "datetime"
+        },
+        {
+          "key": "error",
+          "label": "Error",
+          "type": "text"
         }
       ]
     }
@@ -1110,40 +1416,70 @@
       "label": "Logs explorer",
       "kind": "custom",
       "module": "telemetry",
-      "group": "Telemetry"
+      "group": "Telemetry",
+      "paths": [
+        "POST logs/{module}/search",
+        "telemetry"
+      ]
+    },
+    {
+      "id": "error-groups",
+      "label": "Error groups",
+      "kind": "custom",
+      "group": "Telemetry",
+      "paths": [
+        "error-groups"
+      ]
     },
     {
       "id": "error-logs",
       "label": "Error logs",
       "kind": "custom",
-      "group": "Telemetry"
+      "group": "Telemetry",
+      "module": "telemetry",
+      "paths": [
+        "POST logs/{module}/search"
+      ]
     },
     {
       "id": "monitoring",
       "label": "Monitoring",
       "kind": "custom",
-      "group": "Telemetry"
+      "group": "Telemetry",
+      "paths": [
+        "monitoring"
+      ]
     },
     {
       "id": "blocked-requests",
       "label": "Blocked requests",
-      "kind": "module",
+      "kind": "custom",
       "module": "blocked-requests",
-      "group": "Traffic"
+      "group": "Traffic",
+      "paths": [
+        "POST logs/{module}/search",
+        "blocked-stats"
+      ]
     },
     {
       "id": "message-logs",
       "label": "Message logs",
       "kind": "custom",
       "module": "message-logs",
-      "group": "Messages and payments"
+      "group": "Messages and payments",
+      "paths": [
+        "POST logs/{module}/search"
+      ]
     },
     {
       "id": "payment-logs",
       "label": "Payment logs",
       "kind": "custom",
       "module": "payment-logs",
-      "group": "Messages and payments"
+      "group": "Messages and payments",
+      "paths": [
+        "POST logs/{module}/search"
+      ]
     },
     {
       "id": "events",
@@ -1153,10 +1489,39 @@
     },
     {
       "id": "alert-rules",
-      "label": "Alert rules",
-      "kind": "module",
+      "label": "Alerts",
+      "kind": "custom",
       "module": "alert-rules",
+      "group": "Audit",
+      "paths": [
+        "alerts"
+      ]
+    },
+    {
+      "id": "alert-messages",
+      "label": "Raised alerts",
+      "kind": "module",
+      "module": "alert-messages",
       "group": "Audit"
+    },
+    {
+      "id": "api-keys",
+      "label": "API keys",
+      "kind": "custom",
+      "group": "Settings"
+    },
+    {
+      "id": "settings",
+      "label": "Settings",
+      "kind": "custom",
+      "group": "Settings"
+    },
+    {
+      "id": "own-errors",
+      "label": "DashApp's own errors",
+      "kind": "custom",
+      "group": "Platform",
+      "admin": true
     }
   ],
   "subscribe": [
@@ -1267,6 +1632,72 @@
         "reference": "$values.reference",
         "payerName": "$values.customer"
       }
+    },
+    {
+      "on": "communications.messages.updated",
+      "when": [
+        {
+          "field": "status",
+          "op": "in",
+          "value": [
+            "sent",
+            "failed"
+          ]
+        }
+      ],
+      "action": "update",
+      "module": "alert-messages",
+      "set": {
+        "status": "$values.status",
+        "sentAt": "$values.sentAt",
+        "error": "$values.error"
+      }
+    },
+    {
+      "on": "communications.slack-messages.updated",
+      "when": [
+        {
+          "field": "status",
+          "op": "in",
+          "value": [
+            "sent",
+            "failed"
+          ]
+        }
+      ],
+      "action": "update",
+      "module": "alert-messages",
+      "set": {
+        "status": "$values.status",
+        "sentAt": "$values.sentAt",
+        "error": "$values.error"
+      }
+    }
+  ],
+  "tours": [
+    {
+      "id": "find-a-problem",
+      "title": "Find a problem",
+      "steps": [
+        {
+          "section": "explorer",
+          "target": "page",
+          "title": "Search every log",
+          "text": "Choose a time, search the text, and filter by level or app. Open a line to see all of it."
+        },
+        {
+          "section": "error-groups",
+          "target": "page",
+          "title": "The same error once",
+          "text": "Errors that are alike stand together, with how often and since when. Mark one as fixed, or report it as a bug."
+        },
+        {
+          "section": "alert-rules",
+          "target": "page",
+          "title": "Hear about it first",
+          "text": "A rule watches the logs and tells your team when something happens too often."
+        }
+      ]
     }
   ]
 }

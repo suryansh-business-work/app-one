@@ -1,4 +1,4 @@
-//! A lead-research candidate's rules (Duncit `leadResearch.candidate.ts`, `cleanCandidate`): what a candidate may
+//! A lead-research candidate's rules: what a candidate may
 //! carry, the identity keys it is matched on (`social:`, `phone:`, `email:`, `web:`), the lead values it becomes and
 //! the duplicates it has in the CRM. Pure: the service reads and writes.
 

@@ -7,14 +7,16 @@ use crate::error::{ApiError, ApiResult};
 use crate::events::{Envelope, OUTBOX};
 use crate::files;
 use crate::live::{Audience, LiveEvent};
-use crate::values::{FieldErrors, is_id, normalize};
+use crate::values::{FieldErrors, is_id, normalize, stamp};
 use futures::TryStreamExt;
 use mongodb::bson::{self, Bson, DateTime, Document, Regex, doc};
+use mongodb::error::TRANSIENT_TRANSACTION_ERROR;
 use mongodb::{Client, ClientSession, Collection, Database, IndexModel};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::Notify;
 
 pub const PAGE_SIZES: [i64; 4] = [10, 25, 50, 100];
@@ -22,7 +24,7 @@ const BOARD_LIMIT: i64 = 50;
 /// The most records [`Records::all`] returns: a whole organization's people, a year of leave.
 pub const ALL_MAX: i64 = 5000;
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct RecordView {
     pub id: String,
@@ -41,7 +43,7 @@ pub struct RecordView {
 
 fn iso(d: Option<&Bson>) -> Option<String> {
     match d {
-        Some(Bson::DateTime(d)) => d.try_to_rfc3339_string().ok(),
+        Some(Bson::DateTime(d)) => Some(stamp(*d)),
         _ => None,
     }
 }
@@ -100,6 +102,8 @@ pub struct ListQuery {
     pub deleted: bool,
     /// Only records whose owner field (`Module::owner`) holds this email: a member's view of an owned module.
     pub owner: Option<String>,
+    /// Leave `private` fields out of the search: for callers that are not shown them.
+    pub shareable: bool,
 }
 
 pub enum Outcome {
@@ -112,7 +116,10 @@ pub enum Outcome {
 pub struct Records {
     pub db: Database,
     pub client: Client,
+    /// The definition every organization starts with; [`Records::def_for`] is the one an organization uses.
     pub def: Arc<PortalDef>,
+    /// The definitions of the organizations that made their own lists or chose a currency (`setup`).
+    pub(crate) org_defs: crate::setup::OrgDefs,
     /// MongoDB runs as a replica set, so a write and its event commit together.
     pub transactions: bool,
     /// Events are on (`AMQP_URL` set): writes queue events in `_outbox`.
@@ -126,6 +133,16 @@ pub struct Records {
     pub live: crate::live::Live,
     /// Wakes the job workers when a job starts.
     pub(crate) jobs_wake: Arc<Notify>,
+    /// What each organization connected for lookups (`lookups.rs`), as last answered.
+    pub(crate) lookup_state: Arc<crate::lookups::State>,
+    /// Answers to expensive reads, kept for a minute (`cache.rs`). Never the source of truth.
+    pub(crate) cache: crate::cache::Cache,
+    /// What the other portals said they are made of (`definitions.rs`).
+    pub(crate) shelf: Arc<crate::definitions::Shelf>,
+    /// How often this server told the Logs portal about its own errors (`screen_errors`).
+    pub(crate) faults: Arc<crate::ratelimit::RateLimiter>,
+    /// The rate limits on this portal's own requests (`limits`).
+    pub(crate) traffic: Arc<crate::limits::Traffic>,
 }
 
 /// Runs a MongoDB action inside the session when there is one.
@@ -136,6 +153,12 @@ macro_rules! in_tx {
             None => $action.await,
         }
     };
+}
+
+/// A module of a definition, or "No such module.".
+pub fn module_of<'a>(def: &'a PortalDef, id: &str) -> ApiResult<&'a Module> {
+    def.module(id)
+        .ok_or_else(|| ApiError::not_found("No such module."))
 }
 
 fn escape(s: &str) -> String {
@@ -157,10 +180,19 @@ impl Records {
         self.db.collection(module)
     }
 
+    /// A record's values without the fields marked `private`: what may leave the portal's own pages.
+    pub fn shareable(&self, module: &str, values: &Map<String, Value>) -> Map<String, Value> {
+        let m = self.def.module(module);
+        values
+            .iter()
+            .filter(|(k, _)| !m.and_then(|m| m.field(k)).is_some_and(|f| f.private))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect()
+    }
+
+    /// A module as defined. What checks or names choices needs the organization's own: [`Records::def_for`].
     pub fn module(&self, id: &str) -> ApiResult<&Module> {
-        self.def
-            .module(id)
-            .ok_or_else(|| ApiError::not_found("No such module."))
+        module_of(&self.def, id)
     }
 
     /// Indexes every module needs: by organization and time, by filter field, by source record.
@@ -241,8 +273,50 @@ impl Records {
         if let Some(mut s) = tx {
             s.commit_transaction().await?;
         }
+        self.cache.flush().await;
         if self.events {
             self.outbox_ready.notify_one();
+        }
+        Ok(())
+    }
+
+    /// The change of a record that still is as `found` says, in a transaction of its own, and whether there was one.
+    /// Somebody who changes the same record at the same moment is waited for, so the answer is theirs or ours, never
+    /// an error of the database.
+    async fn change(
+        &self,
+        module: &str,
+        found: &Document,
+        change: &Document,
+    ) -> ApiResult<(Option<ClientSession>, bool)> {
+        let mut wait = 10;
+        loop {
+            let mut tx = self.begin().await?;
+            let coll = self.coll(module);
+            let action = coll.update_one(found.clone(), change.clone());
+            match in_tx!(tx, action) {
+                Ok(res) => return Ok((tx, res.matched_count > 0)),
+                Err(e) if e.contains_label(TRANSIENT_TRANSACTION_ERROR) && wait < 1000 => {
+                    drop(tx); // aborts the transaction
+                    tokio::time::sleep(Duration::from_millis(wait)).await;
+                    wait *= 2;
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+
+    /// What a write leaves next to the record: its event for the other portals, and its row in the change log.
+    async fn told(
+        &self,
+        tx: &mut Option<ClientSession>,
+        event: Option<Document>,
+        log: Option<Document>,
+    ) -> ApiResult<()> {
+        for (name, row) in [(OUTBOX, event), (crate::changes::CHANGES, log)] {
+            if let Some(row) = row {
+                in_tx!(tx, self.db.collection::<Document>(name).insert_one(row))?;
+            }
         }
         Ok(())
     }
@@ -298,7 +372,7 @@ impl Records {
             let ors: Vec<Document> = module
                 .fields
                 .iter()
-                .filter(|f| f.search)
+                .filter(|f| f.search && !(q.shareable && f.private))
                 .map(|f| doc! { format!("values.{}", f.key): pattern.clone() })
                 .collect();
             if !ors.is_empty() {
@@ -366,13 +440,46 @@ impl Records {
         module_id: &str,
         q: &ListQuery,
     ) -> ApiResult<(Vec<RecordView>, u64)> {
-        let module = self.module(module_id)?;
+        let def = self.def_for(org);
+        let module = module_of(&def, module_id)?;
         if !PAGE_SIZES.contains(&q.page_size) {
             return Err(ApiError::bad_request("pageSize must be 10, 25, 50 or 100."));
         }
+        if !crate::cache::may_keep(module) {
+            return self.list_now(org, module, q).await;
+        }
+        let ask = Self::ask("list", org, &def, module, q);
+        self.cache.read(&ask, self.list_now(org, module, q)).await
+    }
+
+    /// What the cache needs to know about a list or a board.
+    fn ask<'a>(
+        what: &'static str,
+        org: &'a str,
+        def: &'a Arc<PortalDef>,
+        module: &Module,
+        q: &ListQuery,
+    ) -> crate::cache::Ask<'a> {
+        crate::cache::Ask {
+            org,
+            def,
+            what,
+            modules: crate::cache::read_from(module).collect(),
+            viewer: json!(q.owner),
+            // Every part of the query, also one added later.
+            query: format!("{} {q:?}", module.id),
+        }
+    }
+
+    async fn list_now(
+        &self,
+        org: &str,
+        module: &Module,
+        q: &ListQuery,
+    ) -> ApiResult<(Vec<RecordView>, u64)> {
         let page = q.page.clamp(1, 10_000);
         let filter = Self::list_filter(module, org, q)?;
-        let coll = self.coll(module_id);
+        let coll = self.coll(&module.id);
         let total = coll.count_documents(filter.clone()).await?;
         #[allow(clippy::cast_sign_loss)]
         let docs: Vec<Document> = coll
@@ -560,7 +667,16 @@ impl Records {
 
     /// Columns for the board field's options (≤ 50 cards each), and "Other" for records without a known option.
     pub async fn board(&self, org: &str, module_id: &str, q: &ListQuery) -> ApiResult<Vec<Value>> {
-        let module = self.module(module_id)?;
+        let def = self.def_for(org);
+        let module = module_of(&def, module_id)?;
+        if !crate::cache::may_keep(module) {
+            return self.board_now(org, module, q).await;
+        }
+        let ask = Self::ask("board", org, &def, module, q);
+        self.cache.read(&ask, self.board_now(org, module, q)).await
+    }
+
+    async fn board_now(&self, org: &str, module: &Module, q: &ListQuery) -> ApiResult<Vec<Value>> {
         let board = module
             .board_field
             .as_deref()
@@ -572,10 +688,11 @@ impl Records {
         q.filters.retain(|(k, _)| k != board);
         let base = Self::list_filter(module, org, &q)?;
         let path = format!("values.{board}");
-        let coll = self.coll(module_id);
+        let coll = self.coll(&module.id);
         let mut columns = Vec::new();
         let known: Vec<&str> = field.options.iter().map(|o| o.value.as_str()).collect();
-        let mut specs: Vec<(String, String, Bson)> = field
+        // Columns that show only when something is in them: hidden options, and "Other".
+        let mut specs: Vec<(String, String, Bson, bool)> = field
             .options
             .iter()
             .map(|o| {
@@ -583,6 +700,7 @@ impl Records {
                     o.value.clone(),
                     o.label.clone(),
                     Bson::String(o.value.clone()),
+                    o.hidden,
                 )
             })
             .collect();
@@ -590,12 +708,13 @@ impl Records {
             String::new(),
             "Other".into(),
             bson::bson!({ "$nin": known }),
+            true,
         ));
         let mut cards: Vec<RecordView> = Vec::new();
-        for (value, label, cond) in specs {
+        for (value, label, cond, when_used) in specs {
             let filter = doc! { "$and": [base.clone(), { &path: cond }] };
             let total = coll.count_documents(filter.clone()).await?;
-            if value.is_empty() && total == 0 {
+            if when_used && total == 0 {
                 continue;
             }
             let docs: Vec<Document> = coll
@@ -716,6 +835,18 @@ impl Records {
         bson::to_bson(values).map_err(|e| ApiError::internal(&e))
     }
 
+    /// Lets the portal's extension look at a write that does not come from its own routes
+    /// ([`crate::extension::Extension::before_write`]); answers the values to save.
+    pub(crate) async fn prepare(
+        &self,
+        mut draft: crate::extension::Draft,
+    ) -> ApiResult<Map<String, Value>> {
+        if let Some(ext) = self.ext.clone() {
+            ext.before_write(self, &mut draft).await?;
+        }
+        Ok(draft.values)
+    }
+
     pub async fn create(
         &self,
         org: &str,
@@ -724,7 +855,8 @@ impl Records {
         source: Option<String>,
         actor: &Actor,
     ) -> ApiResult<RecordView> {
-        let module = self.module(module_id)?;
+        let def = self.def_for(org);
+        let module = module_of(&def, module_id)?;
         let mut values = normalize(module, input).map_err(ApiError::invalid)?;
         self.check_links(org, module, &mut values, None).await?;
         self.check_unique(org, module, &values, None).await?;
@@ -746,14 +878,15 @@ impl Records {
             .map(|(k, _)| k.clone())
             .collect();
         let event = self.event_doc(org, module, "created", &view, changed, actor);
+        let log = crate::changes::row(module, org, "created", None, &view);
         let mut tx = self.begin().await?;
         in_tx!(tx, self.coll(module_id).insert_one(&record))?;
-        if let Some(e) = event {
-            in_tx!(tx, self.db.collection::<Document>(OUTBOX).insert_one(e))?;
-        }
+        self.told(&mut tx, event, log).await?;
         self.commit(tx).await?;
         self.push_change(org, module, &view, None, "created", actor)
             .await;
+        let files = crate::file_events::changes(module, &view.id, None, &view.values);
+        crate::file_events::moved(self, org, &files, &actor.email).await;
         Ok(view)
     }
 
@@ -766,7 +899,8 @@ impl Records {
         version: i64,
         actor: &Actor,
     ) -> ApiResult<Outcome> {
-        let module = self.module(module_id)?;
+        let def = self.def_for(org);
+        let module = module_of(&def, module_id)?;
         let Some(current) = self
             .get(org, module_id, id)
             .await?
@@ -796,29 +930,26 @@ impl Records {
         view.values = values;
         view.version = version + 1;
         view.updated_by.clone_from(&actor.email);
-        view.updated_at = now.try_to_rfc3339_string().unwrap_or_default();
+        view.updated_at = stamp(now);
         let event = self.event_doc(org, module, "updated", &view, changed, actor);
-        let mut tx = self.begin().await?;
-        let res = in_tx!(
-            tx,
-            self.coll(module_id).update_one(
-                doc! { "_id": id, "orgId": org, "version": version, "deletedAt": Bson::Null },
-                doc! { "$set": set }
-            )
-        )?;
-        if res.matched_count == 0 {
+        let log = crate::changes::row(module, org, "updated", Some(&current), &view);
+        let found = doc! { "_id": id, "orgId": org, "version": version, "deletedAt": Bson::Null };
+        let (mut tx, ours) = self
+            .change(module_id, &found, &doc! { "$set": set })
+            .await?;
+        if !ours {
             drop(tx); // aborts the transaction
             return Ok(match self.get(org, module_id, id).await? {
                 Some(r) if r.deleted_at.is_none() => Outcome::Conflict(r),
                 _ => Outcome::NotFound,
             });
         }
-        if let Some(e) = event {
-            in_tx!(tx, self.db.collection::<Document>(OUTBOX).insert_one(e))?;
-        }
+        self.told(&mut tx, event, log).await?;
         self.commit(tx).await?;
         self.push_change(org, module, &view, Some(&current), "updated", actor)
             .await;
+        let files = crate::file_events::changes(module, id, Some(&current.values), &view.values);
+        crate::file_events::moved(self, org, &files, &actor.email).await;
         Ok(Outcome::Done(view))
     }
 
@@ -852,37 +983,25 @@ impl Records {
         let mut view = current.clone();
         view.version = version + 1;
         view.updated_by.clone_from(&actor.email);
-        view.updated_at = now.try_to_rfc3339_string().unwrap_or_default();
+        view.updated_at = stamp(now);
         view.deleted_at = deleted.then(|| view.updated_at.clone());
-        let event = self.event_doc(
-            org,
-            module,
-            if deleted { "deleted" } else { "restored" },
-            &view,
-            vec![],
-            actor,
-        );
-        let mut tx = self.begin().await?;
+        let action = if deleted { "deleted" } else { "restored" };
+        let event = self.event_doc(org, module, action, &view, vec![], actor);
+        let log = crate::changes::row(module, org, action, Some(&current), &view);
         let set = doc! { "deletedAt": if deleted { Bson::DateTime(now) } else { Bson::Null }, "updatedAt": now, "updatedBy": &actor.email, "version": version + 1 };
-        let res = in_tx!(
-            tx,
-            self.coll(module_id).update_one(
-                doc! { "_id": id, "orgId": org, "version": version },
-                doc! { "$set": set }
-            )
-        )?;
-        if res.matched_count == 0 {
+        let found = doc! { "_id": id, "orgId": org, "version": version };
+        let (mut tx, ours) = self
+            .change(module_id, &found, &doc! { "$set": set })
+            .await?;
+        if !ours {
             drop(tx);
             return Ok(match self.get(org, module_id, id).await? {
                 Some(r) => Outcome::Conflict(r),
                 None => Outcome::NotFound,
             });
         }
-        if let Some(e) = event {
-            in_tx!(tx, self.db.collection::<Document>(OUTBOX).insert_one(e))?;
-        }
+        self.told(&mut tx, event, log).await?;
         self.commit(tx).await?;
-        let action = if deleted { "deleted" } else { "restored" };
         self.push_change(org, module, &view, None, action, actor)
             .await;
         Ok(Outcome::Done(view))

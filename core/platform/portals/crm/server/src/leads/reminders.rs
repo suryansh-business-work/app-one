@@ -1,4 +1,4 @@
-//! Reminders and the reminders calendar (Duncit's `reminder` module and `CalendarSection`): dated to-dos on a lead or
+//! Reminders and the reminders calendar: dated to-dos on a lead or
 //! on their own (a reminder without a lead is a GENERAL one), listed with filters (from / to / status / lead type /
 //! lead) sorted by due date, created (title and due date required), changed, ticked done or pending, and deleted.
 //! The calendar adds every lead's next follow-up date as a read-only event ("Follow-up · <lead>").
@@ -98,7 +98,7 @@ pub fn stored_time(raw: &str, end: bool) -> Option<String> {
         })
 }
 
-/// Checks a new reminder or a change: Duncit's rules and messages.
+/// Checks a new reminder or a change.
 pub fn check(input: &ReminderInput, creating: bool) -> ApiResult<Map<String, Value>> {
     let mut out = Map::new();
     if let Some(t) = &input.title {
@@ -159,7 +159,7 @@ pub fn view(r: &RecordView, lead_names: &HashMap<String, (String, String)>) -> V
     json!({
         "id": r.id,
         "kind": "reminder",
-        "entityType": if lead.is_some() { if kind.is_empty() { "business".to_owned() } else { kind } } else { GENERAL.to_owned() },
+        "entityType": if lead.is_some() { kind } else { GENERAL.to_owned() },
         "lead": lead,
         "leadName": if name.is_empty() { Value::Null } else { json!(name) },
         "title": text(&r.values, "title").unwrap_or_default(),
@@ -172,6 +172,15 @@ pub fn view(r: &RecordView, lead_names: &HashMap<String, (String, String)>) -> V
         "updatedAt": r.updated_at,
         "version": r.version,
     })
+}
+
+/// A lead's type, or what a lead without one counts as.
+fn type_or_default(records: &Records, org: &str, kind: String) -> String {
+    if kind.is_empty() {
+        crate::data::default_lead_type(records, org)
+    } else {
+        kind
+    }
 }
 
 /// Names and types of the given leads (deleted ones too, so an old reminder still says whose it was).
@@ -190,21 +199,25 @@ async fn lead_names(
         .await?
         .try_collect()
         .await?;
-    Ok(docs
+    // A lead that is gone for good has no name, and counts as the default type.
+    let gone = type_or_default(records, org, String::new());
+    let mut out: HashMap<String, (String, String)> = ids
         .iter()
-        .map(|d| {
-            let v = d.get_document("values").ok();
-            let g = |k: &str| {
-                v.and_then(|v| v.get_str(k).ok())
-                    .unwrap_or_default()
-                    .to_owned()
-            };
-            (
-                d.get_str("_id").unwrap_or_default().to_owned(),
-                (g("name"), g("leadType")),
-            )
-        })
-        .collect())
+        .map(|id| (id.clone(), (String::new(), gone.clone())))
+        .collect();
+    out.extend(docs.iter().map(|d| {
+        let v = d.get_document("values").ok();
+        let g = |k: &str| {
+            v.and_then(|v| v.get_str(k).ok())
+                .unwrap_or_default()
+                .to_owned()
+        };
+        (
+            d.get_str("_id").unwrap_or_default().to_owned(),
+            (g("name"), type_or_default(records, org, g("leadType"))),
+        )
+    }));
+    Ok(out)
 }
 
 /// The lead ids of a lead type (for the type filter).
@@ -338,7 +351,7 @@ pub async fn calendar(records: &Records, org: &str, f: &Filter) -> ApiResult<Val
             events.push(json!({
                 "id": format!("f-{id}"),
                 "kind": "followup",
-                "entityType": if g("leadType").is_empty() { "business".to_owned() } else { g("leadType") },
+                "entityType": type_or_default(records, org, g("leadType")),
                 "lead": id,
                 "leadName": name,
                 "title": format!("Follow-up · {name}"),

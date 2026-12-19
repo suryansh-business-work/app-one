@@ -1,4 +1,4 @@
-import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
+import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -48,7 +48,7 @@ describe('Leave balances', () => {
     expect(within(dialog).getByText('Enter a number')).toBeInTheDocument();
     expect(within(dialog).getByText('Say why the balance changes')).toBeInTheDocument();
     await userEvent.click(within(dialog).getByLabelText('Employee'));
-    await userEvent.click(await screen.findByRole('option', { name: 'Ravi Kumar' }));
+    await userEvent.click(await screen.findByRole('option', { name: /^Ravi Kumar/ }));
     await userEvent.click(within(dialog).getByLabelText('Leave type'));
     await userEvent.click(screen.getByRole('option', { name: 'Earned' }));
     await userEvent.type(within(dialog).getByLabelText('Days'), '0.3');
@@ -76,5 +76,27 @@ describe('Leave balances', () => {
     renderPage(<Balances title="Balances" />, member);
     expect(screen.getByText(/Only HR managers can open this/)).toBeInTheDocument();
     expect(api.calls).toHaveLength(0);
+  });
+
+  it('offers only paid leave types in use, and picks the only one', async () => {
+    const types = page([
+      record({ name: 'Casual leave', code: 'casual', paid: true, active: true }), record({ name: 'Unpaid', code: 'unpaid', paid: false, active: true }),
+      record({ name: 'Old leave', code: 'old', paid: true, active: false }),
+    ]);
+    const api = mockApi({
+      [`GET ${HR}/leave/balances`]: rows(), [`GET ${M('employees')}`]: page([asha]), [`GET ${M('leave-types')}`]: types, [`POST ${HR}/leave/adjustments`]: { adjustment: {} },
+    });
+    open();
+    await screen.findByText('Asha Rao (EMP-0001)');
+    await userEvent.click(screen.getByRole('button', { name: 'Adjust balance' }));
+    const dialog = screen.getByRole('dialog');
+    expect(await within(dialog).findByText('Casual leave')).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByLabelText('Employee'));
+    await userEvent.click(await screen.findByRole('option', { name: /^Asha Rao/ }));
+    await userEvent.type(within(dialog).getByLabelText('Days'), '1');
+    await userEvent.type(within(dialog).getByLabelText('Reason'), 'Worked a holiday');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Adjust' }));
+    await vi.waitFor(() => expect(api.to(`POST ${HR}/leave/adjustments`)).toHaveLength(1));
+    expect(api.to(`POST ${HR}/leave/adjustments`)[0]!.body).toMatchObject({ employeeId: 'e1', leaveType: 'casual', days: 1 });
   });
 });

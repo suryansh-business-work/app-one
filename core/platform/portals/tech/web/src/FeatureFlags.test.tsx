@@ -3,7 +3,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { FlagRow } from './api.ts';
-import { FeatureFlags, ordered } from './FeatureFlags.tsx';
+import { FeatureFlags, found, ordered } from './FeatureFlags.tsx';
 import { options, TECH } from './fixtures.ts';
 
 const row = (values: Record<string, unknown>, id: string, extra: Partial<FlagRow> = {}): FlagRow => ({
@@ -21,6 +21,20 @@ const page = () => renderPage(<FeatureFlags title="Feature flags" />, options())
 describe('Feature flags', () => {
   it('orders groups before the flags inside them', () => {
     expect(ordered([child, loose, group]).map((o) => [o.flag.id, o.depth])).toEqual([['g1', 0], ['c1', 1], ['l1', 0]]);
+  });
+
+  it('finds flags by words and state, and keeps their group', async () => {
+    expect(found([group, child, loose], 'cart', '').map((f) => f.id)).toEqual(['g1', 'c1']);
+    expect(found([group, child, loose], '', 'live').map((f) => f.id)).toEqual(['l1']);
+    expect(found([group, child, loose], '', 'off').map((f) => f.id)).toEqual(['g1', 'c1']);
+    mockApi({ [`GET ${TECH}/flags`]: { items: [group, child, { ...loose, values: { ...loose.values, protected: true } }] } });
+    page();
+    expect(await screen.findByText('Protected')).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('Search flags'), 'dark');
+    expect(screen.queryByText('new-cart')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByLabelText('State'));
+    await userEvent.click(await screen.findByRole('option', { name: 'Off' }));
+    expect(screen.getByText('No flag fits.')).toBeInTheDocument();
   });
 
   it('shows a flag under an off group as off', async () => {
@@ -122,15 +136,22 @@ describe('Feature flags: every state', () => {
     page();
     await userEvent.click(await screen.findByRole('switch', { name: 'Switch dark-mode' }));
     expect(await screen.findByText('Someone else changed this flag.')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    const answer = async (button: string) => {
+      await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
+      await userEvent.click(within(await screen.findByRole('dialog', { name: 'Delete dark-mode?' })).getByRole('button', { name: button }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    };
+    await answer('Cancel');
+    expect(api.to(`DELETE ${TECH}/flags/l1`)).toHaveLength(0);
+    await answer('Delete');
     expect(await screen.findByText('Deleted dark-mode.')).toBeInTheDocument();
     expect(api.to(`DELETE ${TECH}/flags/l1`)).toHaveLength(1);
     api.set(`DELETE ${TECH}/flags/l1`, { status: 404, body: { error: 'That flag is gone.' } });
-    await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await answer('Delete');
     expect(await screen.findByText('That flag is gone.')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(screen.queryByText('That flag is gone.')).not.toBeInTheDocument();
-  });
+  }, 20_000);
 
   it('exports the flags as a JSON file, and shows a failed export', async () => {
     const createObjectURL = vi.fn(() => 'blob:flags');
@@ -152,24 +173,42 @@ describe('Feature flags: every state', () => {
     expect(await screen.findByText('Only owners export flags.')).toBeInTheDocument();
   });
 
-  it('imports a JSON file and says what was not grouped, what is not JSON, and what the server refused', async () => {
-    const api = mockApi({ [FLAGS]: { items: [loose] }, [`POST ${TECH}/flags/import`]: { created: 1, updated: 2, skipped: ['a', 'b'] } });
+  it('shows what a file changes, imports it, and says what was not grouped, what is not JSON, and what the server refused', async () => {
+    const plan = [
+      { key: 'a', name: 'A', does: 'create', changes: [] },
+      { key: 'b', name: 'B', does: 'update', changes: ['enabled', 'rolloutPercent'] },
+    ];
+    const answers = (done: object, rows: object[] = plan) => (call: { query: URLSearchParams }) => (call.query.get('preview') ? { plan: rows } : done);
+    const api = mockApi({ [FLAGS]: { items: [loose] }, [`POST ${TECH}/flags/import`]: answers({ created: 1, updated: 2, skipped: ['a', 'b'] }) });
+    const accept = async () => {
+      await userEvent.click(within(await screen.findByRole('dialog', { name: 'Import these flags?' })).getByRole('button', { name: 'Import' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    };
     page();
     const input = await screen.findByLabelText('Import file');
     fireEvent.change(input, { target: { files: [] } });
     expect(api.to(`POST ${TECH}/flags/import`)).toHaveLength(0);
     fireEvent.change(input, { target: { files: [new File(['{"flags":[]}'], 'flags.json', { type: 'application/json' })] } });
+    expect(await screen.findByText('On or off, Rollout')).toBeInTheDocument();
+    await accept();
     expect(await screen.findByText('Imported: 1 new, 2 updated. Not grouped: a b')).toBeInTheDocument();
-    expect(api.to(`POST ${TECH}/flags/import`)[0]?.body).toEqual({ flags: [] });
-    api.set(`POST ${TECH}/flags/import`, { created: 0, updated: 0, skipped: [] });
+    expect(api.to(`POST ${TECH}/flags/import`).map((c) => [c.query.get('preview'), c.body])).toEqual([['true', { flags: [] }], [null, { flags: [] }]]);
+    api.set(`POST ${TECH}/flags/import`, answers({ created: 0, updated: 0, skipped: [] }));
     fireEvent.change(input, { target: { files: [new File(['{}'], 'flags.json')] } });
+    await accept();
     expect(await screen.findByText('Imported: 0 new, 0 updated.')).toBeInTheDocument();
+    api.set(`POST ${TECH}/flags/import`, answers({}, [{ key: 'a', name: 'A', does: 'nothing', changes: [] }]));
+    fireEvent.change(input, { target: { files: [new File(['{}'], 'flags.json')] } });
+    const same = await screen.findByRole('dialog', { name: 'Import these flags?' });
+    expect(within(same).getByRole('button', { name: 'Import' })).toBeDisabled();
+    await userEvent.click(within(same).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     fireEvent.change(input, { target: { files: [new File(['not json'], 'flags.json')] } });
     expect(await screen.findByText('That file is not JSON.')).toBeInTheDocument();
     api.set(`POST ${TECH}/flags/import`, { status: 400, body: { error: 'Unknown file version.' } });
     fireEvent.change(input, { target: { files: [new File(['{}'], 'flags.json')] } });
     expect(await screen.findByText('Unknown file version.')).toBeInTheDocument();
-  });
+  }, 20_000);
 
   it('edits a flag with its version, in a group, with targeting', async () => {
     const full = row({
@@ -207,11 +246,12 @@ describe('Feature flags: every state', () => {
     await userEvent.click(within(dialog).getByRole('switch', { name: 'On' }));
     fireEvent.change(within(dialog).getByLabelText('Description'), { target: { value: 'Cart v3' } });
     fireEvent.change(within(dialog).getByLabelText('Always off for'), { target: { value: 'bob@acme.com' } });
+    await userEvent.click(within(dialog).getByRole('switch', { name: /^Protected/ }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(api.to(`PUT ${TECH}/flags/c1`)).toHaveLength(1));
     expect(api.to(`PUT ${TECH}/flags/c1`)[0]?.body).toEqual({
       name: 'New cart', description: 'Cart v3', enabled: false, group: 'l1', rolloutPercent: 50, environments: ['staging', 'production'],
-      includeEmails: 'ana@acme.com', includeDomains: ['acme.com'], excludeEmails: 'bob@acme.com', owner: 'olga@acme.com', removeBy: '2027-01-31', version: 1,
+      includeEmails: 'ana@acme.com', includeDomains: ['acme.com'], excludeEmails: 'bob@acme.com', owner: 'olga@acme.com', removeBy: '2027-01-31', protected: true, version: 1,
     });
   });
 

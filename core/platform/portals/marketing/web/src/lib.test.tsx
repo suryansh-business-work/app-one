@@ -1,11 +1,11 @@
-import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
+import { checkForm, mockApi, renderPage } from '@dashapp/platform-ui/testing';
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { changeMembers, deleteRecord, duplicateAudience, enroll, enrollmentAction, list, num, str, switchSequence, analyticsPath, candidatesPath, membersPath, runsPath } from './api.ts';
 import { addDays, networkName, plural, Problem, Status, today, useModule } from './common.tsx';
 import { filterCount, groupsProblem, input, parseGroups, ruleProblem } from './filters.ts';
 import { API, definition, member } from './fixtures.ts';
-import { couponSchema, decisionSchema, linkSchema, moveSchema, policySchema, replySchema, sequenceSchema, stepSchema } from './schemas.ts';
+import { couponSchema, decisionSchema, linkSchema, moveSchema, policySchema, replySchema, safetySchema, sequenceSchema } from './schemas.ts';
 
 describe('api helpers', () => {
   it('reads values defensively', () => {
@@ -139,49 +139,55 @@ describe('filters', () => {
   });
 });
 
-const messages = (r: { success: boolean; error?: { issues: Array<{ message: string }> } }) => (r.success ? [] : r.error!.issues.map((i) => i.message));
+const messages = (...form: Parameters<typeof checkForm>) => Object.values(checkForm(...form).errors);
 
 describe('schemas', () => {
   it('checks links', () => {
     const ok = { label: 'Launch', destination: 'https://a.com', channel: 'other', channelOther: '', medium: 'other', mediumOther: '', code: 'ab' };
-    expect(messages(linkSchema.safeParse(ok))).toEqual(expect.arrayContaining(['Say what the channel is', 'Say what the medium is', 'Use 3 to 40 lowercase letters, digits and single hyphens for the link path']));
-    expect(linkSchema.safeParse({ ...ok, channelOther: 'Zine', mediumOther: 'Print', code: '' }).success).toBe(true);
+    expect(messages(linkSchema, ok)).toEqual(expect.arrayContaining(['Say what the channel is', 'Say what the medium is', 'Use 3 to 40 lowercase letters, digits and single hyphens for the link path']));
+    expect(messages(linkSchema, { ...ok, channelOther: 'Zine', mediumOther: 'Print', code: '' })).toEqual([]);
   });
 
   it('checks domains one per line', () => {
     const base = { retentionDays: 90, blockedDomains: 'a.com\nb.com', ownDomains: 'a b', honourConsent: true };
-    expect(messages(policySchema.safeParse(base))).toEqual(['One domain per line, with no spaces']);
+    expect(messages(policySchema, base)).toEqual(['One domain per line, with no spaces']);
   });
 
   it('checks coupon dates', () => {
     const c = { code: 'save10', description: '', discountPct: 10, minOrder: null, maxUses: null, perUserLimit: null, validFrom: '2026-02-01', validUntil: '2026-01-01', active: true };
-    expect(messages(couponSchema.safeParse(c))).toEqual(['The coupon must end on or after the day it starts']);
-    expect(couponSchema.safeParse({ ...c, validUntil: '' }).success).toBe(true);
+    expect(messages(couponSchema, c)).toEqual(['The coupon must end on or after the day it starts']);
+    expect(messages(couponSchema, { ...c, validUntil: '' })).toEqual([]);
   });
 
   it('checks sequences', () => {
     const s = { name: 'Welcome', description: '', dailyLimit: 50, quietStart: 21, quietEnd: 8, stopOnReply: true };
-    expect(messages(sequenceSchema.safeParse({ ...s, steps: [{ kind: 'wait', waitDays: 2 }] }))).toEqual(['A sequence cannot end with a wait.', 'Add at least one step that reaches the contact.']);
-    expect(messages(sequenceSchema.safeParse({ ...s, steps: [] }))).toEqual(['Add at least one step.']);
-    expect(stepSchema.safeParse({ kind: 'task', body: 'Call' }).success).toBe(true);
+    expect(messages(sequenceSchema, { ...s, steps: [{ kind: 'task', body: 'Call' }, { kind: 'wait', waitDays: '2' }] })).toEqual(['A sequence cannot end with a wait.']);
+    expect(messages(sequenceSchema, { ...s, steps: [] })).toEqual(['Add at least one step.']);
+    expect(checkForm(sequenceSchema, { ...s, steps: [{ kind: 'whatsapp', template: 'hi', params: '{name}\nShop', subject: 'left over' }, { kind: 'whatsapp', template: 'bye', params: '' }] }).value!.steps)
+      .toEqual([{ kind: 'whatsapp', template: 'hi', params: ['{name}', 'Shop'] }, { kind: 'whatsapp', template: 'bye', params: [] }]);
   });
 
   it('checks replies per network', () => {
-    expect(messages(replySchema('x').safeParse('a'.repeat(281)))).toEqual(['A reply on X is at most 280 characters.']);
-    expect(messages(replySchema('mastodon').safeParse('a'.repeat(2201)))).toEqual(['A reply on this network is at most 2200 characters.']);
+    expect(messages(replySchema('x'), { text: 'a'.repeat(281) })).toEqual(['A reply on X is at most 280 characters.']);
+    expect(messages(replySchema('mastodon'), { text: 'a'.repeat(2201) })).toEqual(['A reply on this network is at most 2200 characters.']);
   });
 
   it('checks moves', () => {
-    expect(messages(moveSchema.safeParse({ how: 'time', to: '2000-01-01T00:00' }))).toEqual(['Pick a time in the future.']);
-    expect(messages(moveSchema.safeParse({ how: 'time', to: '' }))).toEqual(['Pick a time in the future.']);
-    expect(moveSchema.safeParse({ how: 'time', to: '2999-01-01T00:00' }).success).toBe(true);
-    expect(messages(moveSchema.safeParse({ how: 'shift', amount: 366, unit: 'days' }))).toHaveLength(1);
-    expect(moveSchema.safeParse({ how: 'shift', amount: 8000, unit: 'hours' }).success).toBe(true);
-    expect(moveSchema.safeParse({ how: 'shift', amount: -30, unit: 'minutes' }).success).toBe(true);
+    expect(messages(moveSchema, { how: 'time', to: '2000-01-01T00:00', unit: 'days' })).toEqual(['Pick a time in the future.']);
+    expect(messages(moveSchema, { how: 'time', to: '', unit: 'days' })).toEqual(['Pick a time in the future.']);
+    expect(messages(moveSchema, { how: 'time', to: '2999-01-01T00:00', unit: 'days' })).toEqual([]);
+    expect(messages(moveSchema, { how: 'shift', amount: 366, unit: 'days' })).toHaveLength(1);
+    expect(messages(moveSchema, { how: 'shift', amount: 8000, unit: 'hours' })).toEqual([]);
+    expect(messages(moveSchema, { how: 'shift', amount: -30, unit: 'minutes' })).toEqual([]);
+  });
+
+  it('asks why the website campaigns are hidden, only while they are', () => {
+    expect(messages(safetySchema, { off: true, reason: 'x', maxPerVisit: '2' })).toEqual(['Say why, so your team knows']);
+    expect(messages(safetySchema, { off: false, reason: '', maxPerVisit: '2' })).toEqual([]);
   });
 
   it('asks for a note unless approved', () => {
-    expect(messages(decisionSchema.safeParse({ decision: 'rejected', note: '' }))).toEqual(['Add a note so the requester knows why.']);
-    expect(decisionSchema.safeParse({ decision: 'approved', note: '' }).success).toBe(true);
+    expect(messages(decisionSchema, { decision: 'rejected', note: '' })).toEqual(['Add a note so the requester knows why.']);
+    expect(messages(decisionSchema, { decision: 'approved', note: '' })).toEqual([]);
   });
 });

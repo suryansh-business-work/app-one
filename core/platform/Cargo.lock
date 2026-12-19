@@ -143,6 +143,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "arc-swap"
+version = "1.9.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "84a22b5d51209f6de83d37a0b33d320acb8da88823e42a94c075140708f032a5"
+dependencies = [
+ "rustversion",
+]
+
+[[package]]
+name = "arcstr"
+version = "1.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "03918c3dbd7701a85c6b9887732e2921175f26c350b4563841d0958c21d57e6d"
+
+[[package]]
 name = "array-const-fn-init"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -415,21 +430,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
-name = "bit-set"
-version = "0.11.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "56d87354e4229f54a44f7bf2435906a4656dba36026ab6eaca629a2c436a691c"
-dependencies = [
- "bit-vec",
-]
-
-[[package]]
-name = "bit-vec"
-version = "0.10.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72503af1e72be411d74ca45cd6b309878fcb35354e252fc2a3a8bda3a97082a0"
-
-[[package]]
 name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -677,7 +677,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4975c25ba6a0c525b83d1595ce81a38c8fdfe494c9d54a16d4b5509c57f8dc22"
 dependencies = [
  "bytes",
+ "futures-core",
  "memchr",
+ "pin-project-lite",
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]
@@ -880,21 +884,9 @@ version = "0.38.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "11119743ad110e8c1bdccd930d7f5c30c99e5fc76a7b63ec9807e84eef0c5f59"
 dependencies = [
- "cssparser-macros",
  "dtoa-short",
  "itoa",
- "phf",
  "smallvec",
-]
-
-[[package]]
-name = "cssparser-macros"
-version = "0.7.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
-dependencies = [
- "quote",
- "syn 3.0.10",
 ]
 
 [[package]]
@@ -1096,27 +1088,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "derive_more"
-version = "2.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d751e9e49156b02b44f9c1815bcb94b984cdcc4396ecc32521c739452808b134"
-dependencies = [
- "derive_more-impl",
-]
-
-[[package]]
-name = "derive_more-impl"
-version = "2.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "799a97264921d8623a957f6c3b9011f3b5492f557bbb7a5a19b7fa6d06ba8dcb"
-dependencies = [
- "proc-macro2",
- "quote",
- "rustc_version",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "des"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1158,22 +1129,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
-]
-
-[[package]]
-name = "dom_query"
-version = "0.30.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b35b4f772a1a8b88e5545a67c2d3a62a93d4edccc5a68f2145fe52e39c96d275"
-dependencies = [
- "bit-set",
- "cssparser",
- "foldhash",
- "html5ever",
- "memchr",
- "precomputed-hash",
- "selectors",
- "tendril",
 ]
 
 [[package]]
@@ -2781,7 +2736,6 @@ version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "010378780309880b08997fae13be7834dba947d36393bd372f2b1556deb2a2f6"
 dependencies = [
- "phf_macros",
  "phf_shared",
  "serde",
 ]
@@ -2804,19 +2758,6 @@ checksum = "aeb62e0959d5a1bebc965f4d15d9e2b7cea002b6b0f5ba8cde6cc26738467100"
 dependencies = [
  "fastrand",
  "phf_shared",
-]
-
-[[package]]
-name = "phf_macros"
-version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5fa8d0ca26d424d27630da600c6624696e7dec8bf7b3b492b383c5dc49e5e085"
-dependencies = [
- "phf_generator",
- "phf_shared",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
 ]
 
 [[package]]
@@ -2933,12 +2874,29 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "hickory-resolver",
+ "mongodb",
  "portal-engine",
  "serde",
  "serde_json",
  "tokio",
  "unicode-normalization",
  "url",
+ "uuid",
+]
+
+[[package]]
+name = "portal-agents"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "futures",
+ "mongodb",
+ "portal-engine",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
  "uuid",
 ]
 
@@ -2971,6 +2929,23 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
+]
+
+[[package]]
+name = "portal-bookings"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "futures",
+ "mongodb",
+ "portal-engine",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tower",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -3015,7 +2990,6 @@ dependencies = [
  "ammonia",
  "axum",
  "base64 0.23.1",
- "dom_query",
  "futures",
  "mongodb",
  "mrml",
@@ -3036,17 +3010,37 @@ name = "portal-developers"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64 0.23.1",
  "futures",
  "hex",
+ "hmac 0.13.0",
  "http-body-util",
  "mongodb",
  "portal-engine",
  "rand 0.10.5",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2 0.11.3",
  "tokio",
  "tower",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "portal-ecomm"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "futures",
+ "mongodb",
+ "portal-engine",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -3054,10 +3048,13 @@ name = "portal-employee"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "futures",
+ "mongodb",
  "portal-engine",
  "serde",
  "serde_json",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -3075,6 +3072,7 @@ dependencies = [
  "lapin",
  "mongodb",
  "rand 0.10.5",
+ "redis",
  "regex",
  "rmcp",
  "rust_xlsxwriter",
@@ -3098,11 +3096,16 @@ name = "portal-finance"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64 0.23.1",
+ "futures",
+ "mongodb",
  "portal-engine",
  "regex",
+ "schemars",
  "serde",
  "serde_json",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -3129,6 +3132,7 @@ dependencies = [
  "futures",
  "hex",
  "hmac 0.13.0",
+ "http-body-util",
  "jsonwebtoken",
  "lettre",
  "mongodb",
@@ -3139,8 +3143,26 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "tokio",
+ "tower",
  "tracing",
  "url",
+ "uuid",
+]
+
+[[package]]
+name = "portal-intel"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "futures",
+ "mongodb",
+ "portal-engine",
+ "regex",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
  "uuid",
 ]
 
@@ -3159,6 +3181,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "portal-localization"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "futures",
+ "mongodb",
+ "portal-engine",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "portal-logs"
 version = "0.1.0"
 dependencies = [
@@ -3169,6 +3208,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -3190,6 +3230,26 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "portal-mcp"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.23.1",
+ "futures",
+ "http-body-util",
+ "mongodb",
+ "portal-engine",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tower",
+ "tracing",
+ "url",
 ]
 
 [[package]]
@@ -3217,11 +3277,68 @@ dependencies = [
  "mongodb",
  "portal-engine",
  "rand 0.10.5",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2 0.11.3",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "portal-tests"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "futures",
+ "hex",
+ "mongodb",
+ "portal-engine",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tower",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "portal-tracker"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.23.1",
+ "futures",
+ "mongodb",
+ "portal-engine",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tower",
+ "tracing",
+]
+
+[[package]]
+name = "portal-uploads"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.23.1",
+ "futures",
+ "mongodb",
+ "portal-engine",
+ "reqwest",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tower",
+ "tracing",
+ "url",
+ "uuid",
 ]
 
 [[package]]
@@ -3237,6 +3354,24 @@ dependencies = [
  "serde_json",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "portal-workflows"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "futures",
+ "mongodb",
+ "portal-engine",
+ "reqwest",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "url",
+ "uuid",
 ]
 
 [[package]]
@@ -3480,6 +3615,32 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "62c64daa8e9438b84aaae55010a93f396f8e60e3911590fcba770d04643fc1dd"
 dependencies = [
  "cipher 0.4.4",
+]
+
+[[package]]
+name = "redis"
+version = "1.8.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "83cab959dede97fd49a1b0bdceb5cecede918c8ae4d64f1002a85d9d7e37555d"
+dependencies = [
+ "arc-swap",
+ "arcstr",
+ "async-lock",
+ "backon",
+ "bytes",
+ "cfg-if",
+ "combine",
+ "futures-channel",
+ "futures-util",
+ "itoa",
+ "percent-encoding",
+ "pin-project-lite",
+ "ryu",
+ "socket2",
+ "tokio",
+ "tokio-util",
+ "url",
+ "xxhash-rust",
 ]
 
 [[package]]
@@ -3947,23 +4108,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "selectors"
-version = "0.41.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8322aebea94a6cc288ff884e8a49bdbceef60206c400c6c46d22e62fc4fd91a6"
-dependencies = [
- "bitflags",
- "cssparser",
- "derive_more",
- "log",
- "new_debug_unreachable",
- "precomputed-hash",
- "rustc-hash",
- "servo_arc",
- "smallvec",
-]
-
-[[package]]
 name = "semver"
 version = "1.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4088,15 +4232,6 @@ checksum = "66cf8fedced2fcf12406bcb34223dffb92eaf34908ede12fed414c82b7f00b3e"
 dependencies = [
  "base16ct",
  "serde",
-]
-
-[[package]]
-name = "servo_arc"
-version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b4eceb519ec34d8290aaf6e46f435102f2bfa63f22b05a144fb16ab266d3b198"
-dependencies = [
- "stable_deref_trait",
 ]
 
 [[package]]
@@ -5291,6 +5426,12 @@ dependencies = [
  "thiserror",
  "time",
 ]
+
+[[package]]
+name = "xxhash-rust"
+version = "0.8.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "40de123dbb523ebcc00d61ec01840ad192578afc378d859f3429caa38308fad5"
 
 [[package]]
 name = "yoke"

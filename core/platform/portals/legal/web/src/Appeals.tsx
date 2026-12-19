@@ -3,22 +3,20 @@
  * appeal is logged with what happened and why it is contested, then accepted or denied once by an owner or admin;
  * a denial always says why.
  */
-import { check, FormDialog, formatDate, formatDateTime, KeyValues, LogView, StatusChip, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import {
+  formatDate, formatDateTime, FormDate, FormDialog, FormNumber, FormRadio, FormText, KeyValues, LogView, type PortalRecord, StatusChip, usePortal, useSchemaForm,
+} from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
-import FormControlLabel from '@mui/material/FormControlLabel';
-import Radio from '@mui/material/Radio';
-import RadioGroup from '@mui/material/RadioGroup';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { api, num, str } from './api.ts';
-import { OptionField, toneOf, useLabel, useManager, useModule } from './common.tsx';
+import { OptionField, Row, toneOf, useLabel, useManager, useModule } from './common.tsx';
 import { appealSchema, decisionSchema } from './schemas.ts';
 
 export function Appeals({ title }: Readonly<{ title: string }>) {
@@ -47,55 +45,43 @@ export function Appeals({ title }: Readonly<{ title: string }>) {
   );
 }
 
-type Draft = {
-  subject: string; account: string; accountType: string; appellantName: string; appellantEmail: string; action: string;
-  points: string; remark: string; actionDate: string; reason: string; message: string;
-};
+/** How much more fits in a text of at most 1000 characters. */
+const left = (text: string) => `${1000 - text.trim().length} characters left`;
 
 export function AppealForm({ onClose, onSaved }: Readonly<{ onClose: () => void; onSaved: (a: PortalRecord) => void }>) {
   const { org } = usePortal();
-  const [draft, setDraft] = useState<Draft>({
-    subject: '', account: '', accountType: 'customer', appellantName: '', appellantEmail: '', action: 'deduction', points: '', remark: '', actionDate: '', reason: '', message: '',
+  const form = useSchemaForm(appealSchema, {
+    defaultValues: {
+      subject: '', account: '', accountType: 'customer', appellantName: '', appellantEmail: '', action: 'deduction', points: '', remark: '', actionDate: '', reason: '', message: '',
+    },
+    // Points are stored as what was taken away: a negative number.
+    onSubmit: async (v) => onSaved(await api.createAppeal(org.slug, { ...v, points: v.points && -v.points, actionDate: v.actionDate || null })),
   });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const set = (key: keyof Draft) => (e: { target: { value: string } }) => setDraft((d) => ({ ...d, [key]: e.target.value }));
-  const text = (key: keyof Draft, label: string, extra: object = {}) => (
-    <TextField label={label} value={draft[key]} onChange={set(key)} error={Boolean(errors[key])} helperText={errors[key]} size="small" fullWidth {...extra} />
-  );
-  const left = 1000 - draft.message.trim().length;
   return (
     <FormDialog
       title="Log appeal"
       submitLabel="Log appeal"
       maxWidth="md"
       onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(appealSchema, draft);
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        const v = checked.value;
-        // Points are stored as what was taken away: a negative number.
-        onSaved(await api.createAppeal(org.slug, { ...v, points: v.points ? -Math.abs(Number(v.points)) : null, actionDate: v.actionDate || null }));
-      }}
+      form={form}
     >
-      {text('subject', 'What is being appealed')}
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-        {text('appellantName', 'Name')}
-        {text('appellantEmail', 'Email')}
-      </Stack>
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-        {text('account', 'Account')}
-        <OptionField module="appeals" field="accountType" value={draft.accountType} onChange={(v) => setDraft((d) => ({ ...d, accountType: v }))} />
-      </Stack>
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-        <OptionField module="appeals" field="action" label="Action taken" value={draft.action} onChange={(v) => setDraft((d) => ({ ...d, action: v }))} />
-        {text('points', 'Points taken away', { type: 'number' })}
-        {text('actionDate', 'Date of the action', { type: 'date', slotProps: { inputLabel: { shrink: true } } })}
-      </Stack>
-      {text('remark', 'Remark given with the action')}
-      <OptionField module="appeals" field="reason" value={draft.reason} onChange={(v) => setDraft((d) => ({ ...d, reason: v }))} error={errors.reason} />
-      {text('message', 'Why it should be reversed', { multiline: true, minRows: 3, helperText: errors.message ?? `${left} characters left` })}
+      <FormText name="subject" label="What is being appealed" />
+      <Row>
+        <FormText name="appellantName" label="Name" />
+        <FormText name="appellantEmail" label="Email" />
+      </Row>
+      <Row>
+        <FormText name="account" label="Account" />
+        <OptionField module="appeals" field="accountType" />
+      </Row>
+      <Row>
+        <OptionField module="appeals" field="action" label="Action taken" />
+        <FormNumber name="points" label="Points taken away" />
+        <FormDate name="actionDate" label="Date of the action" />
+      </Row>
+      <FormText name="remark" label="Remark given with the action" />
+      <OptionField module="appeals" field="reason" />
+      <FormText name="message" label="Why it should be reversed" multiline minRows={3} hint={left(form.watch('message'))} />
     </FormDialog>
   );
 }
@@ -149,32 +135,22 @@ export function AppealDetail({ appeal, onClose, onChanged }: Readonly<{ appeal: 
 
 export function DecisionDialog({ appeal, onClose, onDecided }: Readonly<{ appeal: PortalRecord; onClose: () => void; onDecided: (a: PortalRecord) => void }>) {
   const { org } = usePortal();
-  const [decision, setDecision] = useState<'accept' | 'deny'>('accept');
-  const [note, setNote] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(decisionSchema, {
+    defaultValues: { decision: 'accept', note: '' },
+    onSubmit: async ({ decision, note }) => onDecided(await api.decide(org.slug, appeal.id, decision, note)),
+  });
+  const denied = form.watch('decision') === 'deny';
   return (
     <FormDialog
       title="Decide appeal"
       description="The decision is final: an appeal is decided once."
-      submitLabel={decision === 'accept' ? 'Accept appeal' : 'Deny appeal'}
-      danger={decision === 'deny'}
+      submitLabel={denied ? 'Deny appeal' : 'Accept appeal'}
+      danger={denied}
       onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(decisionSchema, { decision, note });
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        onDecided(await api.decide(org.slug, appeal.id, checked.value.decision, checked.value.note));
-      }}
+      form={form}
     >
-      <RadioGroup row value={decision} onChange={(e) => setDecision(e.target.value as 'accept' | 'deny')} aria-label="Decision">
-        <FormControlLabel value="accept" control={<Radio />} label="Accept" />
-        <FormControlLabel value="deny" control={<Radio />} label="Deny" />
-      </RadioGroup>
-      <TextField
-        label={decision === 'deny' ? 'Why it is denied' : 'Note (optional)'} value={note} onChange={(e) => setNote(e.target.value)}
-        error={Boolean(errors.note)} helperText={errors.note ?? `${1000 - note.trim().length} characters left`} size="small" fullWidth multiline minRows={3}
-      />
+      <FormRadio name="decision" label="Decision" row options={[{ value: 'accept', label: 'Accept' }, { value: 'deny', label: 'Deny' }]} />
+      <FormText name="note" label={denied ? 'Why it is denied' : 'Note (optional)'} multiline minRows={3} hint={left(form.watch('note'))} />
     </FormDialog>
   );
 }

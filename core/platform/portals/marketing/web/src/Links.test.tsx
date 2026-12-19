@@ -82,7 +82,7 @@ describe('Links', () => {
     await userEvent.clear(days);
     await userEvent.type(days, '10');
     await userEvent.click(screen.getByRole('button', { name: 'Save privacy settings' }));
-    expect(await screen.findByText('Keep clicks for at least 30 days')).toBeInTheDocument();
+    expect(await screen.findByText('Enter a whole number from 30 to 1,095.')).toBeInTheDocument();
     await userEvent.clear(days);
     await userEvent.type(days, '90');
     await userEvent.click(screen.getByRole('button', { name: 'Save privacy settings' }));
@@ -211,16 +211,16 @@ describe('Links, more', () => {
     expect(screen.queryByText('3 clicks erased')).toBeNull();
   });
 
-  it('shows a privacy error, then nothing to show for an empty answer', async () => {
+  it('shows a privacy error, then the settings once they load', async () => {
     let answer: unknown = { status: 500, body: { error: 'Policy is down' } };
     mockApi({ [`GET ${API}/m/links`]: page([]), [`GET ${API}/links/policy`]: () => answer });
     renderPage(<Links title="Links" />, { definition, session: owner });
     await userEvent.click(await screen.findByRole('tab', { name: 'Privacy' }));
     expect(await screen.findByText('Policy is down')).toBeInTheDocument();
-    answer = null;
+    answer = policy;
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    expect(await screen.findByLabelText('Keep clicks for (days)')).toHaveValue(null);
-    expect(screen.queryByText('Clicks stored')).toBeNull();
+    expect(await screen.findByLabelText('Keep clicks for (days)')).toHaveValue(policy.retentionDays);
+    expect(screen.getByText('Clicks stored')).toBeInTheDocument();
   });
 
   it('sweeps, rotates, checks every field and reports failures', async () => {
@@ -239,10 +239,12 @@ describe('Links, more', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Run retention sweep now' }));
     expect(await screen.findByText('Sweep failed')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Close' }));
-    expect(screen.queryByText('Sweep failed')).toBeNull();
+    await waitFor(() => expect(screen.queryByText('Sweep failed')).toBeNull());
     sweepFails = false;
     await userEvent.click(screen.getByRole('button', { name: 'Run retention sweep now' }));
     expect(await screen.findByText('7 clicks deleted')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByText('7 clicks deleted')).toBeNull());
     await userEvent.click(screen.getByRole('button', { name: 'Rotate address salt' }));
     await waitFor(() => expect(api.to(`POST ${API}/links/policy/rotate`)).toHaveLength(1));
     expect(await screen.findAllByText('Address salt rotated')).toHaveLength(2);
@@ -253,9 +255,72 @@ describe('Links, more', () => {
     await userEvent.type(screen.getByLabelText('Own domains'), '{Enter}my site.com');
     await userEvent.click(screen.getByRole('switch', { name: 'Honour Do Not Track and Global Privacy Control' }));
     await userEvent.click(screen.getByRole('button', { name: 'Save privacy settings' }));
-    expect(await screen.findByText('Check the highlighted fields.')).toBeInTheDocument();
-    expect(screen.getByText('Retention has to be a number of days')).toBeInTheDocument();
+    expect(await screen.findByText('Enter a whole number from 30 to 1,095.')).toBeInTheDocument();
     expect(screen.getAllByText('One domain per line, with no spaces')).toHaveLength(2);
     expect(api.to(`PUT ${API}/links/policy`)).toHaveLength(0);
+  });
+});
+
+describe('Links that are in use', () => {
+  const L = `${API}/links/l1`;
+  const routes = { [`GET ${API}/m/links`]: page([link]), [`GET ${L}/stats`]: detail, [`GET ${API}/m/campaigns`]: page([record({ name: 'Spring' }, { id: 'c1' })]) };
+  const open = async () => {
+    renderPage(<Links title="Links" />, { definition, session: owner });
+    await userEvent.click(await screen.findByText('Spring sale'));
+    await screen.findByRole('button', { name: 'Copy link' });
+  };
+  const press = (name: string, scope: HTMLElement = document.body) => userEvent.click(within(scope).getByRole('button', { name }));
+
+  it('changes where a link leads, with its campaign', async () => {
+    const api = mockApi({ ...routes, [`PUT ${L}`]: { link } });
+    await open();
+    await press('Edit');
+    await press('Cancel', screen.getByRole('dialog'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await press('Edit');
+    const dialog = screen.getByRole('dialog', { name: 'Change link' });
+    expect(within(dialog).queryByLabelText('Custom path (optional)')).toBeNull();
+    await userEvent.clear(within(dialog).getByLabelText('Destination'));
+    await userEvent.type(within(dialog).getByLabelText('Destination'), 'https://shop.example.com/new');
+    await choose(dialog, 'Campaign', 'Spring');
+    await userEvent.type(within(dialog).getByLabelText('Title on the card (optional)'), 'Summer is here');
+    await userEvent.type(within(dialog).getByLabelText('Text on the card (optional)'), 'All week');
+    expect(within(dialog).getByRole('group', { name: 'Card preview' })).toHaveTextContent('Summer is hereAll weekshop.example.com');
+    await press('Save link', dialog);
+    expect(await screen.findByText('Link saved')).toBeInTheDocument();
+    expect(api.to(`PUT ${L}`)[0]?.body).toEqual({ label: 'Spring sale', destination: 'https://shop.example.com/new', channel: 'instagram', medium: 'organic-social', campaign: 'c1', previewTitle: 'Summer is here', previewDescription: 'All week' });
+  });
+
+  it('copies the address and shows it as a QR code', async () => {
+    mockApi(routes);
+    const user = userEvent.setup();
+    await open();
+    await user.click(screen.getByRole('button', { name: 'Copy link' }));
+    expect(await screen.findByText('Link copied')).toBeInTheDocument();
+    expect(await navigator.clipboard.readText()).toBe(detail.shortUrl);
+    await press('QR code');
+    const dialog = screen.getByRole('dialog', { name: 'QR code' });
+    expect(within(dialog).getByRole('img', { name: `QR code for ${detail.shortUrl}` })).toHaveAttribute('src', expect.stringContaining('data:image/svg+xml'));
+    expect(within(dialog).getByRole('link', { name: 'Download' })).toHaveAttribute('download', 'spring-sale.svg');
+    await press('Close', dialog);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('deletes a link after asking', async () => {
+    const api = mockApi({ ...routes, [`DELETE ${API}/m/links/l1`]: { status: 403, body: { error: 'Ask an admin' } } });
+    await open();
+    await press('Delete link');
+    await press('Cancel', await screen.findByRole('dialog'));
+    expect(api.to(`DELETE ${API}/m/links/l1`)).toHaveLength(0);
+    const yes = async () => {
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await press('Delete link');
+      await press('Delete', await screen.findByRole('dialog'));
+    };
+    await yes();
+    expect(await screen.findByText('Ask an admin')).toBeInTheDocument();
+    api.set(`DELETE ${API}/m/links/l1`, {});
+    await yes();
+    expect(await screen.findByRole('button', { name: 'New short link' })).toBeInTheDocument();
   });
 });

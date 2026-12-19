@@ -1,10 +1,9 @@
-import { check } from '@dashapp/platform-ui';
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { screen, within } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { HR, M, admin, asha, member, page } from '../fixtures.ts';
-import { BankRequests, bankDecisionSchema, masked } from './BankRequests.tsx';
+import { BankRequests, masked } from './BankRequests.tsx';
 
 const waiting = record({
   employee: 'asha@acme.com', employeeName: 'Asha Rao', accountName: 'Asha Rao', accountNumber: '•••• 5544', ifsc: 'ICIC0000001', bankName: 'ICICI',
@@ -17,11 +16,9 @@ const routes = { [`GET ${M('bank-requests')}`]: page([decided, waiting]), [`GET 
 const open = (path = '/o/acme') => renderPage(<BankRequests title="Bank changes" />, { ...admin, path });
 
 describe('Bank changes', () => {
-  it('masks account numbers and declines only with a reason', () => {
+  it('masks account numbers', () => {
     expect(masked('998877665544')).toBe('••••5544');
     expect(masked('123')).toBe('123');
-    expect(check(bankDecisionSchema, { approve: false, note: '' }).errors).toEqual({ note: 'Say why the request is rejected' });
-    expect(check(bankDecisionSchema, { approve: true, note: '' }).value).toEqual({ approve: true });
   });
 
   it('lists the waiting change first with the account masked', async () => {
@@ -43,13 +40,30 @@ describe('Bank changes', () => {
     await userEvent.click(screen.getAllByRole('button', { name: 'Reveal' })[0]!);
     expect(await screen.findByText('998877665544')).toBeInTheDocument();
     expect(api.to(`POST ${HR}/bank-requests/b1/reveal`)).toHaveLength(1);
-    expect(screen.getByRole('link', { name: /Open the proof/ })).toHaveAttribute('href', '/api/o/acme/files/proof.pdf');
+    expect(screen.queryByRole('link', { name: /Open the proof/ })).not.toBeInTheDocument();
     expect(api.to(`GET ${M('employees')}`)[0]!.query.get('q')).toBe('asha@acme.com');
     await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Approve' }));
     await vi.waitFor(() => expect(api.to(`POST ${HR}/bank-requests/b1/decision`)).toHaveLength(1));
     expect(api.to(`POST ${HR}/bank-requests/b1/decision`)[0]!.body).toEqual({ approve: true });
     expect(await screen.findByText('Bank changes')).toBeInTheDocument();
+  });
+
+  it('shows the proof in place and who looked at it', async () => {
+    const views = JSON.stringify([{ by: 'ravi@acme.com', at: '2026-12-11T09:00:00Z' }]);
+    const api = mockApi({ ...routes, [`POST ${HR}/bank-requests/b1/proof`]: { status: 403, body: { error: 'Not for you' } } });
+    open('/o/acme?request=b1');
+    expect(await screen.findByText('Who looks at it is written down.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Show the proof' }));
+    expect(await screen.findByText('Not for you')).toBeInTheDocument();
+    api.set(`POST ${HR}/bank-requests/b1/proof`, { proofUrl: '/api/o/acme/files/proof.pdf', proofViews: views });
+    await userEvent.click(screen.getByRole('button', { name: 'Show the proof' }));
+    const picture = await screen.findByRole('img', { name: 'The proof the employee attached' });
+    expect(picture).toHaveAttribute('src', '/api/o/acme/files/proof.pdf');
+    expect(within(screen.getByRole('list', { name: 'Who looked at the proof' })).getByText(/^Seen by ravi@acme.com/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Open the proof/ })).toHaveAttribute('href', '/api/o/acme/files/proof.pdf');
+    fireEvent.error(picture);
+    expect(screen.getByText('This proof is a document: open it to read it.')).toBeInTheDocument();
   });
 
   it('declines with the reason', async () => {

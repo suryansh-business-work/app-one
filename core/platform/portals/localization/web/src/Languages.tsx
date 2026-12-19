@@ -1,0 +1,226 @@
+/** The languages of the organization: which are on, the default, and what happens by itself. */
+import {
+  Card, FormAutocomplete, FormCheckbox, FormDialog, FormText, Loading, msg, notifySuccess, Problem, rules, ScrollBox, SectionHeader, t, useApi, useConfirm, usePortal,
+  useSchemaForm, y,
+} from '@dashapp/platform-ui';
+import Delete from '@mui/icons-material/DeleteOutlined';
+import Alert from '@mui/material/Alert';
+import Autocomplete from '@mui/material/Autocomplete';
+import Button from '@mui/material/Button';
+import FormControlLabel from '@mui/material/FormControlLabel';
+import FormHelperText from '@mui/material/FormHelperText';
+import IconButton from '@mui/material/IconButton';
+import Radio from '@mui/material/Radio';
+import Stack from '@mui/material/Stack';
+import Switch from '@mui/material/Switch';
+import Table from '@mui/material/Table';
+import TableBody from '@mui/material/TableBody';
+import TableCell from '@mui/material/TableCell';
+import TableHead from '@mui/material/TableHead';
+import TableRow from '@mui/material/TableRow';
+import TextField from '@mui/material/TextField';
+import Typography from '@mui/material/Typography';
+import { useState } from 'react';
+import { explain, languageName, languagesPath, saveLanguages, share, SHARED, SOURCE, type Choice, type Language, type Overview } from './api.ts';
+
+const choiceOf = (o: Overview): Choice => ({
+  default: o.default, autoPublish: o.autoPublish, autoTranslate: o.autoTranslate, portals: o.chosenPortals,
+  languages: o.languages.map(({ code, name, nativeName, rtl, on }) => ({ code, name, nativeName, rtl, on })),
+});
+
+const LANGUAGE = y.object({
+  own: y.boolean().default(false),
+  code: rules.text().when('own', ([own], code) => (own
+    ? code.required(msg('Enter the code.')).matches(/^[a-z]{2,3}(-[A-Z]([A-Za-z]|[A-Za-z]{3}))*$/, msg('Use a code like hi or pt-BR.')).max(15)
+    : code.required(msg('Choose a language.')))),
+  name: rules.text().when('own', ([own], name) => (own ? name.required(msg('Enter the name.')) : name)),
+  nativeName: rules.text(),
+  rtl: y.boolean().default(false),
+});
+const BLANK = { own: false, code: '', name: '', nativeName: '', rtl: false };
+
+function AddDialog({ overview, onAdd, onClose }: Readonly<{ overview: Overview; onAdd: (l: Language) => Promise<void>; onClose: () => void }>) {
+  const there = overview.languages.map((l) => l.code);
+  const form = useSchemaForm(LANGUAGE, {
+    defaultValues: BLANK,
+    onSubmit: ({ own, ...language }) => onAdd(own ? { ...language, nativeName: language.nativeName || language.name } : overview.known.find((l) => l.code === language.code)!),
+  });
+  const own = form.watch('own');
+  return (
+    <FormDialog
+      title={t('Add a language')}
+      description={t('It is on at once: people can choose it, and read English where a translation is missing.')}
+      submitLabel={t('Add')}
+      onClose={onClose}
+      form={form}
+    >
+      {own ? (
+        <>
+          <FormText name="code" label={t('Code')} required autoFocus hint={t('Like hi or pt-BR (ISO 639 and, where needed, the country).')} />
+          <FormText name="name" label={t('Name in English')} required />
+          <FormText name="nativeName" label={t('Its own name')} hint={t('What people see when they choose it.')} />
+          <FormCheckbox name="rtl" label={t('Written from right to left')} />
+        </>
+      ) : (
+        <FormAutocomplete name="code" label={t('Language')} options={overview.known.filter((l) => !there.includes(l.code)).map((l) => ({ value: l.code, label: languageName(l) }))} />
+      )}
+      <Button size="small" color="inherit" sx={{ alignSelf: 'flex-start' }} onClick={() => form.reset({ ...BLANK, own: !own })}>
+        {own ? t('Choose from the list') : t('It is not in the list')}
+      </Button>
+    </FormDialog>
+  );
+}
+
+export function Languages({ title }: Readonly<{ title: string }>) {
+  const { org, reload: reloadSession } = usePortal();
+  const confirm = useConfirm();
+  const loaded = useApi<Overview>(languagesPath(org.slug));
+  const [saved, setSaved] = useState<Overview | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const data = saved ?? loaded.data;
+  const reload = () => { setSaved(null); setProblem(null); loaded.reload(); };
+
+  const save = async (change: (c: Choice) => Partial<Choice>, done: string) => {
+    const now = choiceOf(data!);
+    const next = await saveLanguages(org.slug, { ...now, ...change(now) }, data!.version);
+    setSaved(next);
+    setProblem(null);
+    notifySuccess(done);
+    // The language menu of the person comes with the session.
+    reloadSession?.();
+  };
+  const change = async (next: (c: Choice) => Partial<Choice>, done: string) => {
+    setBusy(true);
+    try {
+      await save(next, done);
+    } catch (error) {
+      setProblem(explain(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const remove = async (language: Language) => {
+    const sure = await confirm({
+      title: t('Remove {{language}}?', { language: language.name }),
+      message: t('People who read in it get the default language. Its translations are kept and come back when you add it again.'),
+      confirmLabel: t('Remove'), destructive: true,
+    });
+    if (sure) await change((c) => ({ languages: c.languages.filter((l) => l.code !== language.code) }), t('{{language}} is removed.', { language: language.name }));
+  };
+  const done = t('Saved.');
+  const fixed = !data?.manages || busy;
+  const portals = data?.portals.filter((p) => p.id !== SHARED) ?? [];
+
+  return (
+    <Stack spacing={2}>
+      <SectionHeader
+        title={title}
+        description={t('Everyone chooses their own language in the menu under their name. Who chose none gets the default.')}
+        actions={data?.manages && <Button variant="contained" disabled={busy} onClick={() => setAdding(true)}>{t('Add a language')}</Button>}
+      />
+      {loaded.error && <Problem error={loaded.error} retry={reload} />}
+      {problem && <Alert severity="error" action={<Button color="inherit" size="small" onClick={reload}>{t('Load again')}</Button>}>{problem}</Alert>}
+      {!data && !loaded.error && <Loading />}
+      {data && (
+        <>
+          <Card>
+            <ScrollBox label={t('Languages')}>
+              <Table size="small" aria-label={t('Languages')}>
+                <TableHead>
+                  <TableRow>
+                    <TableCell>{t('Language')}</TableCell>
+                    <TableCell>{t('Code')}</TableCell>
+                    <TableCell align="right">{t('People')}</TableCell>
+                    <TableCell align="right">{t('Approved')}</TableCell>
+                    <TableCell>{t('On')}</TableCell>
+                    <TableCell>{t('Default')}</TableCell>
+                    <TableCell />
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {data.languages.map((l) => (
+                    <TableRow key={l.code}>
+                      <TableCell>
+                        {languageName(l)}
+                        {l.rtl && <Typography component="span" variant="caption" color="text.secondary"> · {t('right to left')}</Typography>}
+                      </TableCell>
+                      <TableCell>{l.code}</TableCell>
+                      <TableCell align="right">{l.people}</TableCell>
+                      <TableCell align="right">{l.coverage ? t('{{percent}}%', { percent: Math.floor(share(l.coverage) * 100) }) : '—'}</TableCell>
+                      <TableCell>
+                        <Switch
+                          size="small"
+                          checked={l.on}
+                          disabled={fixed || l.code === data.default}
+                          slotProps={{ input: { 'aria-label': t('{{language}} is on', { language: l.name }) } }}
+                          onChange={(e) => {
+                            const on = e.target.checked;
+                            void change((c) => ({ languages: c.languages.map((x) => (x.code === l.code ? { ...x, on } : x)) }), done);
+                          }}
+                        />
+                      </TableCell>
+                      <TableCell>
+                        <Radio
+                          size="small"
+                          checked={l.code === data.default}
+                          disabled={fixed || !l.on}
+                          slotProps={{ input: { 'aria-label': t('{{language}} is the default', { language: l.name }) } }}
+                          onChange={() => void change(() => ({ default: l.code }), done)}
+                        />
+                      </TableCell>
+                      <TableCell align="right">
+                        {data.manages && l.code !== SOURCE && (
+                          <IconButton size="small" aria-label={t('Remove {{language}}', { language: l.name })} disabled={busy || l.code === data.default} onClick={() => void remove(l)}>
+                            <Delete fontSize="small" />
+                          </IconButton>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </ScrollBox>
+            <Typography variant="caption" color="text.secondary">{t('English cannot be removed: everything is translated from it, and it shows where a translation is missing.')}</Typography>
+          </Card>
+          <Card title={t('By itself')}>
+            <Stack spacing={0.5}>
+              <FormControlLabel
+                control={<Switch checked={data.autoPublish} disabled={fixed} onChange={(e) => { const on = e.target.checked; void change(() => ({ autoPublish: on }), done); }} />}
+                label={t('Publish approved texts')}
+              />
+              <FormHelperText>{t('They reach the portals within a minute. Switched off, an owner or admin publishes them.')}</FormHelperText>
+              <FormControlLabel
+                control={<Switch checked={data.autoTranslate} disabled={fixed} onChange={(e) => { const on = e.target.checked; void change(() => ({ autoTranslate: on }), done); }} />}
+                label={t('Translate new texts with AI')}
+              />
+              <FormHelperText>{t('Uses the AI model of your organization. People still approve every translation.')}</FormHelperText>
+            </Stack>
+          </Card>
+          <Card title={t('Portals to translate')}>
+            <Autocomplete
+              multiple
+              disabled={fixed}
+              options={portals.map((p) => p.id)}
+              value={data.chosenPortals}
+              getOptionLabel={(id) => t(portals.find((p) => p.id === id)?.name ?? id)}
+              onChange={(_, value) => void change(() => ({ portals: value }), done)}
+              renderInput={(params) => <TextField {...params} label={t('Portals')} placeholder={data.chosenPortals.length ? undefined : t('All portals')} helperText={t('Leave it empty to translate all of them. The others stay in English.')} />}
+            />
+          </Card>
+        </>
+      )}
+      {adding && (
+        <AddDialog
+          overview={data!}
+          onClose={() => setAdding(false)}
+          onAdd={async (language) => {
+            await save((c) => ({ languages: [...c.languages, { ...language, on: true }] }), t('{{language}} is added.', { language: language.name }));
+            setAdding(false);
+          }}
+        />
+      )}
+    </Stack>
+  );
+}

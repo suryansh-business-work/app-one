@@ -1,7 +1,8 @@
-import { Alert, Box, Breadcrumbs, Button, Link as MuiLink, MenuItem, Skeleton, Stack, Tab, Tabs, TextField, Typography } from '@mui/material';
+import { Alert, Box, Breadcrumbs, Button, Link as MuiLink, MenuItem, Skeleton, Tab, Tabs, TextField, Typography } from '@mui/material';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { getPortal, PORTALS, portalPath } from '../../server/portals/registry.ts';
 import { useApi } from '../api.ts';
+import { Page } from '../components/Page.tsx';
 import { portalApi, type PortalState } from '../components/portal/api.ts';
 import { PortalIcon } from '../components/portal/icons.tsx';
 import { PortalSection } from '../components/portal/PortalSection.tsx';
@@ -25,25 +26,27 @@ export function PortalPage() {
   const openSection = (next: string) => setParams(next === portal.sections[0]?.id ? {} : { tab: next });
 
   return (
-    <Stack spacing={2}>
-      <Breadcrumbs aria-label="Breadcrumb">
-        <MuiLink component={Link} to="/projects" underline="hover" color="inherit">Projects</MuiLink>
-        <MuiLink component={Link} to={`/projects/${id}`} underline="hover" color="inherit">{data?.project.displayName ?? 'App'}</MuiLink>
-        <Typography color="text.primary" aria-current="page">{portal.name}</Typography>
-      </Breadcrumbs>
-      <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', flexWrap: 'wrap', gap: 1.5 }}>
-        <Box sx={{ width: 40, height: 40, borderRadius: 1, display: 'grid', placeItems: 'center', border: 1, borderColor: 'divider', bgcolor: 'action.hover' }}>
+    <Page
+      width="wide" title={portal.name} description={`${portal.tagline}${data ? ` · ${data.project.displayName}` : ''}`}
+      back={(
+        <Breadcrumbs aria-label="Breadcrumb">
+          <MuiLink component={Link} to="/projects" underline="hover" color="inherit">Projects</MuiLink>
+          <MuiLink component={Link} to={`/projects/${id}`} underline="hover" color="inherit">{data?.project.displayName ?? 'App'}</MuiLink>
+          <Typography color="text.primary" aria-current="page">{portal.name}</Typography>
+        </Breadcrumbs>
+      )}
+      icon={(
+        <Box sx={{ width: 48, height: 48, flexShrink: 0, borderRadius: 1, display: 'grid', placeItems: 'center', border: 1, borderColor: 'divider', bgcolor: 'action.hover' }}>
           <PortalIcon icon={portal.icon} />
         </Box>
-        <Box sx={{ flexGrow: 1, minWidth: 0 }}>
-          <Typography variant="h4" component="h2">{portal.name}</Typography>
-          <Typography variant="body2" color="text.secondary">{portal.tagline}{data ? ` · ${data.project.displayName}` : ''}</Typography>
-        </Box>
-        {data && <StatusChip status={data.project.status} />}
-        <TextField select label="Portal" value={portal.id} onChange={(event) => void navigate(portalPath(id, event.target.value))} sx={{ minWidth: 180 }}>
+      )}
+      badge={data && <StatusChip status={data.project.status} />}
+      actions={(
+        <TextField select label="Portal" value={portal.id} onChange={(event) => void navigate(portalPath(id, event.target.value))} sx={{ minWidth: 200 }}>
           {PORTALS.map((item) => <MenuItem key={item.id} value={item.id}>{item.name}</MenuItem>)}
         </TextField>
-      </Stack>
+      )}
+    >
       <Tabs variant="scrollable" scrollButtons="auto" value={section?.id ?? false} onChange={(_, value: string) => openSection(value)} aria-label={`${portal.name} sections`}>
         {portal.sections.map((item) => <Tab key={item.id} value={item.id} label={item.label} />)}
       </Tabs>
@@ -55,6 +58,6 @@ export function PortalPage() {
           onState={setData} onReload={() => void reload()} onOpenSection={openSection}
         />
       )}
-    </Stack>
+    </Page>
   );
 }

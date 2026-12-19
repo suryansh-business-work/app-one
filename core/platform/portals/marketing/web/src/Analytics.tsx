@@ -1,5 +1,5 @@
 /** Marketing analytics: overview, funnel, content, social, contacts and automation for a window of days and chosen networks. */
-import { Card, SectionHeader, sectionPath, Stat, TrendChart, useApi, usePortal } from '@dashapp/platform-ui';
+import { Card, numberText, ScrollBox, SectionHeader, sectionPath, Stat, TrendChart, useApi, usePortal } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Chip from '@mui/material/Chip';
@@ -14,6 +14,7 @@ import TableRow from '@mui/material/TableRow';
 import Tabs from '@mui/material/Tabs';
 import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
+import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { analyticsPath, insightsPath, type Analytics as Data, type Dashboard, type Tally } from './api.ts';
@@ -22,8 +23,8 @@ import { addDays, Empty, Loading, NETWORKS, networkName, today } from './common.
 const TABS = ['Overview', 'Funnel', 'Content', 'Social', 'Contacts', 'Automation'] as const;
 type TabName = (typeof TABS)[number];
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-const n = (v: number) => v.toLocaleString('en-IN');
-const pct = (v: number) => `${(Math.round(v * 10) / 10).toLocaleString('en-IN')}%`;
+const n = (v: number) => numberText(v);
+const pct = (v: number) => `${numberText(Math.round(v * 10) / 10)}%`;
 const hour = (h: number) => `${String(h).padStart(2, '0')}:00`;
 const label = (key: string) => (key ? key.charAt(0).toUpperCase() + key.slice(1).replace(/-/g, ' ') : 'Not set');
 
@@ -32,8 +33,13 @@ export function Analytics({ title }: Readonly<{ title: string }>) {
   const [days, setDays] = useState(30);
   const [networks, setNetworks] = useState<string[]>([]);
   const [tab, setTab] = useState<TabName>('Overview');
-  const to = today();
-  const from = addDays(to, -(days - 1));
+  // Days of their own choice; otherwise the last ones up to today.
+  const [own, setOwn] = useState<{ from: string; to: string } | null>(null);
+  const last = { from: addDays(today(), -(days - 1)), to: today() };
+  const { from, to } = own && own.from && own.from <= own.to ? own : last;
+  const day = (key: 'from' | 'to', label: string) => (
+    <TextField label={label} type="date" value={own![key]} onChange={(e) => setOwn({ ...own!, [key]: e.target.value })} error={own!.from > own!.to} helperText={own!.from > own!.to ? 'The first day is after the last one' : undefined} slotProps={{ inputLabel: { shrink: true }, htmlInput: { max: today() } }} />
+  );
   const data = useApi<Data>(analyticsPath(org.slug, from, to, networks));
   const insights = useApi<Dashboard>(insightsPath(org.slug));
   const toggle = (k: string) => setNetworks((all) => (all.includes(k) ? all.filter((x) => x !== k) : [...all, k]));
@@ -43,11 +49,13 @@ export function Analytics({ title }: Readonly<{ title: string }>) {
     <Stack spacing={2}>
       <SectionHeader title={title} description="How posts, links, contacts and automations are doing." />
       <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} sx={{ alignItems: { md: 'center' } }}>
-        <ToggleButtonGroup exclusive size="small" value={days} onChange={(_, v: number | null) => v && setDays(v)} aria-label="Window">
+        <ToggleButtonGroup exclusive size="small" value={own ? 0 : days} onChange={(_, v: number | null) => { if (v === null) return; if (v) setDays(v); setOwn(v ? null : last); }} aria-label="Window">
           <ToggleButton value={7}>7 days</ToggleButton>
           <ToggleButton value={30}>30 days</ToggleButton>
           <ToggleButton value={90}>90 days</ToggleButton>
+          <ToggleButton value={0}>Own days</ToggleButton>
         </ToggleButtonGroup>
+        {own && <>{day('from', 'From')}{day('to', 'To')}</>}
         <Stack direction="row" spacing={0.5} sx={{ flexWrap: 'wrap', gap: 0.5 }} role="group" aria-label="Networks">
           {Object.entries(NETWORKS).map(([k, name]) => (
             <Chip key={k} label={name} size="small" clickable color={networks.includes(k) ? 'primary' : 'default'} variant={networks.includes(k) ? 'filled' : 'outlined'} onClick={() => toggle(k)} aria-pressed={networks.includes(k)} />
@@ -97,17 +105,19 @@ function TallyTable({ title, rows, name = label }: Readonly<{ title: string; row
   return (
     <Card title={title}>
       {rows.length === 0 ? <Empty>None yet.</Empty> : (
-        <Table size="small" aria-label={title}>
-          <TableBody>
-            {rows.map((r) => (
-              <TableRow key={r.key}>
-                <TableCell>{name(r.key)}</TableCell>
-                <TableCell align="right">{n(r.count)}</TableCell>
-                <TableCell align="right" sx={{ color: 'text.secondary' }}>{total ? pct((r.count / total) * 100) : '—'}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+        <ScrollBox label={title}>
+          <Table size="small" aria-label={title}>
+            <TableBody>
+              {rows.map((r) => (
+                <TableRow key={r.key}>
+                  <TableCell>{name(r.key)}</TableCell>
+                  <TableCell align="right">{n(r.count)}</TableCell>
+                  <TableCell align="right" sx={{ color: 'text.secondary' }}>{total ? pct((r.count / total) * 100) : '—'}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </ScrollBox>
       )}
     </Card>
   );
@@ -138,13 +148,15 @@ function Overview({ d }: Readonly<{ d: Data }>) {
       />
       {d.links.length > 0 && (
         <Card title="Most clicked links">
-          <Table size="small" aria-label="Most clicked links">
-            <TableBody>
-              {d.links.map((l) => (
-                <TableRow key={l.id}><TableCell>{l.label ?? 'Untitled link'}</TableCell><TableCell align="right">{n(l.clicks)}</TableCell></TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <ScrollBox label="Most clicked links">
+            <Table size="small" aria-label="Most clicked links">
+              <TableBody>
+                {d.links.map((l) => (
+                  <TableRow key={l.id}><TableCell>{l.label ?? 'Untitled link'}</TableCell><TableCell align="right">{n(l.clicks)}</TableCell></TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
         </Card>
       )}
     </Stack>
@@ -174,13 +186,15 @@ function Funnel({ d }: Readonly<{ d: Data }>) {
       </Card>
       {d.funnel.timeInStage.length > 0 && (
         <Card title="Average time in each stage">
-          <Table size="small" aria-label="Average time in each stage">
-            <TableBody>
-              {d.funnel.timeInStage.map((t) => (
-                <TableRow key={t.stage}><TableCell>{label(t.stage)}</TableCell><TableCell align="right">{t.hours >= 48 ? `${Math.round(t.hours / 24)} days` : `${Math.round(t.hours)} hours`}</TableCell></TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <ScrollBox label="Average time in each stage">
+            <Table size="small" aria-label="Average time in each stage">
+              <TableBody>
+                {d.funnel.timeInStage.map((t) => (
+                  <TableRow key={t.stage}><TableCell>{label(t.stage)}</TableCell><TableCell align="right">{t.hours >= 48 ? `${Math.round(t.hours / 24)} days` : `${Math.round(t.hours)} hours`}</TableCell></TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
         </Card>
       )}
     </Stack>
@@ -197,21 +211,23 @@ function Content({ d }: Readonly<{ d: Data }>) {
       </Grid>
       <Card title="Top posts">
         {c.topPosts.length === 0 ? <Empty>No published posts in this window.</Empty> : (
-          <Table size="small" aria-label="Top posts">
-            <TableHead>
-              <TableRow><TableCell>Post</TableCell><TableCell>Network</TableCell><TableCell align="right">Engagement</TableCell><TableCell align="right">Rate</TableCell></TableRow>
-            </TableHead>
-            <TableBody>
-              {c.topPosts.map((p) => (
-                <TableRow key={p.id}>
-                  <TableCell>{p.postUrl ? <Link href={p.postUrl} target="_blank" rel="noopener noreferrer">{p.title ?? 'Untitled post'}</Link> : (p.title ?? 'Untitled post')}</TableCell>
-                  <TableCell>{networkName(p.network)}</TableCell>
-                  <TableCell align="right">{n(p.engagement)}</TableCell>
-                  <TableCell align="right">{pct(p.rate)}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <ScrollBox label="Top posts">
+            <Table size="small" aria-label="Top posts">
+              <TableHead>
+                <TableRow><TableCell>Post</TableCell><TableCell>Network</TableCell><TableCell align="right">Engagement</TableCell><TableCell align="right">Rate</TableCell></TableRow>
+              </TableHead>
+              <TableBody>
+                {c.topPosts.map((p) => (
+                  <TableRow key={p.id}>
+                    <TableCell>{p.postUrl ? <Link href={p.postUrl} target="_blank" rel="noopener noreferrer">{p.title ?? 'Untitled post'}</Link> : (p.title ?? 'Untitled post')}</TableCell>
+                    <TableCell>{networkName(p.network)}</TableCell>
+                    <TableCell align="right">{n(p.engagement)}</TableCell>
+                    <TableCell align="right">{pct(p.rate)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
         )}
       </Card>
       <TrendChart title="Engagement by hour" type="bar" axis="category" labels={c.byHour.map((_, h) => hour(h))} series={[{ key: 'engagement', label: 'Engagement', data: c.byHour }]} />
@@ -229,22 +245,24 @@ function Social({ d }: Readonly<{ d: Data }>) {
     <Stack spacing={2}>
       <Card title="Accounts">
         {s.accounts.length === 0 ? <Empty>No social accounts yet.</Empty> : (
-          <Table size="small" aria-label="Accounts">
-            <TableHead>
-              <TableRow><TableCell>Account</TableCell><TableCell align="right">Followers</TableCell><TableCell align="right">Growth</TableCell><TableCell align="right">Posts</TableCell><TableCell align="right">Engagement rate</TableCell></TableRow>
-            </TableHead>
-            <TableBody>
-              {s.accounts.map((a) => (
-                <TableRow key={a.id}>
-                  <TableCell>{a.name ?? a.handle ?? 'Account'} · {networkName(a.network)}</TableCell>
-                  <TableCell align="right">{n(a.followers)}</TableCell>
-                  <TableCell align="right">{a.growth >= 0 ? '+' : ''}{n(a.growth)}</TableCell>
-                  <TableCell align="right">{n(a.posts)}</TableCell>
-                  <TableCell align="right">{pct(a.engagementRate)}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <ScrollBox label="Accounts">
+            <Table size="small" aria-label="Accounts">
+              <TableHead>
+                <TableRow><TableCell>Account</TableCell><TableCell align="right">Followers</TableCell><TableCell align="right">Growth</TableCell><TableCell align="right">Posts</TableCell><TableCell align="right">Engagement rate</TableCell></TableRow>
+              </TableHead>
+              <TableBody>
+                {s.accounts.map((a) => (
+                  <TableRow key={a.id}>
+                    <TableCell>{a.name ?? a.handle ?? 'Account'} · {networkName(a.network)}</TableCell>
+                    <TableCell align="right">{n(a.followers)}</TableCell>
+                    <TableCell align="right">{a.growth >= 0 ? '+' : ''}{n(a.growth)}</TableCell>
+                    <TableCell align="right">{n(a.posts)}</TableCell>
+                    <TableCell align="right">{pct(a.engagementRate)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
         )}
       </Card>
       <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { md: '1fr 1fr' } }}>

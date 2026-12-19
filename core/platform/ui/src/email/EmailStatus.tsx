@@ -1,6 +1,7 @@
 import Chip from '@mui/material/Chip';
 import Tooltip from '@mui/material/Tooltip';
 import { createContext, useContext, useEffect, useSyncExternalStore, type ReactNode } from 'react';
+import { msg, t } from '../i18n/texts.ts';
 import { tokens } from '../theme.ts';
 
 export type EmailStatus = 'verified' | 'risky' | 'invalid' | 'unknown' | 'not-checked';
@@ -108,14 +109,14 @@ export function useEmailStatus(email: string | null | undefined): EmailState | u
   return state;
 }
 
-export const EMAIL_STATUS_LABEL: Readonly<Record<EmailStatus, string>> = { verified: 'Verified', risky: 'Risky', invalid: 'Invalid', unknown: 'Unknown', 'not-checked': 'Not checked' };
+export const EMAIL_STATUS_LABEL: Readonly<Record<EmailStatus, string>> = { verified: msg('Verified'), risky: msg('Risky'), invalid: msg('Invalid'), unknown: msg('Unknown'), 'not-checked': msg('Not checked') };
 const COLOR: Readonly<Record<EmailStatus, string>> = { verified: tokens.success, risky: tokens.warning, invalid: tokens.error, unknown: tokens.textMuted, 'not-checked': tokens.textMuted };
 const HINT: Readonly<Record<EmailStatus, string>> = {
-  verified: 'The mailbox exists and accepts mail.',
-  risky: 'The address may bounce (catch-all or full mailbox).',
-  invalid: 'Mail to this address will bounce.',
-  unknown: 'The mail server did not say whether the address exists.',
-  'not-checked': 'Not checked yet.',
+  verified: msg('The mailbox exists and accepts mail.'),
+  risky: msg('The address may bounce (catch-all or full mailbox).'),
+  invalid: msg('Mail to this address will bounce.'),
+  unknown: msg('The mail server did not say whether the address exists.'),
+  'not-checked': msg('Not checked yet.'),
 };
 
 /**
@@ -129,14 +130,14 @@ export function EmailStatusBadge({ email }: Readonly<{ email: string | null | un
   const status = state.status;
   const checkable = status === 'not-checked' && store!.canVerify;
   return (
-    <Tooltip title={checkable ? 'Click to check this address' : HINT[status]}>
+    <Tooltip title={checkable ? t('Click to check this address') : t(HINT[status])}>
       <Chip
         size="small"
         variant="outlined"
-        label={checkable ? 'Check' : EMAIL_STATUS_LABEL[status]}
-        aria-label={checkable ? `Check ${email}` : `Email ${EMAIL_STATUS_LABEL[status]}`}
+        label={checkable ? t('Check') : t(EMAIL_STATUS_LABEL[status])}
+        aria-label={checkable ? t('Check {{email}}', { email: email! }) : t('Email {{status}}', { status: t(EMAIL_STATUS_LABEL[status]) })}
         onClick={checkable ? (e) => { e.stopPropagation(); void store!.verify(email!).catch(() => undefined); } : undefined}
-        sx={{ height: 20, fontSize: 11, borderColor: COLOR[status], color: COLOR[status] }}
+        sx={{ height: 24, fontSize: '0.8125rem', borderColor: COLOR[status], color: COLOR[status] }}
       />
     </Tooltip>
   );

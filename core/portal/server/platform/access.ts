@@ -1,24 +1,27 @@
 /**
- * Giving a person access to an organization as its owner or admin: the membership, an account with a temporary
+ * Giving a person access to an organization (its owner, an admin, or a member with some portals): the membership, an account with a temporary
  * password when they have none (or a new one on request), and an email with the login details. When mail is not set
  * up or the send fails, the temporary password is answered once to the platform admin so they can pass it on.
  */
 import { randomBytes } from 'node:crypto';
 import { ObjectId } from 'mongodb';
 import { z } from 'zod';
-import { sessions, users, type UserDoc } from '../auth.ts';
+import { endSessions } from '../account/sessions.ts';
+import { users, type UserDoc } from '../auth.ts';
 import { sender, type Sender } from '../mailer.ts';
 import { hashPassword } from '../password.ts';
 import { PUBLIC_MODE } from '../publicMode.ts';
 import { parseInput } from '../validate.ts';
 import { appUrl, catalog } from './catalog.ts';
 import { renderCredentialsEmail } from './credentialsEmail.ts';
-import { getOrg, upsertMember } from './tenants.ts';
+import { getOrg, upsertMember, type Role } from './tenants.ts';
 
 export const accessSchema = z.object({
   name: z.string().trim().min(1, 'Enter their name').max(80, 'Use 80 characters or fewer'),
   email: z.string().trim().toLowerCase().max(254, 'Use 254 characters or fewer').pipe(z.email('Enter a valid email address')),
-  role: z.enum(['owner', 'admin']).default('owner'),
+  role: z.enum(['owner', 'admin', 'member']).default('owner'),
+  /** A member's portals; owners and admins open every portal. */
+  portals: z.array(z.string()).max(50).default([]),
   /** Email the login details (default on). */
   sendEmail: z.boolean().default(true),
   /** Give an existing account a new temporary password (default: they keep theirs). */
@@ -28,7 +31,7 @@ export type AccessInput = z.infer<typeof accessSchema>;
 
 export type AccessResult = {
   email: string;
-  role: 'owner' | 'admin';
+  role: Role;
   account: 'created' | 'existing' | 'reset';
   emailed: boolean;
   /** Why the email was not sent, when it was asked for. */
@@ -52,9 +55,9 @@ export function temporaryPassword(random: (n: number) => Buffer = randomBytes): 
   return [0, 4, 8, 12].map((i) => chars.slice(i, i + 4).join('')).join('-');
 }
 
-/** The portals an owner or admin opens, the client portal first. */
-export function portalsFor(slug: string): Array<{ name: string; url: string }> {
-  const apps = [...catalog().apps].sort((a, b) => (a.id === 'client' ? -1 : b.id === 'client' ? 1 : 0));
+/** The portals a person opens (all of them, or the `only` ones), the client portal first. */
+export function portalsFor(slug: string, only?: string[]): Array<{ name: string; url: string }> {
+  const apps = catalog().apps.filter((a) => !only || only.includes(a.id)).sort((a, b) => (a.id === 'client' ? -1 : b.id === 'client' ? 1 : 0));
   return apps.map((a) => ({ name: a.name, url: `${appUrl(a.id)}/o/${slug}` }));
 }
 
@@ -63,7 +66,7 @@ export const signInUrl = (): string => `${PUBLIC_MODE.origin ?? `http://localhos
 export async function grantAccess(slug: string, body: unknown, actor: string, send: Sender | null = sender()): Promise<AccessResult> {
   const input = parseInput(accessSchema, body);
   const org = await getOrg(slug);
-  await upsertMember(slug, { email: input.email, role: input.role, portals: [] }, actor);
+  await upsertMember(slug, { email: input.email, role: input.role, portals: input.portals }, actor);
 
   const now = new Date();
   const existing = await users().findOne({ email: input.email });
@@ -78,7 +81,7 @@ export async function grantAccess(slug: string, body: unknown, actor: string, se
     password = temporaryPassword();
     await users().updateOne({ _id: existing._id }, { $set: { passwordHash: await hashPassword(password), updatedAt: now } });
     // Whoever had the old password is signed out everywhere.
-    await sessions().deleteMany({ userId: existing._id });
+    await endSessions(existing);
     account = 'reset';
   } else {
     account = 'existing';
@@ -93,7 +96,7 @@ export async function grantAccess(slug: string, body: unknown, actor: string, se
       try {
         const mail = await renderCredentialsEmail({
           name: existing?.name || input.name, email: input.email, orgName: org.name, role: input.role, password,
-          signInUrl: signInUrl(), portals: portalsFor(slug),
+          signInUrl: signInUrl(), portals: portalsFor(slug, input.role === 'member' ? input.portals : undefined),
         });
         await send({ to: input.email, ...mail });
         emailed = true;

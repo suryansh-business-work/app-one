@@ -1298,7 +1298,12 @@ fn per_bucket_owned(rows: impl IntoIterator<Item = (String, f64)>, w: &Window) -
 
 /// The change of a tile against the period before, in %; None when there is nothing to compare with.
 pub fn change_pct(t: &Tile) -> Option<f64> {
-    match (t.value, t.previous) {
+    change_of(t.value, t.previous)
+}
+
+/// The change of one value against another, in %; None when there is nothing to compare with.
+pub fn change_of(value: Option<f64>, previous: Option<f64>) -> Option<f64> {
+    match (value, previous) {
         (Some(v), Some(p)) if p != 0.0 => Some((v - p) / p.abs() * 100.0),
         _ => None,
     }
@@ -1322,6 +1327,7 @@ mod tests {
             to: tt,
             prev_from: f - (tt - f),
             prev_to: f,
+            year_before: false,
             granularity: Granularity::Day,
             offset: 0,
             buckets: portal_engine::calendar::each_day(from, to),

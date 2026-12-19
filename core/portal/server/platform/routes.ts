@@ -1,7 +1,7 @@
 /** API routes of the platform: organizations, members, the catalog, and the signed-in person's organizations. */
 import type { Context } from '../routes.ts';
 import { HANDLED } from '../routes.ts';
-import { requireUser } from '../auth.ts';
+import { clientIp, requireUser } from '../auth.ts';
 import { appUrl, catalog } from './catalog.ts';
 import { eventsStatus } from './events.ts';
 import {
@@ -9,18 +9,32 @@ import {
 } from './tenants.ts';
 import { z } from 'zod';
 import { HttpError, parseInput } from '../validate.ts';
+import { sendImage } from './imageFile.ts';
+import { getLoginPage, linkState, loginAccess, loginPageImage, publicLoginPage, publicLoginPageImage, publicPortalLookImage, resetLoginPage, saveLoginPage } from './loginPages.ts';
+import { getPortalLook, listPortalLooks, portalLookImage, resetPortalLook, saveFromPortals, savePortalLook } from './portalLooks.ts';
+import { kindOf } from './loginPageStore.ts';
+import { getStandardPage, publicStandardPage, publicStandardPageImage, resetStandardPage, saveStandardPage, standardPageImage } from './standardLoginPage.ts';
 import { accessSchema, grantAccess } from './access.ts';
 import { answerRequest, createRequest, listRequests, requestSummary } from './requests.ts';
 import { addSuperAdmin, listSuperAdmins, removeSuperAdmin, resendSuperAdmin } from './superAdmins.ts';
 
-type Route = { method: string; pattern: RegExp; handler: (c: Context) => Promise<unknown>; member?: boolean };
+type Route = { method: string; pattern: RegExp; handler: (c: Context) => Promise<unknown>; public?: boolean; member?: boolean };
 const SLUG = '([a-z0-9][a-z0-9-]{0,38}[a-z0-9])';
+/** The address of an organization's own login page (/login/<link>). */
+const LINK = '([a-z0-9-]{3,40})';
+const PORTAL = '([a-z0-9-]{1,40})';
 
 /** The signed-in platform admin's email (403 for everyone else). */
 async function admin(c: Context): Promise<string> {
   const user = await requireUser(c.req);
   requirePlatformAdmin(user.email);
   return user.email;
+}
+
+/** An answer without anything personal in it, kept for a minute by browsers and proxies. */
+function sendPublic(c: Context, body: unknown): void {
+  c.res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'public, max-age=60', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' });
+  c.res.end(JSON.stringify(body));
 }
 
 export const platformRoutes: Route[] = [
@@ -57,11 +71,78 @@ export const platformRoutes: Route[] = [
       await requireUser(c.req);
       const image = await logo(c.params[0] ?? '');
       if (!image) throw new HttpError(404, 'No logo');
-      c.res.writeHead(200, { 'content-type': image.mime, 'cache-control': 'private, max-age=86400', 'content-security-policy': "default-src 'none'; sandbox", 'x-content-type-options': 'nosniff' });
-      c.res.end(image.bytes);
+      sendImage(c.res, image, 'private, max-age=86400');
       return HANDLED;
     },
   },
+
+  // An organization's own login page (loginPages.ts): its owners and admins, and platform admins. Checked there.
+  { method: 'GET', pattern: new RegExp(`^/api/platform/orgs/${SLUG}/login-page$`), member: true, handler: async (c) => getLoginPage(c.params[0] ?? '', (await requireUser(c.req)).email) },
+  { method: 'PUT', pattern: new RegExp(`^/api/platform/orgs/${SLUG}/login-page$`), member: true, handler: async (c) => saveLoginPage(c.params[0] ?? '', c.body, (await requireUser(c.req)).email) },
+  { method: 'DELETE', pattern: new RegExp(`^/api/platform/orgs/${SLUG}/login-page$`), member: true, handler: async (c) => resetLoginPage(c.params[0] ?? '', (await requireUser(c.req)).email) },
+  {
+    method: 'GET', pattern: new RegExp(`^/api/platform/orgs/${SLUG}/login-page/link$`), member: true,
+    handler: async (c) => linkState(c.params[0] ?? '', c.url.searchParams.get('slug'), (await requireUser(c.req)).email),
+  },
+  {
+    method: 'GET', pattern: new RegExp(`^/api/platform/orgs/${SLUG}/login-page/(image|image-dark|logo)$`), member: true, handler: async (c) => {
+      const image = await loginPageImage(c.params[0] ?? '', kindOf(c.params[1]), (await requireUser(c.req)).email);
+      sendImage(c.res, image, 'private, max-age=3600');
+      return HANDLED;
+    },
+  },
+  // What one portal shows differently on that page (portalLooks.ts).
+  { method: 'GET', pattern: new RegExp(`^/api/platform/orgs/${SLUG}/login-page/portals$`), member: true, handler: async (c) => listPortalLooks(c.params[0] ?? '', (await requireUser(c.req)).email) },
+  { method: 'PUT', pattern: new RegExp(`^/api/platform/orgs/${SLUG}/login-page/portals$`), member: true, handler: async (c) => saveFromPortals(c.params[0] ?? '', c.body, (await requireUser(c.req)).email) },
+  { method: 'GET', pattern: new RegExp(`^/api/platform/orgs/${SLUG}/login-page/portals/${PORTAL}$`), member: true, handler: async (c) => getPortalLook(c.params[0] ?? '', c.params[1] ?? '', (await requireUser(c.req)).email) },
+  { method: 'PUT', pattern: new RegExp(`^/api/platform/orgs/${SLUG}/login-page/portals/${PORTAL}$`), member: true, handler: async (c) => savePortalLook(c.params[0] ?? '', c.params[1] ?? '', c.body, (await requireUser(c.req)).email) },
+  { method: 'DELETE', pattern: new RegExp(`^/api/platform/orgs/${SLUG}/login-page/portals/${PORTAL}$`), member: true, handler: async (c) => resetPortalLook(c.params[0] ?? '', c.params[1] ?? '', (await requireUser(c.req)).email) },
+  {
+    method: 'GET', pattern: new RegExp(`^/api/platform/orgs/${SLUG}/login-page/portals/${PORTAL}/image$`), member: true, handler: async (c) => {
+      sendImage(c.res, await portalLookImage(c.params[0] ?? '', c.params[1] ?? '', (await requireUser(c.req)).email), 'private, max-age=3600');
+      return HANDLED;
+    },
+  },
+  // What /login/<link> shows before anyone is signed in. Public, rate limited, cached for a minute.
+  {
+    method: 'GET', pattern: new RegExp(`^/api/login-pages/${LINK}$`), public: true, handler: async (c) => {
+      sendPublic(c, await publicLoginPage(c.params[0] ?? '', clientIp(c.req), c.url.searchParams.get('portal')));
+      return HANDLED;
+    },
+  },
+  {
+    method: 'GET', pattern: new RegExp(`^/api/login-pages/${LINK}/portal-image/${PORTAL}$`), public: true, handler: async (c) => {
+      sendImage(c.res, await publicPortalLookImage(c.params[0] ?? '', c.params[1] ?? '', clientIp(c.req)), 'public, max-age=3600');
+      return HANDLED;
+    },
+  },
+  {
+    method: 'GET', pattern: new RegExp(`^/api/login-pages/${LINK}/(image|image-dark|logo)$`), public: true, handler: async (c) => {
+      const image = await publicLoginPageImage(c.params[0] ?? '', kindOf(c.params[1]), clientIp(c.req));
+      sendImage(c.res, image, 'public, max-age=3600');
+      return HANDLED;
+    },
+  },
+  // The standard login page (standardLoginPage.ts): super-admins set its picture and words, everyone sees them.
+  { method: 'GET', pattern: /^\/api\/platform\/login-page$/, handler: async (c) => { await admin(c); return getStandardPage(); } },
+  { method: 'PUT', pattern: /^\/api\/platform\/login-page$/, handler: async (c) => saveStandardPage(c.body, await admin(c)) },
+  { method: 'DELETE', pattern: /^\/api\/platform\/login-page$/, handler: async (c) => { await admin(c); return resetStandardPage(); } },
+  {
+    method: 'GET', pattern: /^\/api\/platform\/login-page\/(image|image-dark)$/, handler: async (c) => {
+      await admin(c);
+      sendImage(c.res, await standardPageImage(kindOf(c.params[0])), 'private, max-age=3600');
+      return HANDLED;
+    },
+  },
+  { method: 'GET', pattern: /^\/api\/login-page$/, public: true, handler: async (c) => { sendPublic(c, await publicStandardPage(clientIp(c.req))); return HANDLED; } },
+  {
+    method: 'GET', pattern: /^\/api\/login-page\/(image|image-dark)$/, public: true, handler: async (c) => {
+      sendImage(c.res, await publicStandardPageImage(kindOf(c.params[0]), clientIp(c.req)), 'public, max-age=3600');
+      return HANDLED;
+    },
+  },
+  // After signing in through that page: does this person belong to the organization?
+  { method: 'GET', pattern: new RegExp(`^/api/login-pages/${LINK}/access$`), member: true, handler: async (c) => loginAccess(c.params[0] ?? '', (await requireUser(c.req)).email) },
   { method: 'PUT', pattern: new RegExp(`^/api/platform/orgs/${SLUG}/members$`), handler: async (c) => upsertMember(c.params[0] ?? '', c.body, await admin(c)) },
   {
     method: 'DELETE', pattern: new RegExp(`^/api/platform/orgs/${SLUG}/members/([^/]{3,254})$`),

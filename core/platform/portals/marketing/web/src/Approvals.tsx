@@ -1,16 +1,13 @@
 /** Approvals: what waits for a decision, deciding it (managers), and every approval so far. */
-import { canManage, Card, check, formatDate, FormDialog, KeyValues, listQuery, moduleApi, ModuleSection, SectionHeader, Stat, useApi, usePortal, withQuery, type PortalRecord } from '@dashapp/platform-ui';
+import { canManage, Card, formatDate, FormDialog, FormRadio, FormText, KeyValues, listQuery, moduleApi, ModuleSection, sectionPath, SectionHeader, Stat, useApi, usePortal, useSchemaForm, withQuery, type PortalRecord } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import FormControlLabel from '@mui/material/FormControlLabel';
-import Radio from '@mui/material/Radio';
-import RadioGroup from '@mui/material/RadioGroup';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { approvalsSummaryPath, decide, str, type ApprovalSummary, type Page } from './api.ts';
-import { Empty, Loading, Problem, Status, useModule } from './common.tsx';
+import { choices, Empty, Loading, Problem, Status, useModule } from './common.tsx';
 import { decisionSchema } from './schemas.ts';
 
 const KINDS: Record<string, string> = { post: 'Post', campaign: 'Campaign', content: 'Content', banner: 'Banner', coupon: 'Coupon', other: 'Other' };
@@ -56,7 +53,10 @@ export function Approvals({ title }: Readonly<{ title: string }>) {
                 ]}
               />
               {str(v.details) && <Typography variant="body2">{str(v.details)}</Typography>}
-              {manager && <div><Button variant="contained" size="small" onClick={() => setDeciding(a)}>Decide</Button></div>}
+              <Stack direction="row" spacing={1}>
+                {manager && <Button variant="contained" size="small" onClick={() => setDeciding(a)}>Decide</Button>}
+                {str(v.campaign) && <Button component={Link} to={`${sectionPath(org.slug, 'campaigns')}?campaign=${str(v.campaign)}`} size="small">Open the campaign</Button>}
+              </Stack>
             </Stack>
           </Card>
         );
@@ -78,34 +78,28 @@ export function Approvals({ title }: Readonly<{ title: string }>) {
   );
 }
 
+const DECISIONS = { approved: 'Approve', 'changes-requested': 'Request changes', rejected: 'Reject' };
+
 export function DecisionDialog({ approval, onClose, onDone }: Readonly<{ approval: PortalRecord; onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
-  const [decision, setDecision] = useState('approved');
-  const [note, setNote] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const labels: Record<string, string> = { approved: 'Approve', 'changes-requested': 'Request changes', rejected: 'Reject' };
-
+  const form = useSchemaForm(decisionSchema, {
+    defaultValues: { decision: 'approved', note: '' },
+    onSubmit: async ({ decision, note }) => {
+      await decide(org.slug, approval.id, decision, note);
+      onDone();
+    },
+  });
   return (
     <FormDialog
       title="Decide"
-      description="Approve to let it continue. Reject it or ask for changes to stop it, and say why in the note."
-      submitLabel={labels[decision]!}
-      busyLabel="Saving…"
+      description={`${approval.values.kind === 'campaign' ? 'Approving launches the campaign.' : 'Approve to let it continue.'} Reject it or ask for changes to stop it, and say why in the note.`}
+      submitLabel={DECISIONS[form.watch('decision') as keyof typeof DECISIONS]}
       onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(decisionSchema, { decision, note });
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        await decide(org.slug, approval.id, checked.value.decision, checked.value.note);
-        onDone();
-      }}
+      form={form}
     >
       <Typography variant="body2">{str(approval.values.title)}</Typography>
-      <RadioGroup value={decision} onChange={(e) => setDecision(e.target.value)} aria-label="Decision">
-        {Object.entries(labels).map(([value, label]) => <FormControlLabel key={value} value={value} control={<Radio />} label={label} />)}
-      </RadioGroup>
-      <TextField label="Note" value={note} onChange={(e) => setNote(e.target.value)} error={Boolean(errors.note)} helperText={errors.note} size="small" fullWidth multiline minRows={2} />
+      <FormRadio name="decision" label="Decision" options={choices(DECISIONS)} />
+      <FormText name="note" label="Note" multiline minRows={2} />
     </FormDialog>
   );
 }

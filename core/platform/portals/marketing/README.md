@@ -3,35 +3,43 @@
 Campaigns, content, social publishing, audiences, outreach and marketing analytics (marketing.dashapp.cloud, port 9106
 in development).
 
-- `portal.json`: the records (16 modules), KPIs, overview widgets, sections and reactions.
+- `portal.json`: the records (19 modules), KPIs, overview widgets, sections and reactions.
 - `server/`: the `portal-marketing` crate. The engine plus an extension (`Marketing`) for what the generic pages cannot
-  do: public link redirects, audience rules, sequences, coupons, the calendar, approvals, the inbox, mail preferences,
-  app pop-ups, analytics and the background jobs.
+  do: sending campaigns and tracking them, public link redirects, audience rules, sequences, coupons, the calendar, approvals, the inbox, mail preferences,
+  app pop-ups, customers' notifications and push devices, analytics, the MCP tools and the background jobs.
 - `web/`: the portal's pages. The generic ones come from `@dashapp/platform-ui`; the custom sections are in `web/src/`.
 
 ## Modules
 
 | Module | What it holds |
 | --- | --- |
-| `campaigns`, `content` | Campaign plans and content pieces. |
+| `campaigns`, `content` | Campaigns (email and WhatsApp are sent from here; other channels are plans and results kept by hand) and content pieces. |
+| `campaign-recipients` | Who got which campaign: one record per person, written by the server. Other portals can bind to its events (below). |
 | `channels` | Social accounts (network, handle, followers). |
-| `posts` | Social posts. Published through the Integrations portal; deliveries come back by reaction. |
+| `posts` | Social posts: one record per network, written and planned in the post planner (below). Published through the Integrations portal; deliveries come back by reaction. |
 | `audiences` | Lists: fixed hand-picked lists, and segments of contacts built from filter groups, live or fixed. |
 | `contacts` | Marketing contacts with mail preferences (`optOuts`). Leads from the CRM and website subscribers arrive by reaction. |
 | `coupons` | Percentage discount codes with dates, a minimum order, a total and a per-person limit. |
 | `links` | Short links (with UTM tags and an optional preview card) and tracked external links. |
 | `sequences`, `enrollments`, `tasks` | Outreach sequences of email, WhatsApp, task and wait steps; who is on them; the tasks they make. |
-| `approvals` | Approval requests for posts. |
-| `notifications` | App messages and pop-ups for the organization's own apps and site. |
+| `approvals` | Approval requests for posts and campaigns. |
+| `notifications` | App messages and pop-ups for the organization's own apps and site. A due push notification is written to each customer's inbox. |
+| `customer-notifications` | One notification for one customer, with optional buttons and what they pressed; written by the server. |
+| `push-devices` | Phones and browsers customers allowed notifications on; written by the server. |
 | `inbox` | Comments and messages from social accounts. |
 | `media`, `banners` | Studio: the media library (`file` field) and banners made in the editor (PNG in a `file` field, layout as JSON). |
 
 ## Reactions
 
-- `integrations` deliveries update the post they published.
-- `crm.leads` created or updated → a contact (matched by email, then phone), keeping its stage; stage moves are
-  recorded for the funnel.
-- `website.subscribers` created → a contact.
+- `integrations` deliveries update the post they published, also when it is deleted at the network (`removed`). A post that
+  is out may carry a note in `error`: what the network left out, or why a deletion did not work.
+- `crm.leads` created or updated → a contact; stage moves are recorded for the funnel. Somebody who is a contact already
+  (the same email address, or phone number when there is no address) gets no second one: their contact is linked to the lead.
+- `website.subscribers` created → a contact, in the same way.
+- `integrations.templates` and `integrations.message-rates` → the WhatsApp templates and prices kept here for picking and
+  estimates (`_whatsapp_mirror`; the newest word wins).
+- `communications.messages` created or updated → the campaign recipient the message belongs to (sent, delivered, read,
+  failed, skipped).
 
 ## Extension API
 
@@ -42,11 +50,29 @@ portal's own origin. Public routes (`/r/...`, `/p/...`) need no session.
 | --- | --- |
 | `GET /r/:org/:code` | Short link redirect (303). Counts the click for people, not bots (bots get the preview card). Stores a salted hash of the IP, the country header, platform and referrer; Global Privacy Control and Do Not Track keep only the count when the policy says so. |
 | `POST /o/:org/links/new`, `GET links/check` | Create a link (custom or generated code, UTM tags, preview card); check a code. |
+| `PUT links/:id` | Change a link in use (name, destination, campaign, on or off); its short address stays. The page also makes its QR code, in the browser. |
 | `GET links/:id/stats?days`, `POST links/:id/erase` | Clicks by day, platform, country, referrer; erase a link's clicks. |
 | `GET/PUT links/policy`, `POST links/policy/sweep`, `POST links/policy/rotate` | Retention, consent, own and blocked domains; delete old clicks now; rotate the IP salt. |
 | `POST audiences/preview`, `GET/POST audiences/:id/members`, `GET audiences/:id/candidates`, `POST audiences/:id/refresh`, `POST audiences/:id/duplicate` | Audience rules preview, members (add and remove on fixed lists), refresh and copy. |
 | `POST sequences/check`, `GET sequences/overview`, `POST sequences/run`, `POST sequences/:id/switch`, `POST sequences/:id/enroll` | Check steps, counts per sequence, run now, switch on or off, enroll contacts, a list or a stage/city (with dry run). |
 | `POST enrollments/:id/{pause,resume,remove}`, `POST tasks/:id/complete` | Manage an enrollment; finish a task (a sequence waiting on it moves on). |
+| `GET campaigns/dashboard?from&to&tz`, `GET/PUT campaigns/settings` | Campaign figures against the days before; the sending rules (quiet hours, speed, how much one person gets, test addresses; managers). |
+| `GET campaigns/:id/detail`, `GET/PUT campaigns/:id/people`, `GET campaigns/:id/preview?contact` | Results of one campaign; who it reaches and who not, with the reason, and the choices by hand; the message as one person gets it. |
+| `POST campaigns/:id/{test,submit,duplicate,audience}` | Send a test; ask for approval; copy; keep a group of its people as an audience. |
+| `POST campaigns/:id/do/{launch,pause,resume,cancel,retry,withdraw}` | Steer a campaign (managers; anyone may withdraw a request for approval). |
+| `GET/POST campaigns/:id/followups`, `POST campaigns/:id/followups/:step/remove` | Steps that run by themselves after a campaign (adding and removing: managers). |
+| `GET campaigns/:id/conversions` | The orders, payments and leads the campaign brought, with their amounts. |
+| `GET campaign-compare?ids` | Two to five campaigns side by side, with the best at each figure. |
+| `GET campaigns/:id/recipients`, `GET campaigns/:id/recipients.csv`, `GET campaign-people/:id/events`, `GET contacts/:id/campaigns` | People by what they did, as a file, one person's story, every campaign of one contact. |
+| `GET /p/:org/o/:recipient/:sig`, `GET /p/:org/c/:recipient/:link/:sig` | Signed open picture and click links. A click goes only to a link of that campaign. |
+| `GET engagement/summary`, `POST engagement/notify`, `POST engagement/devices/:id/remove`, `GET/POST engagement/app-key` | Figures; notify up to 100 customers; forget a device; the app key (managers; POST makes a new one). |
+| `POST /p/:org/devices`, `POST /p/:org/devices/remove`, `GET /p/:org/inbox`, `POST /p/:org/inbox/read`, `POST /p/:org/inbox/:id/act` | For the organization's own apps and sites (CORS, 60 a minute per address), see "Customers' notifications". |
+| `POST engagement/reach`, `POST notifications/:id/test` | How many people and devices a push would reach; send one to up to 10 people now, marked as a test. |
+| `GET/PUT planner`, `GET planner/times`, `POST planner/guard` | The post planner: settings, goals, best and next free times; stop or start all publishing (managers change). |
+| `GET/POST planner/posts`, `GET/PUT planner/posts/:id`, `POST planner/bulk` | Every post with its quality score; write one for several networks; one post in full; change one; change up to 100. |
+| `POST planner/posts/:id/do/{publish,draft,approval,take-down,copy,delete}`, `.../by-hand`, `.../posted` | Publish now or again, take back, send for approval, delete at the network, copy, delete the entry; ask somebody to publish it by hand; note that it is out, with its link. |
+| `POST planner/captions`, `planner/ideas`, `planner/check`, `planner/posts/:id/analysis` | AI: captions per network, content ideas, a quality check, why a post did well or not. |
+| `POST media/:id/address`, `GET /p/:org/media/:id/:sig/:name` | A signed public address of a picture in the media library, so a network can read it. |
 | `POST coupons/check`, `POST coupons/quote`, `POST coupons/redeem`, `GET coupons/:id/usage` | Check and price a code, redeem it once within its limits, usage. |
 | `GET calendar?from&to&tz`, `POST calendar/posts/:id/move` | The publishing calendar (posts, content, campaigns, app messages); move a post to a day or by an amount. |
 | `POST posts/:id/submit`, `GET approvals/summary`, `POST approvals/:id/decide` | Send a post for approval; decide (approve, ask for changes, reject; managers). |
@@ -55,13 +81,131 @@ portal's own origin. Public routes (`/r/...`, `/p/...`) need no session.
 | `GET /p/:org/popups?platform&visitor`, `POST /p/:org/popups/:id/seen`, `GET /p/:org/popups/:id/image` | Pop-ups for an app or site, shown once per visitor. The first two are public routes (engine `Extension::public_routes`): any site's browser may call them (CORS, no `x-portal-request`); "seen" is limited to 60 a minute per address. |
 | `GET /p/:org/unsubscribe` | The signed preference page linked from every marketing message; changes only on confirm, with undo. |
 | `GET preferences/summary?days`, `POST preferences/set`, `GET preferences/link?email` | Opt-outs and returns by category and source; change one by hand (managers); a person's preference link. |
+| `GET/POST competitors`, `GET/PUT competitors/:id`, `POST competitors/:id/{remove,figures,refresh,analyse}`, `GET/PUT competitor-settings`, `competitor-candidates`, `competitor-suggestions` | Competitors: figures by day, pages a search found, AI's analysis, found businesses to add or dismiss, suggestions to accept, finish or dismiss. |
+| `GET/POST web-campaigns`, `GET/PUT web-campaigns/:id`, `POST web-campaigns/:id/{start,pause,stop,copy,remove,test}`, `.../winner/:variant`, `.../versions/:version` | Website campaigns: their figures, versions and the A/B test. |
+| `POST web-visit`, `GET web-issues` | What a visitor would see on a page at a moment on a kind of device, and why the rest stays away (nothing is counted); what to fix: campaigns in each other's way, ones nobody sees, unanswered leads. |
+| `GET web-leads?campaign`, `POST web-leads/:id/{done,open,remove}`, `GET/PUT web-safety` | Leads of website forms; the switch that hides every website campaign at once, and whether the script reports. |
+| `GET /p/:org/site.js`, `GET /p/:org/web-campaigns`, `POST /p/:org/web-events`, `POST /p/:org/web-leads` | For the organization's website (CORS, limited per address), see "Website campaigns". |
+| `GET links/:id/journeys?days`, `POST /p/:org/journeys` | What people did after a click; the website or its server reports a step with the click's id. |
+| `GET/PUT alerts` | What needs attention; PUT notes what the person has seen and which kinds they do not want. The bell in the header shows the same list on every page. |
+| `GET whatsapp/templates`, `GET/PUT whatsapp/price`, `GET/PUT whatsapp/media`, `GET campaigns/:id/cost` | The provider's templates; the organization's own price of a message; the picture, video and document a template header takes when a campaign names none; what a WhatsApp campaign costs, per country code. |
+| `GET/POST campaigns/:id/series`, `POST campaigns/:id/series/stop` | Repeat a campaign every few days, weeks or months (changes: managers). |
+| `POST sequences/draft` | AI writes one email or direct message of a sequence; nothing is saved (managers). |
 | `GET analytics?from&to&networks&tz`, `GET insights`, `GET runs?status&page` | Analytics (overview, funnel, content, social, contacts, automation, links), insights for the overview, automation runs. |
+
+## Campaigns
+
+A campaign of channel `email` or `whatsapp` has an audience (`audiences`), excluded lists and people chosen by hand, a
+message with personal fields (`{{first_name|there}}`) and an optional time. Launching locks the message. The job then lists
+people as `campaign-recipients`, 500 a pass, leaving out (with the reason) whoever has no address, opted out, is in an
+excluded list, shares an address with another person or got too many campaigns lately, and hands messages over at the set
+speed outside quiet hours as `tasks`, which Communications sends. Opens loaded by a mail app by itself are noted, not counted.
+A campaign that waits for approval is launched by approving it. An email may have 10,000 characters with its tracked links,
+and an audience 5,000 contacts.
+
+`marketing.campaign-recipients.created` and `.updated` tell other portals about it. `data.values` has `campaign`,
+`campaignName`, `channel`, `contact`, `lead` (the CRM lead's id, when the contact came from one), `email`, `phone`, `status`
+(`pending`, `queued`, `sent`, `delivered`, `failed`, `skipped`, `cancelled`), `reason`, `queuedAt`, `sentAt`, `deliveredAt`,
+`openedAt`, `clickedAt`, `unsubscribedAt`, `opens` and `clicks`. The first open and the first click send an event; later ones only
+raise the counters.
+
+After a campaign, up to 10 steps run once each, when their hours are over and every message is out: the people it reached, who
+opened it, did not open it, clicked, or were not reached are put in a sequence, kept as an audience or sent an app
+notification. Each run is written to the activity log.
+
+A campaign can repeat. Every time is a copy of it, made at that moment, to whoever is in the audience then, with its own
+people and figures; people an earlier time reached can be left out. Nobody new is no failure; three failures in a row end the
+series. A WhatsApp message goes out only with a template the provider approved and as many values as it needs, as far as
+Integrations told this portal. The cost of a WhatsApp campaign uses the prices of Integrations (the longest fitting country code, then the
+newest in force) and the organization's own price for the rest; messages without a price are counted, never guessed.
+
+Links in a message get UTM tags by themselves when the sending rules say so (a tag somebody wrote stays). What an email's
+click (or a read WhatsApp message) led to within the attribution days is counted for the campaign: orders
+(`ecomm.orders.*`), payments (`finance.payments.*`) and converted leads (`crm.leads.*`), as chosen in the same rules. The
+last campaign before it gets it; only what a campaign brought is kept, and a cancelled order is taken off again. Counting
+starts with the events after this was switched on.
+
+## Website campaigns
+
+One script tag on the organization's website shows what is live: a bar at the top, a pop-up, a corner card or a seasonal look,
+by page, device, trigger and time, once a year again if wanted. `Website` in the portal shows the tag. Visitors are told
+apart by a salted hash that is forgotten after 180 days; only counters stay. A form asks for consent, then makes a lead and a
+contact; it can ask for a name, a phone number and a message too. The script draws text, never HTML of a campaign. Versions of a message run side by side until one is picked, by hand.
+
+A form tells the other portals (the CRM makes a lead of it). Only what is needed to answer the person is in the event, not
+the words they agreed to:
+
+| Event | Values |
+| --- | --- |
+| `marketing.website-leads.created` | `{ name, email, phone, message, campaign, campaignName, page }`; `campaign` is the website campaign's id, `page` the path they were on; `name`, `phone` and `message` are empty when the form does not ask for them. |
+| `marketing.website-leads.updated` | The same person sent the form of that campaign again: the same id, their latest words. |
+| `marketing.website-leads.deleted` | Somebody deleted the lead here: `values` is empty. |
+
+## Link journeys
+
+The address behind a short link gets the click's id as `dlc`. The website sends it back with `POST /p/:org/journeys`:
+`{ "click", "kind": "visit|lead|signup|order", "page", "value" }`. Erasing or sweeping a link's clicks deletes their journeys.
+
+## Competitors
+
+Figures are entered by hand or come from the web searches and AI of the organization (through Integrations and AI); numbers
+are counted here, AI only words them. A refresh runs by itself as often as the settings say.
+
+## Post planner
+
+A post written for several networks becomes one `posts` record per network, with that network's own text when it has one. The
+server holds every way of writing a post (composer, forms, board, workflows, MCP) to the same rules: text length and media
+per network, approval when the organization asks for it (members then cannot schedule or publish), and the stop switch:
+while publishing is stopped nothing is queued, and scheduled posts wait. Settings per organization: approval, the AI's
+voice and quality list with its lowest good score, weekly posting times, labels, hashtag groups and goals per network.
+Quality checks and analyses are kept with the post's content mark, so a page can say that a post changed since.
+
+A post has a `format` (post, carousel, reel, story; empty picks a carousel for several pictures), one `mediaUrl` with more under
+it in `mediaUrls` (one address a line) and a `firstComment`. `planner.rs` holds what each network takes (the same table as
+`integrations/README.md`); `GET planner` gives it to the form, and nothing goes out, is scheduled or sent for approval
+against it. Written for several networks at once, the first comment is left out where there is none (YouTube, stories).
+
+"Delete at the network" (who may publish; not Instagram, which allows it only in its app) makes the post `removing` and
+publishes `marketing.post-removals.created` with `{ status: "queued", post: "<posts id>" }`. The delivery or
+`integrations.post-removal-answers.created` makes it `removed`, or `published` again with the reason in `error`. It may be
+asked again; a deleted post cannot go out again, only its copy.
+
+## Customers' notifications
+
+`marketing.customer-notifications.created` has `data.values`: `title`, `person` (email), `contact`, `body`, `link`, `actions` (JSON
+text: `[{"id","label"}]`, or null), `status` (`sent`, `read`, `acted`), `readAt`, `action`, `actedAt` and `notification`. `.updated`
+follows when it is read or answered, with the pressed button in `action`.
+
+An app reads them through the public routes. Its own server signs the customer's address: `signature` is the hex HMAC-SHA256
+of `person:<email in lower case>` with the app key. A device may be saved without an email; with one, the signature is
+needed. `marketing.push-devices.created`, `.updated` and `.deleted` carry the token for a push sender; this portal does not
+call Apple, Google or browser push services itself.
+
+`integrations.push-tokens.expired` drops devices whose token no longer works. On `platform.snapshot.requested` from
+Integrations, every device is told again as `marketing.push-devices.updated`.
+
+## MCP tools
+
+Next to the generic tools of every module: `check_campaign_audience`, `preview_campaign_message`, `get_campaign_results`,
+`list_campaign_people`, `get_contact_campaigns`, `get_campaign_dashboard`, `get_campaign_settings`, `get_audience_size` and
+`get_engagement_summary`, `get_post_planner`, `find_posting_times`, `get_post_detail`, `estimate_push_reach`, `compare_campaigns` and
+`list_campaign_followups`, `list_competitors`, `get_competitor`, `list_competitor_suggestions`, `get_competitor_settings`,
+`list_web_campaigns`, `get_web_campaign`, `list_web_leads`, `get_website_safety`, `get_link_journeys`, `list_marketing_alerts`,
+`list_whatsapp_templates`, `estimate_campaign_cost`, `get_campaign_series`, `list_campaign_conversions`, `get_whatsapp_default_media`,
+`simulate_website_visit` and `list_website_issues` read; `write_captions`, `suggest_content_ideas`, `check_post_quality`, `analyse_post_results`,
+`ask_to_publish_by_hand`, `mark_post_published`, `get_media_address`, `remove_campaign_followup`, `set_campaign_people`, `submit_campaign_for_approval`, `duplicate_campaign`,
+`save_campaign_audience`, `save_competitor`, `record_competitor_figures`, `refresh_competitor`, `analyse_competitor`, `find_competitors`,
+`decide_found_competitor`, `update_competitor_suggestion`, `save_web_campaign`, `handle_web_lead`,
+`mark_marketing_alerts_seen`, `set_whatsapp_price`, `set_whatsapp_default_media` and `draft_sequence_step` write with a reason; `send_campaign_test`, `launch_campaign`, `change_campaign_run`,
+`update_campaign_settings`, `decide_approval`, `send_customer_notification`, `compose_social_post`, `change_social_posts`, `delete_post_at_network`,
+`stop_publishing`, `update_post_planner`, `send_push_test`, `add_campaign_followup`, `remove_competitor`, `update_competitor_settings`, `change_web_campaign`,
+`pick_web_campaign_version`, `update_website_safety`, `repeat_campaign` and `stop_campaign_series` also ask for a confirmation.
 
 ## Background jobs
 
-Every five minutes, for every organization: due posts move from scheduled to publishing; app messages start and end;
+Every 30 seconds campaigns go on; every minute due push notifications are written to customers' inboxes. Every five minutes, for every organization: due posts move from scheduled to publishing (not while publishing is stopped); steps after campaigns run; campaigns that repeat go out; app messages start and end;
 sequences send what is due (each sequence's own quiet hours, on its clock, and daily limit, skipping people who opted
-out of marketing); follower counts are snapshotted. Every hour, live audience lists are refreshed. Every day,
+out of marketing); follower counts are snapshotted. Every hour, live audience lists and competitors that are due are refreshed. Every day,
 clicks past the retention period are deleted. Each run is written to the activity log.
 
 ## Sequence steps and sending
@@ -70,12 +214,13 @@ Email and WhatsApp steps become queued `tasks` (channel, recipient, subject, tex
 turns each into a `messages` record (reaction on `marketing.tasks.created`, kind email or whatsapp, status `queued`),
 and this portal's reaction on `communications.messages.updated` sets the task to sent or failed, with `doneAt` and the
 error in `note`. `tasks` stays a generic module (people's to-dos live there too), so a member who queues an email
-task by hand sends it as well: Marketing members may already send to contacts. Task steps make an
+task by hand sends it as well: Marketing members may already send to contacts. `Tasks` shows a person their own open tasks first,
+with the post or link each is about, and closes several at once. Task steps make an
 open task and wait for it to be finished.
 
 ## Tests
 
 - Rust: unit tests next to each calculation (`links.rs`, `coupons.rs`, `sequences.rs`, `audiences.rs`,
   `analytics.rs`, `rules.rs`, `util.rs`, `api_public.rs`, `api_social.rs`, `api_preferences.rs`) and integration
-  tests over the engine with the extension in `server/src/tests.rs`.
+  tests over the engine with the extension in `server/src/tests.rs`, `tests_campaigns.rs`, `tests_engagement.rs` and `tests_planner.rs`.
 - Web: a vitest file next to every custom page (`npx vitest run --root portals/marketing/web` from `core/platform`).

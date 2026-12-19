@@ -106,7 +106,7 @@ describe('MonthCalendar', () => {
     const onMonth = vi.fn();
     const events = ['a', 'b', 'c'].map((id) => ({ id, from: '2026-11-10', to: '2026-11-10', title: `Event ${id}`, tone: 'muted' as const }));
     renderPage(<MonthCalendar month="2026-11" onMonth={onMonth} events={events} perDay={2} />);
-    const day = screen.getByRole('gridcell', { name: '2026-11-10' });
+    const day = screen.getByText('Event a').closest<HTMLElement>('[data-day="2026-11-10"]')!;
     expect(within(day).getByText('Event a')).toBeInTheDocument();
     expect(within(day).queryByText('Event c')).not.toBeInTheDocument();
     expect(within(day).getByText('+1 more')).toBeInTheDocument();

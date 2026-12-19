@@ -2,9 +2,10 @@
 //! pipeline coverage, lead conversion, cost per lead, CAC, ROAS, email engagement), each rated against a common
 //! B2B benchmark. Pure functions over the organization's mirrored CRM and Marketing records.
 
-use crate::fmt::{inr, pct, times};
+use crate::fmt::{pct, times};
 use chrono::{Datelike, Months, NaiveDate};
 use dashapp_sdui::tone;
+use portal_engine::money::money;
 
 /// Results count deals closed and leads created in the last `WINDOW_DAYS` days.
 pub const WINDOW_DAYS: i64 = 90;
@@ -186,7 +187,9 @@ pub fn compute(
     leads: &[Lead],
     campaigns: &[Campaign],
     today: NaiveDate,
+    cur: &str,
 ) -> Insights {
+    let in_cur = |v: f64| money(v, cur);
     let open: Vec<&Deal> = deals.iter().filter(|d| is_open(d)).collect();
     let pipeline: f64 = open.iter().map(|d| d.value).sum();
     let weighted: f64 = open
@@ -241,7 +244,7 @@ pub fn compute(
             "pipeline",
             "Open pipeline",
             Some(pipeline),
-            inr,
+            in_cur,
             "",
             Rating::Info,
         ),
@@ -249,7 +252,7 @@ pub fn compute(
             "weighted",
             "Weighted pipeline",
             Some(weighted),
-            inr,
+            in_cur,
             "Value × win probability",
             Rating::Info,
         ),
@@ -265,7 +268,7 @@ pub fn compute(
             "deal-size",
             "Average deal size",
             avg_deal,
-            inr,
+            in_cur,
             "Won deals",
             Rating::Info,
         ),
@@ -281,7 +284,7 @@ pub fn compute(
             "velocity",
             "Sales velocity",
             velocity,
-            |v| format!("{} / day", inr(v)),
+            |v| format!("{} / day", in_cur(v)),
             "Open deals × win rate × deal size ÷ cycle",
             Rating::Info,
         ),
@@ -329,7 +332,7 @@ pub fn compute(
             "spend",
             "Marketing spend",
             Some(spend),
-            inr,
+            in_cur,
             "",
             Rating::Info,
         ),
@@ -345,7 +348,7 @@ pub fn compute(
             "cpl",
             "Cost per lead",
             cpl,
-            inr,
+            in_cur,
             "Spend ÷ campaign leads",
             Rating::Info,
         ),
@@ -353,7 +356,7 @@ pub fn compute(
             "cac",
             "Customer acquisition cost",
             cac,
-            inr,
+            in_cur,
             "Spend ÷ converted leads",
             Rating::Info,
         ),
@@ -524,7 +527,7 @@ mod tests {
             lead("lost", Some("ads"), "2026-09-20"),
             lead("converted", Some("ads"), "2025-01-01"), // outside the window
         ];
-        let i = compute(&deals, &leads, &[], today);
+        let i = compute(&deals, &leads, &[], today, "INR");
         let s = &i.sales;
         assert_eq!(find(s, "pipeline").value, Some(350_000.0));
         assert_eq!(find(s, "pipeline").display, "₹3,50,000");
@@ -618,7 +621,7 @@ mod tests {
             lead("converted", Some("ads"), "2026-11-01"),
             lead("converted", Some("ads"), "2026-11-02"),
         ];
-        let i = compute(&deals, &leads, &campaigns, today);
+        let i = compute(&deals, &leads, &campaigns, today, "INR");
         let m = &i.marketing;
         assert_eq!(find(m, "spend").value, Some(100_000.0));
         assert_eq!(find(m, "budget-used").value, Some(1.0));
@@ -640,7 +643,7 @@ mod tests {
 
     #[test]
     fn empty_data_says_so_instead_of_showing_zero_rates() {
-        let i = compute(&[], &[], &[], day("2026-12-13"));
+        let i = compute(&[], &[], &[], day("2026-12-13"), "INR");
         for id in [
             "win-rate",
             "deal-size",
@@ -687,11 +690,11 @@ mod tests {
         // A probability outside 0–100 is clamped.
         let mut d = deal(100.0, "proposal", "2026-12-01", None);
         d.probability = Some(250.0);
-        let i = compute(&[d], &[], &[], day("2026-12-13"));
+        let i = compute(&[d], &[], &[], day("2026-12-13"), "INR");
         assert_eq!(find(&i.sales, "weighted").value, Some(100.0));
         // Closing before opening counts as a same-day close.
         let backwards = deal(10.0, "won", "2026-12-10", Some("2026-12-01"));
-        let i = compute(&[backwards], &[], &[], day("2026-12-13"));
+        let i = compute(&[backwards], &[], &[], day("2026-12-13"), "INR");
         assert_eq!(find(&i.sales, "cycle").value, Some(0.0));
         assert_eq!(find(&i.sales, "velocity").value, Some(0.0));
     }

@@ -1,5 +1,5 @@
-/** Pieces every CRM page shares: loading and error states, the lead-type picker, stage chips, the `?lead=` param. */
-import { StatusChip, usePortal, type Tone } from '@dashapp/platform-ui';
+/** Pieces every CRM page shares: loading and error states, the lead-type picker, stage chips, one query parameter. */
+import { StatusChip, useChoices, usePortal, type Tone } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import MenuItem from '@mui/material/MenuItem';
 import TextField from '@mui/material/TextField';
@@ -12,7 +12,7 @@ import { Empty, Loading, Problem } from '@dashapp/platform-ui';
 
 export { Empty, Loading, Problem };
 
-/** One query parameter of the page (`?lead=…`), and a setter that keeps the others. */
+/** One query parameter of the page (`?type=…`), and a setter that keeps the others. */
 export function useParam(name: string): [string, (value: string | null) => void] {
   const [params, setParams] = useSearchParams();
   const value = params.get(name) ?? '';
@@ -33,7 +33,15 @@ export function useLeadTypes(): Option[] {
   return (field?.options ?? []).map((o) => ({ value: o.value, label: o.label }));
 }
 
+/** The lead types a form offers: the ones that are switched on, and the one it already has. */
+export function useOfferedLeadTypes(current = ''): Option[] {
+  return useChoices('leads', 'leadType').offered(current);
+}
+
 export const labelOf = (options: Option[], value: string): string => options.find((o) => o.value === value)?.label ?? value;
+
+/** "1 lead", "12 leads". */
+export const leadCount = (n: number): string => `${n} ${n === 1 ? 'lead' : 'leads'}`;
 
 /** A select of lead types; `all` adds "All lead types" (the empty value). */
 export function LeadTypeSelect({ value, onChange, all, label = 'Lead type', error, helperText }: Readonly<{
@@ -94,6 +102,3 @@ export function Bars({ rows, label }: Readonly<{ rows: Array<{ key: string; labe
     </Box>
   );
 }
-
-/** Keys the dashboards use for "no value" and "the rest". */
-export const sliceLabel = (key: string): string => (key === '__none' ? 'Not set' : key === '__other' ? 'Others' : key);

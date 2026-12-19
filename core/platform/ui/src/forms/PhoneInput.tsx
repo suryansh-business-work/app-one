@@ -2,7 +2,9 @@ import Box from '@mui/material/Box';
 import MenuItem from '@mui/material/MenuItem';
 import Select from '@mui/material/Select';
 import TextField from '@mui/material/TextField';
-import { useId } from 'react';
+import { useId, type FocusEventHandler, type Ref } from 'react';
+import { countryName } from '../i18n/formats.ts';
+import { t } from '../i18n/texts.ts';
 
 /** Country calling codes offered by `PhoneInput` (ISO code, name, dial code). India first, as the default. */
 export const COUNTRY_DIALS: ReadonlyArray<{ code: string; name: string; dial: string }> = [
@@ -68,13 +70,15 @@ export type PhoneInputProps = Readonly<{
   helperText?: string;
   disabled?: boolean;
   fullWidth?: boolean;
+  inputRef?: Ref<HTMLInputElement>;
+  onBlur?: FocusEventHandler;
 }>;
 
 /**
  * A phone number with a country-code select in front ("IN +91"). Typing is limited to digits, spaces, +, - and
  * brackets; `joinPhone(dial, number)` makes the stored value.
  */
-export function PhoneInput({ label, value, dial = DEFAULT_DIAL, onChange, name, required, error, helperText, disabled, fullWidth = true }: PhoneInputProps) {
+export function PhoneInput({ label, value, dial = DEFAULT_DIAL, onChange, name, required, error, helperText, disabled, fullWidth = true, inputRef, onBlur }: PhoneInputProps) {
   const id = useId();
   const known = COUNTRY_DIALS.some((c) => c.dial === dial);
   const selected = COUNTRY_DIALS.find((c) => c.dial === dial)?.code ?? 'other';
@@ -89,6 +93,8 @@ export function PhoneInput({ label, value, dial = DEFAULT_DIAL, onChange, name, 
       helperText={helperText ?? ' '}
       disabled={disabled}
       fullWidth={fullWidth}
+      inputRef={inputRef}
+      onBlur={onBlur}
       onChange={(e) => { if (PHONE_TYPING.test(e.target.value)) onChange(e.target.value, dial); }}
       slotProps={{
         htmlInput: { inputMode: 'tel', autoComplete: 'tel-national', maxLength: 20 },
@@ -102,12 +108,12 @@ export function PhoneInput({ label, value, dial = DEFAULT_DIAL, onChange, name, 
                 disabled={disabled}
                 onChange={(e) => onChange(value, COUNTRY_DIALS.find((c) => c.code === e.target.value)!.dial)}
                 renderValue={(code) => (code === 'other' ? dial : `${code} ${dial}`)}
-                inputProps={{ 'aria-label': `${label} country code` }}
+                inputProps={{ 'aria-label': t('{{label}} country code', { label }) }}
                 MenuProps={{ slotProps: { paper: { sx: { maxHeight: 320 } } } }}
-                sx={{ fontSize: '0.8125rem', '& .MuiSelect-select': { py: 0, pr: '20px !important' } }}
+                sx={{ fontSize: '0.8125rem', '& .MuiSelect-select': { py: 0.5, pr: '20px !important' } }}
               >
                 {!known && <MenuItem value="other">{dial}</MenuItem>}
-                {COUNTRY_DIALS.map((c) => <MenuItem key={c.code} value={c.code}>{c.name} ({c.dial})</MenuItem>)}
+                {COUNTRY_DIALS.map((c) => <MenuItem key={c.code} value={c.code}>{countryName(c.code, c.name)} ({c.dial})</MenuItem>)}
               </Select>
             </Box>
           ),

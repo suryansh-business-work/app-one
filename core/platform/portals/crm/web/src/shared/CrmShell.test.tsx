@@ -1,12 +1,12 @@
 import { mockApi, renderPage, sampleSessionValue, sessionAs } from '@dashapp/platform-ui/testing';
 import { useTheme } from '@mui/material/styles';
-import { act, fireEvent, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { renderToString } from 'react-dom/server';
 import { useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  accentFor, accentVariables, COLOR_THEMES, CrmTheme, DEFAULT_THEME, hasSubpath, OWNS_SUBPATHS, PageNotFound, ProfilePage,
-  readColorTheme, saveColorTheme, THEME_KEY, useColorTheme, withCrmShell,
+  accentFor, accentVariables, COLOR_THEMES, CrmTheme, DEFAULT_THEME, hasSubpath, OWNS_SUBPATHS, PageNotFound, pickColorTheme, ProfilePage,
+  readColorTheme, saveColorTheme, THEME_BOARD, THEME_KEY, useColorTheme, withCrmShell,
 } from './CrmShell.tsx';
 
 function Where() {
@@ -37,6 +37,9 @@ describe('colour theme storage', () => {
     expect(readColorTheme()).toBe(DEFAULT_THEME);
     window.localStorage.setItem(THEME_KEY, 'teal');
     expect(readColorTheme()).toBe('teal');
+    // The name an earlier release kept.
+    window.localStorage.setItem(THEME_KEY, 'duncitRed');
+    expect(readColorTheme()).toBe('red');
     window.localStorage.setItem(THEME_KEY, 'nope');
     expect(readColorTheme()).toBe(DEFAULT_THEME);
 
@@ -99,6 +102,57 @@ describe('CrmTheme', () => {
   });
 });
 
+describe('the theme on the account', () => {
+  const BOARD = `/api/o/acme/layouts/${THEME_BOARD}`;
+  const kept = (theme: string | null) => ({ board: THEME_BOARD, layout: theme && { theme }, updatedAt: null });
+  const Page = withCrmShell('home', () => <Picked />);
+  const show = (email: string) => renderPage(<Page title="Home" />, { session: sessionAs('crm', 'member', email) });
+
+  it('takes the theme the person kept, once per page load', async () => {
+    const api = mockApi({ [`GET ${BOARD}`]: kept('teal') });
+    const first = show('one@acme.com');
+    await waitFor(() => expect(screen.getByTestId('picked')).toHaveTextContent('teal'));
+    first.unmount();
+    show('one@acme.com');
+    expect(api.to(`GET ${BOARD}`)).toHaveLength(1);
+  });
+
+  it('keeps the browser theme when the account has none, or an unknown one', async () => {
+    window.localStorage.setItem(THEME_KEY, 'coral');
+    const api = mockApi({ [`GET ${BOARD}`]: kept(null) });
+    show('two@acme.com').unmount();
+    await waitFor(() => expect(api.to(`GET ${BOARD}`)).toHaveLength(1));
+    api.set(`GET ${BOARD}`, kept('nope'));
+    show('three@acme.com');
+    await waitFor(() => expect(api.to(`GET ${BOARD}`)).toHaveLength(2));
+    await act(async () => { await new Promise((r) => { setTimeout(r, 0); }); });
+    expect(screen.getByTestId('picked')).toHaveTextContent('coral');
+  });
+
+  it('asks again on the next page after a failed read', async () => {
+    const api = mockApi({ [`GET ${BOARD}`]: { status: 500, body: { error: 'Down' } } });
+    const first = show('four@acme.com');
+    await act(async () => { await new Promise((r) => { setTimeout(r, 0); }); });
+    first.unmount();
+    api.set(`GET ${BOARD}`, kept('berry'));
+    show('four@acme.com');
+    await waitFor(() => expect(screen.getByTestId('picked')).toHaveTextContent('berry'));
+  });
+
+  it('does not let a late answer undo a pick, and says when a pick could not be saved', async () => {
+    const api = mockApi({ [`GET ${BOARD}`]: kept('teal'), [`PUT ${BOARD}`]: kept('ocean') });
+    show('five@acme.com');
+    await act(async () => { await pickColorTheme('acme', 'ocean'); });
+    expect(api.to(`PUT ${BOARD}`)[0]!.body).toEqual({ layout: { theme: 'ocean' } });
+    await act(async () => { await new Promise((r) => { setTimeout(r, 0); }); });
+    expect(screen.getByTestId('picked')).toHaveTextContent('ocean');
+    api.set(`PUT ${BOARD}`, { status: 500, body: { error: 'Down' } });
+    await act(async () => { await pickColorTheme('acme', 'indigo'); });
+    expect(await screen.findByText(/could not be saved to your account/)).toBeInTheDocument();
+    expect(screen.getByTestId('picked')).toHaveTextContent('indigo');
+  });
+});
+
 describe('page frame', () => {
   it('knows when an address goes past its section', () => {
     expect(hasSubpath('/o/acme/reminders/x', '/o/acme/reminders')).toBe(true);
@@ -148,6 +202,7 @@ describe('ProfilePage', () => {
     expect(window.localStorage.getItem(THEME_KEY)).toBe('emerald');
     fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
     expect(window.sessionStorage.getItem('crm.callTarget')).toBeNull();
+    expect(window.localStorage.getItem(THEME_KEY)).toBeNull();
     expect(assign).toHaveBeenCalledWith(sampleSessionValue.logout);
   });
 

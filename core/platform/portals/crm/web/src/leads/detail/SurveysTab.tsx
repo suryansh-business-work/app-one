@@ -1,10 +1,10 @@
 /**
- * The lead page's Survey tab (Duncit's lead survey): pick the survey (the lead's type and category pick one first),
+ * The lead page's Survey tab: pick the survey (the lead's type and category pick one first),
  * "Fill manually" (the stepper in a dialog), "Generate link" (a one-use public link, copied to the clipboard and
  * shown once), and every generation in a table: source (Manual, Link, App), status, generated and submitted times.
  * A row opens its answers to fill or edit; a pending link can be revoked; an entry can be deleted (confirmed).
  */
-import { Empty, errorMessage, formatDateTime, Loading, notifyError, notifySuccess, Problem, StatusChip, SurveyStepper, useApi, useConfirm, usePortal, type SurveyAnswers, type SurveySection, type Tone } from '@dashapp/platform-ui';
+import { Empty, errorMessage, formatDateTime, Loading, notifyError, notifySuccess, OpenRow, Problem, ScrollBox, StatusChip, SurveyStepper, useApi, useConfirm, usePortal, type SurveyAnswers, type SurveySection, type Tone } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
@@ -117,7 +117,6 @@ export function SurveysTab({ leadId }: Readonly<{ leadId: string }>) {
   const openEntry = (e: SurveyEntry) => {
     const s = surveys.find((x) => x.id === e.survey);
     if (!s) { notifyError('This survey is no longer active.'); return; }
-    if (e.status === 'revoked') return;
     setFilling({ survey: s, entry: e });
   };
 
@@ -138,33 +137,35 @@ export function SurveysTab({ leadId }: Readonly<{ leadId: string }>) {
       {entries.length === 0 ? (
         <Empty>No surveys generated yet. Click “Fill manually” or “Generate link”.</Empty>
       ) : (
-        <Table size="small" aria-label="Survey entries">
-          <TableHead>
-            <TableRow>
-              <TableCell>Survey</TableCell>
-              <TableCell>Source</TableCell>
-              <TableCell>Status</TableCell>
-              <TableCell>Generated</TableCell>
-              <TableCell>Submitted</TableCell>
-              <TableCell align="right">Actions</TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {entries.map((e) => (
-              <TableRow key={e.id} hover sx={{ cursor: e.status === 'revoked' ? 'default' : 'pointer' }} onClick={() => openEntry(e)}>
-                <TableCell>{e.surveyTitle}</TableCell>
-                <TableCell>{SOURCE[e.source]}</TableCell>
-                <TableCell><StatusChip label={STATUS[e.status].label} tone={STATUS[e.status].tone} /></TableCell>
-                <TableCell>{e.generatedAt ? formatDateTime(e.generatedAt) : '—'}{e.generatedBy ? ` · ${e.generatedBy}` : ''}</TableCell>
-                <TableCell>{e.submittedAt ? formatDateTime(e.submittedAt) : '—'}</TableCell>
-                <TableCell align="right" onClick={(x) => x.stopPropagation()}>
-                  {e.source === 'LINK' && e.status === 'pending' && <Button size="small" color="inherit" onClick={() => void revoke(e)}>Revoke</Button>}
-                  <Button size="small" color="error" onClick={() => void remove(e)}>Delete</Button>
-                </TableCell>
+        <ScrollBox label="Survey entries">
+          <Table size="small" aria-label="Survey entries">
+            <TableHead>
+              <TableRow>
+                <TableCell>Survey</TableCell>
+                <TableCell>Source</TableCell>
+                <TableCell>Status</TableCell>
+                <TableCell>Generated</TableCell>
+                <TableCell>Submitted</TableCell>
+                <TableCell align="right">Actions</TableCell>
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+            </TableHead>
+            <TableBody>
+              {entries.map((e) => (
+                <OpenRow key={e.id} onOpen={e.status === 'revoked' ? undefined : () => openEntry(e)}>
+                  <TableCell>{e.surveyTitle}</TableCell>
+                  <TableCell>{SOURCE[e.source]}</TableCell>
+                  <TableCell><StatusChip label={STATUS[e.status].label} tone={STATUS[e.status].tone} /></TableCell>
+                  <TableCell>{e.generatedAt ? formatDateTime(e.generatedAt) : '—'}{e.generatedBy ? ` · ${e.generatedBy}` : ''}</TableCell>
+                  <TableCell>{e.submittedAt ? formatDateTime(e.submittedAt) : '—'}</TableCell>
+                  <TableCell align="right" onClick={(x) => x.stopPropagation()}>
+                    {e.source === 'LINK' && e.status === 'pending' && <Button size="small" color="inherit" onClick={() => void revoke(e)}>Revoke</Button>}
+                    <Button size="small" color="error" onClick={() => void remove(e)}>Delete</Button>
+                  </TableCell>
+                </OpenRow>
+              ))}
+            </TableBody>
+          </Table>
+        </ScrollBox>
       )}
       {filling && (
         <FillDialog

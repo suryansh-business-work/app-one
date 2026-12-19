@@ -72,9 +72,9 @@ export const categoryLabel = (c: string) => CATEGORY_LABELS[c] ?? c;
 
 const MESSAGE_TONE: Record<string, Tone> = {
   sent: 'good', delivered: 'good', read: 'good', verified: 'good', completed: 'good',
-  queued: 'info', draft: 'neutral', initiated: 'info', ringing: 'info', 'in-progress': 'info',
-  skipped: 'warn', expired: 'warn', busy: 'warn', 'no-answer': 'warn', cancelled: 'neutral',
+  queued: 'info', sending: 'info', scheduled: 'info', draft: 'neutral', initiated: 'info', ringing: 'info', 'in-progress': 'info',
+  held: 'warn', skipped: 'warn', warn: 'warn', error: 'bad', info: 'neutral', expired: 'warn', busy: 'warn', 'no-answer': 'warn', cancelled: 'neutral',
   failed: 'bad',
 };
 /** The colour of a status, whichever log it is in. */
-export const statusTone = (field: string, value: string): Tone | undefined => (field === 'status' ? MESSAGE_TONE[value] : undefined);
+export const statusTone = (field: string, value: string): Tone | undefined => (field === 'status' || field === 'level' ? MESSAGE_TONE[value] : undefined);

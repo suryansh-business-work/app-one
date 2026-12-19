@@ -7,6 +7,7 @@ use crate::config::Config;
 use crate::def::{ChartType, Dir, Format, SectionKind};
 use crate::error::{ApiError, ApiResult};
 use crate::events::{AUDIT, EventStatus, STATS};
+use crate::extension::{Draft, Via, WriteKind};
 use crate::files;
 use crate::records::{Actor, ListQuery, Outcome, RecordView, Records};
 use crate::tenancy::{self, OrgAccess};
@@ -31,7 +32,7 @@ use tower_http::trace::TraceLayer;
 const BODY_LIMIT: usize = 256 * 1024;
 /// The largest file plus room for the multipart framing.
 const UPLOAD_LIMIT: usize = files::MAX_SIZE_MB as usize * 1024 * 1024 + 64 * 1024;
-const CSP: &str = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; \
+const CSP: &str = "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; \
 connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'";
 
 #[derive(Clone)]
@@ -82,8 +83,7 @@ impl AppState {
         module: &str,
     ) -> ApiResult<(User, OrgAccess, Option<String>)> {
         let (user, access) = self.org(headers, slug).await?;
-        let m = self.records.module(module)?;
-        let owner = (m.owner.is_some() && limited(&user, &access)).then(|| user.email.clone());
+        let owner = module_owner(&self.records, &user, &access, module)?;
         Ok((user, access, owner))
     }
 
@@ -101,14 +101,31 @@ pub fn limited(user: &User, access: &OrgAccess) -> bool {
     !user.admin && access.role == "member"
 }
 
+/// May the person open `module`? Answers the email their view of it is limited to (see [`AppState::scoped`]).
+pub(crate) fn module_owner(
+    records: &Records,
+    user: &User,
+    access: &OrgAccess,
+    module: &str,
+) -> ApiResult<Option<String>> {
+    let m = records.module(module)?;
+    if !user.admin && records.def.admin_only(module) {
+        return Err(ApiError::forbidden(format!(
+            "{} are for the platform team only.",
+            m.name
+        )));
+    }
+    Ok((m.owner.is_some() && limited(user, access)).then(|| user.email.clone()))
+}
+
 /// Puts the viewer's email in the module's owner field (members cannot write records for someone else).
-fn stamp_owner(
-    s: &AppState,
+pub(crate) fn stamp_owner(
+    records: &Records,
     module: &str,
     owner: Option<&str>,
     values: &mut Map<String, Value>,
 ) -> ApiResult<()> {
-    if let (Some(field), Some(email)) = (&s.records.module(module)?.owner, owner) {
+    if let (Some(field), Some(email)) = (&records.module(module)?.owner, owner) {
         values.insert(field.clone(), Value::String(email.to_owned()));
     }
     Ok(())
@@ -164,20 +181,31 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::jobs::routes())
         .merge(crate::ai::routes())
         .merge(crate::views::routes())
+        .merge(crate::changes::routes())
+        .merge(crate::access::routes())
+        .merge(crate::tours::routes())
+        .merge(crate::bulk::routes())
         .merge(crate::geo::routes())
         .merge(crate::sheets::routes())
         .merge(crate::sender::routes())
         .merge(crate::links::routes())
-        .merge(crate::media::routes());
+        .merge(crate::media::routes())
+        .merge(crate::setup::routes())
+        .merge(crate::screen_errors::routes())
+        .merge(crate::i18n::routes());
     let csp = state
         .records
         .ext
         .as_ref()
         .and_then(|e| e.csp())
         .unwrap_or(CSP);
-    let (api, public) = match state.records.ext.clone() {
-        Some(ext) => (api.merge(ext.clone().routes()), ext.public_routes()),
-        None => (api, Router::new()),
+    let (api, public, at_root) = match state.records.ext.clone() {
+        Some(ext) => (
+            api.merge(ext.clone().routes()),
+            ext.clone().public_routes(),
+            ext.root_routes(),
+        ),
+        None => (api, Router::new(), Router::new()),
     };
     // Public write routes: no write guard (they never use the session), CORS for every origin.
     let public = public
@@ -194,15 +222,23 @@ pub fn router(state: AppState) -> Router {
         .layer(RequestBodyLimitLayer::new(BODY_LIMIT))
         .merge(uploads)
         .fallback(|| async { ApiError::not_found("No such API route.") })
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            crate::access::guard,
+        ))
         .layer(middleware::from_fn_with_state(state.clone(), write_guard))
         .merge(public);
     let dir = state.cfg.static_dir.clone();
     let web = ServeDir::new(&dir).fallback(ServeFile::new(dir.join("index.html")));
+    let errors = middleware::from_fn_with_state(state.clone(), crate::screen_errors::watch);
     Router::new()
         .route("/health", get(health))
+        .merge(crate::mcp_access::routes())
+        .merge(at_root)
         .nest("/api", api)
         .with_state(state)
         .fallback_service(web)
+        .layer(errors)
         .layer(SetResponseHeaderLayer::if_not_present(
             header::CONTENT_SECURITY_POLICY,
             HeaderValue::from_static(csp),
@@ -288,7 +324,7 @@ async fn health(State(s): State<AppState>) -> impl IntoResponse {
     (
         code,
         Json(
-            json!({ "status": if db { "ok" } else { "degraded" }, "database": if db { "ok" } else { "down" }, "events": s.status.get(), "portal": s.records.def.id }),
+            json!({ "status": if db { "ok" } else { "degraded" }, "database": if db { "ok" } else { "down" }, "events": s.status.get(), "cache": s.records.cache.health(), "portal": s.records.def.id }),
         ),
     )
 }
@@ -297,6 +333,24 @@ async fn session(State(s): State<AppState>, headers: HeaderMap) -> ApiResult<Jso
     let user = s.user(&headers)?;
     crate::staff::remember(&s.records, &user).await;
     let orgs = tenancy::orgs_for(&s.records.db, &user, &s.records.def.id, &s.portals()).await?;
+    let slugs: Vec<String> = orgs.iter().map(|o| o.slug.clone()).collect();
+    let languages = crate::i18n::for_session(&s.records, &user, &slugs).await?;
+    let mut limits = HashMap::new();
+    for slug in &slugs {
+        if let Some(l) = crate::access::of(&s.records, &user, slug).await? {
+            limits.insert(slug.clone(), l);
+        }
+    }
+    let orgs: Vec<Value> = orgs
+        .iter()
+        .map(|o| {
+            let mut v = json!(o);
+            v["limits"] = json!(limits.get(&o.slug));
+            v["setup"] = crate::setup::for_session(&s.records, &o.slug);
+            v["i18n"] = json!(languages.get(&o.slug));
+            v
+        })
+        .collect();
     let apps: Vec<Value> = catalog()
         .apps
         .iter()
@@ -309,6 +363,7 @@ async fn session(State(s): State<AppState>, headers: HeaderMap) -> ApiResult<Jso
         "apps": apps,
         "superadmin": { "name": catalog().superadmin.name, "url": s.cfg.superadmin_url },
         "website": s.cfg.website_url,
+        "tours": crate::tours::seen(&s.records, &user).await?,
         "logout": format!("{}/signout", s.cfg.superadmin_url),
     })))
 }
@@ -353,11 +408,11 @@ async fn summary(
     let today = q.today.unwrap_or_else(utc_today);
     let viewer = limited(&user, &access).then_some(user.email.as_str());
     Ok(Json(
-        aggregate::summary(&s.records, &org, &tz, &today, viewer).await?,
+        aggregate::summary(&s.records, &org, &tz, &today, viewer, user.admin).await?,
     ))
 }
 
-fn page_of(q: &HashMap<String, String>) -> ApiResult<(u64, i64)> {
+pub(crate) fn page_of(q: &HashMap<String, String>) -> ApiResult<(u64, i64)> {
     let page = q
         .get("page")
         .map_or(Ok(1), |p| p.parse::<u64>())
@@ -390,6 +445,7 @@ pub fn list_query(q: &HashMap<String, String>) -> ApiResult<ListQuery> {
         .collect();
     filters.sort();
     Ok(ListQuery {
+        shareable: false,
         q: q.get("q").cloned(),
         page,
         page_size,
@@ -447,7 +503,19 @@ async fn create(
     let (user, _, owner) = s.scoped(&headers, &org, &module).await?;
     generic_write(&s.records, &module)?;
     let mut values = body.values;
-    stamp_owner(&s, &module, owner.as_deref(), &mut values)?;
+    stamp_owner(&s.records, &module, owner.as_deref(), &mut values)?;
+    let values = s
+        .records
+        .prepare(Draft {
+            org: org.clone(),
+            module: module.clone(),
+            via: Via::Api,
+            kind: WriteKind::Create,
+            actor: user.email.clone(),
+            current: None,
+            values,
+        })
+        .await?;
     let view = s
         .records
         .create(&org, &module, &values, None, &Actor::person(&user.email))
@@ -498,14 +566,26 @@ async fn update(
     let version = body
         .version
         .ok_or_else(|| ApiError::bad_request("version is required."))?;
-    if visible(&s, &org, &module, &id, owner.as_deref())
+    let current = visible(&s, &org, &module, &id, owner.as_deref())
         .await?
-        .is_none()
-    {
-        return Err(ApiError::not_found("This record does not exist."));
-    }
+        .ok_or_else(|| ApiError::not_found("This record does not exist."))?;
     let mut values = body.values;
-    stamp_owner(&s, &module, owner.as_deref(), &mut values)?;
+    stamp_owner(&s.records, &module, owner.as_deref(), &mut values)?;
+    // A stale form is a conflict, whatever the extension would say about it.
+    if current.version == version {
+        values = s
+            .records
+            .prepare(Draft {
+                org: org.clone(),
+                module: module.clone(),
+                via: Via::Api,
+                kind: WriteKind::Update,
+                actor: user.email.clone(),
+                current: Some(current),
+                values,
+            })
+            .await?;
+    }
     let o = s
         .records
         .update(
@@ -518,6 +598,29 @@ async fn update(
         )
         .await?;
     outcome(&s, &org, &module, o).await
+}
+
+/// Asks the extension about a delete or restore.
+async fn may_delete(
+    s: &AppState,
+    org: &str,
+    module: &str,
+    kind: WriteKind,
+    actor: &str,
+    current: RecordView,
+) -> ApiResult<()> {
+    s.records
+        .prepare(Draft {
+            org: org.to_owned(),
+            module: module.to_owned(),
+            via: Via::Api,
+            kind,
+            actor: actor.to_owned(),
+            values: current.values.clone(),
+            current: Some(current),
+        })
+        .await
+        .map(|_| ())
 }
 
 #[derive(Deserialize)]
@@ -533,12 +636,10 @@ async fn remove(
 ) -> ApiResult<Response> {
     let (user, _, owner) = s.scoped(&headers, &org, &module).await?;
     generic_write(&s.records, &module)?;
-    if visible(&s, &org, &module, &id, owner.as_deref())
+    let current = visible(&s, &org, &module, &id, owner.as_deref())
         .await?
-        .is_none()
-    {
-        return Err(ApiError::not_found("This record does not exist."));
-    }
+        .ok_or_else(|| ApiError::not_found("This record does not exist."))?;
+    may_delete(&s, &org, &module, WriteKind::Delete, &user.email, current).await?;
     match s
         .records
         .set_deleted(
@@ -565,12 +666,10 @@ async fn restore(
 ) -> ApiResult<Json<Value>> {
     let (user, _, owner) = s.scoped(&headers, &org, &module).await?;
     generic_write(&s.records, &module)?;
-    if visible(&s, &org, &module, &id, owner.as_deref())
+    let current = visible(&s, &org, &module, &id, owner.as_deref())
         .await?
-        .is_none()
-    {
-        return Err(ApiError::not_found("This record does not exist."));
-    }
+        .ok_or_else(|| ApiError::not_found("This record does not exist."))?;
+    may_delete(&s, &org, &module, WriteKind::Restore, &user.email, current).await?;
     let o = s
         .records
         .set_deleted(&org, &module, &id, false, None, &Actor::person(&user.email))

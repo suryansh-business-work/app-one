@@ -29,7 +29,7 @@ export function PortalSection({ projectId, portal, section, state, onState, onRe
       return <IntegrationsSection projectId={projectId} portal={portal} onChanged={onReload} />;
     case 'environment':
       return (
-        <Stack spacing={1.5}>
+        <Stack spacing={2.5}>
           {description}
           <Typography variant="body2" color="text.secondary">Custom variables from the Variables section are included and replace integration values with the same name.</Typography>
           {/* Sections remount when opened, so the panel always shows the latest variables. */}

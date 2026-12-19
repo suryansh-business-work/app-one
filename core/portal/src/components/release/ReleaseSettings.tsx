@@ -51,7 +51,7 @@ export function ReleaseSettings({ projectId, view, onSaved }: Props) {
           This app's own identifiers. Builds and uploads use the shared accounts in Integrations.
         </Typography>
         <form onSubmit={(event) => void save(event)} noValidate>
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 1.5 }}>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2 }}>
             <TextField label="iOS bundle ID" {...register('iosBundleId')} error={!!errors.iosBundleId} helperText={errors.iosBundleId?.message ?? 'Must match the App Store Connect app.'} />
             <TextField label="Android package" {...register('androidPackage')} error={!!errors.androidPackage} helperText={errors.androidPackage?.message ?? 'Must match the Play Console app.'} />
             <TextField label="GitHub repository" {...register('githubRepo')} error={!!errors.githubRepo} helperText={errors.githubRepo?.message ?? 'The shared repository (owner/repository) that holds every app in apps/.'} />

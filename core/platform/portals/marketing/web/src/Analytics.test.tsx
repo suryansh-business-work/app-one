@@ -1,5 +1,5 @@
 import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
-import { screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { Analytics } from './Analytics.tsx';
@@ -50,6 +50,22 @@ describe('Analytics', () => {
     const week = api.to(`GET ${API}/analytics`).at(-1)!.query;
     const days = (Date.parse(week.get('to')!) - Date.parse(week.get('from')!)) / 86_400_000 + 1;
     expect(days).toBe(7);
+  });
+
+  it('takes days of their own, once they are in order', async () => {
+    const api = mockApi({ [`GET ${API}/analytics`]: data, [`GET ${API}/insights`]: { insights: [], pipeline: [], links: [] } });
+    renderPage(<Analytics title="Analytics" />, { definition, session: member });
+    await userEvent.click(await screen.findByRole('button', { name: '90 days' }));
+    await userEvent.click(screen.getByRole('button', { name: '90 days' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Own days' }));
+    fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-03-31' } });
+    const asked = () => api.to(`GET ${API}/analytics`).at(-1)!.query;
+    expect(screen.getAllByText('The first day is after the last one')).toHaveLength(2);
+    expect(asked().get('to')).not.toBe('2026-03-31');
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-03-01' } });
+    await vi.waitFor(() => expect([asked().get('from'), asked().get('to')]).toEqual(['2026-03-01', '2026-03-31']));
+    await userEvent.click(screen.getByRole('button', { name: '30 days' }));
+    expect(screen.queryByLabelText('From')).toBeNull();
   });
 
   it('moves between the tabs', async () => {

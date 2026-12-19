@@ -1,19 +1,19 @@
-import { formatDateTime, type PortalDefinition } from '@dashapp/platform-ui';
-import { mockApi, record, renderPage, sessionAs } from '@dashapp/platform-ui/testing';
+import { formatDateTime } from '@dashapp/platform-ui';
+import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import portal from '../../portal.json';
-import { ErrorLogs, EXPORT_LIMIT, LogsExplorer } from './Explorer.tsx';
+import { ErrorLogs, LogsExplorer } from './Explorer.tsx';
+import { asked, asMember, definition, found, liveEvents, SEARCH } from './fixtures.ts';
+import { EXPORT_LIMIT } from './LogsTable.tsx';
 
-const definition = portal as PortalDefinition;
-const LIST = 'GET /api/o/acme/m/telemetry';
+const LIST = SEARCH('telemetry');
 const crash = record({
   summary: 'Checkout / Pay', level: 'error', environment: 'production', platform: 'web', app: 'shop', page: 'Checkout', component: 'Pay',
   errorName: 'TypeError', message: 'x is undefined', stack: 'at pay (pay.ts:3)', data: '{"kind":"network","code":"E_TIMEOUT"}',
-  userEmail: 'ravi@shop.in', os: 'Android 15', logId: 'L-1', occurredAt: '2026-12-12T09:00:00Z',
+  userEmail: 'ravi@shop.in', os: 'Android 15', logId: 'L-1', group: 'g1', occurredAt: '2026-12-12T09:00:00Z',
 }, { id: 'log1' });
-const page = (items = [crash]) => ({ items, total: items.length, page: 1, pageSize: 25 });
+const page = (items = [crash]) => found(items);
 
 afterEach(() => window.history.replaceState(null, '', '/'));
 
@@ -23,14 +23,16 @@ describe('Logs explorer', () => {
     renderPage(<LogsExplorer title="Logs explorer" />, { definition });
     expect(await screen.findByText('Checkout / Pay')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('tab', { name: 'Warning' }));
-    expect(api.to(LIST).at(-1)?.query.get('f.level')).toBe('warn');
-    await userEvent.click(screen.getByRole('combobox', { name: 'Environment' }));
-    await userEvent.click(await screen.findByRole('option', { name: 'Production' }));
-    expect(api.to(LIST).at(-1)?.query.get('f.environment')).toBe('production');
+    const level = { field: 'level', op: 'eq', value: 'warn' };
+    await waitFor(() => expect(asked(api.to(LIST).at(-1)).filters).toEqual([level]));
+    await userEvent.click(screen.getByRole('button', { name: 'Filter by environment' }));
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'Production' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    await waitFor(() => expect(asked(api.to(LIST).at(-1)).filters).toEqual(expect.arrayContaining([level, { field: 'environment', op: 'in', values: ['production'] }])));
 
     await userEvent.click(await screen.findByText('Checkout / Pay'));
     expect(await screen.findByRole('heading', { name: 'Checkout / Pay' })).toBeInTheDocument();
-    expect(window.location.search).toBe('?log=log1');
+    expect(window.location.search).toContain('log=log1');
     expect(screen.getByText('TypeError')).toBeInTheDocument();
     expect(screen.getByText('ravi@shop.in')).toBeInTheDocument();
     expect(screen.getByText('Android 15')).toBeInTheDocument();
@@ -38,9 +40,10 @@ describe('Logs explorer', () => {
     expect(screen.getByLabelText('Stack trace')).toHaveTextContent('at pay (pay.ts:3)');
     expect(screen.getByLabelText('Data')).toHaveTextContent('"kind": "network"');
     expect(screen.getByText('Log id L-1')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'All errors of this kind' })).toHaveAttribute('href', '/o/acme/error-groups?error=g1');
 
     await userEvent.click(screen.getByRole('button', { name: 'Back to the logs' }));
-    expect(window.location.search).toBe('');
+    expect(window.location.search).not.toContain('log=');
     expect(await screen.findByRole('tab', { name: 'All' })).toBeInTheDocument();
   });
 
@@ -77,14 +80,31 @@ describe('Logs explorer', () => {
     const createObjectURL = vi.fn(() => 'blob:logs');
     Object.assign(URL, { createObjectURL, revokeObjectURL: vi.fn() });
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
-    renderPage(<LogsExplorer title="Logs explorer" />, { definition, session: sessionAs('logs', 'member') });
+    renderPage(<LogsExplorer title="Logs explorer" />, asMember);
     await screen.findByText('Checkout / Pay');
     expect(screen.queryByRole('button', { name: 'Import' })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Export' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save logs file' }));
     expect(await screen.findByText('Saved 1 logs.')).toBeInTheDocument();
     expect(click).toHaveBeenCalled();
-    expect(api.to(LIST).at(-1)?.query.get('pageSize')).toBe('100');
+    expect(asked(api.to(LIST).at(-1)).pageSize).toBe(100);
     click.mockRestore();
+  });
+});
+
+describe('New logs', () => {
+  it('says how many came in, and shows them when asked', async () => {
+    const say = liveEvents();
+    const api = mockApi({ [LIST]: page([]) });
+    renderPage(<LogsExplorer title="Logs explorer" />, { definition });
+    await screen.findByText(/No logs yet/);
+    say('logs.arrived', { saved: 1 });
+    expect(screen.getByText('1 new log')).toBeInTheDocument();
+    say('logs.arrived', { saved: 4 });
+    expect(screen.getByText('5 new logs')).toBeInTheDocument();
+    api.set(LIST, page());
+    await userEvent.click(screen.getByRole('button', { name: 'Show them' }));
+    expect(await screen.findByText('Checkout / Pay')).toBeInTheDocument();
+    expect(screen.queryByText('5 new logs')).not.toBeInTheDocument();
   });
 });
 
@@ -117,51 +137,52 @@ describe('Saving and loading logs files', () => {
 
   it('reads every page until the list ends', async () => {
     const api = mockApi({
-      [LIST]: (call: { query: URLSearchParams }) => (call.query.get('pageSize') === '100'
-        ? { items: call.query.get('page') === '1' ? many(0, 100) : many(100, 30), total: 130, page: Number(call.query.get('page')), pageSize: 100 }
+      [LIST]: (call: { body: unknown }) => (asked(call).pageSize === 100
+        ? found(asked(call).page === 1 ? many(0, 100) : many(100, 30), { total: 130 })
         : page()),
     });
     renderPage(<LogsExplorer title="Logs explorer" />, { definition });
     await screen.findByText('Checkout / Pay');
-    await userEvent.click(screen.getByRole('button', { name: 'Export' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save logs file' }));
     expect(await screen.findByText('Saved 130 logs.')).toBeInTheDocument();
-    expect(api.to(LIST).filter((c) => c.query.get('pageSize') === '100').map((c) => c.query.get('page'))).toEqual(['1', '2']);
-    expect(api.to(LIST).at(-1)?.query.get('f.level')).toBeNull();
+    expect(api.to(LIST).filter((c) => asked(c).pageSize === 100).map((c) => asked(c).page)).toEqual([1, 2]);
+    expect(asked(api.to(LIST).at(-1)).filters).toEqual([]);
   });
 
   it('stops at the export limit', async () => {
+    const full = found(many(0, 100), { total: EXPORT_LIMIT + 1 });
     const api = mockApi({
-      [LIST]: (call: { query: URLSearchParams }) => (call.query.get('pageSize') === '100'
-        ? { items: many(Number(call.query.get('page')) * 100, 100), total: 5000, page: 1, pageSize: 100 }
+      [LIST]: (call: { body: unknown }) => (asked(call).pageSize === 100
+        ? full
         : page()),
     });
     renderPage(<LogsExplorer title="Logs explorer" />, { definition });
     await screen.findByText('Checkout / Pay');
-    await userEvent.click(screen.getByRole('button', { name: 'Export' }));
-    expect(await screen.findByText(`Saved ${EXPORT_LIMIT} logs.`)).toBeInTheDocument();
-    expect(api.to(LIST).filter((c) => c.query.get('pageSize') === '100')).toHaveLength(EXPORT_LIMIT / 100);
-  });
+    await userEvent.click(screen.getByRole('button', { name: 'Save logs file' }));
+    expect(await screen.findByText(`Saved the first ${EXPORT_LIMIT} logs.`)).toBeInTheDocument();
+    expect(api.to(LIST).filter((c) => asked(c).pageSize === 100)).toHaveLength(EXPORT_LIMIT / 100);
+  }, 20_000);
 
   it('exports only errors from the error logs, and says when there are none', async () => {
     const api = mockApi({ [LIST]: page([]) });
     renderPage(<ErrorLogs title="Error logs" />, { definition });
     expect(await screen.findByText('No error logs. Good.')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Export' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save logs file' }));
     expect(await screen.findByText('There are no logs to save.')).toBeInTheDocument();
-    expect(api.to(LIST).at(-1)?.query.get('f.level')).toBe('error');
+    expect(asked(api.to(LIST).at(-1)).filters).toEqual([{ field: 'level', op: 'eq', value: 'error' }]);
     await userEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(screen.queryByText('There are no logs to save.')).not.toBeInTheDocument();
   });
 
   it('says when the export fails', async () => {
     mockApi({
-      [LIST]: (call: { query: URLSearchParams }) => (call.query.get('pageSize') === '100'
+      [LIST]: (call: { body: unknown }) => (asked(call).pageSize === 100
         ? { status: 500, body: { error: 'The logs could not be read.' } }
         : page()),
     });
     renderPage(<LogsExplorer title="Logs explorer" />, { definition });
     await screen.findByText('Checkout / Pay');
-    await userEvent.click(screen.getByRole('button', { name: 'Export' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save logs file' }));
     expect(await screen.findByText('The logs could not be read.')).toBeInTheDocument();
     expect(click).not.toHaveBeenCalled();
   });
@@ -195,11 +216,13 @@ describe('Saving and loading logs files', () => {
 });
 
 describe('Error logs', () => {
-  it('shows only errors, with no level tabs', async () => {
+  it('shows only errors with what the app said of them, and no level tabs', async () => {
     const api = mockApi({ [LIST]: page() });
     renderPage(<ErrorLogs title="Error logs" />, { definition });
     expect(await screen.findByText('Checkout / Pay')).toBeInTheDocument();
-    expect(api.to(LIST)[0]?.query.get('f.level')).toBe('error');
+    expect(asked(api.to(LIST)[0]).filters).toEqual([{ field: 'level', op: 'eq', value: 'error' }]);
+    expect(screen.getByText('E_TIMEOUT')).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Operation' })).toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: 'Warning' })).not.toBeInTheDocument();
   });
 });

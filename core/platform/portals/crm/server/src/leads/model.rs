@@ -1,6 +1,6 @@
 //! The lead form's shape and rules, pure (README "Leads model"). The lead routes and MCP tools turn what a person
 //! or an AI client sends (`LeadInput`) into the `leads` record's values, with the same limits and messages as
-//! Duncit's lead forms (`@duncit/forms` crm-leads schemas), so a request the server would refuse is refused with the
+//! the web form, so a request the server would refuse is refused with the
 //! message the form shows.
 
 use crate::rules::{email_key, phone_key, text};
@@ -130,7 +130,7 @@ fn chars(s: &str) -> usize {
     s.chars().count()
 }
 
-/// Digits, `+`, `-` and spaces, at most 20 (Duncit's lenient phone), with 7 to 15 digits so it also passes the
+/// Digits, `+`, `-` and spaces, at most 20, with 7 to 15 digits so it also passes the
 /// engine's phone rule when copied to the lead's Phone field.
 pub fn valid_phone(raw: &str) -> bool {
     let t = raw.trim();
@@ -403,7 +403,7 @@ fn pick(value: &str, options: &[String], key: &str, message: &str, errors: &mut 
 }
 
 /// Checks a whole lead form and tidies it. Errors are keyed by form field (`contacts.0.phone`,
-/// `profile.socialLinks.1.url`); the status and priority messages are Duncit's.
+/// `profile.socialLinks.1.url`).
 pub fn check(input: &LeadInput, c: &Choices) -> Result<LeadInput, Errors> {
     let mut errors = Errors::new();
     let name = input.name.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -803,7 +803,7 @@ mod tests {
     }
 
     #[test]
-    fn names_status_and_priority_follow_duncit() {
+    fn names_status_and_priority_are_checked() {
         let mut l = good();
         l.name = "R".into();
         l.pipeline_stage = String::new();

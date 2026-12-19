@@ -16,7 +16,9 @@ import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { msg, t } from '../i18n/texts.ts';
 import { useSavedLayout } from '../engine/layouts.ts';
+import { ScrollBox } from '../kit/ScrollBox.tsx';
 import { notifyError, notifySuccess } from '../feedback/notify.tsx';
 import { paletteOf, tokens } from '../theme.ts';
 import { downloadPng } from './png.ts';
@@ -28,7 +30,7 @@ import {
 export type DashboardWidget = SizeLimits & {
   id: string;
   title: string;
-  /** Default size in cells (12 columns wide, rows 76px tall). */
+  /** Default size in cells (12 columns wide, rows `CELL_HEIGHT` tall). */
   w: number;
   h: number;
   /** Buttons in the widget's header (a period picker, a link). */
@@ -41,14 +43,14 @@ export type DashboardWidget = SizeLimits & {
 type Drag = { id: string; mode: 'move' | 'resize'; startX: number; startY: number; origin: LayoutItem; colWidth: number };
 
 const ARRANGE: ReadonlyArray<{ label: string; change: Partial<Record<'dx' | 'dy' | 'dw' | 'dh', number>> }> = [
-  { label: 'Move up', change: { dy: -1 } },
-  { label: 'Move down', change: { dy: 1 } },
-  { label: 'Move left', change: { dx: -1 } },
-  { label: 'Move right', change: { dx: 1 } },
-  { label: 'Wider', change: { dw: 1 } },
-  { label: 'Narrower', change: { dw: -1 } },
-  { label: 'Taller', change: { dh: 1 } },
-  { label: 'Shorter', change: { dh: -1 } },
+  { label: msg('Move up'), change: { dy: -1 } },
+  { label: msg('Move down'), change: { dy: 1 } },
+  { label: msg('Move left'), change: { dx: -1 } },
+  { label: msg('Move right'), change: { dx: 1 } },
+  { label: msg('Wider'), change: { dw: 1 } },
+  { label: msg('Narrower'), change: { dw: -1 } },
+  { label: msg('Taller'), change: { dh: 1 } },
+  { label: msg('Shorter'), change: { dh: -1 } },
 ];
 
 /** Arrow keys on a widget's handle while customising: move, or with Shift resize, by one cell. */
@@ -69,23 +71,23 @@ function WidgetCard({ widget, item, editing, onMenu, onPointerDown, onKey, cardR
   return (
     <Paper ref={cardRef} variant="outlined" component="section" aria-label={widget.title} data-widget={widget.id}
       sx={{ gridColumn: `${item.x + 1} / span ${item.w}`, gridRow: `${item.y + 1} / span ${item.h}`, display: 'flex', flexDirection: 'column', minWidth: 0, position: 'relative', overflow: 'hidden', outline: editing ? `1px dashed ${tokens.borderStrong}` : undefined }}>
-      <Stack direction="row" sx={{ alignItems: 'center', gap: 0.5, px: 1.25, pt: 0.75, minHeight: 36 }}>
+      <Stack direction="row" sx={{ alignItems: 'center', gap: 0.5, px: 2, pt: 1, minHeight: 48 }}>
         {editing && (
-          <Tooltip title="Drag to move; arrow keys move, Shift+arrows resize">
-            <IconButton size="small" aria-label={`Move ${widget.title}`} onPointerDown={(e) => onPointerDown(e, 'move')} onKeyDown={onKey} sx={{ cursor: 'grab', touchAction: 'none', ml: -0.75 }}>
+          <Tooltip title={t('Drag to move; arrow keys move, Shift+arrows resize')}>
+            <IconButton size="small" aria-label={t('Move {{widget}}', { widget: widget.title })} onPointerDown={(e) => onPointerDown(e, 'move')} onKeyDown={onKey} sx={{ cursor: 'grab', touchAction: 'none', ml: -0.75 }}>
               <DragIndicator fontSize="small" />
             </IconButton>
           </Tooltip>
         )}
         <Typography variant="subtitle2" component="h3" noWrap sx={{ flexGrow: 1 }}>{widget.title}</Typography>
         {!editing && widget.actions}
-        {(editing || !widget.noExport) && <IconButton size="small" aria-label={`${widget.title} options`} onClick={(e) => onMenu(e.currentTarget)}><MoreVert fontSize="small" /></IconButton>}
+        {(editing || !widget.noExport) && <IconButton size="small" aria-label={t('{{widget}} options', { widget: widget.title })} onClick={(e) => onMenu(e.currentTarget)}><MoreVert fontSize="small" /></IconButton>}
       </Stack>
-      <Box sx={{ flexGrow: 1, minHeight: 0, overflow: 'auto', px: 1.25, pb: 1.25, pointerEvents: editing ? 'none' : undefined }}>{widget.render()}</Box>
+      <ScrollBox label={widget.title} sx={{ flexGrow: 1, minHeight: 0, overflow: 'auto', px: 2, pb: 2, pointerEvents: editing ? 'none' : undefined }}>{widget.render()}</ScrollBox>
       {editing && (
         <Box role="presentation" onPointerDown={(e) => onPointerDown(e, 'resize')}
-          sx={{ position: 'absolute', right: 0, bottom: 0, width: 18, height: 18, cursor: 'nwse-resize', touchAction: 'none', color: tokens.textMuted, display: 'grid', placeItems: 'center' }}>
-          <OpenInFull sx={{ fontSize: 12, transform: 'rotate(90deg)' }} />
+          sx={{ position: 'absolute', right: 0, bottom: 0, width: 24, height: 24, cursor: 'nwse-resize', touchAction: 'none', color: tokens.textMuted, display: 'grid', placeItems: 'center' }}>
+          <OpenInFull sx={{ fontSize: 16, transform: 'rotate(90deg)' }} />
         </Box>
       )}
     </Paper>
@@ -109,7 +111,7 @@ export type DashboardGridProps = Readonly<{
  * the arrow keys / Arrange menu; Save keeps the layout for that person (Reset returns to the default). Widgets and
  * the whole board download as PNG. Phones show one column, tablets six.
  */
-export function DashboardGrid({ dashboardId, widgets, title, toolbar, exportName = 'Dashboard', org }: DashboardGridProps) {
+export function DashboardGrid({ dashboardId, widgets, title, toolbar, exportName = t('Dashboard'), org }: DashboardGridProps) {
   const theme = useTheme();
   const phone = useMediaQuery(theme.breakpoints.down('sm'));
   const tablet = useMediaQuery(theme.breakpoints.down('md'));
@@ -132,9 +134,9 @@ export function DashboardGrid({ dashboardId, widgets, title, toolbar, exportName
     try {
       await pref.save(compact(draft!));
       setDraft(null);
-      notifySuccess('Layout saved');
+      notifySuccess(t('Layout saved'));
     } catch (err) {
-      notifyError(`Could not save the layout: ${(err as Error).message}`);
+      notifyError(t('Could not save the layout: {{message}}', { message: (err as Error).message }));
     } finally {
       setBusy(false);
     }
@@ -144,9 +146,9 @@ export function DashboardGrid({ dashboardId, widgets, title, toolbar, exportName
     try {
       await pref.reset();
       setDraft(null);
-      notifySuccess('Layout reset to the default');
+      notifySuccess(t('Layout reset to the default'));
     } catch (err) {
-      notifyError(`Could not reset the layout: ${(err as Error).message}`);
+      notifyError(t('Could not reset the layout: {{message}}', { message: (err as Error).message }));
     } finally {
       setBusy(false);
     }
@@ -155,7 +157,7 @@ export function DashboardGrid({ dashboardId, widgets, title, toolbar, exportName
     try {
       await downloadPng(node, name, background);
     } catch (err) {
-      notifyError(`Could not make the image: ${(err as Error).message}`);
+      notifyError(t('Could not make the image: {{message}}', { message: (err as Error).message }));
     }
   };
 
@@ -195,18 +197,18 @@ export function DashboardGrid({ dashboardId, widgets, title, toolbar, exportName
         {toolbar}
         {editing ? (
           <>
-            <Button color="inherit" onClick={() => void reset()} disabled={busy}>Reset</Button>
-            <Button color="inherit" onClick={() => setDraft(null)} disabled={busy}>Cancel</Button>
-            <Button variant="contained" onClick={() => void save()} disabled={busy}>Save layout</Button>
+            <Button color="inherit" onClick={() => void reset()} disabled={busy}>{t('Reset')}</Button>
+            <Button color="inherit" onClick={() => setDraft(null)} disabled={busy}>{t('Cancel')}</Button>
+            <Button variant="contained" onClick={() => void save()} disabled={busy}>{t('Save layout')}</Button>
           </>
         ) : (
           <>
-            <Tooltip title="Download the dashboard as PNG"><IconButton aria-label="Download dashboard as PNG" onClick={() => void png(grid.current!, exportName)}><ImageIcon fontSize="small" /></IconButton></Tooltip>
-            {cols === GRID_COLUMNS && <Button color="inherit" startIcon={<DashboardCustomize fontSize="small" />} onClick={() => setDraft(saved)} disabled={pref.loading}>Customise</Button>}
+            <Tooltip title={t('Download the dashboard as PNG')}><IconButton aria-label={t('Download dashboard as PNG')} onClick={() => void png(grid.current!, exportName)}><ImageIcon fontSize="small" /></IconButton></Tooltip>
+            {cols === GRID_COLUMNS && <Button color="inherit" startIcon={<DashboardCustomize fontSize="small" />} onClick={() => setDraft(saved)} disabled={pref.loading}>{t('Customise')}</Button>}
           </>
         )}
       </Stack>
-      {editing && <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }} role="status">Drag a widget by its handle or use the arrow keys (Shift to resize). Save keeps this layout for you.</Typography>}
+      {editing && <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }} role="status">{t('Drag a widget by its handle or use the arrow keys (Shift to resize). Save keeps this layout for you.')}</Typography>}
       <Box ref={grid} data-columns={cols}
         sx={{ display: 'grid', gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gridAutoRows: `${CELL_HEIGHT}px`, gap: `${GRID_GAP}px`, bgcolor: editing ? tokens.sunken : undefined, borderRadius: 1, p: editing ? 1 : 0 }}>
         {layout.map((item) => {
@@ -220,7 +222,7 @@ export function DashboardGrid({ dashboardId, widgets, title, toolbar, exportName
       </Box>
       <Menu open={Boolean(menu)} anchorEl={menu?.anchor} onClose={() => setMenu(null)}>
         {menuWidget && !menuWidget.noExport && (
-          <MenuItem onClick={() => { const node = cards.current.get(menuWidget.id)!; setMenu(null); void png(node, menuWidget.title); }}>Download PNG</MenuItem>
+          <MenuItem onClick={() => { const node = cards.current.get(menuWidget.id)!; setMenu(null); void png(node, menuWidget.title); }}>{t('Download PNG')}</MenuItem>
         )}
         {menuWidget && editing && <Divider />}
         {menuWidget && editing && ARRANGE.map((a) => (

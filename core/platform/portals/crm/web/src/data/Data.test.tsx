@@ -1,13 +1,14 @@
-import { mockApi, renderPage, type ApiCall } from '@dashapp/platform-ui/testing';
+import { checkForm, mockApi, renderPage, type ApiCall } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { definition, member } from '../fixtures.ts';
 import {
-  callPromptDefaults, callPromptErrors, filterOptions, languageLabel, nextOrder, normalizeTitles, parseOrder, slugify, sortOptions, targetLabels,
+  filterOptions, nextOrder, normalizeTitles, slugify, sortOptions, targetLabels,
   type CallPrompt, type ManagedOption, type OptionList, type ServiceRow,
 } from './api.ts';
 import { CallPrompts } from './CallPrompts.tsx';
+import { callPromptSchema, optionSchema } from '../schemas.ts';
 import { plural } from './ManagedOptionList.tsx';
 import { OptionLists } from './OptionLists.tsx';
 import { ServicesOffered } from './ServicesOffered.tsx';
@@ -22,16 +23,16 @@ const types = [
 ];
 
 describe('data helpers', () => {
-  it('checks a call prompt with Duncit messages', () => {
-    expect(callPromptErrors(callPromptDefaults)).toEqual({ name: 'Name must be at least 2 characters', script: 'Add at least 10 characters of context' });
-    const ok = { ...callPromptDefaults, name: 'Pitch', script: 'Ten chars!!' };
-    expect(callPromptErrors(ok)).toEqual({});
-    expect(callPromptErrors({ ...ok, name: 'x'.repeat(81), description: 'd'.repeat(201), language: '', script: 'y'.repeat(5001) })).toEqual({
+  it('checks a call prompt with a message for each field', () => {
+    const empty = { name: '', description: '', language: 'auto', audience: 'any', script: '', active: true };
+    const problems = (typed: object) => checkForm(callPromptSchema, typed).errors;
+    expect(problems(empty)).toEqual({ name: 'Name must be at least 2 characters', script: 'Add at least 10 characters of context' });
+    const ok = { ...empty, name: 'Pitch', script: 'Ten chars!!' };
+    expect(problems(ok)).toEqual({});
+    expect(problems({ ...ok, name: 'x'.repeat(81), description: 'd'.repeat(201), language: '', script: 'y'.repeat(5001) })).toEqual({
       name: 'Keep the name under 80 characters', description: 'Keep the description under 200 characters', language: 'Select a language',
       script: 'Context is too long (max 5000 characters)',
     });
-    expect(languageLabel('hi-IN')).toBe('Hindi');
-    expect(languageLabel('xx')).toBe('xx');
   });
 
   it('normalises service titles and labels the lead types', () => {
@@ -49,10 +50,11 @@ describe('data helpers', () => {
     expect(filterOptions(rows, '')).toHaveLength(3);
     expect(nextOrder(rows)).toBe(3);
     expect(nextOrder([])).toBe(0);
-    expect(parseOrder('')).toBe(0);
-    expect(parseOrder(' 4 ')).toBe(4);
-    expect(parseOrder('-1')).toBeNull();
-    expect(parseOrder('1.5')).toBeNull();
+    const place = (sortOrder: string) => checkForm(optionSchema, { name: 'AC', sortOrder });
+    expect(place('').value).toMatchObject({ sortOrder: 0 });
+    expect(place(' 4 ').value).toMatchObject({ sortOrder: 4 });
+    expect(place('-1').errors).toEqual({ sortOrder: 'Use a whole number from 0 up.' });
+    expect(place('1.5').errors).toEqual({ sortOrder: 'Use a whole number from 0 up.' });
     expect(plural('amenity')).toBe('amenities');
     expect(plural('day')).toBe('days');
     expect(plural('box')).toBe('boxes');
@@ -94,7 +96,7 @@ describe('Call prompts', () => {
     expect(await screen.findByText('No Static Content yet. Click "Add Static Content" to create your first AI Call prompt.')).toBeInTheDocument();
   });
 
-  it('adds a prompt once the form is valid', async () => {
+  it('adds a prompt, and says what is missing', async () => {
     const api = mockApi({
       [`POST ${C}/call-prompts/table`]: { rows: [], total: 0 },
       [`POST ${M}/call-scripts`]: { status: 201, body: {} },
@@ -103,15 +105,15 @@ describe('Call prompts', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Add Static Content' }));
     const dialog = await screen.findByRole('dialog');
     const add = within(dialog).getByRole('button', { name: 'Add' });
-    expect(add).toBeDisabled();
     expect(within(dialog).getByText('A short label, e.g. "Venue onboarding pitch"')).toBeInTheDocument();
     await userEvent.type(within(dialog).getByLabelText(/^Name/), 'P');
-    expect(within(dialog).getByText('Name must be at least 2 characters')).toBeInTheDocument();
+    await userEvent.click(add);
+    expect(await within(dialog).findByText('Name must be at least 2 characters')).toBeInTheDocument();
+    expect(api.to(`POST ${M}/call-scripts`)).toHaveLength(0);
     await userEvent.type(within(dialog).getByLabelText(/^Name/), 'itch');
     fireEvent.change(within(dialog).getByLabelText(/^Static content/), { target: { value: 'Short' } });
-    expect(within(dialog).getByText('Add at least 10 characters of context')).toBeInTheDocument();
+    expect(await within(dialog).findByText('Add at least 10 characters of context')).toBeInTheDocument();
     fireEvent.change(within(dialog).getByLabelText(/^Static content/), { target: { value: 'Say hello and book a visit' } });
-    expect(add).toBeEnabled();
     await userEvent.click(add);
     await waitFor(() => expect(api.to(`POST ${M}/call-scripts`)).toHaveLength(1));
     expect(api.to(`POST ${M}/call-scripts`)[0]!.body).toEqual({
@@ -159,12 +161,14 @@ describe('Services offered', () => {
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText('Events › Corporate')).toBeInTheDocument();
     await userEvent.clear(within(dialog).getByLabelText(/^Title/));
-    expect(within(dialog).getByRole('button', { name: 'Save' })).toBeDisabled();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(await within(dialog).findByText('Title is required')).toBeInTheDocument();
     await userEvent.type(within(dialog).getByLabelText(/^Title/), 'Decor');
     await userEvent.click(within(dialog).getByRole('switch', { name: 'All lead types' }));
     await userEvent.click(within(dialog).getByRole('switch', { name: 'All lead types' }));
     expect(within(dialog).getByText('Turn on at least one lead type.')).toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: 'Save' })).toBeDisabled();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(api.to(`PUT ${C}/services-offered/s1`)).toHaveLength(0);
     await userEvent.click(within(dialog).getByRole('switch', { name: 'Partner' }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(await within(dialog).findByText('A service with that title already exists in this category')).toBeInTheDocument();
@@ -189,7 +193,9 @@ describe('Services offered', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Add service offered' }));
     const dialog = await screen.findByRole('dialog');
     const add = within(dialog).getByRole('button', { name: 'Add' });
-    expect(add).toBeDisabled();
+    await userEvent.click(add);
+    expect(await within(dialog).findByText('Group is required')).toBeInTheDocument();
+    expect(within(dialog).getByText('Add at least one service title')).toBeInTheDocument();
     expect(within(dialog).getByLabelText(/^Sub-group/)).toBeDisabled();
     await userEvent.type(within(dialog).getByLabelText(/^Group/), 'Events');
     await waitFor(() => expect(api.to(`GET ${C}/services-offered/groups`)).toHaveLength(1));
@@ -198,11 +204,9 @@ describe('Services offered', () => {
     await userEvent.type(titles, 'Catering{Enter}');
     await userEvent.type(titles, 'catering!{Enter}');
     await userEvent.type(titles, 'Sound{Enter}');
-    expect(within(dialog).getAllByRole('button', { name: /Catering|Sound/ })).toHaveLength(2);
     await userEvent.click(within(dialog).getByRole('switch', { name: 'All lead types' }));
-    expect(add).toBeDisabled();
+    expect(within(dialog).getByText('Turn on at least one lead type.')).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('switch', { name: 'Creator' }));
-    expect(add).toBeEnabled();
     await userEvent.click(add);
     await waitFor(() => expect(api.to(`POST ${C}/services-offered`)).toHaveLength(1));
     expect(api.to(`POST ${C}/services-offered`)[0]!.body).toEqual({ group: 'Events', subGroup: 'Corporate', titles: ['Catering', 'Sound'], appliesTo: ['creator'] });
@@ -224,7 +228,7 @@ describe('Services offered', () => {
     expect(within(dialog).getByText('No sub-groups under this group yet. Type one, or leave it empty.')).toBeInTheDocument();
     await userEvent.type(within(dialog).getByLabelText(/^Service titles/), 'X{Enter}');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Add' }));
-    expect(await within(dialog).findByText('Group is required')).toBeInTheDocument();
+    expect(await within(dialog).findAllByText('Group is required')).toHaveLength(2);
   });
 });
 
@@ -249,7 +253,8 @@ describe('Option lists', () => {
     expect(await screen.findByText('No option lists yet. Click "New list" to create your first one.')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'New list' }));
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByRole('button', { name: 'Create' })).toBeDisabled();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create' }));
+    expect(await within(dialog).findByText('Name is required')).toBeInTheDocument();
     await userEvent.type(within(dialog).getByLabelText(/^Name/), 'Event types');
     expect(within(dialog).getByLabelText('Key')).toHaveAttribute('placeholder', 'event-types');
     await userEvent.type(within(dialog).getByLabelText('One entry is called'), 'event type');
@@ -285,12 +290,12 @@ describe('Option lists', () => {
     expect(screen.getByRole('button', { name: 'Add amenity' })).toBeDisabled();
     expect(screen.getByLabelText('Order')).toHaveValue('2');
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(screen.getByText('Name is required.')).toBeInTheDocument();
+    expect(await screen.findByText('Name is required.')).toBeInTheDocument();
     await userEvent.clear(screen.getByLabelText('Order'));
     await userEvent.type(screen.getByLabelText('Order'), 'x');
     await userEvent.type(screen.getByLabelText('Name'), 'Wifi');
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(screen.getByText('Use a whole number from 0 up.')).toBeInTheDocument();
+    expect(await screen.findByText('Use a whole number from 0 up.')).toBeInTheDocument();
     await userEvent.clear(screen.getByLabelText('Order'));
     await userEvent.type(screen.getByLabelText('Order'), '2');
     await userEvent.clear(screen.getByLabelText('Name'));
@@ -325,7 +330,7 @@ describe('Option lists', () => {
     // Delete after the confirm.
     await userEvent.click(screen.getByRole('button', { name: 'Delete Car parking' }));
     const confirm = await screen.findByRole('dialog');
-    expect(within(confirm).getByText('Existing leads keep their entries; only new picks lose this option.')).toBeInTheDocument();
+    expect(within(confirm).getByText('No lead has it. Forms stop offering it.')).toBeInTheDocument();
     await userEvent.click(within(confirm).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(screen.queryByText('Car parking')).not.toBeInTheDocument());
   });
@@ -352,6 +357,13 @@ describe('Option lists', () => {
     const confirm = await screen.findByRole('dialog');
     await userEvent.click(within(confirm).getByRole('button', { name: 'Delete' }));
     expect(await screen.findByText('No option lists yet. Click "New list" to create your first one.')).toBeInTheDocument();
+  });
+
+  it('never offers to delete a list the lead form uses', async () => {
+    mockApi({ [`GET ${L}`]: { items: [list({ builtIn: true })] }, [`GET ${L}/amenities/values`]: { items: [] } });
+    renderPage(<OptionLists title="Option lists" />, { session: member, definition, path: '/o/acme/option-lists' });
+    expect(await screen.findByRole('button', { name: 'Edit list' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delete list' })).not.toBeInTheDocument();
   });
 
   it('shows a load problem', async () => {

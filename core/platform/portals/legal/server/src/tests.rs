@@ -1,6 +1,10 @@
 //! The Legal API end to end against MongoDB (`TEST_MONGODB_URI`): a legal team member and an owner sign in with
 //! cookies; documents, contracts, policies, acceptances, grievances and appeals go through the routes.
 
+mod content;
+mod flows;
+mod public;
+
 use crate::Legal;
 use crate::routes::{
     ALREADY_DECIDED, ALREADY_NOTIFIED, CONTRACT_LOCKED, DOCUMENT_LOCKED, MANAGERS_ONLY,
@@ -8,6 +12,7 @@ use crate::routes::{
 };
 use crate::rules::content_hash;
 use axum::http::{Method, StatusCode};
+use portal_engine::events::Envelope;
 use portal_engine::files;
 use portal_engine::testing::{Harness, member_event, org_event, sso};
 use serde_json::{Value, json};
@@ -246,7 +251,7 @@ async fn documents_are_numbered_versioned_cloned_and_locked_once_signed() {
         .call(
             &w.nisha,
             Method::DELETE,
-            &format!("/legal/documents/{copy_id}"),
+            &format!("/legal/delete/documents/{copy_id}"),
             None,
         )
         .await;
@@ -255,7 +260,7 @@ async fn documents_are_numbered_versioned_cloned_and_locked_once_signed() {
         .call(
             &w.nisha,
             Method::DELETE,
-            &format!("/legal/documents/{id}"),
+            &format!("/legal/delete/documents/{id}"),
             None,
         )
         .await;
@@ -264,7 +269,7 @@ async fn documents_are_numbered_versioned_cloned_and_locked_once_signed() {
         .call(
             &w.owner,
             Method::DELETE,
-            &format!("/legal/documents/{id}?version=1"),
+            &format!("/legal/delete/documents/{id}?version=1"),
             None,
         )
         .await;
@@ -273,7 +278,7 @@ async fn documents_are_numbered_versioned_cloned_and_locked_once_signed() {
         .call(
             &w.owner,
             Method::DELETE,
-            &format!("/legal/documents/{id}"),
+            &format!("/legal/delete/documents/{id}"),
             None,
         )
         .await;
@@ -465,9 +470,14 @@ async fn policies_keep_their_wordings_and_tell_who_accepted() {
             .all(ORG, "notices", &serde_json::Map::new())
             .await
             .unwrap();
-    assert_eq!(notices.len(), 2);
-    assert_eq!(notices[0].values["summary"], "Clearer wording");
-    assert_eq!(notices[0].values["status"], "queued");
+    let told: Vec<_> = notices
+        .iter()
+        .filter(|n| n.values["kind"] == "policy")
+        .collect();
+    assert_eq!(told.len(), 2);
+    let words = told[0].values["summary"].as_str().unwrap();
+    assert!(words.contains("Clearer wording"), "{words}");
+    assert_eq!(told[0].values["status"], "queued");
     let (s, e) = w
         .post(&w.owner, &format!("/legal/policies/{id}/notify"), json!({}))
         .await;
@@ -532,6 +542,100 @@ async fn only_published_policies_are_accepted_and_consents_need_a_name() {
     assert_eq!(
         e["fields"]["signedName"],
         "Type the name the consent is signed with"
+    );
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn a_support_ticket_moved_to_grievances_opens_one_grievance() {
+    let w = world().await;
+    let ticket = |values: Value| {
+        let data =
+            json!({ "id": "t1", "title": "Refund", "values": values, "changed": ["category"] });
+        let kind = "support.tickets.updated";
+        Envelope::new(kind, "support", ORG, "agent@acme.com", 1, data)
+    };
+    let refund = json!({
+        "ticketNo": "ST-1A2B3C", "subject": "Refund", "customer": "Ravi", "email": "Ravi@X.com", "phone": "12",
+        "category": "grievance", "channel": "web-form", "description": "No refund yet",
+    });
+    let but = |key: &str, v: Value| {
+        let mut other = refund.clone();
+        other[key] = v;
+        ticket(other)
+    };
+    // Other categories, a ticket without its number yet, and one nobody can answer open nothing.
+    for (key, v) in [
+        ("category", json!("billing")),
+        ("ticketNo", Value::Null),
+        ("email", Value::Null),
+    ] {
+        w.h.send(but(key, v)).await;
+    }
+    for _ in 0..2 {
+        w.h.send(ticket(refund.clone())).await;
+    }
+    let second = json!({
+        "ticketNo": "ST-9", "subject": "Rude call", "email": "asha@x.com", "phone": "+91 98765 43210",
+        "category": "grievance", "channel": "phone",
+    });
+    w.h.send(ticket(second)).await;
+
+    let rows =
+        w.h.records
+            .all(ORG, "grievances", &serde_json::Map::new())
+            .await
+            .unwrap();
+    let mut seen: Vec<Value> = rows
+        .iter()
+        .map(|g| {
+            let v = &g.values;
+            json!([
+                v["grievanceNo"],
+                v["supportTicketRef"],
+                v["name"],
+                v["email"],
+                v["phone"],
+                v["raisedVia"],
+                v["description"],
+                v["status"]
+            ])
+        })
+        .collect();
+    seen.sort_by_key(ToString::to_string);
+    assert_eq!(
+        json!(seen),
+        json!([
+            [
+                "GRV-000001",
+                "ST-1A2B3C",
+                "Ravi",
+                "ravi@x.com",
+                null,
+                "website",
+                "No refund yet",
+                "received"
+            ],
+            [
+                "GRV-000002",
+                "ST-9",
+                "asha@x.com",
+                "asha@x.com",
+                "+91 98765 43210",
+                "portal",
+                "Rude call",
+                "received"
+            ],
+        ])
+    );
+    let told =
+        w.h.records
+            .all(ORG, "notices", &serde_json::Map::new())
+            .await
+            .unwrap();
+    assert!(
+        told.iter()
+            .any(|n| n.values["policyTitle"] == "We received your grievance GRV-000001")
     );
     w.h.drop().await;
 }

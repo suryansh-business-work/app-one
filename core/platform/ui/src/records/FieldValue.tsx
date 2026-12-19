@@ -4,6 +4,7 @@ import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useContext } from 'react';
+import { t } from '../i18n/texts.ts';
 import { PortalContext } from '../context.ts';
 import { fileList } from '../fields.ts';
 import { displayValue, optionLabel } from '../format.ts';
@@ -19,7 +20,7 @@ function RefValue({ id, link }: Readonly<{ id: string; link?: RefLink }>) {
   const deleted = link?.id === id && link.deleted;
   return (
     <Chip
-      variant="outlined" icon={<LinkOutlined />} label={deleted ? `${title} (deleted)` : title}
+      variant="outlined" icon={<LinkOutlined />} label={deleted ? t('{{title}} (deleted)', { title }) : title}
       sx={deleted ? { color: 'text.disabled', textDecoration: 'line-through' } : { maxWidth: 240 }}
     />
   );

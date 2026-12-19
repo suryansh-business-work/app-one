@@ -61,4 +61,13 @@ describe('Approvals, more', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
+
+  it('opens a campaign and says that approving launches it', async () => {
+    const campaign = record({ title: 'Campaign: Winter', kind: 'campaign', status: 'pending', requestedBy: 'sam@acme.com', campaign: 'c1' }, { id: 'a3' });
+    mockApi({ [`GET ${API}/approvals/summary`]: summary, [`GET ${API}/m/approvals`]: list([campaign]) });
+    renderPage(<Approvals title="Approvals" />, { definition, session: owner });
+    expect(await screen.findByRole('link', { name: 'Open the campaign' })).toHaveAttribute('href', '/o/acme/campaigns?campaign=c1');
+    await userEvent.click(screen.getByRole('button', { name: 'Decide' }));
+    expect(screen.getByText(/^Approving launches the campaign\./)).toBeInTheDocument();
+  });
 });

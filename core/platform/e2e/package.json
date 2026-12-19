@@ -1,0 +1,20 @@
+{
+  "name": "@dashapp/platform-e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "playwright test",
+    "typecheck": "tsc --noEmit"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.66.1",
+    "@types/node": "24.19.5",
+    "amqplib": "2.4.4",
+    "mongodb": "7.10.1",
+    "typescript": "7.0.2"
+  }
+}

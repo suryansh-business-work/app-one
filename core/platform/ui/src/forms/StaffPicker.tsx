@@ -4,7 +4,8 @@ import Box from '@mui/material/Box';
 import CircularProgress from '@mui/material/CircularProgress';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type FocusEventHandler, type Ref } from 'react';
+import { t } from '../i18n/texts.ts';
 import { useOrgSlug } from '../engine/org.ts';
 import { staffByEmails, useStaffSearch, type StaffMember } from '../engine/staff.ts';
 import { initials } from '../layout/DetailPage.tsx';
@@ -25,6 +26,8 @@ export type StaffPickerProps = Readonly<{
   disabled?: boolean;
   /** Members to offer instead of the staff directory (tests, a fixed team). */
   options?: readonly StaffMember[];
+  inputRef?: Ref<HTMLInputElement>;
+  onBlur?: FocusEventHandler;
 }>;
 
 /** A member as the picker shows them: `removed` for an email the directory no longer knows. */
@@ -40,7 +43,7 @@ const removedMember = (email: string): Shown => ({ email, name: email, role: 'me
  * each option shows the avatar, name and email. A saved email the first page does not include is looked up once, so
  * the field always shows the person's name ("(removed)" for someone no longer in the organization).
  */
-export function StaffPicker({ label: fieldLabel, value, onChange, name, required, error, helperText, legacy, disabled, options }: StaffPickerProps) {
+export function StaffPicker({ label: fieldLabel, value, onChange, name, required, error, helperText, legacy, disabled, options, inputRef, onBlur }: StaffPickerProps) {
   const org = useOrgSlug();
   const [input, setInput] = useState('');
   const [open, setOpen] = useState(false);
@@ -65,16 +68,18 @@ export function StaffPicker({ label: fieldLabel, value, onChange, name, required
     return () => controller.abort();
   }, [value, options, org, current]);
 
-  const hint = helperText ?? (legacy ? `Previously: ${legacy}` : ' ');
+  const hint = helperText ?? (legacy ? t('Previously: {{name}}', { name: legacy }) : ' ');
   const shown: Shown | null = current ?? (value ? { email: value, name: value, role: 'member' } : null);
 
   return (
     <Autocomplete<Shown, false, false, false>
       value={shown}
+      sx={{ minWidth: 180 }}
       options={shown && !pool.some((m) => sameEmail(m.email, shown.email)) ? [shown, ...pool] : pool}
       open={open}
       onOpen={() => setOpen(true)}
       onClose={() => setOpen(false)}
+      onBlur={onBlur}
       onChange={(_, next) => onChange(next)}
       onInputChange={(_, next, reason) => { if (reason === 'input') setInput(next); if (reason === 'clear') setInput(''); }}
       filterOptions={(list) => list}
@@ -83,12 +88,12 @@ export function StaffPicker({ label: fieldLabel, value, onChange, name, required
       isOptionEqualToValue={(a, b) => sameEmail(a.email, b.email)}
       loading={!options && search.loading}
       disabled={disabled}
-      noOptionsText={input ? 'Nobody matches' : 'No staff yet'}
+      noOptionsText={input ? t('Nobody matches') : t('No staff yet')}
       renderOption={(props, member) => {
         const { key, ...rest } = props as typeof props & { key: string };
         return (
           <Box component="li" key={key} {...rest} sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
-            <Avatar sx={{ width: 24, height: 24, fontSize: '0.6875rem', bgcolor: tokens.violetSoft, color: tokens.violet }}>{initials(label(member))}</Avatar>
+            <Avatar aria-hidden sx={{ width: 30, height: 30, fontSize: '0.8125rem', bgcolor: tokens.violetSoft, color: tokens.violet }}>{initials(label(member))}</Avatar>
             <Box sx={{ minWidth: 0 }}>
               <Typography variant="body2" noWrap>{label(member)}{member.removed && ' (removed)'}</Typography>
               {member.name !== member.email && <Typography variant="caption" color="text.secondary" noWrap component="div">{member.email}</Typography>}
@@ -101,16 +106,17 @@ export function StaffPicker({ label: fieldLabel, value, onChange, name, required
           {...params}
           label={fieldLabel}
           name={name}
+          inputRef={inputRef}
           required={required}
           error={error || Boolean(search.error)}
-          helperText={search.error ? `Staff could not be loaded: ${search.error.message}` : hint}
+          helperText={search.error ? t('Staff could not be loaded: {{message}}', { message: search.error.message }) : hint}
           slotProps={{
             ...params.slotProps,
             input: {
               ...params.slotProps.input,
               endAdornment: (
                 <>
-                  {!options && search.loading && open ? <CircularProgress size={16} aria-label="Searching staff" /> : null}
+                  {!options && search.loading && open ? <CircularProgress size={16} aria-label={t('Searching staff')} /> : null}
                   {params.slotProps.input.endAdornment}
                 </>
               ),

@@ -22,12 +22,12 @@ describe('Appeals', () => {
     expect(within(dialog).getByText('Pick a reason for the appeal')).toBeInTheDocument();
     expect(within(dialog).getByText('Tell us why in a few words')).toBeInTheDocument();
     expect(within(dialog).getByText('Email is required')).toBeInTheDocument();
-    await userEvent.type(within(dialog).getByLabelText('What is being appealed'), 'Late cancellation');
-    await userEvent.type(within(dialog).getByLabelText('Email'), 'c@x.com');
-    await userEvent.type(within(dialog).getByLabelText('Points taken away'), '5');
+    fireEvent.change(within(dialog).getByLabelText('What is being appealed'), { target: { value: 'Late cancellation' } });
+    fireEvent.change(within(dialog).getByLabelText('Email'), { target: { value: 'c@x.com' } });
+    fireEvent.change(within(dialog).getByLabelText('Points taken away'), { target: { value: '5' } });
     await userEvent.click(within(dialog).getByRole('combobox', { name: /Appeal reason/ }));
     await userEvent.click(await screen.findByRole('option', { name: 'This is a mistake' }));
-    await userEvent.type(within(dialog).getByLabelText('Why it should be reversed'), 'I cancelled in time');
+    fireEvent.change(within(dialog).getByLabelText('Why it should be reversed'), { target: { value: 'I cancelled in time' } });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Log appeal' }));
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith(appeal));
     expect(api.to(`POST ${LEGAL}/appeals`)[0]?.body).toMatchObject({

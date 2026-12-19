@@ -3,11 +3,12 @@
 //! list, the AI stage suggestion and one-field dynamic field changes. Members of the organization work leads;
 //! settings need an owner or admin.
 
+use crate::leads::inbound;
 use crate::leads::model::Contact;
 use crate::leads::places::{self, Location};
 use crate::leads::service::{self, Near};
 use crate::leads::table::{Filter, Query};
-use crate::leads::{LOCATE_JOB, RESCORE_JOB, settings};
+use crate::leads::{LOCATE_JOB, RESCORE_JOB, choices, settings};
 use crate::rules::CustomField;
 use axum::Json;
 use axum::Router;
@@ -44,6 +45,16 @@ pub fn router() -> Router<AppState> {
             "/o/{org}/crm/settings/locations",
             get(locations).put(save_locations),
         )
+        .route(
+            "/o/{org}/crm/settings/lead-form",
+            get(lead_form).put(save_lead_form),
+        )
+        .route(
+            "/o/{org}/crm/settings/incoming-mail",
+            get(incoming_mail).put(save_incoming_mail),
+        )
+        .route("/o/{org}/crm/choices", get(choice_counts))
+        .route("/o/{org}/crm/choices/replace", post(replace_choice))
         .route("/o/{org}/crm/settings/stages/suggest", post(suggest))
         .route("/o/{org}/crm/settings/fields/reorder", post(reorder_fields))
         .route(
@@ -104,7 +115,7 @@ struct ListParams {
     area: Option<String>,
 }
 
-/// The centre of a nearby search (Duncit `nearCentre`): a position, or a city (and area) from the location list.
+/// The centre of a nearby search: a position, or a city (and area) from the location list.
 pub async fn near_centre(
     records: &portal_engine::records::Records,
     org: &str,
@@ -133,7 +144,7 @@ pub async fn near_centre(
     let Some(city) = city.map(str::trim).filter(|c| !c.is_empty()) else {
         return Ok(None);
     };
-    let (list, _) = crate::store::locations_of(&records.db, org).await?;
+    let (list, _) = crate::store::locations_of(records, org).await?;
     match places::city_area_point(&list, city, area) {
         Some((lat, lng)) => Ok(Some(Near {
             lat,
@@ -229,7 +240,7 @@ async fn update(
     Ok(Json(json!({ "lead": saved.json() })))
 }
 
-/// The lead form always sends its Category, which Duncit requires (picked from a select): a form that sends it
+/// The lead form always sends its Category, which it requires (picked from a select): a form that sends it
 /// blank is refused. Agents and imports that leave it out are not.
 fn require_category(values: &Map<String, Value>) -> ApiResult<()> {
     match values.get("category") {
@@ -364,7 +375,7 @@ async fn email_statuses(
 /// The cities (with their areas) a nearby search can start from: the organization's location list.
 async fn places(State(state): State<AppState>, headers: HeaderMap, Path(org): Path<String>) -> Res {
     who(&state, &headers, &org).await?;
-    let (items, _) = crate::store::locations_of(&state.records.db, &org).await?;
+    let (items, _) = crate::store::locations_of(&state.records, &org).await?;
     Ok(Json(json!({ "items": items })))
 }
 
@@ -374,7 +385,7 @@ async fn locations(
     Path(org): Path<String>,
 ) -> Res {
     who(&state, &headers, &org).await?;
-    let (cities, revision) = crate::store::locations_of(&state.records.db, &org).await?;
+    let (cities, revision) = crate::store::locations_of(&state.records, &org).await?;
     Ok(Json(json!({ "cities": cities, "revision": revision })))
 }
 
@@ -418,6 +429,54 @@ async fn locate(
     Ok((StatusCode::CREATED, Json(json!(job))))
 }
 
+/// The inboxes whose unknown senders become leads (none until chosen).
+async fn incoming_mail(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+) -> Res {
+    let w = who(&state, &headers, &org).await?;
+    let mut out = inbound::view(&state.records, &org).await?;
+    out["canManage"] = json!(w.manager);
+    Ok(Json(out))
+}
+
+async fn save_incoming_mail(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Json(b): Json<inbound::Choice>,
+) -> Res {
+    let w = manager(&state, &headers, &org).await?;
+    let mut out = inbound::save(&state.records, &org, &b, &w.email).await?;
+    out["canManage"] = json!(true);
+    Ok(Json(out))
+}
+
+/// What leads pick from lists, with how many hold each value; `canManage`: whether the asker may change them.
+async fn choice_counts(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+) -> Res {
+    let w = who(&state, &headers, &org).await?;
+    let mut out = choices::view(&state.records, &org).await?;
+    out["canManage"] = json!(w.manager);
+    Ok(Json(out))
+}
+
+/// One value changed for another on every lead that has it, in the background (owners and admins).
+async fn replace_choice(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Json(m): Json<choices::Move>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let w = manager(&state, &headers, &org).await?;
+    let job = choices::start_replace(&state.records, &org, m, &w.email).await?;
+    Ok((StatusCode::CREATED, Json(job)))
+}
+
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct TitlesParams {
@@ -427,8 +486,8 @@ struct TitlesParams {
     category: String,
 }
 
-/// The Services Offered catalogue titles the lead form offers for this lead type and category (Duncit
-/// `ServicesOfferedPicker`): the active titles filed under the group named like the category; none until a category
+/// The Services Offered catalogue titles the lead form offers for this lead type and category: the active
+/// titles filed under the group named like the category; none until a category
 /// is picked.
 async fn service_titles(
     State(state): State<AppState>,
@@ -444,6 +503,8 @@ async fn service_titles(
 
 #[derive(Deserialize)]
 struct SuggestBody {
+    #[serde(default, rename = "leadType")]
+    lead_type: String,
     #[serde(default)]
     goal: String,
 }
@@ -456,7 +517,35 @@ async fn suggest(
 ) -> Res {
     let w = manager(&state, &headers, &org).await?;
     Ok(Json(
-        settings::suggest_stages(&state.records, &org, &b.goal, &w.email).await?,
+        settings::suggest_stages(&state.records, &org, &b.lead_type, &b.goal, &w.email).await?,
+    ))
+}
+
+async fn lead_form(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+) -> Res {
+    who(&state, &headers, &org).await?;
+    Ok(Json(super::form::read(&state.records, &org).await?))
+}
+
+#[derive(Deserialize)]
+struct LeadFormBody {
+    groups: super::form::Groups,
+    #[serde(default)]
+    revision: i64,
+}
+
+async fn save_lead_form(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Json(b): Json<LeadFormBody>,
+) -> Res {
+    let w = manager(&state, &headers, &org).await?;
+    Ok(Json(
+        super::form::save(&state.records, &org, &b.groups, b.revision, &w.email).await?,
     ))
 }
 

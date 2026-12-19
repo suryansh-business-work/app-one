@@ -34,6 +34,13 @@ describe('Alerts', () => {
     expect(api.to(`GET ${API}/alerts/state`).length).toBeGreaterThan(1);
   });
 
+  it('leads from an alert on a figure of our own to its dashboard', async () => {
+    const own = record({ name: 'Won', tile: 'dashboard-figure', figure: 'd1/won', condition: 'below', threshold: 5, active: true }, { id: 'a5' });
+    mockApi({ [`GET ${M}/alerts`]: { ...emptyPage, items: [own], total: 1 }, [`GET ${API}/alerts/state`]: {} });
+    show(<Alerts title="Alerts" />);
+    expect(await screen.findByRole('link', { name: 'Open its dashboard' })).toHaveAttribute('href', '/o/acme/dashboards?id=d1');
+  });
+
   it('lets only owners and admins check by hand', async () => {
     mockApi({ [`GET ${M}/alerts`]: { ...emptyPage, items: [big], total: 1 }, [`GET ${API}/alerts/state`]: {} });
     show(<Alerts title="Alerts" />, member);

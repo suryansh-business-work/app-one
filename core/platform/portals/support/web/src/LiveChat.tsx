@@ -1,27 +1,57 @@
 /**
- * Live chat: the agents' inbox. Chats waiting for someone, the ones being answered and the closed ones on the left;
- * the open chat (`?chat=<id>`) on the right with its messages, a reply box and the actions: pick it up, close,
- * reopen with a reason, turn it into a ticket, download the transcript. The inbox refreshes itself.
+ * Live chat: the agents' inbox. Chats waiting for someone, the ones being answered and the closed ones on the left,
+ * with a search; the open chat (`?chat=<id>`) on the right with its messages and files, a reply box and the actions:
+ * pick it up, close, reopen with a reason, turn it into a ticket, write down who the visitor is, get the transcript.
+ * New messages appear by themselves, a visitor who starts waiting is heard, and a visitor on the help page or on the
+ * organization's own site shows as online, typing, and having read what we wrote.
  */
-import { Card, check, errorMessage, formatDateTime, SectionHeader, useApi, usePortal, type RecordPage } from '@dashapp/platform-ui';
+import {
+  Card, errorMessage, type FileValue, Form, formatDateTime, FormDialog, FormSubmit, FormText, type RecordEvent, type RecordPage, SectionHeader, useApi, useDebounced, useOrgStream,
+  usePortal, useSchemaForm,
+} from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Badge from '@mui/material/Badge';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import List from '@mui/material/List';
+import ListItem from '@mui/material/ListItem';
 import ListItemButton from '@mui/material/ListItemButton';
 import ListItemText from '@mui/material/ListItemText';
 import Stack from '@mui/material/Stack';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
 import TextField from '@mui/material/TextField';
-import { useEffect, useState } from 'react';
-import { chatAction, chatPath, chatTranscript, listPath, num, reopenChat, sendChatMessage, str, type ChatDetail } from './api.ts';
-import { Chip, Empty, Loading, Message, Problem, useParam } from './common.tsx';
-import { replySchema } from './schemas.ts';
+import { useEffect, useRef, useState } from 'react';
+import { chatAction, chatPath, listPath, nameVisitor, num, reopenChat, sayTyping, sendChatMessage, str, type ChatDetail } from './api.ts';
+import { Attach, Chip, Empty, filesOf, Loading, Message, Problem, useParam, wasRead } from './common.tsx';
+import { chime, useLiveReload } from './live.ts';
+import { replySchema, visitorSchema } from './schemas.ts';
 import { ReopenDialog } from './Tickets.tsx';
+import { TranscriptMenu } from './Transcript.tsx';
 
-const REFRESH_MS = 15_000;
+/** Live updates do the work; this only covers a browser whose live connection is blocked. */
+const REFRESH_MS = 60_000;
+/** The visitor's "typing" fades after this without news; ours is told again this often. */
+const TYPING_MS = 8_000;
+const TELL_MS = 3_000;
+
+/** Whether the visitor of chat `id` is typing: what the chat said when it was read, then what is heard live. */
+function useVisitorTyping(id: string, read: ChatDetail | null): boolean {
+  const [typing, setTyping] = useState(false);
+  useEffect(() => setTyping(read?.presence?.typing === true), [read]);
+  useOrgStream({
+    'support.chat-typing': (data) => {
+      const e = data as { chat: string; typing: boolean };
+      if (e.chat === id) setTyping(e.typing);
+    },
+  });
+  useEffect(() => {
+    if (!typing) return undefined;
+    const timer = setTimeout(() => setTyping(false), TYPING_MS);
+    return () => clearTimeout(timer);
+  }, [typing]);
+  return typing;
+}
 
 /** Reloads `reload` every `ms` while the page is open. */
 function useEvery(reload: () => void, ms: number) {
@@ -35,7 +65,15 @@ export function LiveChat({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
   const [status, setStatus] = useState<'waiting' | 'active' | 'closed'>('waiting');
   const [open, setOpen] = useParam('chat');
-  const list = useApi<RecordPage>(listPath(org.slug, 'chats', { status }, '', { field: 'lastMessageAt', dir: 'desc' }));
+  const [q, setQ] = useState('');
+  const list = useApi<RecordPage>(listPath(org.slug, 'chats', { status }, useDebounced(q), { field: 'lastMessageAt', dir: 'desc' }));
+  useLiveReload(['chats'], list.reload);
+  useOrgStream({
+    record: (data) => {
+      const e = data as RecordEvent;
+      if (e.module === 'chats' && e.action === 'created') chime();
+    },
+  });
   useEvery(list.reload, REFRESH_MS);
 
   return (
@@ -48,21 +86,24 @@ export function LiveChat({ title }: Readonly<{ title: string }>) {
             <Tab value="active" label="Active" />
             <Tab value="closed" label="Closed" />
           </Tabs>
+          <TextField label="Search chats" value={q} onChange={(e) => setQ(e.target.value)} size="small" fullWidth sx={{ mt: 1.5 }} placeholder="Visitor, email or chat number" />
           {list.error && !list.data ? <Problem error={list.error} retry={list.reload} /> : list.loading && !list.data ? <Loading /> : !list.data?.items.length ? (
             <Empty>No {status} chats.</Empty>
           ) : (
             <List dense aria-label="Chats">
               {list.data?.items.map((c) => (
-                <ListItemButton key={c.id} selected={c.id === open} onClick={() => setOpen(c.id)}>
-                  <ListItemText
-                    primary={
-                      <Badge color="error" badgeContent={num(c.values.unread) ?? 0} max={99}>
-                        <span>{str(c.values.visitor)}</span>
-                      </Badge>
-                    }
-                    secondary={`${str(c.values.lastMessage)}${str(c.values.agent) ? ` · ${str(c.values.agent)}` : ''}`}
-                  />
-                </ListItemButton>
+                <ListItem key={c.id} disablePadding>
+                  <ListItemButton selected={c.id === open} onClick={() => setOpen(c.id)}>
+                    <ListItemText
+                      primary={
+                        <Badge color="error" badgeContent={num(c.values.unread) ?? 0} max={99}>
+                          <span>{str(c.values.visitor)}</span>
+                        </Badge>
+                      }
+                      secondary={`${c.values.withAi === true ? 'AI is answering · ' : ''}${str(c.values.lastMessage)}${str(c.values.agent) ? ` · ${str(c.values.agent)}` : ''}`}
+                    />
+                  </ListItemButton>
+                </ListItem>
               ))}
             </List>
           )}
@@ -77,12 +118,23 @@ export function ChatPane({ id, onChanged }: Readonly<{ id: string; onChanged: ()
   const { org, session } = usePortal();
   const loaded = useApi<ChatDetail>(chatPath(org.slug, id));
   const [fresh, setFresh] = useState<ChatDetail | null>(null);
-  const [body, setBody] = useState('');
-  const [bodyError, setBodyError] = useState<string | undefined>();
   const [problem, setProblem] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [acting, setActing] = useState(false);
   const [reopening, setReopening] = useState(false);
+  const [naming, setNaming] = useState(false);
+  const told = useRef(0);
+  const typing = useVisitorTyping(id, loaded.data);
+  const form = useSchemaForm(replySchema('Message text or attachment required'), {
+    defaultValues: { body: '', attachments: [] as FileValue[] },
+    onSubmit: async ({ body, attachments }) => {
+      setFresh(await sendChatMessage(org.slug, id, body, attachments));
+      onChanged();
+      form.reset();
+    },
+  });
+  const busy = acting || form.busy;
   useEvery(loaded.reload, REFRESH_MS);
+  useLiveReload(['chats', 'chat-messages'], loaded.reload, (e) => e.module === 'chat-messages' || e.id === id);
   useEffect(() => setFresh(null), [loaded.data]);
 
   const data = fresh ?? loaded.data;
@@ -97,26 +149,20 @@ export function ChatPane({ id, onChanged }: Readonly<{ id: string; onChanged: ()
 
   const act = async (run: () => Promise<ChatDetail>) => {
     setProblem(null);
-    setBusy(true);
+    setActing(true);
     try {
       setFresh(await run());
       onChanged();
-      return true;
     } catch (error) {
       setProblem(errorMessage(error));
-      return false;
     } finally {
-      setBusy(false);
+      setActing(false);
     }
   };
-  const send = async () => {
-    const checked = check(replySchema, { body });
-    if (!checked.ok) {
-      setBodyError('Message text or attachment required');
-      return;
-    }
-    setBodyError(undefined);
-    if (await act(() => sendChatMessage(org.slug, id, checked.value.body))) setBody('');
+  const tellTyping = () => {
+    if (!data.presence || Date.now() - told.current < TELL_MS) return;
+    told.current = Date.now();
+    void sayTyping(org.slug, id).catch(() => undefined);
   };
 
   return (
@@ -125,17 +171,21 @@ export function ChatPane({ id, onChanged }: Readonly<{ id: string; onChanged: ()
       action={
         <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap' }}>
           <Chip value={status} />
+          {data.presence?.online && <Chip value="online" />}
           {!str(v.agent) && status !== 'closed' && <Button size="small" disabled={busy} onClick={() => void act(() => chatAction(org.slug, id, 'claim'))}>Pick up</Button>}
           {status !== 'closed' && <Button size="small" disabled={busy} onClick={() => void act(() => chatAction(org.slug, id, 'close'))}>Close</Button>}
           {status === 'closed' && <Button size="small" disabled={busy} onClick={() => setReopening(true)}>Reopen</Button>}
           {!str(v.ticket) && <Button size="small" disabled={busy} onClick={() => void act(() => chatAction(org.slug, id, 'ticket'))}>Make a ticket</Button>}
-          <Button size="small" href={chatTranscript(org.slug, id)}>Transcript</Button>
+          <Button size="small" disabled={busy} onClick={() => setNaming(true)}>Visitor</Button>
+          <TranscriptMenu path={chatPath(org.slug, id)} email={str(v.email)} />
         </Stack>
       }
     >
       <Stack spacing={1}>
         {problem && <Alert severity="error">{problem}</Alert>}
         {str(v.ticket) && <Alert severity="info">Followed up as a ticket{data.ticket ? ` (${str(data.ticket.values.ticketNo)})` : ''}.</Alert>}
+        {v.withAi === true && <Alert severity="info">AI is answering this visitor from the FAQs and articles. Pick the chat up, or answer, to take over.</Alert>}
+        {num(v.rating) !== null && <Alert severity="info">The visitor rated this chat {num(v.rating)}/5{str(v.feedback) ? `: ${str(v.feedback)}` : ''}.</Alert>}
         {[str(v.email), str(v.phone), str(v.pageUrl)].filter(Boolean).length > 0 && (
           <Box sx={{ typography: 'caption', color: 'text.secondary' }}>{[str(v.email), str(v.phone), str(v.pageUrl)].filter(Boolean).join(' · ')}</Box>
         )}
@@ -144,21 +194,27 @@ export function ChatPane({ id, onChanged }: Readonly<{ id: string; onChanged: ()
             const role = str(m.values.role);
             const kind = role === 'system' ? 'system' : role === 'visitor' ? 'theirs' : 'mine';
             const who = role === 'agent' && str(m.values.authorEmail) === session.user.email ? 'You' : str(m.values.author);
-            return <Message key={m.id} who={who} when={formatDateTime(m.createdAt)} body={str(m.values.body) || 'Attachment'} kind={kind} />;
+            return <Message key={m.id} who={who} when={formatDateTime(m.createdAt)} body={str(m.values.body) || 'Attachment'} kind={kind} files={filesOf(m.values.attachments)} read={role === 'agent' && wasRead(m.createdAt, v.visitorReadAt)} />;
           })}
         </Stack>
-        <TextField
-          label="Message"
-          value={body}
-          onChange={(e) => setBody(e.target.value)}
-          multiline
-          minRows={2}
-          size="small"
-          error={Boolean(bodyError)}
-          helperText={bodyError ?? (str(v.agent) ? undefined : 'Answering picks the chat up for you.')}
-        />
-        <Box><Button variant="contained" color="inherit" disabled={busy} onClick={() => void send()}>Send</Button></Box>
+        <Box role="status" sx={{ typography: 'caption', color: 'text.secondary' }}>{typing ? `${str(v.visitor)} is typing…` : ''}</Box>
+        <Form form={form} spacing={1}>
+          <FormText name="body" label="Message" size="small" multiline minRows={2} onChange={tellTyping} hint={str(v.agent) ? undefined : 'Answering picks the chat up for you.'} />
+          <Attach module="chat-messages" />
+          <Box><FormSubmit busyLabel="Send" disabled={busy}>Send</FormSubmit></Box>
+        </Form>
       </Stack>
+      {naming && (
+        <VisitorDialog
+          values={v}
+          onClose={() => setNaming(false)}
+          onSubmit={async (who) => {
+            setFresh(await nameVisitor(org.slug, id, who));
+            onChanged();
+            setNaming(false);
+          }}
+        />
+      )}
       {reopening && (
         <ReopenDialog
           title="Reopen chat"
@@ -171,5 +227,19 @@ export function ChatPane({ id, onChanged }: Readonly<{ id: string; onChanged: ()
         />
       )}
     </Card>
+  );
+}
+
+type Who = { visitor: string; email: string; phone: string };
+
+/** Who the visitor is, as the agent learned it. With an email or a phone the chat joins that customer's history. */
+function VisitorDialog({ values, onClose, onSubmit }: Readonly<{ values: Record<string, unknown>; onClose: () => void; onSubmit: (who: Who) => Promise<void> }>) {
+  const form = useSchemaForm(visitorSchema, { defaultValues: { visitor: str(values.visitor), email: str(values.email), phone: str(values.phone) }, onSubmit });
+  return (
+    <FormDialog form={form} title="Who is this visitor?" description="With an email or a phone, this chat joins the customer's history." onClose={onClose}>
+      <FormText name="visitor" label="Name" size="small" />
+      <FormText name="email" label="Email" size="small" />
+      <FormText name="phone" label="Phone" size="small" />
+    </FormDialog>
   );
 }

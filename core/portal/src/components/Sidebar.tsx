@@ -24,7 +24,7 @@ import { Brand, BrandMark } from './Brand.tsx';
 import { useAppNav } from './portal/AppNav.tsx';
 
 export type SidebarMode = 'full' | 'icon' | 'closed';
-export const SIDEBAR_WIDTH: Record<SidebarMode, number> = { full: 220, icon: 60, closed: 0 };
+export const SIDEBAR_WIDTH: Record<SidebarMode, number> = { full: 264, icon: 76, closed: 0 };
 
 export type NavItem = { to: string; label: string; icon: ReactNode; admin?: boolean; badge?: 'requests'; group?: NavGroupId };
 export type NavGroupId = 'dynamic-app';
@@ -118,10 +118,10 @@ export function Sidebar({ mode, onModeChange, onNavigate }: Props) {
       sx={{
         width: SIDEBAR_WIDTH[mode], height: '100%', display: 'flex', flexDirection: 'column', overflowX: 'hidden',
         bgcolor: 'background.paper', borderRight: 1, borderColor: 'divider',
-        p: full ? 1.5 : 1, transition: 'width 200ms ease, padding 200ms ease', '@media (prefers-reduced-motion: reduce)': { transition: 'none' },
+        overflowY: 'auto', p: full ? 2 : 1.25, transition: 'width 200ms ease, padding 200ms ease', '@media (prefers-reduced-motion: reduce)': { transition: 'none' },
       }}
     >
-      <Box sx={{ mb: 1.5, display: 'flex', flexDirection: 'column', alignItems: full ? 'flex-start' : 'center', justifyContent: 'center', minHeight: 32, px: full ? 0.5 : 0 }}>
+      <Box sx={{ mb: 2.5, display: 'flex', flexDirection: 'column', gap: 0.25, alignItems: full ? 'flex-start' : 'center', justifyContent: 'center', minHeight: 44, flexShrink: 0, px: full ? 1 : 0 }}>
         {full ? <Brand compact /> : <BrandMark size={36} />}
         {full && <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.4 }}>Super-admin</Typography>}
       </Box>
@@ -129,7 +129,7 @@ export function Sidebar({ mode, onModeChange, onNavigate }: Props) {
       {!admin ? null : full ? (
         <form onSubmit={search} role="search">
           <TextField
-            size="small" fullWidth placeholder="Search standards…" value={query} onChange={(event) => setQuery(event.target.value)} inputRef={searchInput}
+            fullWidth placeholder="Search standards…" value={query} onChange={(event) => setQuery(event.target.value)} inputRef={searchInput}
             slotProps={{ htmlInput: { 'aria-label': 'Search standards' }, input: { endAdornment: <InputAdornment position="end"><Search fontSize="small" /></InputAdornment> } }}
           />
         </form>
@@ -143,18 +143,18 @@ export function Sidebar({ mode, onModeChange, onNavigate }: Props) {
 
       {level !== 'main' && (
         <NavRow
-          full={full} label="Back" hint={level === 'project' ? 'Back to Dynamic App' : 'Back to the menu'} icon={<ArrowBack />} sx={{ mt: 1.5 }}
+          full={full} label="Back" hint={level === 'project' ? 'Back to Dynamic App' : 'Back to the menu'} icon={<ArrowBack />} sx={{ mt: 2 }}
           onClick={() => show(level === 'project' ? 'dynamic-app' : 'main')}
         />
       )}
       {full && (
-        <Typography variant="overline" color="text.secondary" noWrap title={level === 'project' ? app.name : undefined} sx={{ mt: level === 'main' ? 2 : 1, mb: 0, px: 1, lineHeight: 2 }}>
+        <Typography variant="overline" color="text.secondary" noWrap title={level === 'project' ? app.name : undefined} sx={{ mt: level === 'main' ? 3 : 1.5, mb: 0.5, px: 1.5, lineHeight: 2, flexShrink: 0 }}>
           {level === 'main' ? 'Menu' : level === 'project' ? app.name : NAV_GROUPS[level].label}
         </Typography>
       )}
       <List
         component="nav" aria-label={level === 'main' ? 'Main navigation' : level === 'project' ? 'App portals' : `${NAV_GROUPS[level].label} navigation`}
-        sx={{ display: 'flex', flexDirection: 'column', gap: 0.25, mt: full ? 0 : 1.5 }}
+        sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, mt: full ? 0 : 2 }}
       >
         {level === 'project' && app.items.map((item) => (
           <NavRow key={item.to} full={full} to={item.to} label={item.label} icon={item.icon} active={item.active} onClick={onNavigate} />
@@ -183,7 +183,7 @@ export function Sidebar({ mode, onModeChange, onNavigate }: Props) {
 
       <Box sx={{ flexGrow: 1 }} />
       {full && admin && (
-        <Stack spacing={0.75} sx={{ px: 1, mb: 1.5 }}>
+        <Stack spacing={1} sx={{ px: 1.5, mt: 3, mb: 2 }}>
           <Typography variant="body2" sx={{ fontWeight: 600 }}>Need help?</Typography>
           {HELP_LINKS.map((link) => (
             <MuiLink key={link.to} component={Link} to={link.to} onClick={onNavigate} variant="body2" color="text.secondary" underline="hover">{link.label}</MuiLink>
@@ -193,7 +193,7 @@ export function Sidebar({ mode, onModeChange, onNavigate }: Props) {
       <Tooltip title={full ? 'Collapse to icons' : 'Expand sidebar'} placement="right">
         <IconButton
           onClick={() => onModeChange(full ? 'icon' : 'full')} aria-label={full ? 'Collapse sidebar to icons' : 'Expand sidebar'}
-          sx={{ alignSelf: full ? 'flex-end' : 'center', border: 1, borderColor: 'divider', borderRadius: 1 }}
+          sx={{ alignSelf: full ? 'flex-end' : 'center', flexShrink: 0, mt: 1, border: 1, borderColor: 'divider', borderRadius: 1 }}
         >
           {full ? <ChevronLeft fontSize="small" /> : <ChevronRight fontSize="small" />}
         </IconButton>
@@ -223,12 +223,12 @@ function NavRow({ full, label, icon, hint, to, active = false, drill = false, on
       {...(to ? { component: Link, to } : {})} onClick={onClick} aria-current={to && active ? 'page' : undefined}
       aria-label={full && !hint ? undefined : name}
       sx={[{
-        borderRadius: 1, justifyContent: full ? 'flex-start' : 'center', px: 1, py: 0.4, minHeight: 32,
+        borderRadius: 1, justifyContent: full ? 'flex-start' : 'center', px: 1.5, py: 0.75, minHeight: 44, flexGrow: 0,
         bgcolor: active ? 'action.selected' : 'transparent', boxShadow: active ? (t: Theme) => `inset 2px 0 0 ${t.palette.primary.main}` : 'none',
       }, ...(Array.isArray(sx) ? sx : [sx])]}
     >
-      <ListItemIcon sx={{ minWidth: full ? 30 : 0, '& svg': { fontSize: 18 }, color: active ? 'text.primary' : 'text.secondary' }}>{icon}</ListItemIcon>
-      {full && <ListItemText primary={label} slotProps={{ primary: { sx: { fontWeight: active ? 600 : 500, fontSize: 13 } } }} />}
+      <ListItemIcon sx={{ minWidth: full ? 36 : 0, '& svg': { fontSize: 21 }, color: active ? 'text.primary' : 'text.secondary' }}>{icon}</ListItemIcon>
+      {full && <ListItemText primary={label} slotProps={{ primary: { sx: { fontWeight: active ? 600 : 500, fontSize: '0.9375rem' } } }} />}
       {full && drill && <ChevronRight fontSize="small" sx={{ color: 'text.secondary' }} />}
     </ListItemButton>
   );

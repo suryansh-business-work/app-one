@@ -30,6 +30,7 @@ export type FlagInput = {
   excludeEmails: string;
   owner: string;
   removeBy: string;
+  protected: boolean;
 };
 export type Decision = { key: string; name: string; on: boolean; reason: string };
 
@@ -49,9 +50,11 @@ export const evaluateFlags = (org: string, body: { email: string; environment: s
 // ---- Domains and DNS ----
 
 export type Level = 'expired' | 'critical' | 'soon' | 'healthy' | 'unknown';
-export type ExpiryRow = { id: string; name: string | null; expiresOn: string | null; daysLeft: number | null; level: Level; autoRenew: boolean; renewWarning: boolean };
+export type ExpiryRow = { id: string; name: string | null; expiresOn: string | null; daysLeft: number | null; level: Level; autoRenew: boolean; renewWarning: boolean; live?: Live | null };
 export type Expiry = { today: string; domains: ExpiryRow[]; certificates: ExpiryRow[] };
 export const expiryPath = (org: string) => at(org, '/expiry');
+export type CertificateCheck = { checked: number; changed: number; skipped: number; failed: Array<{ host: string; why: string }> };
+export const checkCertificates = (org: string, find: boolean) => request<CertificateCheck>(at(org, '/certificates/check'), { method: 'POST', body: { find } });
 
 export type PairState = 'matched' | 'missing-staging' | 'missing-production' | 'value-differs';
 export type Pair = {
@@ -81,6 +84,7 @@ export type Compare = {
 };
 export type Staging = { domains: Array<{ id: string; domain: string | null }>; domain?: { id: string; domain: string }; compare: Compare | null };
 export const stagingPath = (org: string, domain: string) => at(org, `/dns/staging${domain ? `?domain=${id(domain)}` : ''}`);
+export const syncAllStaging = (org: string, domain: string) => request<{ hosts: number }>(at(org, '/dns/staging/sync-all'), { method: 'POST', body: { domain } });
 export const syncStaging = (org: string, body: { domain: string; type: string; name: string }) =>
   request<{ updated: number; created: number; removed: number }>(at(org, '/dns/staging/sync'), { method: 'POST', body });
 
@@ -128,18 +132,35 @@ export type Simulation = { monitor: boolean; allowed: number; refused: number; s
 export const simulateRule = (org: string, body: { ruleId: string; offsets: number[] }) =>
   request<Simulation>(at(org, '/rate-limits/simulate'), { method: 'POST', body });
 
-export type System = { surface: string; app: string; breaches: number; blocked: number; ruleCount: number; lastBlockedAt: string | null };
+export type System = { surface: string; app: string; breaches: number; blocked: number; ruleCount: number; lastBlockedAt: string | null; requests: number; refused: number };
+export type LimitTally = { name: string; requests: number; refused: number; watched: number };
+export type LimitStats = { total: LimitTally; hours: Array<{ at: string; requests: number; refused: number }>; callers: LimitTally[]; rules: LimitTally[] };
+export const limitStatsPath = (org: string) => at(org, '/rate-limits/stats');
+export const switchRule = (org: string, ruleId: string, enabled: boolean, version: number) =>
+  request<{ rule: PortalRecord }>(at(org, `/rate-limits/rules/${id(ruleId)}/switch`), { method: 'POST', body: { enabled, version } });
+export const deleteRule = (org: string, ruleId: string) => request<null>(at(org, `/rate-limits/rules/${id(ruleId)}`), { method: 'DELETE' });
+export const liftAll = (org: string) => request<{ lifted: number; left: number }>(at(org, '/blocked/lift-all'), { method: 'POST' });
 export const systemsPath = (org: string) => at(org, '/rate-limits/systems');
 export const liftBlock = (org: string, clientId: string) => request<{ client: PortalRecord }>(at(org, `/blocked/${id(clientId)}/lift`), { method: 'POST' });
 
 // ---- Settings ----
 
-export type RateLimitSettings = { enabled: boolean; monitorOnly: boolean; exemptRoles: string[]; allowIps: string; blockIps: string; defaultMessage: string };
+export type RateLimitSettings = { enabled: boolean; monitorOnly: boolean; exemptRoles: string[]; allowIps: string; blockIps: string; defaultMessage: string; headers: boolean; logBlocks: boolean; logDays: number; alertAfter: number; portals: boolean };
 export type AuthSettings = { jwtExpiresIn: string | null; jwtNoExpiry: boolean };
-export type DeletionSettings = { retentionDays: number };
+export type DeletionSettings = { retentionDays: number; places: string[]; autoComplete: boolean };
+export type SignInSettings = { keepDays: number; logDays: number; exceptionHours: number };
 export type BackupSettings = { enabled: boolean; frequency: 'daily' | 'weekly'; timeOfDay: string; weekday: number; keepLast: number; utcOffset: string };
-export type Settings = { 'rate-limits': RateLimitSettings; authentication: AuthSettings; deletions: DeletionSettings; backups: BackupSettings };
-export type SettingsAnswer = { settings: Settings; canManage: boolean };
+export type StatusPageSettings = { title: string; intro: string; acceptReports: boolean };
+export type Settings = {
+  'rate-limits': RateLimitSettings;
+  authentication: AuthSettings;
+  deletions: DeletionSettings;
+  'sign-ins': SignInSettings;
+  backups: BackupSettings;
+  'status-page': StatusPageSettings;
+};
+/** The sections the person may see: an organization gets its own, the platform team all of them. */
+export type SettingsAnswer = { settings: Partial<Settings>; canManage: boolean };
 export const settingsPath = (org: string) => at(org, '/settings');
 export const saveSettings = <K extends keyof Settings>(org: string, section: K, body: Settings[K]) =>
   request<{ settings: Settings }>(`${settingsPath(org)}/${section}`, { method: 'PUT', body });
@@ -150,15 +171,24 @@ export const rotateToken = (org: string) => request<TokenInfo>(tokenPath(org), {
 export const revokeToken = (org: string) => request<TokenInfo>(tokenPath(org), { method: 'DELETE' });
 export const tableUrl = (org: string, module: string) => `/api/tech/table/${id(org)}/${id(module)}`;
 
+/** One line of what happened to something: who did what, and when. */
+export type Line = { id: string; what: string; by: string; at: string };
+
 // ---- Account deletions ----
 
 export type DeletionRow = PortalRecord & { daysRemaining: number | null };
-export type Deletions = { items: DeletionRow[]; retentionDays: number; canManage: boolean };
+export type Deletions = { items: DeletionRow[]; retentionDays: number; autoComplete: boolean; canManage: boolean };
+export type Place = { name: string; done: boolean; by: string | null; at: string | null };
+export type DeletionDetail = { request: DeletionRow; places: Place[]; traces: Array<{ what: string; count: number }>; history: Line[]; canManage: boolean };
 export const deletionsPath = (org: string) => at(org, '/deletions');
+export const deletionPath = (org: string, requestId: string) => `${deletionsPath(org)}/${id(requestId)}`;
 export const requestDeletion = (org: string, body: { email: string; name: string; reason: string; channel: string }) =>
   request<{ request: PortalRecord }>(deletionsPath(org), { method: 'POST', body });
-export const closeDeletion = (org: string, requestId: string, action: 'complete' | 'reject', body: { note: string; purgeLog?: string }) =>
-  request<{ request: PortalRecord }>(`${deletionsPath(org)}/${id(requestId)}/${action}`, { method: 'POST', body });
+export type DeletionStep = 'complete' | 'reject' | 'cancel' | 'schedule';
+export const stepDeletion = (org: string, requestId: string, step: DeletionStep, body: object) =>
+  request<unknown>(`${deletionPath(org, requestId)}/${step}`, { method: step === 'schedule' ? 'PUT' : 'POST', body });
+export const tickPlace = (org: string, requestId: string, place: string, done: boolean) =>
+  request<unknown>(`${deletionPath(org, requestId)}/places`, { method: 'POST', body: { place, done } });
 
 // ---- Backups ----
 
@@ -196,20 +226,74 @@ export const runtimePath = (org: string, hours: number) => at(org, `/runtime?hou
 // ---- Package updates ----
 
 export type PackageRow = PortalRecord & { grade: string; stale: boolean };
+/** One package that projects declare differently. */
+export type Drift = { package: string; registry: string; ranges: Array<{ range: string; projects: string[] }> };
 export type PackageReport = {
   counts: Record<string, number>;
   projects: Array<{ project: string; total: number; outdated: number; major: number }>;
+  drift: Drift[];
   items: PackageRow[];
 };
 export const packagesPath = (org: string) => at(org, '/packages');
-export const refreshPackages = (org: string) => request<{ checked: number; changed: number }>(`${packagesPath(org)}/refresh`, { method: 'POST' });
+export const refreshPackages = (org: string) => request<{ checked: number; changed: number; unanswered: number }>(`${packagesPath(org)}/refresh`, { method: 'POST' });
+export const importPackages = (org: string, body: { project: string; text: string }) =>
+  request<{ found: number; added: number; updated: number; removed: number }>(`${packagesPath(org)}/import`, { method: 'POST', body });
 
 // ---- Verifications ----
 
-export type Verifications = { items: PortalRecord[]; canManage: boolean; me: string };
+/** `over`: the exception was approved, and its time is up. */
+export type Verifications = { items: Array<PortalRecord & { over?: boolean }>; canManage: boolean; me: string };
 export const verificationsPath = (org: string) => at(org, '/verifications');
 export const decideVerification = (org: string, requestId: string, body: { approve: boolean; note: string }) =>
   request<{ request: PortalRecord }>(`${verificationsPath(org)}/${id(requestId)}/decide`, { method: 'POST', body });
+
+// ---- Sign-in log ----
+
+export type SignInPage = {
+  items: PortalRecord[];
+  total: number;
+  page: number;
+  pageSize: number;
+  stats: { today: number; failedToday: number; people: number; waiting: number };
+  keepDays: number;
+};
+export type SignInDetail = {
+  signIn: PortalRecord;
+  ip: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  accuracy: number | null;
+  others: PortalRecord[];
+  seen: Line[];
+};
+export const signInsPath = (org: string, query: Record<string, string>) => {
+  const said = Object.entries(query).filter(([, v]) => v);
+  return `${at(org, '/sign-ins')}?${new URLSearchParams(said).toString()}`;
+};
+export const signInPath = (org: string, signInId: string) => at(org, `/sign-ins/${id(signInId)}`);
+export const signInLooksPath = (org: string) => at(org, '/sign-ins/seen');
+
+// ---- Problem reports ----
+
+export type ReportSummary = { open: number; investigating: number; urgent: number; newToday: number; services: Array<{ name: string; count: number }> };
+export type ReportDetail = { report: PortalRecord; similar: PortalRecord[]; history: Line[] };
+export const reportSummaryPath = (org: string) => at(org, '/reports/summary');
+export const reportPath = (org: string, reportId: string) => at(org, `/reports/${id(reportId)}`);
+export const moveReport = (org: string, reportId: string, body: { status: string; severity: string; resolution: string; version: number }) =>
+  request<unknown>(reportPath(org, reportId), { method: 'PUT', body });
+export const makeFromReport = (org: string, reportId: string, what: 'incident' | 'issue') => request<unknown>(`${reportPath(org, reportId)}/${what}`, { method: 'POST' });
+
+// ---- DNS records as the internet answers them ----
+
+export type DnsSeen = { id: string; host: string; type: string; value: string; state: string; seen: string[]; error: string | null };
+export type DnsLive = { items: DnsSeen[]; counts: Record<string, number>; checkedAt: string | null };
+export type DnsFound = { type: string; name: string; value: string; ttl: number | null; priority: number | null };
+export const dnsLivePath = (org: string) => at(org, '/dns/live');
+export const checkDns = (org: string) => request<DnsLive>(dnsLivePath(org), { method: 'POST' });
+const dnsFoundPath = (org: string) => at(org, '/dns/found');
+export const findDns = (org: string, domain: string) => request<{ domain: string; items: DnsFound[] }>(`${dnsFoundPath(org)}?domain=${id(domain)}`);
+export const addDns = (org: string, domain: string, records: DnsFound[]) =>
+  request<{ added: number; left: string[] }>(dnsFoundPath(org), { method: 'POST', body: { domain, records } });
 
 // ---- Environments ----
 
@@ -221,6 +305,37 @@ export type EnvMatrix = {
   rows: Array<{ service: string; name: string; cells: Record<string, EnvCell> }>;
 };
 export const environmentsPath = (org: string) => at(org, '/environments');
+export const importKeys = (org: string, body: { service: string; environment: string; names: string[]; present: boolean }) =>
+  request<{ added: number; already: number }>(`${environmentsPath(org)}/names`, { method: 'POST', body });
+export const compareKeys = (org: string, environment: string) =>
+  request<{ added: number; nowSet: number; nowMissing: number }>(`${environmentsPath(org)}/server`, { method: 'POST', body: { environment } });
+
+// ---- The machine and its database ----
+
+export type Room = { used: number; total: number; percent: number };
+export type Reading = {
+  readable: true;
+  days: number;
+  now: { cores: number; cpu: number; load: number[]; memory: Room; swap: Room; disk: Room | null; upSeconds: number | null; system: string | null };
+  levels: Record<'cpu' | 'memory' | 'disk' | 'load', { usual: number; peak: number }>;
+  points: Array<{ at: string; cpu: number; memory: number; disk: number; load: number }>;
+  advice: Array<{ tone: 'error' | 'warning' | 'info' | 'success'; text: string }>;
+};
+export type ServerInfo = Reading | { readable: false };
+export const serverPath = (org: string, days: number) => at(org, `/server?days=${days}`);
+
+/** Sizes in bytes; `parts` are the collections of a database, the indexes of a collection. Null where this portal may not ask. */
+export type Measured = { name: string; parts: number | null; records: number | null; data: number | null; stored: number | null; indexes: number | null };
+export type DatabaseInfo = {
+  health: { answers: boolean; ms: number; version: string | null; upSeconds: number | null; connections: { current: number; available: number } | null };
+  disk: Room | null;
+  own: string;
+  chosen: string;
+  databases: Measured[];
+  collections: Measured[];
+  collectionCount: number;
+};
+export const databasePath = (org: string, name: string) => at(org, `/database${name ? `?name=${id(name)}` : ''}`);
 
 // ---- Secrets (the server's keys, platform admins only) ----
 
@@ -252,3 +367,122 @@ export type PaymentSettings = {
 export type PaymentInput = { keyId: string; keySecret?: string; webhookSecret?: string; enabled: boolean };
 export const paymentsPath = (org: string) => at(org, '/payments');
 export const savePayments = (org: string, body: PaymentInput) => request<PaymentSettings>(paymentsPath(org), { method: 'PUT', body });
+
+// ---- Status page, monitors and incidents ----
+
+/** One line of an incident's timeline; the public page has only the first three. */
+export type Update = { status: string; message: string; at: string; id?: string; by?: string; edited?: boolean };
+export type PageIncident = { title: string; severity: string; status: string; impact: string | null; services: string[] | null; startedAt: string | null; resolvedAt: string | null; updates: Update[] };
+export type PageService = { name: string; group: string | null; description: string | null; state: string; uptime: number | null; days: Array<number | null> };
+export type PublicStatus = {
+  title: string;
+  intro: string;
+  acceptReports: boolean;
+  overall: string;
+  checkedAt: string | null;
+  services: PageService[];
+  open: PageIncident[];
+  past: PageIncident[];
+  maintenance: Array<{ title: string; details: string | null; services: string[] | null; startsAt: string; endsAt: string; status: string }>;
+};
+export type StatusDesk = { link: { url: string; createdAt: string } | null; page: PublicStatus; open: Array<{ incident: PortalRecord; updates: Update[] }>; quiet: number; canManage: boolean };
+export const statusPath = (org: string) => at(org, '/status');
+export const publishStatus = (org: string) => request<unknown>(at(org, '/status/link'), { method: 'POST' });
+export const withdrawStatus = (org: string) => request<null>(at(org, '/status/link'), { method: 'DELETE' });
+
+type Certificate = { issuer: string | null; validTo: string; daysLeft: number };
+export type MonitorState = {
+  up: boolean | null;
+  since: string | null;
+  checkedAt: string | null;
+  status: number | null;
+  ms: number;
+  error: string | null;
+  certificate: Certificate | null;
+};
+export type MonitorRow = PortalRecord & {
+  state: MonitorState;
+  uptime: { day: number | null; week: number | null; month: number | null; quarter: number | null };
+  averageMs: number | null;
+  days: Array<number | null>;
+};
+export type Check = { at: string; ok: boolean; ms: number; status: number | null; error: string | null };
+export type MonitorDetail = { monitor: MonitorRow; checks: Check[]; incidents: PortalRecord[] };
+export const monitorsPath = (org: string) => at(org, '/monitors');
+export const monitorPath = (org: string, monitorId: string) => `${monitorsPath(org)}/${id(monitorId)}`;
+export const checkMonitor = (org: string, monitorId: string) => request<MonitorDetail>(`${monitorPath(org, monitorId)}/check`, { method: 'POST' });
+
+export type Timeline = { incident: PortalRecord; updates: Update[] };
+export const timelinePath = (org: string, incidentId: string) => at(org, `/incidents/${id(incidentId)}/updates`);
+export const postUpdate = (org: string, incidentId: string, body: { status: string; message: string }) =>
+  request<Timeline>(timelinePath(org, incidentId), { method: 'POST', body });
+export const rewordUpdate = (org: string, incidentId: string, updateId: string, text: string) =>
+  request<unknown>(`${timelinePath(org, incidentId)}/${id(updateId)}`, { method: 'PUT', body: { message: text } });
+export const removeUpdate = (org: string, incidentId: string, updateId: string) =>
+  request<unknown>(`${timelinePath(org, incidentId)}/${id(updateId)}`, { method: 'DELETE' });
+
+// ---- Errors and releases ----
+
+export type DayCount = { day: string; count: number };
+export type ErrorSummary = { open: number; newToday: number; cameBack: number; today: number; usual: number; days: DayCount[] };
+export type ErrorDetail = { error: PortalRecord; days: DayCount[] };
+export const errorsPath = (org: string, errorId: string) => at(org, `/errors/${id(errorId)}`);
+export const errorSummaryPath = (org: string) => at(org, '/errors/summary');
+export const triageError = (org: string, errorId: string, body: { status?: string; assignee?: string; version: number }) =>
+  request<unknown>(errorsPath(org, errorId), { method: 'PUT', body });
+export const sendError = (org: string, errorId: string, to: 'issue' | 'bug') => request<unknown>(`${errorsPath(org, errorId)}/${to}`, { method: 'POST' });
+
+export type ReleaseRow = {
+  id: string;
+  release: string;
+  name: string | null;
+  environment: string;
+  status: string;
+  releaseDate: string;
+  before: number;
+  after: number;
+  worse: boolean;
+  began: Array<{ id: string; title: string; status: string }>;
+};
+export const comparePath = (org: string) => at(org, '/releases/compare');
+
+// ---- What the internet says about a domain ----
+
+export type Live = {
+  checkedAt: string;
+  status: number | null;
+  error: string | null;
+  certificate: Certificate | null;
+  registryEnds: string | null;
+  registrar: string | null;
+  registryError: string | null;
+};
+export const checkDomains = (org: string) => request<{ checked: number }>(at(org, '/domains/check'), { method: 'POST' });
+
+// ---- API keys ----
+
+export type ApiKey = { id: string; name: string; use: string; hint: string; createdBy: string; createdAt: string; lastUsedAt: string | null; revokedAt: string | null };
+export const keysPath = (org: string) => at(org, '/keys');
+export const createKey = (org: string, body: { name: string; use: string }) => request<ApiKey & { key: string }>(keysPath(org), { method: 'POST', body });
+export const revokeKey = (org: string, keyId: string) => request<null>(`${keysPath(org)}/${id(keyId)}`, { method: 'DELETE' });
+
+// ---- dashapp's own portals (platform admins only) ----
+
+export type PortalHealthRow = {
+  id: string;
+  name: string;
+  url: string;
+  ms: number;
+  state: string;
+  error: string | null;
+  database?: string | null;
+  events?: string | null;
+  cache?: { status: string; hits?: number; misses?: number } | null;
+};
+export const portalsPath = (org: string) => at(org, '/portals');
+
+export type RouteFailures = { total: number; messages: Array<{ message: string; failures: number; lastAt: string }>; latest: PortalRecord[] };
+export const failuresPath = (org: string, hours: number, of: 'page' | 'operation', name: string) => at(org, `/runtime/failures?hours=${hours}&${of}=${id(name)}`);
+
+export type PlanRow = { key: string; name: string; does: string; changes: string[] };
+export const previewImport = (org: string, file: unknown) => request<{ plan: PlanRow[] }>(`${flagsPath(org)}/import?preview=true`, { method: 'POST', body: file });

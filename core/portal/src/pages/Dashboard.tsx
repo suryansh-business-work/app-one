@@ -9,6 +9,7 @@ import { alpha, Alert, Box, Button, Card, CardContent, IconButton, Skeleton, Sta
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { api, useApi, vscodeUrl, type Overview } from '../api.ts';
+import { CardGrid, Page } from '../components/Page.tsx';
 import { BrandMark } from '../components/Brand.tsx';
 import { OverviewCard } from '../components/OverviewCard.tsx';
 import { StandardsChart } from '../components/StandardsChart.tsx';
@@ -48,31 +49,26 @@ export function DashboardPage() {
   if (!data) return <Skeleton variant="rounded" height={420} />;
 
   return (
-    <Stack spacing={2}>
-      <Stack direction="row" spacing={2} sx={{ alignItems: 'center', flexWrap: 'wrap', gap: 2 }}>
-        <BrandMark size={48} />
-        <Box sx={{ flexGrow: 1 }}>
-          <Typography variant="h4" component="h2">Standards Portal</Typography>
-          <Typography color="text.secondary">Manage standards, configuration and new apps from one place.</Typography>
-        </Box>
-        <Button variant="contained" size="large" startIcon={<AddCircleOutline />} component={Link} to="/create">Create app</Button>
-      </Stack>
+    <Page
+      title="Standards Portal" description="Manage standards, configuration and new apps from one place." icon={<BrandMark size={48} />}
+      actions={<Button variant="contained" startIcon={<AddCircleOutline />} component={Link} to="/create">Create app</Button>}
+    >
       {openError && <Alert severity="error">{openError}</Alert>}
       {!data.db.connected && <Alert severity="warning">MongoDB is offline: {data.db.error ?? 'not connected'}. Run <code>npm run db:start</code> in <code>core/portal</code>.</Alert>}
 
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '7fr 4fr' }, gap: 2 }}>
+      <CardGrid from="lg" columns="minmax(0, 7fr) minmax(0, 4fr)">
         <StandardsChart />
         <OverviewCard overview={data} onChanged={() => void reload()} />
-      </Box>
+      </CardGrid>
 
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '4fr 7fr' }, gap: 2 }}>
+      <CardGrid from="lg" columns="minmax(0, 4fr) minmax(0, 7fr)">
         <Card>
           <CardContent>
             <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
               <Typography variant="h6" component="h3">Recent projects</Typography>
               <Button size="small" variant="outlined" component={Link} to="/projects">View all</Button>
             </Stack>
-            <Stack spacing={1.5}>
+            <Stack spacing={2.5}>
               {data.recentJobs.length === 0 && <Typography color="text.secondary">No projects yet. Create your first app.</Typography>}
               {data.recentJobs.map((job) => (
                 <ListRow key={job.id} icon={<Inventory fontSize="small" />} title={job.displayName} to={`/projects/${job.id}`} subtitle={<StatusChip status={job.status} />} />
@@ -87,7 +83,7 @@ export function DashboardPage() {
               <Button size="small" variant="outlined" startIcon={<OpenInNew />} href={vscodeUrl(data.repoRoot)}>Open in VS Code</Button>
               <Button size="small" variant="outlined" startIcon={<FolderOpen />} onClick={() => void openRepo()}>Open folder</Button>
             </Stack>
-            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 1.5 }}>
+            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2 }}>
               <ListRow icon={<MenuBook fontSize="small" />} title="Edit standards" to="/standards" />
               <ListRow icon={<Settings fontSize="small" />} title="Create-app skill" to="/config?file=skills%2Fcreate-app%2FSKILL.md" />
               <ListRow icon={<Settings fontSize="small" />} title="Update-app skill" to="/config?file=skills%2Fupdate-app%2FSKILL.md" />
@@ -96,7 +92,7 @@ export function DashboardPage() {
             </Box>
           </CardContent>
         </Card>
-      </Box>
-    </Stack>
+      </CardGrid>
+    </Page>
   );
 }

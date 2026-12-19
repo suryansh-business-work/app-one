@@ -10,7 +10,7 @@ pub fn supported(id: &str) -> bool {
     matches!(id, "discord" | "telegram")
 }
 
-async fn send_json(req: reqwest::RequestBuilder) -> Result<Value, String> {
+async fn send_json(req: crate::http::Req) -> Result<Value, String> {
     json_or_error(req.send().await.map_err(|e| e.to_string())?).await
 }
 
@@ -77,10 +77,11 @@ pub async fn send(ctx: &Ctx, conn: &Conn, to: &str, text: &str) -> Result<Sent, 
         "discord" => {
             // Discord caps a message at 2000 characters; `wait=true` returns the message.
             let content: String = text.chars().take(2000).collect();
-            let url = format!("{}?wait=true", conn.secret("webhook_url"));
+            // The address may name a thread already (`?thread_id=`).
             let m = send_json(
                 ctx.http
-                    .post(ctx.url(&url))
+                    .post(ctx.url(&conn.secret("webhook_url")))
+                    .query(&[("wait", "true")])
                     .json(&json!({ "content": content, "allowed_mentions": { "parse": [] } })),
             )
             .await

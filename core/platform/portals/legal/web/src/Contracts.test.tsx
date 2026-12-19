@@ -3,10 +3,11 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { Contracts, ContractView, LOCKED } from './Contracts.tsx';
-import { definition, LEGAL, lease, M, member, page } from './fixtures.ts';
+import { definition, LEGAL, lease, M, member, page, unasked } from './fixtures.ts';
+import { fakeCanvas, fakePictures, png } from './testkit.tsx';
 
 const upload = vi.hoisted(() => vi.fn());
-vi.mock('@dashapp/platform-ui', async (original) => ({ ...(await original<object>()), uploadFile: upload }));
+vi.mock('@dashapp/platform-ui', async (original) => ({ ...(await original<object>()), uploadFile: upload, RichTextEditor: (await import('./testkit.tsx')).PlainEditor }));
 
 const list = () => renderPage(<Contracts title="Contracts" />, { definition, session: member });
 const view = (c = lease, onChanged = vi.fn()) => {
@@ -22,24 +23,35 @@ describe('Contracts', () => {
     expect(screen.getByText('Landlord LLP')).toBeInTheDocument();
   });
 
+  it('opens the contract in the address, or says it is gone', async () => {
+    const api = mockApi({ [`GET ${M}/contracts`]: page([]), [`GET ${M}/contracts/c1`]: lease });
+    const open = () => renderPage(<Contracts title="Contracts" />, { definition, session: member, path: '/o/acme/contracts?open=c1' });
+    const { unmount } = open();
+    expect(await screen.findByRole('heading', { name: 'Office lease' })).toBeInTheDocument();
+    unmount();
+    api.set(`GET ${M}/contracts/c1`, { status: 404, body: { error: 'This contract was deleted' } });
+    open();
+    expect(await screen.findByText('This contract was deleted')).toBeInTheDocument();
+  });
+
   it('checks a new contract and creates it for the signed-in owner', async () => {
     const api = mockApi({ [`GET ${M}/contracts`]: page([]), [`POST ${LEGAL}/contracts`]: lease });
     list();
     await userEvent.click(await screen.findByRole('button', { name: 'New contract' }));
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByText('Who the contract is with')).toBeInTheDocument();
-    await userEvent.type(within(dialog).getByLabelText('Effective from'), '2026-05-01');
-    await userEvent.type(within(dialog).getByLabelText('Effective to'), '2026-04-01');
-    await userEvent.type(within(dialog).getByLabelText('Document link'), 'drive/x');
+    fireEvent.change(within(dialog).getByLabelText('Effective from'), { target: { value: '2026-05-01' } });
+    fireEvent.change(within(dialog).getByLabelText('Effective to'), { target: { value: '2026-04-01' } });
+    fireEvent.change(within(dialog).getByLabelText('Document link'), { target: { value: 'drive/x' } });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Create contract' }));
     expect(await within(dialog).findByText('Title is required')).toBeInTheDocument();
     expect(within(dialog).getByText('Effective to cannot be before effective from')).toBeInTheDocument();
-    expect(within(dialog).getByText('Enter a link starting with https://')).toBeInTheDocument();
-    await userEvent.type(within(dialog).getByLabelText('Title'), 'Office lease');
-    await userEvent.type(within(dialog).getByLabelText('Counterparty'), 'Landlord LLP');
-    await userEvent.clear(within(dialog).getByLabelText('Effective to'));
-    await userEvent.clear(within(dialog).getByLabelText('Document link'));
-    await userEvent.type(within(dialog).getByLabelText('Value (₹)'), '120000');
+    expect(within(dialog).getByText('Enter a full link starting with https://')).toBeInTheDocument();
+    fireEvent.change(within(dialog).getByLabelText('Title'), { target: { value: 'Office lease' } });
+    fireEvent.change(within(dialog).getByLabelText('Counterparty'), { target: { value: 'Landlord LLP' } });
+    fireEvent.change(within(dialog).getByLabelText('Effective to'), { target: { value: '' } });
+    fireEvent.change(within(dialog).getByLabelText('Document link'), { target: { value: '' } });
+    fireEvent.change(within(dialog).getByLabelText('Value (₹)'), { target: { value: '120000' } });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Create contract' }));
     await waitFor(() => expect(api.to(`POST ${LEGAL}/contracts`)).toHaveLength(1));
     expect(api.to(`POST ${LEGAL}/contracts`)[0]?.body).toMatchObject({
@@ -53,9 +65,10 @@ describe('Contracts', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const form = screen.getAllByRole('dialog').at(-1)!;
     await userEvent.type(within(form).getByLabelText('Counterparty'), ' Pvt');
+    fireEvent.change(within(form).getByLabelText('Content'), { target: { value: '<p>Rent is due monthly.</p>' } });
     await userEvent.click(within(form).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(onChanged).toHaveBeenCalled());
-    expect(api.to(`PUT ${LEGAL}/contracts/c1`)[0]?.body).toMatchObject({ counterparty: 'Landlord LLP Pvt', version: 2 });
+    expect(api.to(`PUT ${LEGAL}/contracts/c1`)[0]?.body).toMatchObject({ counterparty: 'Landlord LLP Pvt', content: '<p>Rent is due monthly.</p>', version: 2 });
   });
 
   it('locks a signed contract but still lets it be archived after a warning', async () => {
@@ -102,7 +115,8 @@ describe('Contracts', () => {
   });
 
   it('shows a bare contract with dashes, and a full one with its link, text and signatures', async () => {
-    mockApi({});
+    const signatories = [{ fullName: 'Nisha Rao', designation: 'Counsel', initials: 'NR', email: 'n@x.com', signedAt: '2026-11-02T10:00:00Z' }, { fullName: 'Lan Lord', designation: 'Owner', initials: 'LL', email: 'l@x.com' }];
+    mockApi({ [`GET ${LEGAL}/contracts/c2/signing`]: unasked, [`GET ${LEGAL}/contracts/c1/signing`]: { ...unasked, signed: true, signatories } });
     const bare = record({ title: 'Blank' }, { id: 'c2' });
     const { unmount } = renderPage(<ContractView contract={bare} onClose={() => {}} onChanged={() => {}} />, { definition, session: member });
     expect(screen.getByText('No content yet.')).toBeInTheDocument();
@@ -112,22 +126,21 @@ describe('Contracts', () => {
     const full = record({
       ...lease.values, autoRenews: true, owner: 'nisha@acme.com', description: 'Ground floor', content: 'Rent is due monthly.', documentUrl: 'https://drive/x',
       signingStatus: 'signed', signedAt: '2026-11-02T10:00:00Z',
-      signatories: JSON.stringify([{ fullName: 'Nisha Rao', designation: 'Counsel', email: 'n@x.com', signedAt: '2026-11-02T10:00:00Z' }, { fullName: 'Lan Lord', designation: 'Owner', email: 'l@x.com' }]),
     }, { id: 'c1' });
     view(full);
     expect(screen.getByRole('link', { name: 'Open the document' })).toHaveAttribute('href', 'https://drive/x');
     expect(screen.getByText('Ground floor')).toBeInTheDocument();
     expect(screen.getByText('Rent is due monthly.')).toBeInTheDocument();
     expect(screen.getByText('Yes')).toBeInTheDocument();
-    expect(screen.getByText(/Lan Lord \(Owner\) — not signed yet/)).toBeInTheDocument();
-    expect(screen.getByText(/Nisha Rao \(Counsel\) — /)).not.toHaveTextContent('not signed yet');
+    expect(await screen.findByText(/Lan Lord \(Owner, LL\) — not signed yet/)).toBeInTheDocument();
+    expect(screen.getByText(/Nisha Rao \(Counsel, NR\) — /)).not.toHaveTextContent('not signed yet');
   });
 
-  it('edits a contract with no value, and cancels the edit, sign and archive dialogs', async () => {
+  it('edits a contract with no value, and cancels every dialog', async () => {
     const noValue = record({ title: 'Small job', type: 'vendor', status: 'draft', signingStatus: 'unsigned' }, { id: 'c3', version: 1 });
     const api = mockApi({ [`PUT ${LEGAL}/contracts/c3`]: noValue });
     view(noValue);
-    for (const [button, title] of [['Edit', 'Edit contract'], ['Sign', 'Sign “Small job”'], ['Archive', 'Archive contract?']] as const) {
+    for (const [button, title] of [['Edit', 'Edit contract'], ['Sign', 'Sign “Small job”'], ['Archive', 'Archive contract?'], ['Delete', 'Delete contract?']] as const) {
       await userEvent.click(screen.getByRole('button', { name: button }));
       const dialog = screen.getAllByRole('dialog').at(-1)!;
       expect(within(dialog).getByText(title)).toBeInTheDocument();
@@ -143,7 +156,24 @@ describe('Contracts', () => {
     expect(api.to(`PUT ${LEGAL}/contracts/c3`)[0]?.body).toMatchObject({ value: null, owner: '', version: 1 });
   });
 
+  it('prints, saves as a PDF and deletes a contract after a warning', async () => {
+    const api = mockApi({ [`DELETE ${LEGAL}/delete/contracts/c1`]: { status: 204 } });
+    const win = { document: { write: vi.fn(), close: vi.fn() }, print: vi.fn() };
+    vi.spyOn(window, 'open').mockReturnValueOnce(win as unknown as Window);
+    const onChanged = view();
+    expect(screen.getByRole('link', { name: 'PDF' })).toHaveAttribute('href', `${LEGAL}/contracts/c1/pdf`);
+    await userEvent.click(screen.getByRole('button', { name: 'Print' }));
+    expect(win.print).toHaveBeenCalledOnce();
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    const confirm = screen.getAllByRole('dialog').at(-1)!;
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(onChanged).toHaveBeenCalledWith(null));
+    expect(api.to(`DELETE ${LEGAL}/delete/contracts/c1`)[0]?.query.get('version')).toBe('2');
+  });
+
   it('locks the contract once it is signed', async () => {
+    fakeCanvas();
+    fakePictures();
     upload.mockResolvedValue({ id: 'f1', name: 'sig.png', mime: 'image/png', size: 3 });
     const signed = record({ ...lease.values, status: 'active', signingStatus: 'signed' }, { id: 'c1', version: 3 });
     mockApi({ [`POST ${LEGAL}/sign/contracts/c1`]: signed });
@@ -152,7 +182,7 @@ describe('Contracts', () => {
     const sign = screen.getAllByRole('dialog').at(-1)!;
     fireEvent.change(within(sign).getByLabelText('Designation'), { target: { value: 'Counsel' } });
     await userEvent.click(within(sign).getByRole('tab', { name: 'Upload' }));
-    fireEvent.change(within(sign).getByLabelText('Signature image'), { target: { files: [new File(['x'], 'sig.png', { type: 'image/png' })] } });
+    fireEvent.change(within(sign).getByLabelText('Signature image'), { target: { files: [png()] } });
     await userEvent.click(within(sign).getByRole('button', { name: 'Sign' }));
     expect(await screen.findByText(LOCKED)).toBeInTheDocument();
     expect(onChanged).toHaveBeenCalledWith(signed);

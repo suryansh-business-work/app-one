@@ -28,6 +28,24 @@ pub enum Category {
     Analytics,
     /// Language models.
     Ai,
+    /// Web and places search: portals look up facts about a business.
+    Search,
+    /// Email address checks.
+    Verify,
+    /// Notifications to phones and browsers.
+    Push,
+    /// Couriers: rates, bookings, labels and where a parcel is.
+    Shipping,
+    /// Visitors signing in with an account they have.
+    Login,
+    /// Recordings to text.
+    Speech,
+    /// Photos, videos and music free to use.
+    Stock,
+    /// Checks of tax numbers and who they belong to.
+    Kyc,
+    /// Payment gateways and bank payouts: payments, refunds, payouts and settlements.
+    Payments,
 }
 
 impl Category {
@@ -47,6 +65,15 @@ impl Category {
             Self::Domains => "domains",
             Self::Analytics => "analytics",
             Self::Ai => "ai",
+            Self::Search => "search",
+            Self::Verify => "verify",
+            Self::Push => "push",
+            Self::Shipping => "shipping",
+            Self::Login => "login",
+            Self::Speech => "speech",
+            Self::Stock => "stock",
+            Self::Kyc => "kyc",
+            Self::Payments => "payments",
         }
     }
 }

@@ -3,19 +3,9 @@ import { fireEvent, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { agent, API, owner, settings } from './fixtures.ts';
-import { bodyOf, draftOf, Settings } from './Settings.tsx';
+import { chatTag, Settings } from './Settings.tsx';
 
 describe('Support settings', () => {
-  it('sends numbers and the categories in their order', () => {
-    const body = bodyOf(draftOf(settings));
-    expect(body).toMatchObject({ slaUrgentHours: 1, reopenDays: 3, utcOffsetMinutes: 330, problemMinLength: 10, learningMaxSeconds: 900, learningInsights: true });
-    expect(body.problemCategories).toEqual([
-      { key: 'BUG', label: 'Bug', active: true, sortOrder: 0 },
-      { key: 'IDEA', label: 'Idea', active: true, sortOrder: 1 },
-      { key: 'OLD', label: 'Old', active: false, sortOrder: 2 },
-    ]);
-  });
-
   it('is read-only for members', async () => {
     mockApi({ [`GET ${API}/settings`]: settings });
     renderPage(<Settings title="Settings" />, { session: agent });
@@ -46,8 +36,13 @@ describe('Support settings', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
     expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
     const body = api.to(`PUT ${API}/settings`)[0]?.body as Record<string, unknown>;
-    expect(body).toMatchObject({ slaUrgentHours: 2, learningMinSeconds: 5 });
-    expect((body.problemCategories as unknown[])[3]).toEqual({ label: 'Payments', active: true, sortOrder: 3 });
+    expect(body).toMatchObject({ slaUrgentHours: 2, reopenDays: 3, utcOffsetMinutes: 330, problemMinLength: 10, learningMinSeconds: 5, learningMaxSeconds: 900, learningInsights: true });
+    expect(body.problemCategories).toEqual([
+      { key: 'BUG', label: 'Bug', active: true, sortOrder: 0 },
+      { key: 'IDEA', label: 'Idea', active: true, sortOrder: 1 },
+      { key: 'OLD', label: 'Old', active: false, sortOrder: 2 },
+      { label: 'Payments', active: true, sortOrder: 3 },
+    ]);
   });
 
   it('shows the server refusing a change', async () => {
@@ -109,5 +104,43 @@ describe('Support settings', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Save settings' }));
     expect(await screen.findByText('Failed to fetch')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save settings' })).toBeEnabled();
+  });
+});
+
+describe('What customers get', () => {
+  it('turns each part on, with a link to the help page once it is', async () => {
+    const api = mockApi({ [`GET ${API}/settings`]: { ...settings, canEdit: true }, [`PUT ${API}/settings`]: { ...settings, publicHelp: true, canEdit: true } });
+    renderPage(<Settings title="Settings" />, { session: owner });
+    const help = await screen.findByLabelText('Public help page');
+    expect(screen.queryByRole('link', { name: 'Open the help page' })).not.toBeInTheDocument();
+    await userEvent.click(help);
+    expect(screen.getByRole('link', { name: 'Open the help page' })).toHaveAttribute('href', '/help/acme');
+    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    expect(api.to(`PUT ${API}/settings`)[0]?.body).toMatchObject({ publicHelp: true, customerWhatsapp: false, callbackAiCheck: false });
+  });
+
+  it('adds chat, tickets and urgent help to the help page, with the chat button for other sites', async () => {
+    const api = mockApi({ [`GET ${API}/settings`]: { ...settings, publicHelp: true, canEdit: true }, [`PUT ${API}/settings`]: { ...settings, publicHelp: true, canEdit: true } });
+    renderPage(<Settings title="Settings" />, { session: owner });
+    await screen.findByText('The help page also offers');
+    expect(screen.queryByText('Live chat with visitors')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByLabelText('Urgent help'));
+    await userEvent.click(screen.getByLabelText('My tickets'));
+    await userEvent.click(screen.getByLabelText('Live chat'));
+    await userEvent.click(screen.getByLabelText('My tickets'));
+    expect(screen.getByText(chatTag(window.location.origin, 'acme'))).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('First line of the chat'), { target: { value: 'x'.repeat(301) } });
+    await userEvent.click(screen.getByLabelText('AI answers chats first'));
+    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Use at most 300 characters')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('First line of the chat'), { target: { value: ' Welcome! ' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    expect(api.to(`PUT ${API}/settings`)[0]?.body).toMatchObject({ helpExtras: ['chat', 'sos'], chatAi: true, chatWelcome: 'Welcome!' });
+  });
+
+  it('writes the chat button for an organization', () => {
+    expect(chatTag('https://support.test', 'acme')).toBe('<script defer src="https://support.test/chat.js" data-org="acme"></script>');
   });
 });

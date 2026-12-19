@@ -1,18 +1,38 @@
 //! The Admin portal (admin.dashapp.cloud). The definition (`../portal.json`) holds the records; this crate adds what
-//! a module page cannot do on its own: the roles' permission matrix, deciding approval requests, the settings records
-//! (branding, app settings, upload settings) with their rules, the category tree's levels and cascade delete, and
+//! a module page cannot do on its own: the people of the organization with their profiles, access and history, the
+//! roles' permission matrix, deciding approval requests, the settings records (branding, app settings) with their
+//! rules, the category tree's levels and cascade delete, the zones a place serves, the badges people hold, the public
+//! list of plans, who was here on which day, the people of partner companies, approval requests of other portals, and
 //! email validation (DNS and SMTP checks, kept as a log).
 
+mod access;
+mod activity;
 mod approvals;
+mod awards;
 mod categories;
 mod email;
+mod email_reports;
+mod intake;
+mod locations;
+mod partners;
+mod people;
+mod people_routes;
+mod plans;
 mod rbac;
+mod roles;
 mod routes;
 mod settings;
 #[cfg(test)]
 mod tests;
+mod tools;
 
-use portal_engine::extension::Extension;
+use portal_engine::ai::PromptDef;
+use portal_engine::error::ApiResult;
+use portal_engine::extension::{BoxFuture, Draft, Extension, Via};
+use portal_engine::mcp::McpTool;
+use portal_engine::records::Records;
+use portal_engine::schedule::Schedule;
+use portal_engine::{setup, tenancy};
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -22,8 +42,88 @@ pub struct Admin {
 }
 
 impl Extension for Admin {
+    fn init<'a>(&'a self, records: &'a Records) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move { activity::ensure(records).await.map_err(|e| e.to_string()) })
+    }
+
     fn routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
         routes::router(self)
+    }
+
+    /// What a website asks without signing in: the plans, the list to hear about them, and whether a PIN code is served.
+    fn public_routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
+        plans::public_router().merge(locations::public_router())
+    }
+
+    /// Plain members read what the generic API serves here; only owners and admins write it.
+    fn before_write<'a>(
+        &'a self,
+        records: &'a Records,
+        draft: &'a mut Draft,
+    ) -> BoxFuture<'a, ApiResult<()>> {
+        Box::pin(async move {
+            if matches!(draft.via, Via::Api | Via::Workflow) {
+                let members = tenancy::members(&records.db, &draft.org).await?;
+                let by = draft.actor.to_lowercase();
+                if members.iter().any(|m| m.email == by && m.role == "member") {
+                    return Err(routes::manager_only());
+                }
+            }
+            if draft.module == locations::MODULE {
+                locations::before_write(draft)?;
+            }
+            if draft.module == partners::MODULE {
+                partners::before_write(draft);
+            }
+            Ok(())
+        })
+    }
+
+    /// A portal that starts asks what it missed: Admin answers with the organizations' currencies. Other portals send
+    /// what needs an owner's or admin's yes.
+    fn bindings(&self) -> Vec<String> {
+        let mut all = vec![setup::SNAPSHOT_REQUEST.to_owned()];
+        all.extend(plans::bindings());
+        all.extend(intake::bindings());
+        all
+    }
+
+    fn on_event<'a>(
+        &'a self,
+        records: &'a Records,
+        ev: &'a portal_engine::events::Envelope,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            if ev.kind == setup::SNAPSHOT_REQUEST {
+                setup::send_settings(records).await?;
+                if ev.source == plans::READER {
+                    plans::tell_all(records).await.map_err(|e| e.message)?;
+                }
+            } else if ev.kind == activity::SEEN {
+                return activity::seen(records, &ev.data)
+                    .await
+                    .map_err(|e| e.message);
+            } else if ev.kind.contains(".approval-requests.") {
+                return intake::on_event(records, ev).await.map_err(|e| e.message);
+            } else if ev.kind.starts_with("admin.membership-") {
+                return plans::tell(records, &ev.org_id)
+                    .await
+                    .map_err(|e| e.message);
+            }
+            people::on_event(records, ev).await
+        })
+    }
+
+    fn mcp_tools(self: Arc<Self>) -> Vec<McpTool> {
+        tools::tools(&self)
+    }
+
+    fn schedules(self: Arc<Self>) -> Vec<Schedule> {
+        awards::schedules()
+    }
+
+    fn ai_prompts(&self) -> Vec<PromptDef> {
+        locations::prompts()
     }
 }
 

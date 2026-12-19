@@ -7,21 +7,30 @@ use crate::rules::today;
 use axum::http::{Method, StatusCode};
 use portal_engine::calendar::add_days;
 use portal_engine::records::Actor;
+use portal_engine::seal::{DEV_KEY, Sealer};
 use portal_engine::testing::{Harness, member_event, org_event, sso};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
 const DEFINITION: &str = include_str!("../../portal.json");
-const ORG: &str = "acme";
+pub(crate) const ORG: &str = "acme";
 
-struct World {
-    h: Harness,
-    priya: String,
-    dev: String,
+/// The extension with a fixed sealing key.
+fn test_finance() -> Finance {
+    Finance {
+        sealer: Sealer::from_base64(DEV_KEY, crate::bank::KEY_VAR).unwrap(),
+        transit: Some(Sealer::from_base64(DEV_KEY, crate::gateway::KEY_VAR).unwrap()),
+    }
+}
+
+pub(crate) struct World {
+    pub h: Harness,
+    pub priya: String,
+    pub dev: String,
 }
 
 impl World {
-    async fn call(
+    pub async fn call(
         &self,
         who: &str,
         method: Method,
@@ -33,7 +42,7 @@ impl World {
             .await
     }
 
-    async fn seed(&self, module: &str, values: Value) -> String {
+    pub async fn seed(&self, module: &str, values: Value) -> String {
         let values: Map<String, Value> = values.as_object().unwrap().clone();
         self.h
             .records
@@ -43,7 +52,7 @@ impl World {
             .id
     }
 
-    async fn values(&self, module: &str, id: &str) -> Map<String, Value> {
+    pub async fn values(&self, module: &str, id: &str) -> Map<String, Value> {
         self.h
             .records
             .get(ORG, module, id)
@@ -54,8 +63,8 @@ impl World {
     }
 }
 
-async fn world() -> World {
-    let h = Harness::with_ext(DEFINITION, true, false, Some(Arc::new(Finance))).await;
+pub(crate) async fn world() -> World {
+    let h = Harness::with_ext(DEFINITION, true, false, Some(Arc::new(test_finance()))).await;
     h.send(org_event(ORG, 1, "Acme")).await;
     h.send(member_event(
         ORG,
@@ -106,11 +115,11 @@ async fn settings_start_from_defaults_and_only_admins_change_them() {
             &w.priya,
             Method::PUT,
             "/finance/settings",
-            Some(json!({ "gstRegistered": true, "gstin": "27aaaaa0000a1z5", "gstPct": 12 })),
+            Some(json!({ "gstRegistered": true, "gstin": "27aaaaa0000a1z2", "gstPct": 12 })),
         )
         .await;
     assert_eq!(s, StatusCode::OK, "{ok}");
-    assert_eq!(ok["settings"]["gstin"], "27AAAAA0000A1Z5");
+    assert_eq!(ok["settings"]["gstin"], "27AAAAA0000A1Z2");
     assert_eq!(ok["settings"]["platformFeePct"], 5);
     let (_, again) = w
         .call(
@@ -428,8 +437,18 @@ async fn send_money_goes_to_verified_accounts_or_checked_ones_once() {
     let w = world().await;
     let account = w.seed("withdrawals", json!({ "payee": "Studio Nine", "payeeType": "supplier", "amountRequested": 100, "method": "neft",
         "accountHolder": "Studio Nine LLP", "accountNumber": "99887766", "ifsc": "SBIN0000001", "accountVerified": true, "status": "paid" })).await;
+    // The number was kept in full before sealing: the start seals it, once.
+    let sealer = test_finance().sealer;
+    assert_eq!(
+        crate::bank::migrate(&w.h.records, &sealer).await.unwrap(),
+        1
+    );
+    assert_eq!(
+        crate::bank::migrate(&w.h.records, &sealer).await.unwrap(),
+        0
+    );
     let (_, list) = w.call(&w.dev, Method::GET, "/finance/accounts", None).await;
-    assert_eq!(list["accounts"][0]["account"], "••••7766");
+    assert_eq!(list["accounts"][0]["account"], "•••• 7766");
     let body = json!({ "requestId": "req-1", "recipient": "Studio Nine", "accountId": account, "amount": "2500", "category": "adjustment", "reason": "Overcharged in November" });
     let (s, _) = w
         .call(
@@ -449,7 +468,24 @@ async fn send_money_goes_to_verified_accounts_or_checked_ones_once() {
         )
         .await;
     assert_eq!(s, StatusCode::OK, "{sent}");
-    assert_eq!(sent["record"]["values"]["accountNumber"], "99887766");
+    assert_eq!(sent["record"]["values"]["accountNumber"], "•••• 7766");
+    let show = format!(
+        "/finance/transfers/{}/account",
+        sent["record"]["id"].as_str().unwrap()
+    );
+    let (s, _) = w.call(&w.dev, Method::POST, &show, None).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "members see only the tail");
+    let (s, full) = w.call(&w.priya, Method::POST, &show, None).await;
+    assert_eq!(s, StatusCode::OK, "{full}");
+    assert_eq!(full["accountNumber"], "99887766");
+    let seen =
+        w.h.records
+            .db
+            .collection::<mongodb::bson::Document>(portal_engine::vault::REVEALS)
+            .find_one(mongodb::bson::doc! { "by": "priya@acme.com", "module": "transfers" })
+            .await
+            .unwrap();
+    assert!(seen.is_some(), "every look is recorded");
     assert_eq!(sent["record"]["values"]["customAccount"], false);
     let (_, again) = w
         .call(&w.priya, Method::POST, "/finance/transfers", Some(body))
@@ -838,5 +874,99 @@ async fn requests_start_undecided_and_take_no_generic_writes() {
         )
         .await;
     assert_eq!(s, StatusCode::NOT_FOUND);
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn a_withdrawal_keeps_only_the_tail_of_its_account() {
+    let w = world().await;
+    let ask = |number: &str| {
+        json!({ "values": { "payee": "Ravi", "payeeEmail": "ravi@acme.com", "payeeType": "partner", "amountRequested": 2000,
+        "method": "imps", "accountHolder": "Ravi Kumar", "accountNumber": number, "ifsc": "HDFC0001234" } })
+    };
+    let (s, e) = w
+        .call(
+            &w.dev,
+            Method::POST,
+            "/finance/new/withdrawals",
+            Some(ask("•••• 9012")),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "a masked number: {e}");
+    assert!(e["fields"]["accountNumber"].is_string());
+    let (s, made) = w
+        .call(
+            &w.dev,
+            Method::POST,
+            "/finance/new/withdrawals",
+            Some(ask("123456789012")),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{made}");
+    assert_eq!(made["values"]["accountNumber"], "•••• 9012");
+    let id = made["id"].as_str().unwrap();
+    let show = format!("/finance/withdrawals/{id}/account");
+    let (s, full) = w.call(&w.priya, Method::POST, &show, None).await;
+    assert_eq!(
+        (s, full["accountNumber"].clone()),
+        (StatusCode::OK, json!("123456789012"))
+    );
+
+    // A payout account without a number on file cannot be opened or paid into.
+    let empty = w.seed("withdrawals", json!({ "payee": "Old", "payeeType": "partner", "amountRequested": 100, "method": "imps",
+        "accountHolder": "Old Payee", "accountNumber": "•••• 1111", "ifsc": "HDFC0001234", "accountVerified": true, "status": "paid" })).await;
+    let show = format!("/finance/withdrawals/{empty}/account");
+    let (s, _) = w.call(&w.priya, Method::POST, &show, None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, e) = w
+        .call(
+            &w.priya,
+            Method::POST,
+            "/finance/transfers",
+            Some(json!({ "requestId": "r1", "recipient": "Old", "accountId": empty, "amount": "10", "category": "other", "reason": "Test payment" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{e}");
+    assert!(e["fields"]["accountId"].is_string());
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn finance_people_do_not_decide_their_own_money_when_someone_else_can() {
+    let w = world().await;
+    w.h.send(member_event(ORG, "omar@acme.com", "owner", &[], 1))
+        .await;
+    let claim = w.seed("expenses", json!({ "description": "Cab", "amount": 300, "category": "travel", "date": "2026-12-01", "submittedBy": "Priya@acme.com", "status": "submitted" })).await;
+    let release = w.seed("payouts", json!({ "payee": "Priya", "payeeEmail": "priya@acme.com", "kind": "partner", "collected": 4000, "amountRequested": 100, "status": "pending" })).await;
+    let withdrawal = w.seed("withdrawals", json!({ "payee": "Priya", "payeeEmail": "priya@acme.com", "payeeType": "partner", "amountRequested": 3000, "method": "upi", "upiId": "priya@upi", "accountVerified": true, "status": "pending" })).await;
+    let omar = sso("omar@acme.com", false);
+    let paid = json!({ "outcome": "paid", "reference": "UTR1" });
+    for (path, body) in [
+        (
+            format!("/finance/expenses/{claim}/review"),
+            json!({ "decision": "approved" }),
+        ),
+        (
+            format!("/finance/expenses/{claim}/paid"),
+            json!({ "paidOn": "2026-12-10" }),
+        ),
+        (
+            format!("/finance/payouts/{release}/review"),
+            json!({ "status": "approved", "approvalType": "full" }),
+        ),
+        (format!("/finance/payouts/{release}/paid"), paid.clone()),
+        (
+            format!("/finance/withdrawals/{withdrawal}/decide"),
+            json!({ "decision": "approve" }),
+        ),
+        (format!("/finance/withdrawals/{withdrawal}/settle"), paid),
+    ] {
+        let (s, e) = w
+            .call(&w.priya, Method::POST, &path, Some(body.clone()))
+            .await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{path}: {e}");
+        let (s, e) = w.call(&omar, Method::POST, &path, Some(body)).await;
+        assert_eq!(s, StatusCode::OK, "{path}: {e}");
+    }
     w.h.drop().await;
 }

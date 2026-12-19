@@ -1,5 +1,5 @@
 /** Email dashboard: delivery across every email the organization tried to send, including the attempts that never left. */
-import { Card, formatDateTime, SectionHeader, Stat, useApi, usePortal } from '@dashapp/platform-ui';
+import { Card, formatDateTime, ScrollBox, SectionHeader, Stat, useApi, usePortal } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
@@ -8,6 +8,7 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import { useState } from 'react';
 import { dashboardPath, type EmailDashboard as Dashboard } from './api.ts';
+import { AlertsCard } from './Traffic.tsx';
 import { BucketBars, count, DaysPicker, Empty, Loading, Problem } from './common.tsx';
 
 /** A message sent without a template is raw HTML from code or a person. */
@@ -29,6 +30,7 @@ export function EmailDashboard({ title }: Readonly<{ title: string }>) {
       {loading && !data && <Loading />}
       {data && (
         <>
+          <AlertsCard items={data.alerts} />
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(5, 1fr)' }, gap: 1.5 }}>
             <Stat label="Attempts (log rows)" value={count(data.attempts)} hint="Sent, skipped and failed; still queued is not an attempt yet" />
             <Stat label="Recipients addressed" value={count(data.recipients)} />
@@ -51,26 +53,28 @@ export function EmailDashboard({ title }: Readonly<{ title: string }>) {
           </Box>
           <Card title="Addresses failing again and again">
             {data.repeat_failures.length ? (
-              <Table size="small" aria-label="Repeat failures">
-                <TableHead>
-                  <TableRow>
-                    <TableCell>Address</TableCell>
-                    <TableCell align="right">Failures</TableCell>
-                    <TableCell>Last reason</TableCell>
-                    <TableCell>Last failed</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {data.repeat_failures.map((f) => (
-                    <TableRow key={f.address}>
-                      <TableCell sx={{ overflowWrap: 'anywhere' }}>{f.address}</TableCell>
-                      <TableCell align="right">{count(f.failures)}</TableCell>
-                      <TableCell>{f.last_reason || '—'}</TableCell>
-                      <TableCell>{f.last_failed_at ? formatDateTime(f.last_failed_at) : '—'}</TableCell>
+              <ScrollBox label="Repeat failures">
+                <Table size="small" aria-label="Repeat failures">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>Address</TableCell>
+                      <TableCell align="right">Failures</TableCell>
+                      <TableCell>Last reason</TableCell>
+                      <TableCell>Last failed</TableCell>
                     </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+                  </TableHead>
+                  <TableBody>
+                    {data.repeat_failures.map((f) => (
+                      <TableRow key={f.address}>
+                        <TableCell sx={{ overflowWrap: 'anywhere' }}>{f.address}</TableCell>
+                        <TableCell align="right">{count(f.failures)}</TableCell>
+                        <TableCell>{f.last_reason || '—'}</TableCell>
+                        <TableCell>{f.last_failed_at ? formatDateTime(f.last_failed_at) : '—'}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </ScrollBox>
             ) : (
               <Empty>No address failed more than once.</Empty>
             )}

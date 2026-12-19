@@ -4,7 +4,11 @@ import Box from '@mui/material/Box';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
 import { Link as RouterLink } from 'react-router-dom';
-import { analyticsApi, type ProductAnswer } from './api.ts';
+import { analyticsApi, type ProductAnswer, type Tile } from './api.ts';
+import { ExportButton } from './Exports.tsx';
+import { TileBehind } from './Behind.tsx';
+import { originLabel } from './format.ts';
+import { PeriodNotes } from './Notes.tsx';
 import { PeriodBar, usePeriod } from './Period.tsx';
 import { CountList, halves, Loaded, TileGrid, Truncated } from './Shared.tsx';
 
@@ -15,9 +19,20 @@ export function ProductOverview({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
   const { period, setPeriod, query } = usePeriod();
   const state = useApi<ProductAnswer>(`${analyticsApi(org.slug, 'product')}?${query}`);
+  // What is behind a figure is told for every platform together.
+  const behind = period.platform === 'all' ? (tile: Tile) => <TileBehind tile={tile} query={query} /> : undefined;
   return (
     <Stack spacing={2}>
-      <SectionHeader title={title} description="Your own apps and websites, from the events they send." actions={<PeriodBar value={period} onChange={setPeriod} platforms />} />
+      <SectionHeader
+        title={title}
+        description="Your own apps and websites, from the events they send."
+        actions={(
+          <>
+            <PeriodBar value={period} onChange={setPeriod} platforms compares />
+            <ExportButton what="product" query={query} />
+          </>
+        )}
+      />
       <Loaded state={state}>
         {(d) => d.overview.now.events === 0 && d.overview.before.events === 0 ? (
           <Alert severity="info">
@@ -27,7 +42,9 @@ export function ProductOverview({ title }: Readonly<{ title: string }>) {
         ) : (
           <Stack spacing={2}>
             <Truncated truncated={d.truncated} />
-            <TileGrid tiles={d.tiles} />
+            <TileGrid tiles={d.tiles} compare={d.window.compare} onTarget={state.reload} action={behind} />
+            <SectionHeader level={2} title="Habits" description="How often people come back: by day, week and month, and one, seven and thirty days after their first visit." />
+            <TileGrid tiles={d.habits} compare={d.window.compare} onTarget={state.reload} action={behind} />
             <Box sx={halves}>
               <TrendChart
                 title="Active users"
@@ -44,11 +61,15 @@ export function ProductOverview({ title }: Readonly<{ title: string }>) {
                 ]}
               />
             </Box>
+            <PeriodNotes query={query} />
             <Box sx={halves}>
               <CountList title="Top events" counts={d.overview.topEvents} />
               <CountList title="Top screens" counts={d.overview.topScreens} empty="No screen views yet." />
               <CountList title="Sessions by platform" counts={d.overview.platforms} label={(k) => PLATFORM_NAMES[k] ?? (k || 'Not given')} />
               <CountList title="Sessions by app version" counts={d.overview.versions} empty="No versions sent yet." />
+              <CountList title="Sessions by device" counts={d.overview.devices} label={(k) => originLabel('device', k)} />
+              <CountList title="Sessions by system" counts={d.overview.systems} label={(k) => k || 'Not known'} />
+              <CountList title="First screens" counts={d.overview.firstScreens} empty="No screen views yet." />
             </Box>
           </Stack>
         )}

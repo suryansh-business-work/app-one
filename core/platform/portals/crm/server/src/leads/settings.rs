@@ -2,9 +2,10 @@
 //! suggestion, and one-field changes to the dynamic fields (save, delete, reorder, switch on and off) for the MCP
 //! tools and the settings pages.
 
+use crate::data::options;
 use crate::leads::service::{self, MODULE};
 use crate::rules::{self, CustomField, text};
-use crate::stages::{self, Stage};
+use crate::stages::{self, Pipelines, Stage};
 use crate::store;
 use axum::http::StatusCode;
 use mongodb::bson::{Bson, DateTime, doc};
@@ -47,10 +48,18 @@ fn with_issues(message: String, issues: Value) -> ApiError {
     }
 }
 
-/// Leads per stage key.
-pub async fn stage_counts(records: &Records, org: &str) -> ApiResult<BTreeMap<String, usize>> {
+/// Leads per stage key of the pipeline saved under `scope`.
+async fn stage_counts(
+    records: &Records,
+    org: &str,
+    pipelines: &Pipelines,
+    scope: Option<&str>,
+) -> ApiResult<BTreeMap<String, usize>> {
     let mut counts = BTreeMap::new();
-    for l in records.all(org, MODULE, &Map::new()).await? {
+    for l in service::every_lead(records, org, usize::MAX).await? {
+        if !pipelines.covers(scope, &text(&l.values, "leadType").unwrap_or_default()) {
+            continue;
+        }
         *counts
             .entry(text(&l.values, "pipelineStage").unwrap_or_default())
             .or_default() += 1;
@@ -58,31 +67,126 @@ pub async fn stage_counts(records: &Records, org: &str) -> ApiResult<BTreeMap<St
     Ok(counts)
 }
 
-/// The pipeline with lead counts.
-pub async fn list_stages(records: &Records, org: &str) -> ApiResult<Value> {
-    let (list, revision) = store::stages_of(&records.db, org).await?;
-    Ok(json!({ "stages": list, "revision": revision, "counts": stage_counts(records, org).await? }))
+/// The lead type a request names; None for the shared pipeline.
+fn scope_of<'a>(
+    records: &Records,
+    org: &str,
+    pipelines: &Pipelines,
+    lead_type: &'a str,
+) -> ApiResult<Option<&'a str>> {
+    let t = lead_type.trim();
+    if t.is_empty() {
+        return Ok(None);
+    }
+    if !pipelines.own.contains_key(t) && !lead_types(records, org).iter().any(|x| x == t) {
+        return Err(ApiError::not_found("No such lead type."));
+    }
+    Ok(Some(t))
 }
 
-/// Saves the whole pipeline (Duncit `leadStage.save`): the rules must pass; a removed stage that holds leads needs a
-/// stage to move them to (`STAGE_HAS_LEADS`); at most [`stages::MAX_LEADS_MOVED`] leads move in one save
-/// (`TOO_MANY_LEADS`); a stale revision is refused (`CONFLICT`). Answers the saved list and how many leads moved.
+/// One pipeline with its lead counts: the lead type's (the shared one when it has none of its own, `own: false`),
+/// or the shared one. `leadTypes` says which types have their own.
+pub async fn list_stages(records: &Records, org: &str, lead_type: &str) -> ApiResult<Value> {
+    let pipelines = store::pipelines_of(&records.db, org).await?;
+    let scope = scope_of(records, org, &pipelines, lead_type)?;
+    let p = pipelines.scope(scope);
+    let mut types = crate::data::lead_types(records, org);
+    for t in pipelines.own.keys() {
+        if !types.iter().any(|(v, _)| v == t) {
+            types.push((t.clone(), t.clone()));
+        }
+    }
+    Ok(json!({
+        "leadType": scope,
+        "own": scope.is_none_or(|t| pipelines.own.contains_key(t)),
+        "stages": p.stages,
+        "revision": p.revision,
+        "counts": stage_counts(records, org, &pipelines, scope).await?,
+        "leadTypes": types.iter().map(|(v, l)| json!({ "value": v, "label": l, "own": pipelines.own.contains_key(v) })).collect::<Vec<_>>(),
+    }))
+}
+
+/// Every stage of every pipeline once, for a filter over all lead types.
+pub async fn all_stages(records: &Records, org: &str) -> ApiResult<Value> {
+    let pipelines = store::pipelines_of(&records.db, org).await?;
+    Ok(json!({ "stages": pipelines.merged() }))
+}
+
+/// A save of one pipeline: its lead type ("" for the shared one), the revision read with it, and where the leads of
+/// each removed stage go.
+pub struct StageSave<'a> {
+    pub lead_type: &'a str,
+    pub revision: i64,
+    pub reassign: &'a BTreeMap<String, String>,
+}
+
+/// Saves one whole pipeline; a lead type's first save gives it its own. The rules must
+/// pass; a removed stage that holds leads needs a stage to move them to (`STAGE_HAS_LEADS`); at most
+/// [`stages::MAX_LEADS_MOVED`] leads move in one save (`TOO_MANY_LEADS`); a stale revision is refused (`CONFLICT`).
+/// Answers the saved list and how many leads moved.
 pub async fn save_stages(
     records: &Records,
     org: &str,
     sent: &[Stage],
-    revision: i64,
-    reassign: &BTreeMap<String, String>,
+    save: &StageSave<'_>,
     by: &str,
 ) -> ApiResult<Value> {
-    let db = &records.db;
-    let issues = stages::validate(sent);
+    let pipelines = store::pipelines_of(&records.db, org).await?;
+    let scope = scope_of(records, org, &pipelines, save.lead_type)?;
+    let others = pipelines.others(scope);
+    let mut issues = stages::validate(sent);
+    issues.extend(stages::clashes(sent, &others));
     if let Some(first) = issues.first() {
         return Err(with_issues(first.message.clone(), json!(issues)));
     }
-    let next = stages::clean(sent);
-    let (old, _) = store::stages_of(db, org).await?;
-    let counts = stage_counts(records, org).await?;
+    let next = stages::clean(sent, &others);
+    replace(records, org, &pipelines, scope, &next, true, save, by).await
+}
+
+/// Lets a lead type go back to the shared pipeline. Its leads stay in the stages both have; for the others the save
+/// says where they go, as when a stage is removed.
+pub async fn share_stages(
+    records: &Records,
+    org: &str,
+    save: &StageSave<'_>,
+    by: &str,
+) -> ApiResult<Value> {
+    let pipelines = store::pipelines_of(&records.db, org).await?;
+    let scope = scope_of(records, org, &pipelines, save.lead_type)?
+        .filter(|t| pipelines.own.contains_key(*t))
+        .ok_or_else(|| ApiError::not_found("This lead type has no stages of its own."))?;
+    let next = pipelines.shared.stages.clone();
+    replace(
+        records,
+        org,
+        &pipelines,
+        Some(scope),
+        &next,
+        false,
+        save,
+        by,
+    )
+    .await
+}
+
+/// Puts `next` in place of a pipeline and moves the leads of the stages it no longer has. `keep`: save `next` as the
+/// pipeline; otherwise the lead type's own one is removed.
+#[allow(clippy::too_many_arguments)]
+async fn replace(
+    records: &Records,
+    org: &str,
+    pipelines: &Pipelines,
+    scope: Option<&str>,
+    next: &[Stage],
+    keep: bool,
+    save: &StageSave<'_>,
+    by: &str,
+) -> ApiResult<Value> {
+    let StageSave {
+        revision, reassign, ..
+    } = *save;
+    let old = pipelines.scope(scope).stages;
+    let counts = stage_counts(records, org, pipelines, scope).await?;
     let kept: HashSet<&str> = next.iter().map(|s| s.key.as_str()).collect();
     let mut moves = Vec::new();
     let mut total = 0usize;
@@ -117,20 +221,26 @@ pub async fn save_stages(
     // Every lead to move, read before the save: each one moves only if it is still at the version read here.
     let mut to_move = Vec::new();
     for (from, to) in &moves {
-        for l in records
-            .all(org, MODULE, &rules_obj(json!({ "pipelineStage": from })))
-            .await?
-        {
-            to_move.push((l, from.clone(), to.clone()));
+        for l in service::every_lead(records, org, usize::MAX).await? {
+            let is = |k: &str| text(&l.values, k).unwrap_or_default();
+            if is("pipelineStage") == *from && pipelines.covers(scope, &is("leadType")) {
+                to_move.push((l, from.clone(), to.clone()));
+            }
         }
     }
-    let revision = save_and_move(records, org, &next, revision, &to_move, by).await?;
-    Ok(
-        json!({ "stages": next, "revision": revision, "moved": to_move.len(), "counts": stage_counts(records, org).await? }),
-    )
+    let target = Target {
+        kind: store::stages_kind(scope),
+        next,
+        keep,
+        revision,
+    };
+    save_and_move(records, org, &target, &to_move, by).await?;
+    let mut answer = list_stages(records, org, save.lead_type).await?;
+    answer["moved"] = json!(to_move.len());
+    Ok(answer)
 }
 
-/// The refusal when a lead changed between reading and moving it (Duncit's `CONFLICT`): nothing was saved.
+/// The refusal when a lead changed between reading and moving it: nothing was saved.
 fn lead_conflict(name: &str) -> ApiError {
     let message = format!(
         "“{name}” changed while the stages were saving. Nothing was saved; reload and try again."
@@ -148,18 +258,32 @@ fn lead_conflict(name: &str) -> ApiError {
 /// A lead to move: the lead as read, its old stage and its new stage.
 pub(crate) type Move = (RecordView, String, String);
 
-/// Writes the new pipeline and moves the leads of removed stages in one MongoDB transaction (Duncit
-/// `leadStage.save`): if the pipeline revision is stale or any lead changed since it was read, the whole save is
+/// The pipeline a save writes: under which settings kind, its stages, whether it stays (or is removed, for a lead
+/// type that goes back to the shared one) and the revision it was read at.
+pub(crate) struct Target<'a> {
+    pub kind: String,
+    pub next: &'a [Stage],
+    pub keep: bool,
+    pub revision: i64,
+}
+
+/// Writes the new pipeline and moves the leads of removed stages in one MongoDB transaction: if the pipeline revision
+/// is stale or any lead changed since it was read, the whole save is
 /// rolled back and refused (`CONFLICT`). Without a replica set (no transactions) every lead's version is checked
 /// first, then the writes run one by one.
 pub(crate) async fn save_and_move(
     records: &Records,
     org: &str,
-    next: &[Stage],
-    revision: i64,
+    target: &Target<'_>,
     to_move: &[Move],
     by: &str,
-) -> ApiResult<i64> {
+) -> ApiResult<()> {
+    let &Target {
+        ref kind,
+        next,
+        keep,
+        revision,
+    } = target;
     let db = &records.db;
     let leads = records.coll(MODULE);
     let settings = store::coll(db, store::SETTINGS);
@@ -171,7 +295,7 @@ pub(crate) async fn save_and_move(
             "Someone else saved these settings a moment ago. Reload them and try again.",
         )
     };
-    let id = format!("{org}:stages");
+    let id = format!("{org}:{kind}");
     let now = DateTime::now();
     let data = store::to_bson(&json!(next))?;
     let mut session = if records.transactions {
@@ -196,13 +320,18 @@ pub(crate) async fn save_and_move(
             }
         };
     }
-    if revision == 0 {
-        run!(settings.insert_one(doc! { "_id": &id, "org": org, "kind": "stages", "data": data, "revision": 1_i64, "updatedBy": by, "updatedAt": now }))
+    if !keep {
+        let res = run!(settings.delete_one(doc! { "_id": &id, "revision": revision }))?;
+        if res.deleted_count == 0 {
+            return Err(stale());
+        }
+    } else if revision == 0 {
+        run!(settings.insert_one(doc! { "_id": &id, "org": org, "kind": kind, "data": data, "revision": 1_i64, "updatedBy": by, "updatedAt": now }))
             .map_err(|_| stale())?;
     } else {
         let res = run!(settings.update_one(
             doc! { "_id": &id, "revision": revision },
-            doc! { "$set": { "org": org, "kind": "stages", "data": data, "revision": revision + 1, "updatedBy": by, "updatedAt": now } }
+            doc! { "$set": { "org": org, "kind": kind, "data": data, "revision": revision + 1, "updatedBy": by, "updatedAt": now } }
         ))?;
         if res.matched_count == 0 {
             return Err(stale());
@@ -240,11 +369,7 @@ pub(crate) async fn save_and_move(
     if records.events {
         records.outbox_ready.notify_one();
     }
-    Ok(revision + 1)
-}
-
-fn rules_obj(v: Value) -> Map<String, Value> {
-    v.as_object().cloned().unwrap_or_default()
+    Ok(())
 }
 
 /// Asks the AI for a pipeline (nothing is saved). A goal over 600 characters is refused (`GOAL_TOO_LONG`); an
@@ -252,6 +377,7 @@ fn rules_obj(v: Value) -> Map<String, Value> {
 pub async fn suggest_stages(
     records: &Records,
     org: &str,
+    lead_type: &str,
     goal: &str,
     by: &str,
 ) -> ApiResult<Value> {
@@ -266,10 +392,16 @@ pub async fn suggest_stages(
             )),
         });
     }
-    let (current, _) = store::stages_of(&records.db, org).await?;
-    let counts = stage_counts(records, org).await?;
+    let pipelines = store::pipelines_of(&records.db, org).await?;
+    let scope = scope_of(records, org, &pipelines, lead_type)?;
+    let current = pipelines.scope(scope).stages;
+    let counts = stage_counts(records, org, &pipelines, scope).await?;
+    let kind = scope.map_or_else(
+        || "leads".to_owned(),
+        |t| format!("{} leads", crate::data::type_label(records, org, t)),
+    );
     let ask = AiAsk::new(SUGGEST_PROMPT)
-        .var("lead_kind", "leads")
+        .var("lead_kind", kind)
         .var("current", stages::describe_current(&current, &counts))
         .var(
             "goal",
@@ -282,7 +414,7 @@ pub async fn suggest_stages(
         .var("limits", stages::limits_text())
         .by(by);
     let s: stages::Suggestion = records.ai().ask_json(org, ask).await?;
-    match stages::suggestion_to_stages(&s, &current) {
+    match stages::suggestion_to_stages(&s, &current, &pipelines.others(scope)) {
         Ok(list) => Ok(json!({ "stages": list, "reason": s.reason })),
         Err(issues) => Err(with_issues(
             "The AI suggested stages that break the pipeline rules. Try again or edit the stages yourself.".into(),
@@ -293,11 +425,53 @@ pub async fn suggest_stages(
 
 // ---- Dynamic fields ----
 
-fn lead_types(records: &Records) -> Vec<String> {
-    service::labelled(records, "leadType")
+fn lead_types(records: &Records, org: &str) -> Vec<String> {
+    service::labelled(records, org, "leadType")
         .into_iter()
         .map(|(v, _)| v)
         .collect()
+}
+
+/// The dynamic fields as forms and lead pages use them: a field on an option list has the list's names as options.
+pub async fn fields(records: &Records, org: &str) -> ApiResult<(Vec<CustomField>, i64)> {
+    let (list, revision) = store::fields_of(&records.db, org).await?;
+    Ok((with_lists(records, org, list).await?, revision))
+}
+
+async fn with_lists(
+    records: &Records,
+    org: &str,
+    mut fields: Vec<CustomField>,
+) -> ApiResult<Vec<CustomField>> {
+    let mut lists: BTreeMap<String, Vec<rules::FieldOption>> = BTreeMap::new();
+    for f in &mut fields {
+        if f.option_list.is_empty() {
+            continue;
+        }
+        if !lists.contains_key(&f.option_list) {
+            let names = options::names(records, org, &f.option_list).await?;
+            let choices = names
+                .into_iter()
+                .map(|n| rules::FieldOption {
+                    value: n.clone(),
+                    label: n,
+                })
+                .collect();
+            lists.insert(f.option_list.clone(), choices);
+        }
+        f.options.clone_from(&lists[&f.option_list]);
+    }
+    Ok(fields)
+}
+
+/// The names of the fields that take their choices from this option list.
+pub async fn fields_on_list(records: &Records, org: &str, key: &str) -> ApiResult<Vec<String>> {
+    let (list, _) = store::fields_of(&records.db, org).await?;
+    Ok(list
+        .into_iter()
+        .filter(|f| f.option_list == key)
+        .map(|f| f.label)
+        .collect())
 }
 
 /// Saves the whole list (keys of old fields kept, new keys made from labels; a repeated key is refused).
@@ -315,10 +489,17 @@ pub async fn save_fields(
             f.key = String::new();
         }
     }
-    let clean = rules::clean_fields(&fields, &lead_types(records)).map_err(service::invalid)?;
+    let lists = options::keys(records, org).await?;
+    // A type that was removed since stays on the fields that had it: without it they would show on every type.
+    let mut types = lead_types(records, org);
+    types.extend(old.iter().flat_map(|f| f.lead_types.clone()));
+    let clean = rules::clean_fields(&fields, &types, &lists).map_err(service::invalid)?;
+    let shown = with_lists(records, org, clean.clone()).await?;
+    let old = with_lists(records, org, old).await?;
+    super::choices::check_options_kept(records, org, &old, &shown).await?;
     let revision =
         store::save_setting(&records.db, org, "fields", &json!(clean), revision, by).await?;
-    Ok((clean, revision))
+    Ok((shown, revision))
 }
 
 /// Adds a field (empty key) or changes the field with this key; answers the field as saved.

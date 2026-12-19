@@ -5,6 +5,7 @@ import { Alert, Button, IconButton, Paper, Skeleton, Stack, Table, TableBody, Ta
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useApi, vscodeUrl, type JobDetail } from '../api.ts';
+import { Page } from '../components/Page.tsx';
 import { DeleteProjectDialog } from '../components/project/DeleteProjectDialog.tsx';
 import { StatusChip } from '../components/StatusChip.tsx';
 import { formatDateTime } from '../dates.tsx';
@@ -26,18 +27,17 @@ export function ProjectsPage() {
   const open = (job: JobDetail) => void navigate(`/projects/${job.id}`);
 
   return (
-    <Stack spacing={2}>
-      <Stack direction="row" sx={{ alignItems: 'center' }}>
-        <Typography variant="h4" component="h2" sx={{ flexGrow: 1 }}>Projects</Typography>
-        <Button variant="contained" component={Link} to="/create">Create app</Button>
-      </Stack>
+    <Page
+      title="Projects" description="Every app the create-app skill made here, with its latest run."
+      actions={<Button variant="contained" component={Link} to="/create">Create app</Button>}
+    >
       {notice && <Alert severity="success" onClose={() => setNotice(null)}>{notice}</Alert>}
       {error && <Alert severity="error" action={<Button onClick={() => void reload()}>Retry</Button>}>{error}</Alert>}
       {!data && !error && <Skeleton variant="rounded" height={200} />}
       {data && data.length === 0 && <Alert severity="info">No projects yet. Create your first app to see it here.</Alert>}
       {data && data.length > 0 && (
         <TableContainer component={Paper} variant="outlined">
-          <Table size="small">
+          <Table>
             <TableHead>
               <TableRow>
                 <TableCell>Project</TableCell>
@@ -99,6 +99,6 @@ export function ProjectsPage() {
           void reload();
         }}
       />
-    </Stack>
+    </Page>
   );
 }

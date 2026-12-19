@@ -50,6 +50,14 @@ async function ensureCollections(db: Db): Promise<void> {
       { key: { userId: 1, at: -1 } },
       { key: { expiresAt: 1 }, expireAfterSeconds: 0 },
     ]),
+    // Links of forgotten passwords (server/passwordReset.ts): gone when they expire.
+    db.collection('passwordResets').createIndexes([{ key: { userId: 1 } }, { key: { expiresAt: 1 }, expireAfterSeconds: 0 }]),
+    // Accounts (server/account): codes that were sent, the job that deletes accounts, and what people agreed to.
+    db.collection('accountChallenges').createIndexes([{ key: { userId: 1 } }, { key: { expiresAt: 1 }, expireAfterSeconds: 0 }]),
+    db.collection('accountDeletions').createIndexes([{ key: { status: 1, dueAt: 1 } }]),
+    db.collection('accountDeletionRuns').createIndexes([{ key: { at: 1 }, expireAfterSeconds: 365 * 24 * 60 * 60 }]),
+    db.collection('accountConsents').createIndexes([{ key: { userId: 1, at: -1 } }]),
+    db.collection('accountSecurityLog').createIndexes([{ key: { org: 1, at: -1 } }]),
     db.collection('avatars').createIndexes([{ key: { userId: 1 }, unique: true }]),
   ]);
 }
@@ -75,6 +83,12 @@ export function connectDb(): void {
       await db.collection('portalSettings').createIndexes([{ key: { appId: 1 } }]);
       // Organization portals (server/platform/tenants.ts).
       await db.collection('platformMembers').createIndexes([{ key: { email: 1 } }, { key: { org: 1, email: 1 }, unique: true }]);
+      await db.collection('platformLoginPages').createIndexes([{ key: { slug: 1 }, unique: true, partialFilterExpression: { slug: { $type: 'string' } } }]);
+      await db.collection('platformPortalLooks').createIndexes([{ key: { org: 1 } }]);
+      // Access changes asked for in the Admin portal (server/platform/memberChanges.ts).
+      await db.collection('platformMemberChanges').createIndexes([{ key: { status: 1, receivedAt: 1 } }, { key: { settledAt: 1 }, expireAfterSeconds: 365 * 24 * 60 * 60 }]);
+      // Who was seen on which day (server/platform/seen.ts): only to tell it once.
+      await db.collection('platformMemberSeen').createIndexes([{ key: { at: 1 }, expireAfterSeconds: 3 * 24 * 60 * 60 }]);
       await db.collection('platformOutbox').createIndexes([{ key: { createdAt: 1 } }]);
       mongoClient = client;
       database = db;

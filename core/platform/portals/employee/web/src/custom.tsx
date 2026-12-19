@@ -1,19 +1,43 @@
 import type { CustomSections } from '@dashapp/platform-ui';
 import { Bank } from './Bank.tsx';
+import { Announcements, Attendance, Checklists, Records } from './care.tsx';
 import { Expenses } from './Expenses.tsx';
+import { Goals, Reviews, Trainings } from './growth.tsx';
+import { HandOver } from './HandOver.tsx';
+import { Home } from './Home.tsx';
 import { Leave } from './Leave.tsx';
 import { MyRecord } from './MyRecord.tsx';
+import { Notices, NoticesBell } from './Notices.tsx';
+import { People } from './People.tsx';
 import { Payslips } from './Payslips.tsx';
+import { Requests } from './Requests.tsx';
+import { Salary } from './Salary.tsx';
 import { Targets } from './Targets.tsx';
+import { TeamPage } from './Team.tsx';
 import { TeamCalendar } from './TeamCalendar.tsx';
 
-/** Pages for the `custom` sections in portal.json. */
+/** Pages for the `custom` sections in portal.json, and the bell in the header. */
 export const custom: CustomSections = {
+  header: NoticesBell,
+  overview: Home,
+  notices: Notices,
   'my-record': MyRecord,
   leave: Leave,
   calendar: TeamCalendar,
+  announcements: Announcements,
+  attendance: Attendance,
+  records: Records,
+  checklists: Checklists,
   targets: Targets,
+  goals: Goals,
+  reviews: Reviews,
+  trainings: Trainings,
+  people: People,
+  team: TeamPage,
+  'hand-over': HandOver,
+  requests: Requests,
   payslips: Payslips,
+  salary: Salary,
   bank: Bank,
   expenses: Expenses,
 };

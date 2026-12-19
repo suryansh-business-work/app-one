@@ -1,62 +1,63 @@
-/** The Finance forms' checks, the same limits and messages the server enforces (server/src/rules.rs). */
-import { dates, z } from '@dashapp/platform-ui';
+/** The Finance forms' checks, the same limits the server enforces (server/src/rules.rs). */
+import { dates, rules, y } from '@dashapp/platform-ui';
 
-const twoDecimals = (s: string) => !/^[^.]*\.[^.]{3}/.test(s);
-const amountText = (min: number, message: string) =>
-  z.string().trim().refine((s) => s !== '' && Number.isFinite(Number(s)) && Number(s) >= min, message).refine(twoDecimals, 'Use at most two decimal places.');
+/** An amount of at least `min`; `say` when it is missing, no number or too small. */
+export const amount = (min: number, say: string) => rules.money().typeError(say).required(say).min(min, say);
+/** A percentage from 0 to `max`. */
+export const pct = (max: number) => {
+  const say = `Enter a percentage from 0 to ${max}.`;
+  return y.number().typeError(say).required(say).min(0, say).max(max, say);
+};
+/** Words that must be there. */
+export const words = (missing: string, max = 500, min = 1) => y.string().trim().required(missing).min(min, missing).max(max);
+/** A day that must be there. */
+export const day = (missing: string) => rules.day().required(missing);
+const choice = (...values: string[]) => y.string().oneOf(values).required();
+/** A field that is not on the screen now: what was typed there before does not count. */
+const gone = y.mixed().transform(() => undefined);
 
-export const IFSC = /^[A-Z]{4}0[A-Z0-9]{6}$/;
-export const UPI_ID = /^[A-Za-z0-9._-]{2,256}@[A-Za-z][A-Za-z0-9.-]{2,64}$/;
-export const ACCOUNT = /^\d{6,18}$/;
-export const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$/;
+/** One note or reference. */
+export const noteSchema = (missing: string, max = 500) => y.object({ note: words(missing, max) });
+
+/** How money that went out ended: paid needs the bank's reference, failed a reason when `missing` is given. */
+export const outcomeSchema = (missing?: string) =>
+  y.object({
+    outcome: y.string().required(),
+    reference: rules.text(200).when('outcome', ([outcome], s) => (outcome === 'paid' ? s.required('Enter the bank reference.') : s)),
+    note: rules.text(500).when('outcome', ([outcome], s) => (missing && outcome === 'failed' ? s.required(missing) : s)),
+  });
+
+/** An account number as banks read it: spaces and dashes do not count. */
+const plain = (number: string) => number.replace(/[\s-]/g, '').toUpperCase();
 
 /** FOOD_AND_BEVERAGE from "Food and beverage". */
 export const toOptionKey = (raw: string): string =>
   raw.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60);
 
-export const withdrawalSchema = z
-  .object({
-    decision: z.enum(['approve', 'partial', 'reject']),
-    approvedAmount: z.string(),
-    reason: z.string().trim().max(500, 'At most 500 characters.'),
-    acknowledgeUnverifiedAccount: z.boolean(),
-    requested: z.number(),
-    verified: z.boolean(),
-  })
-  .superRefine((v, ctx) => {
-    if (v.decision !== 'approve' && v.reason.length < 3) ctx.addIssue({ code: 'custom', path: ['reason'], message: 'Say why: the payee reads this.' });
-    if (v.decision === 'partial') {
-      const a = Number(v.approvedAmount);
-      if (!v.approvedAmount.trim() || !Number.isFinite(a) || a < 1) ctx.addIssue({ code: 'custom', path: ['approvedAmount'], message: 'Enter the amount to approve (at least 1).' });
-      else if (!twoDecimals(v.approvedAmount.trim())) ctx.addIssue({ code: 'custom', path: ['approvedAmount'], message: 'Use at most two decimal places.' });
-      else if (a >= v.requested) ctx.addIssue({ code: 'custom', path: ['approvedAmount'], message: 'A partial approval is less than what was asked for.' });
-    }
-    if (v.decision !== 'reject' && !v.verified && !v.acknowledgeUnverifiedAccount) {
-      ctx.addIssue({ code: 'custom', path: ['acknowledgeUnverifiedAccount'], message: 'Confirm you checked this account: it is not verified.' });
-    }
+/** Deciding a withdrawal of `requested`; an account nobody `verified` must be confirmed. */
+export const withdrawalSchema = (requested: number, verified: boolean) =>
+  y.object({
+    decision: choice('approve', 'partial', 'reject'),
+    approvedAmount: y.number().when('decision', ([decision]) => (decision === 'partial'
+      ? amount(1, 'Enter the amount to approve (at least 1).').lessThan(requested, 'A partial approval is less than what was asked for.')
+      : gone)),
+    reason: rules.text(500).when('decision', ([decision], s) => (decision === 'approve' ? s : s.required('Say why: the payee reads this.').min(3, 'Say why: the payee reads this.'))),
+    acknowledgeUnverifiedAccount: y.boolean().required().when('decision', ([decision], s) => (verified || decision === 'reject' ? s : s.isTrue('Confirm you checked this account: it is not verified.'))),
   });
 
-export const releaseSchema = z
-  .object({
-    status: z.enum(['approved', 'rejected']),
-    approvalType: z.enum(['full', 'partial']),
-    approvedAmount: z.string(),
-    approvalReason: z.string().trim().max(1000, 'At most 1000 characters.'),
-    fundingNote: z.string().trim().max(2000, 'Keep the funding note under 2000 characters.'),
-    requested: z.number(),
-    collected: z.number().nullable(),
-  })
-  .superRefine((v, ctx) => {
-    const approved = v.status === 'approved';
-    const partial = approved && v.approvalType === 'partial';
-    const amount = partial ? Number(v.approvedAmount) : v.requested;
-    if (partial && (!v.approvedAmount.trim() || !Number.isFinite(amount))) ctx.addIssue({ code: 'custom', path: ['approvedAmount'], message: 'Approved amount is required.' });
-    else if (partial && (amount < 0 || amount > v.requested)) ctx.addIssue({ code: 'custom', path: ['approvedAmount'], message: 'Cannot exceed the requested amount.' });
-    if ((!approved || partial) && !v.approvalReason) ctx.addIssue({ code: 'custom', path: ['approvalReason'], message: 'A reason is required.' });
-    const shortfall = v.collected === null ? 0 : Math.max(0, amount - v.collected);
-    if (approved && shortfall > 0 && v.fundingNote.length < 10) {
-      ctx.addIssue({ code: 'custom', path: ['fundingNote'], message: 'Say who funds the shortfall (at least 10 characters).' });
-    }
+/** Reviewing a release of `requested`, for work that brought in `collected` (null: nobody knows). */
+export const releaseSchema = (requested: number, collected: number | null) =>
+  y.object({
+    status: choice('approved', 'rejected'),
+    approvalType: choice('full', 'partial'),
+    approvedAmount: y.number().when(['status', 'approvalType'], ([status, type]) => (status === 'approved' && type === 'partial'
+      ? amount(0, 'Approved amount is required.').max(requested, 'Cannot exceed the requested amount.')
+      : gone)),
+    approvalReason: rules.text(1000).when(['status', 'approvalType'], ([status, type], s) => (status === 'approved' && type === 'full' ? s : s.required('A reason is required.'))),
+    fundingNote: rules.text(2000).when(['status', 'approvalType', 'approvedAmount'], ([status, type, part], s) => (
+      status === 'approved' && collected !== null && (type === 'partial' ? part : requested) > collected
+        ? s.required('Say who funds the shortfall (at least 10 characters).').min(10, 'Say who funds the shortfall (at least 10 characters).')
+        : s)),
   });
 
 export const TRANSFER_CATEGORIES = [
@@ -67,125 +68,201 @@ export const TRANSFER_CATEGORIES = [
   { value: 'other', label: 'Other' },
 ] as const;
 
-export const transferSchema = z
-  .object({
-    recipient: z.string().trim().min(1, 'Choose who receives the money.').max(120, 'At most 120 characters.'),
-    recipientEmail: z.string().trim().refine((s) => !s || (s.includes('@') && s.includes('.')), 'Enter a valid email.'),
-    accountId: z.string(),
-    method: z.enum(['upi', 'imps', 'neft']),
-    accountHolder: z.string().trim(),
-    accountNumber: z.string().trim(),
-    accountNumberConfirm: z.string().trim(),
-    ifsc: z.string().trim().transform((s) => s.toUpperCase()),
-    upiId: z.string().trim(),
-    acknowledgeCustom: z.boolean(),
-    amount: amountText(1, 'Enter an amount of at least 1.'),
-    category: z.enum(['salary', 'refund', 'reimbursement', 'adjustment', 'other'], { message: 'Choose a category.' }),
-    reason: z.string().trim().min(3, 'Say why this money is sent.').max(300, 'At most 300 characters.'),
-    notes: z.string().trim().max(1000, 'At most 1000 characters.'),
-    supportingReference: z.string().trim().max(120, 'At most 120 characters.'),
-    supportingUrl: z.string().trim().refine((s) => !s || /^https?:\/\//.test(s), 'Enter a link starting with https://'),
-  })
-  .superRefine((v, ctx) => {
-    if (v.accountId) return;
-    const issue = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
-    if (!v.acknowledgeCustom) issue('acknowledgeCustom', 'Confirm you checked this account with the recipient.');
-    if (v.method === 'upi') {
-      if (!UPI_ID.test(v.upiId)) issue('upiId', 'Enter a valid UPI ID (name@bank).');
-      return;
-    }
-    if (!v.accountHolder) issue('accountHolder', 'Enter the name on the account.');
-    else if (v.accountHolder.length > 120) issue('accountHolder', 'At most 120 characters.');
-    if (!ACCOUNT.test(v.accountNumber)) issue('accountNumber', 'An account number is 6 to 18 digits.');
-    else if (v.accountNumber !== v.accountNumberConfirm) issue('accountNumberConfirm', 'The two account numbers do not match.');
-    if (!IFSC.test(v.ifsc)) issue('ifsc', 'Enter a valid IFSC (HDFC0001234).');
-  });
+/** A field of an account typed in here; `needed` says for which method it is asked. */
+const typed = (missing: string, needed: (method: string) => boolean) =>
+  rules.text(120).when(['accountId', 'method'], ([known, method], s) => (!known && needed(method) ? s.required(missing) : s));
+const bank = (method: string) => method !== 'upi';
+
+/** Whether the number and the bank's code are right for the country, the server says: they carry their own checks. */
+export const transferSchema = y.object({
+  accountId: rules.text(),
+  recipient: words('Choose who receives the money.', 120),
+  recipientEmail: rules.email(),
+  method: y.string().required(),
+  accountHolder: typed('Enter the name on the account.', bank),
+  accountNumber: typed('Enter the number.', bank),
+  accountNumberConfirm: rules.text(120).when(['accountId', 'method', 'accountNumber'], ([known, method, number], s) => (!known && bank(method) && number
+    ? s.test('same', 'The two numbers do not match.', (again) => plain(again) === plain(number))
+    : s)),
+  ifsc: typed("Enter the bank's code.", (method) => bank(method) && method !== 'iban').uppercase(),
+  upiId: typed('Enter the UPI ID.', (method) => method === 'upi'),
+  acknowledgeCustom: y.boolean().required().when('accountId', ([known], s) => (known ? s : s.isTrue('Confirm you checked this account with the recipient.'))),
+  amount: amount(1, 'Enter an amount of at least 1.'),
+  category: y.string().oneOf(TRANSFER_CATEGORIES.map((c) => c.value), 'Choose a category.').required(),
+  reason: words('Say why this money is sent.', 300, 3),
+  notes: rules.text(1000),
+  supportingReference: rules.text(120),
+  supportingUrl: rules.url(),
+});
 
 /** A pay date from today up to 60 days ahead. */
 export const payrollReleaseSchema = (today: string) =>
-  z.object({
-    payOn: z
-      .string()
-      .refine(dates.isDay, 'Pick a pay date.')
-      .refine((d) => d >= today, 'The pay date cannot be in the past.')
-      .refine((d) => d <= dates.addDays(today, 60), 'Pick a date within 60 days.'),
-    note: z.string().trim().max(500, 'At most 500 characters.'),
+  y.object({
+    payOn: day('Pick a pay date.')
+      .test('past', 'The pay date cannot be in the past.', (d) => d >= today)
+      .test('far', 'Pick a date within 60 days.', (d) => !dates.isDay(d) || d <= dates.addDays(today, 60)),
+    note: rules.text(500),
   });
 
-export const requiredNote = (max: number, missing: string) => z.object({ note: z.string().trim().min(1, missing).max(max, `At most ${max} characters.`) });
-
-export const refundNoteSchema = z.object({ note: z.string().trim().min(3, 'Say why this is refunded.').max(500, 'At most 500 characters.') });
-
-export const paymentRefundSchema = (left: number) =>
-  refundNoteSchema.extend({
-    amount: amountText(0.01, 'Enter an amount greater than 0.').refine((s) => Number(s) <= left, `At most ${left.toFixed(2)} is left to refund.`),
-    mode: z.enum(['to-source', 'bank-transfer', 'upi', 'cash', 'manual']),
-    kind: z.enum(['order', 'cancellation', 'goodwill', 'other']),
+export const paymentRefundSchema = (left: number) => {
+  const most = `At most ${left.toFixed(2)} is left to refund.`;
+  return y.object({
+    amount: amount(0.01, 'Enter an amount greater than 0.').max(left, most),
+    note: words('Say why this is refunded.', 500, 3),
+    mode: choice('to-source', 'bank-transfer', 'upi', 'cash', 'manual'),
+    kind: choice('order', 'cancellation', 'goodwill', 'other'),
+    cancelled: y.number().when('kind', ([kind]) => (kind === 'cancellation' ? amount(0.01, 'Enter what the cancelled part is worth.').max(left, most) : gone)),
   });
+};
 
+export const orderRefundSchema = (left: number) =>
+  y.object({ amount: amount(0.01, 'Enter an amount greater than 0.').max(left, `At most ${left.toFixed(2)} is left to refund.`), note: words('Say why this is refunded.') });
+
+/** The customer reads the note when they get nothing back: a rejection, or a case with nothing to refund. */
 export const failedReviewSchema = (refundable: boolean) =>
-  z
-    .object({ decision: z.enum(['approved', 'rejected']), note: z.string().trim().max(1000, 'At most 1000 characters.') })
-    .superRefine((v, ctx) => {
-      if (!v.note && (!refundable || v.decision === 'rejected')) ctx.addIssue({ code: 'custom', path: ['note'], message: 'Add a note: the customer reads it.' });
-    });
+  y.object({
+    decision: choice('approved', 'rejected'),
+    note: rules.text(1000).when('decision', ([decision], s) => (refundable && decision === 'approved' ? s : s.required('Add a note: the customer reads it.'))),
+  });
 
-export const ledgerSchema = z
-  .object({
-    description: z.string().trim().min(1, 'Say what it was for.').max(1000, 'At most 1000 characters.'),
-    date: z.string().refine(dates.isDay, 'Pick a spend date.'),
-    category: z.string().min(1, 'Pick a category.'),
-    amount: amountText(0.01, 'Enter an amount greater than 0.'),
-    vendor: z.string().trim().max(200, 'At most 200 characters.'),
-    paymentMethod: z.string().min(1, 'Pick a payment method.'),
-    reference: z.string().trim().max(200, 'At most 200 characters.'),
-    relatedType: z.string(),
-    relatedTo: z.string().trim().max(200, 'At most 200 characters.'),
-    paidBy: z.string().trim().max(200, 'At most 200 characters.'),
-    compensationMethod: z.string(),
-    compensatedAmount: z.string().trim(),
-    compensationDate: z.string().refine((s) => !s || dates.isDay(s), 'Pick a valid date.'),
-    compensationReference: z.string().trim().max(200, 'At most 200 characters.'),
-    compensationRejected: z.boolean(),
-    refunded: z.number(),
-  })
-  .superRefine((v, ctx) => {
-    const amount = Number(v.amount);
-    const paid = v.compensatedAmount ? Number(v.compensatedAmount) : 0;
-    if (v.relatedType && !v.relatedTo) ctx.addIssue({ code: 'custom', path: ['relatedTo'], message: 'Say which one it was spent on.' });
-    if (!Number.isFinite(paid) || paid < 0) ctx.addIssue({ code: 'custom', path: ['compensatedAmount'], message: 'Enter an amount of 0 or more.' });
-    else if (paid > amount) ctx.addIssue({ code: 'custom', path: ['compensatedAmount'], message: 'Cannot be more than the expense.' });
-    if (amount < v.refunded) ctx.addIssue({ code: 'custom', path: ['amount'], message: 'Cannot be less than the refunds already recorded.' });
+export const failedRefundSchema = y.object({ reference: rules.text(200), note: words('Say why this is refunded.', 500, 3) });
+
+/** What a person found at the bank about an account, and about a payment nobody answered for. */
+export const accountCheckSchema = y.object({
+  outcome: choice('verified', 'failed'),
+  registeredName: rules.text(200).when('outcome', ([outcome], s) => (outcome === 'verified' ? s.required('Enter the name the bank holds.') : s)),
+  reference: rules.text(200),
+  note: rules.text(500).when('outcome', ([outcome], s) => (outcome === 'failed' ? s.required('Say what is wrong.') : s)),
+});
+export const settlePaymentSchema = y.object({
+  outcome: choice('received', 'failed'),
+  reference: rules.text(200).when('outcome', ([outcome], s) => (outcome === 'received' ? s.required('Enter the bank reference.') : s)),
+  note: words('Say where you looked.'),
+});
+
+/** The steps of a refund: `needed` when the step has to be explained. */
+export const refundStepSchema = (needed: boolean) => y.object({ reference: rules.text(200), note: needed ? words('Say why.') : rules.text(500) });
+/** The steps of salaries: what a step `needs`. */
+export const salaryStepSchema = (needs?: 'reference' | 'note') =>
+  y.object({ reference: needs === 'reference' ? words('Enter the bank reference.', 200) : rules.text(200), note: needs === 'note' ? words('Say why, in at least 3 characters.', 500, 3) : rules.text(500) });
+
+/** The employee reads why a claim is rejected. */
+export const claimReviewSchema = y.object({
+  decision: choice('approved', 'rejected'),
+  note: rules.text(1000).when('decision', ([decision], s) => (decision === 'rejected' ? s.required('Say why: the employee reads this.') : s)),
+});
+export const claimPaySchema = y.object({ paidOn: day('Pick the day it was paid.'), reference: rules.text(200) });
+
+/** Several payees asked to be paid together; a row with parts asks for what they add up to. */
+export const askSchema = y.object({
+  title: words('Name the request (up to 120 characters).', 120),
+  terms: rules.text(5000),
+  periodStart: rules.day(),
+  periodEnd: rules.day().when('periodStart', ([start], s) => (start ? s.test('order', 'The end is before the start.', (end) => !end || end >= start) : s)),
+  rows: y.array(y.object({
+    payee: words('Name the payee.', 200),
+    payeeEmail: rules.email(),
+    kind: y.string().required(),
+    description: rules.text(500),
+    collected: rules.money().typeError('Enter a number.'),
+    breakdown: y.array(y.object({ label: words('Name each part.', 120), amount: y.number().typeError('Enter a number.').required('Enter a number.') })).max(20).required(),
+    amount: y.number().when('breakdown', ([parts]) => (parts.length ? gone : amount(0.01, 'Enter an amount greater than 0.'))),
+  })).min(1).max(100).required(),
+});
+
+// ---- Profit ----
+
+const count = () => rules.whole(0, 1_000_000);
+const any = () => y.number().typeError('Enter a number.').min(0).default(0);
+export const profitSchema = y.object({
+  name: rules.text(120),
+  entries: y.array(y.object({
+    label: rules.text(120),
+    unitPrice: any(), priceIncludes: y.string().required(), units: count(), freeUnits: count(), batches: count(),
+    taxPct: any(), platformFeePct: any(), channelCutPct: any(), supplierAmount: any(), supplierCommissionPct: any(), partnerCommissionPct: any(),
+    expenses: y.array(y.object({ label: words('Name the expense.', 120), amount: any(), borneBy: choice('business', 'partner', 'supplier') })).required(),
+  })).min(1).required(),
+});
+
+// ---- Invoices ----
+
+const quantity = 'Enter a quantity above 0, with up to 3 decimals.';
+export const invoiceSchema = y.object({
+  customer: words('Say who the invoice is for.', 200),
+  customerEmail: rules.email(),
+  customerPhone: rules.phone(),
+  customerTaxId: rules.text(60),
+  billingAddress: rules.text(1000),
+  reference: rules.text(200),
+  paymentUrl: rules.url(),
+  issueDate: rules.day(),
+  dueDate: rules.day().when('issueDate', ([issue], s) => (issue ? s.test('order', 'The due day is before the invoice.', (due) => !due || due >= issue) : s)),
+  items: y.array(y.object({
+    description: words('Say what this line is for.', 300),
+    unit: rules.text(20),
+    quantity: y.number().typeError(quantity).required(quantity).moreThan(0, quantity).max(1_000_000, quantity)
+      .test('decimals', quantity, (n) => Math.round(n * 1000) / 1000 === n),
+    unitPrice: amount(0, 'Enter a price of 0 or more.'),
+    discountPct: pct(100),
+    tax: rules.text(100),
+  })).min(1, 'Add at least one line.').required(),
+  taxInclusive: y.boolean().required(),
+  terms: rules.text(4000),
+  notes: rules.text(4000),
+});
+export const issueSchema = y.object({ issueDate: day('Pick a day.'), send: y.boolean().required(), message: rules.text(2000) });
+export const sendInvoiceSchema = y.object({ to: rules.email().required("Enter the customer's email address."), message: rules.text(2000) });
+export const takePaymentSchema = y.object({
+  amount: amount(0.01, 'Enter an amount greater than 0.'), method: y.string().required(), paidOn: day('Pick a day.'), reference: rules.text(200), receipt: y.boolean().required(),
+});
+export const matchSchema = y.object({ payment: y.string().required('Choose a payment.'), amount: amount(0.01, 'Enter an amount greater than 0.') });
+
+/** An expense with `refunded` already received back. */
+export const ledgerSchema = (refunded: number) =>
+  y.object({
+    description: words('Say what it was for.', 1000),
+    date: day('Pick a spend date.'),
+    category: y.string().required('Pick a category.'),
+    amount: amount(0.01, 'Enter an amount greater than 0.').min(Math.max(refunded, 0.01), refunded ? 'Cannot be less than the refunds already recorded.' : 'Enter an amount greater than 0.'),
+    vendor: rules.text(200),
+    paymentMethod: y.string().required('Pick a payment method.'),
+    reference: rules.text(200),
+    attachment: y.array(y.mixed().required()).default([]),
+    relatedType: rules.text(),
+    relatedTo: rules.text(200).when('relatedType', ([type], s) => (type ? s.required('Say which one it was spent on.') : s)),
+    paidBy: rules.text(200),
+    compensationMethod: rules.text(),
+    compensatedAmount: rules.money().typeError('Enter an amount of 0 or more.').default(0).when('amount', ([whole], s) => (whole > 0 ? s.max(whole, 'Cannot be more than the expense.') : s)),
+    compensationDate: rules.day(),
+    compensationReference: rules.text(200),
+    compensationRejected: y.boolean().required(),
   });
 
 export const ledgerRefundSchema = (left: number) =>
-  z.object({
-    date: z.string().refine(dates.isDay, 'Enter a valid refund date.'),
-    amount: z
-      .string()
-      .trim()
-      .refine((s) => Number(s) > 0, 'Refund amount must be greater than 0.')
-      .refine((s) => Number(s) <= left, 'Refund cannot exceed the remaining expense amount.'),
-    note: z.string().trim().max(300, 'At most 300 characters.'),
+  y.object({
+    date: day('Enter a valid refund date.'),
+    amount: amount(0.01, 'Refund amount must be greater than 0.').max(left, 'Refund cannot exceed the remaining expense amount.'),
+    note: rules.text(300),
   });
 
-export const optionSchema = z.object({
-  key: z.string().trim().min(1, 'Key is required.').max(60, 'At most 60 characters.').transform(toOptionKey).refine((k) => k.length > 0, 'Use letters or digits.'),
-  label: z.string().trim().min(1, 'Label is required.').max(120, 'At most 120 characters.'),
-  sortOrder: z.coerce.number().int('Use a whole number.'),
+export const optionSchema = y.object({
+  key: y.string().trim().required('Use letters or digits.').max(60).transform(toOptionKey),
+  label: words('Label is required.', 120),
+  sortOrder: y.number().integer('Use a whole number.').typeError('Use a whole number.').default(0),
+  active: y.boolean().required(),
 });
 
-const pct = (max: number) => z.coerce.number({ message: `Enter a percentage from 0 to ${max}.` }).min(0, `Enter a percentage from 0 to ${max}.`).max(max, `Enter a percentage from 0 to ${max}.`);
-const whole = (min: number, max: number) => z.coerce.number().int(`Enter a whole number from ${min} to ${max}.`).min(min, `Enter a whole number from ${min} to ${max}.`).max(max, `Enter a whole number from ${min} to ${max}.`);
+/** The tax registration of any country. Whether its number is right, the server says: each country has its own check. */
+export const taxSchema = y.object({
+  taxKind: rules.text(),
+  taxName: words('Name the tax, like GST or VAT.', 30),
+  gstRegistered: y.boolean().required(),
+  gstin: rules.text(60).uppercase().when(['gstRegistered', 'taxName'], ([on, name], s) => (on ? s.required(`Enter the ${name} number to turn ${name} on.`) : s)),
+  gstPct: pct(50),
+});
 
-export const gstSchema = z
-  .object({ gstRegistered: z.boolean(), gstin: z.string().trim().transform((s) => s.toUpperCase()), gstPct: pct(50) })
-  .superRefine((v, ctx) => {
-    if (v.gstRegistered && !v.gstin) ctx.addIssue({ code: 'custom', path: ['gstin'], message: 'Enter the GSTIN to turn GST on.' });
-    else if (v.gstin && !GSTIN.test(v.gstin)) ctx.addIssue({ code: 'custom', path: ['gstin'], message: 'A GSTIN is 15 characters, like 27AAAAA0000A1Z5.' });
-  });
-
-export const deductionsSchema = z.object({
+export const deductionsSchema = y.object({
+  priceIncludes: choice('both', 'tax', 'commission', 'none'),
   platformFeePct: pct(30),
   partnerCommissionPct: pct(100),
   supplierCommissionPct: pct(100),
@@ -194,41 +271,43 @@ export const deductionsSchema = z.object({
   cancellationDeductionPct: pct(100),
 });
 
-export const minimumsSchema = z.object({
-  minWithdrawalPartner: whole(0, 1_000_000),
-  minWithdrawalSupplier: whole(0, 1_000_000),
-  minWithdrawalAffiliate: whole(0, 1_000_000),
-  minWithdrawalContractor: whole(0, 1_000_000),
+const least = () => rules.whole(0, 1_000_000);
+export const minimumsSchema = y.object({ minWithdrawalPartner: least(), minWithdrawalSupplier: least(), minWithdrawalAffiliate: least(), minWithdrawalContractor: least() });
+
+const when = () => choice('immediate', 'weekly', 'month-end');
+export const scheduleSchema = y.object({
+  partnerPayoutMode: when(),
+  supplierPayoutMode: when(),
+  payoutDay: choice('mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'),
+  payoutTime: y.string().required().matches(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use a 24-hour time, like 18:00.'),
 });
 
-export const scheduleSchema = z.object({
-  partnerPayoutMode: z.enum(['immediate', 'weekly', 'month-end']),
-  supplierPayoutMode: z.enum(['immediate', 'weekly', 'month-end']),
-  payoutDay: z.enum(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']),
-  payoutTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use a 24-hour time, like 18:00.'),
+export const rentalCloseSchema = y.object({
+  outcome: choice('returned', 'damaged', 'released'),
+  damageClaim: y.number().when('outcome', ([outcome]) => (outcome === 'damaged' ? amount(0.01, 'Enter what the damage costs.') : gone)),
+  notes: rules.text(2000),
 });
 
-export const rentalSettingsSchema = z.object({
-  rentalsEnabled: z.boolean(),
+export const rentalSettingsSchema = y.object({
+  rentalsEnabled: y.boolean().required(),
   rentalCommissionPct: pct(100),
-  rentalCutoffHours: whole(0, 168),
-  rentalAutoReleaseDays: whole(1, 60),
-  rentRefundableOnCancel: z.boolean(),
-  depositRefundable: z.boolean(),
-  rentalTerms: z.string().max(50_000, 'The terms are too long.'),
+  rentalCutoffHours: rules.whole(0, 168),
+  rentalAutoReleaseDays: rules.whole(1, 60),
+  rentRefundableOnCancel: y.boolean().required(),
+  depositRefundable: y.boolean().required(),
+  rentalTerms: rules.text(50_000),
 });
 
-export const startupSettingsSchema = z.object({
-  cashInBank: z.coerce.number().min(0, 'Enter an amount of 0 or more.'),
-  fixedExpensesMonthly: z.coerce.number().min(0, 'Enter an amount of 0 or more.'),
-  adSpend: z.coerce.number().min(0, 'Enter an amount of 0 or more.'),
-  manualMetrics: z.string().refine((s) => {
-    if (!s.trim()) return true;
-    try {
-      const v: unknown = JSON.parse(s);
-      return typeof v === 'object' && v !== null && !Array.isArray(v) && Object.values(v).every((n) => typeof n === 'number');
-    } catch {
-      return false;
-    }
-  }, 'Use a JSON object of numbers, like {"nps": 42}.'),
+/** A figure the organization enters itself, and its value in a month. */
+export const figureSchema = y.object({
+  label: words('Name the figure (up to 80 letters and digits).', 80),
+  unit: choice('number', 'money', 'pct'),
+  group: rules.text(40),
+  meaning: rules.text(500),
+  formula: rules.text(500),
+  month: y.string().required('Pick a month.').matches(/^\d{4}-\d{2}$/, 'Pick a month.'),
+  value: y.number().typeError('Enter a number.'),
 });
+
+const spare = () => rules.money().typeError('Enter an amount of 0 or more.').default(0);
+export const startupSettingsSchema = y.object({ cashInBank: spare(), fixedExpensesMonthly: spare(), adSpend: spare() });

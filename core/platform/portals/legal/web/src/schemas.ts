@@ -2,10 +2,10 @@
  * The forms' rules: the same limits and messages the Legal server checks, so a request it would refuse is caught
  * here first.
  */
-import { dates, z } from '@dashapp/platform-ui';
+import { plainTextOf, rules, y } from '@dashapp/platform-ui';
+import type { SignMethod } from './api.ts';
+import { toHtml } from './wording.tsx';
 
-const optionalDay = z.string().trim().refine((v) => !v || dates.isDay(v), 'Invalid date');
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const SLUG_MESSAGE = 'Use lowercase letters, numbers and single hyphens (e.g. privacy-policy)';
 
@@ -25,115 +25,271 @@ export function phoneOk(value: string): boolean {
   return digits >= 7 && digits <= 15;
 }
 
-export const newDocumentSchema = z.object({
-  title: z.string().trim().min(1, 'Document name is required').max(200, 'Document name is too long'),
-  documentType: z.string().trim().min(1, 'Document type is required'),
-  category: z.string(),
-  description: z.string().trim().max(1000, 'Description is too long'),
-  content: z.string(),
+/** "a@x.com, b@x.com" over any number of lines. */
+export const addresses = (text: string): string[] => text.split(/[\s,;]+/).filter(Boolean);
+
+/** Text as long as it likes; the server cuts nothing off. */
+const text = y.string().trim().default('');
+const must = (empty: string, max: number, long: string) => text.max(max, long).required(empty);
+const under = (max: number) => text.max(max, `Keep it under ${max} characters`);
+const email = rules.email().required('Email is required');
+const flag = y.boolean().default(false);
+
+export const newDocumentSchema = y.object({
+  title: must('Document name is required', 200, 'Document name is too long'),
+  documentType: text.required('Document type is required'),
+  category: text,
+  description: text.max(1000, 'Description is too long'),
+  content: y.string().default(''),
 });
 
-export const editDocumentSchema = newDocumentSchema.extend({
-  title: z.string().trim().min(1, 'Title is required').max(200, 'Document name is too long'),
+export const editDocumentSchema = newDocumentSchema.shape({ title: must('Title is required', 200, 'Document name is too long') });
+
+export const contractSchema = y.object({
+  title: must('Title is required', 200, 'Title is too long'),
+  counterparty: text.max(200, 'Counterparty is too long'),
+  type: text.required('Pick a type'),
+  status: text.required('Pick a status'),
+  value: y.number().min(0, 'Value cannot be negative').nullable().default(null),
+  startDate: rules.day(),
+  endDate: rules.day().test('after', 'Effective to cannot be before effective from', (end, { parent }) => !end || !parent.startDate || end >= parent.startDate),
+  autoRenews: flag,
+  owner: text,
+  ownerEmail: rules.email(),
+  description: text.max(2000, 'Description is too long'),
+  content: y.string().default(''),
+  documentUrl: rules.url(),
 });
 
-export const contractSchema = z
-  .object({
-    title: z.string().trim().min(1, 'Title is required').max(200, 'Title is too long'),
-    counterparty: z.string().trim().max(200, 'Counterparty is too long'),
-    type: z.string().min(1, 'Pick a type'),
-    status: z.string().min(1, 'Pick a status'),
-    value: z.string().trim().refine((v) => !v || (Number.isFinite(Number(v)) && Number(v) >= 0), 'Value cannot be negative'),
-    startDate: optionalDay,
-    endDate: optionalDay,
-    autoRenews: z.boolean(),
-    owner: z.string().trim(),
-    description: z.string().trim().max(2000, 'Description is too long'),
-    content: z.string(),
-    documentUrl: z.string().trim().refine((v) => !v || /^https?:\/\//.test(v), 'Enter a link starting with https://'),
-  })
-  .refine((v) => !v.startDate || !v.endDate || v.endDate >= v.startDate, { message: 'Effective to cannot be before effective from', path: ['endDate'] });
+export type Signature = { method: SignMethod; typed: string; drawn: boolean; upload: File | null };
+export const MAX_BYTES = 5 * 1024 * 1024;
+export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
 
-export const signatureSchema = z.object({
-  fullName: z.string().trim().min(1, 'Full name is required').max(160, 'Full name is too long'),
-  designation: z.string().trim().min(1, 'Designation is required').max(160, 'Designation is too long'),
-  initials: z.string().trim().min(1, 'Initials are required').max(12, 'Initials are at most 12 characters'),
+/** The way somebody signs: the one they chose, or the first that is allowed. */
+export const methodOf = (signature: Signature, methods: SignMethod[]): SignMethod => (methods.includes(signature.method) ? signature.method : methods[0] ?? 'draw');
+
+function signatureProblem(signature: Signature, method: SignMethod): string | null {
+  const { typed, drawn, upload } = signature;
+  if (!{ draw: drawn, type: typed.trim(), upload }[method]) return 'A signature is required';
+  if (method !== 'upload' || !upload) return null;
+  if (!IMAGE_TYPES.includes(upload.type)) return 'Upload a PNG, JPEG or WebP image';
+  return upload.size > MAX_BYTES ? 'The signature image must be 5 MB or smaller' : null;
+}
+
+/** Who signs, and the signature in one of the ways that are allowed. */
+export const signatureSchema = (methods: SignMethod[]) => y.object({
+  fullName: must('Full name is required', 160, 'Full name is too long'),
+  designation: must('Designation is required', 160, 'Designation is too long'),
+  initials: must('Initials are required', 12, 'Initials are at most 12 characters'),
+  signature: y.mixed<Signature>().defined().test('signature', (signature, { createError }) => {
+    const problem = signatureProblem(signature, methodOf(signature, methods));
+    return !problem || createError({ message: problem });
+  }),
 });
 
-export const policySchema = z.object({
-  title: z.string().trim().min(1, 'Title is required'),
-  slug: z.string().trim().refine((v) => SLUG.test(v), SLUG_MESSAGE),
-  category: z.string().min(1, 'Pick a category'),
-  policyType: z.string().trim(),
-  revision: z.string().trim(),
-  status: z.string().min(1, 'Pick a status'),
-  requiresAcceptance: z.boolean(),
-  sortOrder: z.string().trim().refine((v) => !v || Number.isFinite(Number(v)), 'Enter a number'),
-  effectiveDate: optionalDay,
-  nextReview: optionalDay,
-  owner: z.string().trim(),
-  url: z.string().trim().refine((v) => !v || /^https?:\/\//.test(v), 'Enter a link starting with https://'),
-  content: z.string(),
+/** A consent form has a title of at most 160 characters and at least 20 characters of text. */
+export const policySchema = y.object({
+  title: text.required('Title is required').when('category', { is: 'consent', then: (title) => title.max(160, 'Title must be 160 characters or fewer') }),
+  slug: text.matches(SLUG, SLUG_MESSAGE),
+  category: text.required('Pick a category'),
+  policyType: text,
+  revision: text,
+  status: text.required('Pick a status'),
+  requiresAcceptance: flag,
+  sortOrder: y.number().default(0),
+  effectiveDate: rules.day(),
+  nextReview: rules.day(),
+  owner: text,
+  url: rules.url(),
+  content: y.string().default('').when('category', {
+    is: 'consent',
+    then: (content) => content.test('consent', (html, { createError }) => {
+      const length = plainTextOf(toHtml(html)).trim().length;
+      return length >= 20 || createError({ message: length ? 'Consent text must be at least 20 characters' : 'Consent text is required' });
+    }),
+  }),
+  notify: flag,
+  notifySummary: under(1000),
 });
 
-/** A consent form: a title of at most 160 characters and at least 20 characters of text. */
-export const consentSchema = z.object({
-  title: z.string().trim().min(1, 'Title is required').max(160, 'Title must be 160 characters or fewer'),
-  content: z.string().trim().min(1, 'Consent text is required').min(20, 'Consent text must be at least 20 characters'),
+export const noticeSchema = y.object({ summary: under(1000) });
+
+export const acceptanceSchema = y.object({
+  email,
+  name: text,
+  policyIds: y.array(y.string().defined()).min(1, 'Select at least one policy to accept').default([]),
+  method: text,
+  surface: text,
+  signedName: text.when('method', { is: 'consent', then: (name) => name.required('Type the name the consent is signed with') }),
+  organization: text,
 });
 
-export const acceptanceSchema = z
-  .object({
-    email: z.string().trim().min(1, 'Email is required').refine((v) => EMAIL.test(v), 'Enter a valid email address'),
-    name: z.string().trim(),
-    policyIds: z.array(z.string()).min(1, 'Select at least one policy to accept'),
-    method: z.string(),
-    surface: z.string(),
-    signedName: z.string().trim(),
-    organization: z.string().trim(),
-  })
-  .refine((v) => v.method !== 'consent' || v.signedName, { message: 'Type the name the consent is signed with', path: ['signedName'] });
+const phone = text.test('phone', 'Enter a valid phone number', (value) => !value || phoneOk(value));
 
-export const grievanceSchema = z
-  .object({
-    name: z.string().trim().min(1, 'Name is required').max(120, 'Name is too long'),
-    email: z.string().trim().min(1, 'Email is required').refine((v) => EMAIL.test(v), 'Enter a valid email address'),
-    phone: z.string().trim(),
-    address: z.string().trim().max(500, 'Address is too long'),
-    supportTicketRef: z.string().trim().max(60, 'Support ticket reference is too long'),
-    subject: z.string().trim().min(1, 'Subject is required').max(200, 'Subject is too long'),
-    description: z.string().trim().min(1, 'Please describe your grievance').max(5000, 'Description is too long'),
-    raisedVia: z.string(),
-  })
-  .superRefine((v, ctx) => {
-    if (!v.phone && v.raisedVia !== 'email') ctx.addIssue({ code: 'custom', message: 'Phone is required', path: ['phone'] });
-    else if (v.phone && !phoneOk(v.phone)) ctx.addIssue({ code: 'custom', message: 'Enter a valid phone number', path: ['phone'] });
+export const grievanceSchema = y.object({
+  name: must('Name is required', 120, 'Name is too long'),
+  email,
+  phone: phone.when('raisedVia', { is: 'email', otherwise: (number) => number.required('Phone is required') }),
+  address: text.max(500, 'Address is too long'),
+  supportTicketRef: text.max(60, 'Support ticket reference is too long'),
+  subject: must('Subject is required', 200, 'Subject is too long'),
+  description: must('Please describe your grievance', 5000, 'Description is too long'),
+  raisedVia: text,
+});
+
+export const grievanceStatusSchema = y.object({ status: text, resolution: text.max(5000, 'At most 5000 characters') });
+
+export const officerSchema = y.object({
+  name: must('Name is required', 120, 'Name is too long'),
+  email: email.max(200, 'Email is too long'),
+  phone: phone.max(30, 'Phone is too long').required('Phone is required'),
+  address: text.max(500, 'Address is too long'),
+});
+
+export const appealSchema = y.object({
+  subject: must('Say what is being appealed', 200, 'Keep it under 200 characters'),
+  account: text,
+  accountType: text,
+  appellantName: text,
+  appellantEmail: email,
+  action: text,
+  points: y.number().moreThan(0, 'Enter the points taken away, more than 0').nullable().default(null),
+  remark: text,
+  actionDate: rules.day(),
+  reason: text.required('Pick a reason for the appeal'),
+  message: must('Tell us why in a few words', 1000, 'Please keep it under 1000 characters'),
+});
+
+export const decisionSchema = y.object({
+  decision: y.string().oneOf(['accept', 'deny'] as const).default('accept'),
+  note: text.max(1000, 'Please keep the note under 1000 characters').when('decision', { is: 'deny', then: (note) => note.required('Say why the appeal is denied') }),
+});
+
+export const reportSchema = y.object({
+  contentKind: text,
+  contentUrl: rules.url().when('contentId', { is: (id: string) => !id, then: (url) => url.required('Say which content it is about') }),
+  contentId: under(200),
+  contentText: text,
+  contentImage: rules.url(),
+  ownerId: text,
+  ownerName: text,
+  ownerEmail: rules.email(),
+  reporterName: text,
+  reporterEmail: rules.email(),
+  reason: text.required('Pick a reason'),
+  details: under(2000),
+});
+
+/** A note alone needs words; a report that is taken into review or put back does not. */
+export const reportNoteSchema = y.object({ note: under(5000).when('move', { is: false, then: (note) => note.required('Write a note') }), move: flag });
+
+export const verdictSchema = y.object({
+  verdict: text.required('Choose to take it down or to keep it'),
+  note: under(5000),
+  message: under(1000),
+  tellReporters: flag,
+  tellOwner: flag,
+});
+
+export const mailSchema = y.object({ subject: under(200).required('Write a subject'), message: under(5000).required('Write a message') });
+
+export const keySchema = y.object({
+  name: under(80).required('Give the key a name'),
+  opens: y.array(y.string().defined()).min(1, 'Pick what it opens').default([]),
+});
+
+export const requestSchema = y.object({
+  subject: under(200).required('Say what you need in a line'),
+  kind: text.required('Choose what you need'),
+  name: under(120).required('Enter your name'),
+  email,
+  department: text,
+  priority: text,
+  neededBy: rules.day(),
+  description: under(5000).required('Tell us more about it'),
+});
+
+export const answerSchema = y.object({
+  status: text,
+  priority: text,
+  assignee: text,
+  answer: text.when('status', { is: 'declined', then: (answer) => answer.required('Say why the request is declined') }),
+  contract: text,
+  document: text,
+});
+
+export const templateSchema = y.object({
+  title: must('Enter a name of at most 200 characters', 200, 'Enter a name of at most 200 characters'),
+  makes: text,
+  documentType: text.when('makes', { is: 'document', then: (type) => type.required('Document type is required') }),
+  category: text,
+  contractType: text,
+  description: text,
+  content: y.string().default('').test('wording', 'Write the wording', (html) => Boolean(plainTextOf(toHtml(html)).trim())),
+  active: flag,
+});
+
+/** A value for every name a template asks for. */
+export const fillSchema = (names: string[]) => y.object({
+  title: text,
+  counterparty: text,
+  values: y.object(Object.fromEntries(names.map((name) => [name, text.required(`Fill in ${name}`)]))),
+});
+
+const person = y.object({ name: text, email, designation: text.max(160, 'Keep names and roles under 160 characters') });
+
+/** Who is asked: signers by name, or (to accept a policy) addresses typed in one box. */
+export const askSchema = (policy: boolean) => y.object({
+  people: (policy ? y.array(y.object({ email })).transform((_, typed) => addresses(String(typed)).map((address) => ({ email: address }))) : y.array(person.shape({ name: must('Name is required', 160, 'Keep names and roles under 160 characters') })))
+    .default([])
+    .when('everyone', { is: false, then: (people) => people.min(1, 'Add at least one person') })
+    .test('once', (people, { createError }) => {
+      const again = people.findIndex((p, i) => people.findIndex((other) => other.email.toLowerCase() === p.email.toLowerCase()) < i);
+      return again < 0 || createError({ path: `people.${again}.email`, message: 'This person is listed twice' });
+    }),
+  everyone: flag,
+  message: text.max(1000, 'Keep the message under 1000 characters'),
+  expiresInDays: rules.whole(1, 365, 'Enter 1 to 365 days').notRequired(),
+});
+
+/** Addresses typed in one box. */
+const emails = (max: number, many: string) => y.array(y.string().defined()).transform((_, typed) => addresses(String(typed))).default([]).max(max, many)
+  .test('emails', (list, { createError }) => {
+    const wrong = list.find((address) => !rules.email().isValidSync(address));
+    return !wrong || createError({ message: `${wrong} is not an email address` });
   });
 
-export const officerSchema = z.object({
-  name: z.string().trim().min(1, 'Name is required').max(120, 'Name is too long'),
-  email: z.string().trim().min(1, 'Email is required').max(200, 'Email is too long').refine((v) => EMAIL.test(v), 'Enter a valid email address'),
-  phone: z.string().trim().min(1, 'Phone is required').max(30, 'Phone is too long').refine(phoneOk, 'Enter a valid phone number'),
-  address: z.string().trim().max(500, 'Address is too long'),
+export const shareSchema = y.object({ to: emails(10, 'Enter 1 to 10 email addresses').min(1, 'Enter 1 to 10 email addresses'), message: text.max(1000, 'Keep the message under 1000 characters') });
+
+const days = (least: number) => rules.whole(least, 365, `Enter ${least} to 365 days`);
+export const settingsSchema = y.object({
+  allowDraw: flag.test('one', 'Allow at least one way of signing', (draw, { parent }) => Boolean(draw || parent.allowType || parent.allowUpload)),
+  allowType: flag,
+  allowUpload: flag,
+  expiryDays: days(1),
+  reminderDays: days(0),
+  renewalDays: days(1),
+  alertEmails: emails(20, 'List at most 20 addresses'),
+  receipts: flag,
+  publicPages: flag,
+  publicGrievances: flag,
+  publicAppeals: flag,
+  publicRequests: flag,
+  publicReports: flag,
+  detailsReasons: y.array(y.string().defined()).max(100, 'Choose at most 100').default([]),
 });
 
-export const appealSchema = z.object({
-  subject: z.string().trim().min(1, 'Say what is being appealed').max(200, 'Keep it under 200 characters'),
-  account: z.string().trim(),
-  accountType: z.string(),
-  appellantName: z.string().trim(),
-  appellantEmail: z.string().trim().min(1, 'Email is required').refine((v) => EMAIL.test(v), 'Enter a valid email address'),
-  action: z.string(),
-  points: z.string().trim().refine((v) => !v || (Number.isFinite(Number(v)) && Number(v) > 0), 'Enter the points taken away, more than 0'),
-  remark: z.string().trim(),
-  actionDate: optionalDay,
-  reason: z.string().min(1, 'Pick a reason for the appeal'),
-  message: z.string().trim().min(1, 'Tell us why in a few words').max(1000, 'Please keep it under 1000 characters'),
-});
+const agree = (say: string) => flag.oneOf([true], say);
+/** The answers to an emailed link: accepting a policy, signing, or saying no. */
+export const acceptSchema = y.object({ fullName: text.required('Type your full name'), agree: agree('Tick the box to accept') });
+export const signSchema = (methods: SignMethod[]) => signatureSchema(methods).shape({ agree: agree('Tick the box to sign') });
+export const declineSchema = y.object({ reason: must('Say why, in at most 1000 characters', 1000, 'Say why, in at most 1000 characters') });
 
-export const decisionSchema = z
-  .object({ decision: z.enum(['accept', 'deny']), note: z.string().trim().max(1000, 'Please keep the note under 1000 characters') })
-  .refine((v) => v.decision === 'accept' || v.note, { message: 'Say why the appeal is denied', path: ['note'] });
+/** Policy types offered when a policy is made (any other may be typed). */
+export const POLICY_TYPES = [
+  'Privacy policy', 'Terms of use', 'Cookie policy', 'Refund and cancellation', 'Shipping and delivery', 'Acceptable use', 'Community guidelines',
+  'Data retention', 'Security', 'Code of conduct', 'Anti-harassment', 'Whistleblower', 'Conflict of interest', 'Vendor code',
+];
 
 /** Document types, grouped, offered when a document is made (any other type may be typed). */
 export const DOCUMENT_TYPE_GROUPS: ReadonlyArray<{ group: string; category: string; options: string[] }> = [

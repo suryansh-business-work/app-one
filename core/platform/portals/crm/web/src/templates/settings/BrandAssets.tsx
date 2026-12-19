@@ -2,23 +2,21 @@
  * Logos & Images: the brand library's three shelves (logos, banners, images). The logo picked as the email logo
  * replaces the organization logo in the header of every CRM email; banners and images are handed to the AI writer.
  * Upload problems are listed in a warning and failed actions in an error alert; each change reloads the settings so
- * the page shows exactly what the server kept. Duncit's `BrandAssetsPanel`, `useBrandAssets` and `useImageDialogs`.
+ * the page shows exactly what the server kept.
  */
-import { Card, FormDialog, uploadFile, useConfirmOrNative, usePortal } from '@dashapp/platform-ui';
+import { Card, Form, FormDialog, FormSelect, FormSubmit, FormText, uploadFile, useConfirmOrNative, usePortal, useSchemaForm } from '@dashapp/platform-ui';
 import CloseIcon from '@mui/icons-material/Close';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
-import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import Divider from '@mui/material/Divider';
 import IconButton from '@mui/material/IconButton';
-import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useRef, useState } from 'react';
+import { imageLinkSchema, imageNameSchema } from '../../schemas.ts';
 import { addAssets, removeAsset, setEmailLogo, updateAsset, type Asset, type AssetKind, type EmailSettingsView, type NewAsset } from '../api.ts';
 import { BrandAssetGroup, EMAIL_IMAGE_TYPES, imageMeta, MAX_IMAGE_MB, SHELVES } from './BrandAssetGroup.tsx';
 
@@ -57,6 +55,48 @@ export function brandFileProblem(file: File): string | null {
 
 const message = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
 
+function RenameDialog({ asset, onClose, onSaved }: Readonly<{ asset: Asset; onClose: () => void; onSaved: () => Promise<void> }>) {
+  const { org } = usePortal();
+  const form = useSchemaForm(imageNameSchema, {
+    defaultValues: { name: asset.name },
+    onSubmit: async (values) => {
+      await updateAsset(org.slug, asset.id, values);
+      await onSaved();
+      onClose();
+    },
+  });
+  return (
+    <FormDialog title="Rename image" submitLabel="Rename" form={form} onClose={onClose}>
+      <FormText name="name" label="Name" autoFocus slotProps={{ htmlInput: { maxLength: 120 } }} />
+    </FormDialog>
+  );
+}
+
+/** An image from the web, onto one of the shelves. */
+function AddLink({ full, onSaved }: Readonly<{ full: boolean; onSaved: () => Promise<void> }>) {
+  const { org } = usePortal();
+  const form = useSchemaForm(imageLinkSchema, {
+    defaultValues: { kind: 'banner' as AssetKind, url: '', name: '' },
+    onSubmit: async ({ kind, url, name }) => {
+      await addAssets(org.slug, [{ kind, url, name: name || undefined }]);
+      form.reset({ kind, url: '', name: '' });
+      await onSaved();
+    },
+  });
+  return (
+    <Card title="Add an image by link">
+      <Form form={form}>
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'flex-start' } }}>
+          <FormSelect name="kind" size="small" label="Shelf" options={SHELVES.map((s) => ({ value: s.kind, label: s.label }))} sx={{ width: { sm: 160 }, flexShrink: 0 }} />
+          <FormText name="url" size="small" label="Image link (https)" />
+          <FormText name="name" size="small" label="Name" sx={{ width: { sm: 220 }, flexShrink: 0 }} />
+          <FormSubmit variant="outlined" busyLabel="Adding…" disabled={full}>Add</FormSubmit>
+        </Stack>
+      </Form>
+    </Card>
+  );
+}
+
 type Props = Readonly<{ view: EmailSettingsView; onChange: (view: EmailSettingsView) => void; reload: () => Promise<void> }>;
 
 export function BrandAssets({ view, reload }: Props) {
@@ -67,9 +107,7 @@ export function BrandAssets({ view, reload }: Props) {
   const [uploadErrors, setUploadErrors] = useState<string[]>([]);
   const [actionError, setActionError] = useState<string | null>(null);
   const [previewing, setPreviewing] = useState<Asset | null>(null);
-  const [renaming, setRenaming] = useState<{ asset: Asset; name: string } | null>(null);
-  const [link, setLink] = useState({ kind: 'banner' as AssetKind, url: '', name: '' });
-  const [linkError, setLinkError] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<Asset | null>(null);
   const replaceInput = useRef<HTMLInputElement>(null);
   const replacing = useRef<Asset | null>(null);
   const primaryLogoId = view.emailLogo ?? null;
@@ -134,24 +172,13 @@ export function BrandAssets({ view, reload }: Props) {
     preview: (asset: Asset) => setPreviewing(asset),
     toggleLogo: (asset: Asset) => void run(() => setEmailLogo(org.slug, asset.id === primaryLogoId ? null : asset.id)),
     replace: (asset: Asset) => { replacing.current = asset; replaceInput.current?.click(); },
-    rename: (asset: Asset) => { setActionError(null); setRenaming({ asset, name: asset.name }); },
+    rename: (asset: Asset) => { setActionError(null); setRenaming(asset); },
     refile: (asset: Asset, kind: AssetKind) => void run(() => updateAsset(org.slug, asset.id, { kind })),
     remove: (asset: Asset) => {
       const name = asset.name || 'Untitled image';
       void confirm({ title: `Delete ${name}?`, message: `Delete "${name}" from the library? Templates that use it lose it.`, confirmLabel: 'Delete', destructive: true })
         .then((yes) => { if (yes) void run(() => removeAsset(org.slug, asset.id)); });
     },
-  };
-
-  const addLink = async () => {
-    setLinkError(null);
-    try {
-      await addAssets(org.slug, [{ kind: link.kind, url: link.url.trim(), name: link.name.trim() || undefined }]);
-      setLink({ ...link, url: '', name: '' });
-      await reload();
-    } catch (e) {
-      setLinkError(message(e, 'Adding failed'));
-    }
   };
 
   return (
@@ -164,7 +191,7 @@ export function BrandAssets({ view, reload }: Props) {
           {uploadErrors.map((m, i) => <div key={`${i}-${m}`}>{m}</div>)}
         </Alert>
       )}
-      {actionError && !renaming && <Alert severity="error" onClose={() => setActionError(null)}>{actionError}</Alert>}
+      {actionError && <Alert severity="error" onClose={() => setActionError(null)}>{actionError}</Alert>}
       {full && <Typography variant="body2" color="text.secondary">The library is full ({view.maxAssets} images). Delete one to upload more.</Typography>}
 
       {SHELVES.map((shelf, i) => (
@@ -177,18 +204,7 @@ export function BrandAssets({ view, reload }: Props) {
         </Stack>
       ))}
 
-      {manage && (
-        <Card title="Add an image by link">
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-            <TextField size="small" select label="Shelf" value={link.kind} onChange={(e) => setLink({ ...link, kind: e.target.value as AssetKind })} sx={{ minWidth: 140 }}>
-              {SHELVES.map((s) => <MenuItem key={s.kind} value={s.kind}>{s.label}</MenuItem>)}
-            </TextField>
-            <TextField size="small" label="Image link (https)" value={link.url} onChange={(e) => setLink({ ...link, url: e.target.value })} sx={{ flexGrow: 1 }} error={Boolean(linkError)} helperText={linkError ?? undefined} />
-            <TextField size="small" label="Name" value={link.name} onChange={(e) => setLink({ ...link, name: e.target.value })} />
-            <Button variant="outlined" onClick={() => void addLink()} disabled={!link.url.trim() || full}>Add</Button>
-          </Stack>
-        </Card>
-      )}
+      {manage && <AddLink full={full} onSaved={reload} />}
 
       <input
         ref={replaceInput} type="file" hidden accept={EMAIL_IMAGE_TYPES.join(',')} data-testid="brand-replace-input"
@@ -216,20 +232,7 @@ export function BrandAssets({ view, reload }: Props) {
         )}
       </Dialog>
 
-      {renaming && (
-        <FormDialog
-          title="Rename image" submitLabel="Rename" onClose={() => { setRenaming(null); setActionError(null); }}
-          onSubmit={async () => {
-            const name = renaming.name.trim();
-            if (!name) throw new Error('Enter a name.');
-            await updateAsset(org.slug, renaming.asset.id, { name });
-            await reload();
-            setRenaming(null);
-          }}
-        >
-          <TextField autoFocus label="Name" value={renaming.name} onChange={(e) => setRenaming({ ...renaming, name: e.target.value })} slotProps={{ htmlInput: { maxLength: 120 } }} fullWidth />
-        </FormDialog>
-      )}
+      {renaming && <RenameDialog asset={renaming} onClose={() => setRenaming(null)} onSaved={reload} />}
     </Stack>
   );
 }

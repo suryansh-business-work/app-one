@@ -1,25 +1,24 @@
 /**
- * My record: the signed-in person's HR record. Job, pay account and dates change only through HR; the contact
- * details and the emergency contact are theirs to change (HR's record follows).
+ * My record: the signed-in person's HR record. Job, work arrangement, pay account and dates change only through HR;
+ * the contact details, the emergency contact, the photo, bio and links are theirs to change (HR's record follows).
  */
-import { Card, check, formatDate, KeyValues, SectionHeader, StatusChip, FormDialog, useApi, usePortal } from '@dashapp/platform-ui';
+import { Card, formatDate, FormDialog, FormText, KeyValues, SectionHeader, StatusChip, useApi, useChoices, usePortal, useSchemaForm, type PortalRecord } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
+import Typography from '@mui/material/Typography';
 import { useState } from 'react';
-import { mePath, saveContact, str, num, type ContactInput, type Me } from './api.ts';
+import { mePath, saveContact, str, num, type Me } from './api.ts';
+import { AboutCard, WorkCard } from './about.tsx';
 import { BalanceTable, Loading, NoRecord, Problem } from './common.tsx';
 import { contactSchema } from './schemas.ts';
 
-const EMPLOYMENT: Record<string, string> = {
-  'full-time': 'Full-time', 'part-time': 'Part-time', contract: 'Contract', intern: 'Intern', consultant: 'Consultant',
-};
 const STATUS: Record<string, string> = { onboarding: 'Onboarding', active: 'Active', 'on-notice': 'On notice', exited: 'Exited' };
 const day = (v: unknown) => (str(v) ? formatDate(str(v)) : null);
 
 export function MyRecord({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
+  const employment = useChoices('profiles', 'employmentType');
   const me = useApi<Me>(mePath(org.slug));
   const [editing, setEditing] = useState(false);
 
@@ -39,6 +38,7 @@ export function MyRecord({ title }: Readonly<{ title: string }>) {
         actions={str(v.status) ? <StatusChip label={STATUS[str(v.status)] ?? str(v.status)} tone={exited ? 'neutral' : v.status === 'on-notice' ? 'warn' : 'good'} /> : undefined}
       />
       {exited && <Alert severity="info">Your employment has ended, so your record is read-only.</Alert>}
+      <AboutCard name={str(v.name) || str(v.email)} email={str(v.email)} work={me.data!.work} readOnly={exited} onSaved={me.reload} />
       <Card title="Job">
         <KeyValues
           columns={3}
@@ -47,9 +47,9 @@ export function MyRecord({ title }: Readonly<{ title: string }>) {
             ['Work email', str(v.email)],
             ['Job title', str(v.jobTitle)],
             ['Department', str(v.department)],
-            ['Manager', str(v.managerEmail)],
+            ['Manager', me.data?.managerName ?? str(v.managerEmail)],
             ['Location', str(v.location)],
-            ['Employment', EMPLOYMENT[str(v.employmentType)] ?? str(v.employmentType)],
+            ['Employment', employment.label(v.employmentType)],
             ['Joined', day(v.joinDate)],
             ['Probation ends', day(v.probationEndDate)],
             ['Notice period', notice === null ? null : `${notice} days`],
@@ -57,23 +57,27 @@ export function MyRecord({ title }: Readonly<{ title: string }>) {
           ]}
         />
       </Card>
+      <WorkCard work={me.data!.work} />
       <Card title="Contact" action={<Button size="small" onClick={() => setEditing(true)} disabled={exited}>Edit</Button>}>
         <KeyValues
           items={[
             ['Phone', str(v.phone)],
             ['Personal email', str(v.personalEmail)],
-            ['Address', str(v.address)],
+            ['Current address', str(v.address)],
+            ['Permanent address', str(v.permanentAddress)],
             ['Emergency contact', str(v.emergencyContact)],
           ]}
         />
       </Card>
-      <Card title="Salary account">
+      <Card title="Salary account and tax">
         <KeyValues
           items={[
             ['Account holder', str(v.bankAccountName)],
             ['Account', str(v.bankAccountMasked)],
             ['IFSC', str(v.ifsc)],
             ['Bank', str(v.bankName)],
+            ['PAN', str(v.panMasked)],
+            ['UAN (provident fund)', str(v.uanMasked)],
           ]}
         />
       </Card>
@@ -82,7 +86,7 @@ export function MyRecord({ title }: Readonly<{ title: string }>) {
       </Card>
       {editing && (
         <ContactDialog
-          initial={{ phone: str(v.phone), personalEmail: str(v.personalEmail), address: str(v.address), emergencyContact: str(v.emergencyContact) }}
+          profile={profile}
           onClose={() => setEditing(false)}
           onSaved={() => {
             setEditing(false);
@@ -94,33 +98,35 @@ export function MyRecord({ title }: Readonly<{ title: string }>) {
   );
 }
 
-export function ContactDialog({ initial, onClose, onSaved }: Readonly<{ initial: ContactInput; onClose: () => void; onSaved: () => void }>) {
+export function ContactDialog({ profile, onClose, onSaved }: Readonly<{ profile: PortalRecord; onClose: () => void; onSaved: () => void }>) {
   const { org } = usePortal();
-  const [values, setValues] = useState<ContactInput>(initial);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const set = (key: keyof ContactInput) => (e: { target: { value: string } }) => setValues((old) => ({ ...old, [key]: e.target.value }));
-  const field = (key: keyof ContactInput, label: string, extra: object = {}) => (
-    <TextField label={label} value={values[key]} onChange={set(key)} error={Boolean(errors[key])} helperText={errors[key]} fullWidth size="small" {...extra} />
-  );
+  const v = profile.values;
+  // What HR wrote in one line, before its parts were filled in here.
+  const hrLine = str(v.emergencyName) ? '' : str(v.emergencyContact);
+  const form = useSchemaForm(contactSchema, {
+    defaultValues: {
+      phone: str(v.phone), personalEmail: str(v.personalEmail), address: str(v.address), permanentAddress: str(v.permanentAddress),
+      emergencyName: str(v.emergencyName), emergencyRelation: str(v.emergencyRelation), emergencyPhone: str(v.emergencyPhone),
+    },
+    onSubmit: async (values) => {
+      await saveContact(org.slug, { ...values, version: profile.version });
+      onSaved();
+    },
+  });
 
   return (
-    <FormDialog
-      title="Edit contact details"
-      description="HR's record changes with yours."
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(contactSchema, values);
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        await saveContact(org.slug, checked.value);
-        onSaved();
-      }}
-    >
-      {field('phone', 'Phone', { type: 'tel' })}
-      {field('personalEmail', 'Personal email', { type: 'email' })}
-      {field('address', 'Address', { multiline: true, minRows: 2 })}
-      {field('emergencyContact', 'Emergency contact', { helperText: errors.emergencyContact ?? 'Name and phone number.' })}
+    <FormDialog title="Edit contact details" description="HR's record changes with yours." form={form} onClose={onClose}>
+      <FormText name="phone" label="Phone" type="tel" />
+      <FormText name="personalEmail" label="Personal email" type="email" />
+      <FormText name="address" label="Current address" multiline minRows={2} />
+      <FormText name="permanentAddress" label="Permanent address" multiline minRows={2} />
+      <Typography variant="subtitle2">Emergency contact</Typography>
+      {hrLine && <Typography variant="body2" color="text.secondary">{`HR has: ${hrLine}. Fill in all three to replace it.`}</Typography>}
+      <FormText name="emergencyName" label="Name" />
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+        <FormText name="emergencyRelation" label="Relation" />
+        <FormText name="emergencyPhone" label="Their phone" type="tel" />
+      </Stack>
     </FormDialog>
   );
 }

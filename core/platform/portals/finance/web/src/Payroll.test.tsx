@@ -34,6 +34,30 @@ describe('Payroll', () => {
     expect(api.to(`POST ${FIN}/payroll/r1/release`)[0]?.body).toEqual({ payOn: dates.todayKey(), note: '', today: dates.todayKey() });
   });
 
+  it('opens a run from the list, also one being paid', async () => {
+    const going = record({ month: '2026-11', status: 'released', payOn: '2026-11-30', employees: 2, net: 10 }, { id: 'r5' });
+    const zero = { count: 0, net: 0 };
+    const detail = (r: typeof run) => ({ run: r, salaries: [], totals: { waiting: zero, processing: zero, paid: zero, failed: zero, held: zero }, money: true });
+    const api = mockApi({
+      [`GET ${M('payroll')}`]: byStatus({ 'awaiting-release': [run], released: [going] }), [`GET ${FIN}/payroll/r1`]: detail(run), [`GET ${FIN}/payroll/r5`]: detail(going),
+      [`POST ${FIN}/payroll/r5/paid`]: { record: going },
+    });
+    page();
+    await userEvent.click(within(await screen.findByRole('table', { name: 'Awaiting release' })).getByRole('button', { name: 'Salaries' }));
+    const first = await screen.findByRole('dialog', { name: 'Payroll for 2026-12' });
+    await userEvent.click(within(first).getByRole('button', { name: 'Release' }));
+    await userEvent.click(within(await screen.findByRole('dialog', { name: 'Release payroll for 2026-12' })).getByRole('button', { name: 'Cancel' }));
+    await userEvent.click(within(await screen.findByRole('dialog', { name: 'Payroll for 2026-12' })).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(within(await screen.findByRole('table', { name: 'Released, to pay' })).getByRole('button', { name: 'Salaries' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Mark the whole run paid' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Mark payroll for 2026-11 paid' });
+    await userEvent.type(within(dialog).getByLabelText('Bank reference'), 'UTR-5');
+    const before = api.to(`GET ${M('payroll')}`).length;
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Mark paid' }));
+    await waitFor(() => expect(api.to(`GET ${M('payroll')}`).length).toBeGreaterThan(before));
+  }, 30_000);
+
   it('sends a run back only with what to fix', async () => {
     const api = mockApi(routes({ [`POST ${FIN}/payroll/r1/return`]: { record: run } }));
     page();

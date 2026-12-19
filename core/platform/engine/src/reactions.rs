@@ -3,7 +3,8 @@
 
 use crate::def::{Action, CondOp, Condition, Reaction};
 use crate::events::{Envelope, MAX_HOPS};
-use crate::records::{Actor, Outcome, Records};
+use crate::extension::{Draft, Via, WriteKind};
+use crate::records::{Actor, Outcome, RecordView, Records};
 use serde_json::{Map, Value};
 
 /// Do the event's values meet every condition?
@@ -68,6 +69,40 @@ fn file_link(ev: &Envelope, key: &str) -> Value {
         })
 }
 
+/// Organizations make lists their own (`setup`), so a value copied from another portal may not be an option here: it
+/// becomes "other" where the field has that and is left out where it does not, instead of losing the whole record.
+fn fit_choices(records: &Records, r: &Reaction, org: &str, set: &mut Map<String, Value>) {
+    let def = records.def_for(org);
+    let Some(module) = def.module(&r.module) else {
+        return;
+    };
+    let copied = |key: &str| {
+        r.set
+            .get(key)
+            .and_then(Value::as_str)
+            .is_some_and(|s| s.starts_with("$values."))
+    };
+    for f in module
+        .fields
+        .iter()
+        .filter(|f| f.kind.is_choice() && copied(&f.key))
+    {
+        match set.get_mut(&f.key) {
+            Some(Value::Array(list)) => {
+                list.retain(|v| v.as_str().is_some_and(|s| f.has_option(s)));
+            }
+            Some(Value::String(s)) if !s.is_empty() && !f.has_option(s) => {
+                if f.has_option("other") {
+                    "other".clone_into(s);
+                } else {
+                    set.remove(&f.key);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// `<portal>.<module>:<id>` of the event's record.
 pub fn source_ref(ev: &Envelope) -> Option<String> {
     let mut parts = ev.kind.split('.');
@@ -91,6 +126,30 @@ pub async fn react(records: &Records, ev: &Envelope) -> Result<(), String> {
     Ok(())
 }
 
+/// The values to save once the portal's extension has seen them.
+async fn prepare(
+    records: &Records,
+    r: &Reaction,
+    org: &str,
+    actor: &Actor,
+    kind: WriteKind,
+    current: Option<RecordView>,
+    values: Map<String, Value>,
+) -> Result<Map<String, Value>, String> {
+    records
+        .prepare(Draft {
+            org: org.to_owned(),
+            module: r.module.clone(),
+            via: Via::Reaction,
+            kind,
+            actor: actor.email.clone(),
+            current,
+            values,
+        })
+        .await
+        .map_err(|e| e.message)
+}
+
 async fn apply(records: &Records, r: &Reaction, ev: &Envelope) -> Result<(), String> {
     let org = &ev.org_id;
     let source = source_ref(ev).ok_or("event without a record id")?;
@@ -102,7 +161,8 @@ async fn apply(records: &Records, r: &Reaction, ev: &Envelope) -> Result<(), Str
         },
         hops: ev.hops + 1,
     };
-    let set = resolve(&r.set, ev);
+    let mut set = resolve(&r.set, ev);
+    fit_choices(records, r, org, &mut set);
     let mut target = records
         .find_by_source(org, &r.module, &source)
         .await
@@ -125,6 +185,7 @@ async fn apply(records: &Records, r: &Reaction, ev: &Envelope) -> Result<(), Str
     }
     match (target, r.action) {
         (None, Action::Create) => {
+            let set = prepare(records, r, org, &actor, WriteKind::Create, None, set).await?;
             records
                 .create(org, &r.module, &set, Some(source), &actor)
                 .await
@@ -140,8 +201,19 @@ async fn apply(records: &Records, r: &Reaction, ev: &Envelope) -> Result<(), Str
                     .ok_or("record vanished")?;
                 let mut values = current.values.clone();
                 values.extend(set.clone());
+                let version = current.version;
+                let values = prepare(
+                    records,
+                    r,
+                    org,
+                    &actor,
+                    WriteKind::Update,
+                    Some(current),
+                    values,
+                )
+                .await?;
                 match records
-                    .update(org, &r.module, &t.id, &values, current.version, &actor)
+                    .update(org, &r.module, &t.id, &values, version, &actor)
                     .await
                     .map_err(|e| format!("{}: {:?}", e.message, e.extra))?
                 {

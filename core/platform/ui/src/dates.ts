@@ -1,3 +1,4 @@
+import { uiLocale } from './i18n/texts.ts';
 /**
  * Calendar arithmetic on day keys (`YYYY-MM-DD`) and month keys (`YYYY-MM`) for every portal that counts days
  * (leave, payroll, calendars). Keys are plain calendar dates computed in UTC, so the viewer's zone never shifts
@@ -105,12 +106,12 @@ export const overlaps = (a1: string, a2: string, b1: string, b2: string): boolea
 export function formatMonth(month: string): string {
   const p = parseMonth(month);
   if (!p) return month;
-  return new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(Date.UTC(p.year, p.month - 1, 1)));
+  return new Intl.DateTimeFormat(uiLocale(), { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(Date.UTC(p.year, p.month - 1, 1)));
 }
 
 /** Short weekday names, Monday first (the order of [monthGrid]'s columns). */
 export function weekdayNames(): string[] {
-  const fmt = new Intl.DateTimeFormat(undefined, { weekday: 'short', timeZone: 'UTC' });
+  const fmt = new Intl.DateTimeFormat(uiLocale(), { weekday: 'short', timeZone: 'UTC' });
   // 2024-01-01 was a Monday.
   return Array.from({ length: 7 }, (_, i) => fmt.format(new Date(Date.UTC(2024, 0, 1 + i))));
 }

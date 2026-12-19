@@ -274,6 +274,12 @@ describe('DetailDrawer and PanelSection', () => {
     render(<DetailDrawer open onClose={onClose} title="Exact" width={700}><p>Body</p></DetailDrawer>);
     expect(screen.getByRole('dialog', { name: 'Exact' })).toBeInTheDocument();
   });
+
+  it('can be scrolled with the arrow keys when it is long and holds nothing to tab to', () => {
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(900);
+    render(<DetailDrawer open onClose={() => {}} title="Long"><p>Body</p></DetailDrawer>);
+    expect(screen.getByRole('group', { name: 'Long' })).toHaveAttribute('tabindex', '0');
+  });
 });
 
 describe('floating window geometry', () => {

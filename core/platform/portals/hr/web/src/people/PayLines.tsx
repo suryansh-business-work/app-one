@@ -1,19 +1,14 @@
-/** The pay form's lines (label, type, monthly amount, target-linked) with the month's totals under them. */
-import { formatMoney } from '@dashapp/platform-ui';
-import Add from '@mui/icons-material/Add';
-import Delete from '@mui/icons-material/DeleteOutlined';
+/** The pay form: when it starts, its lines (label, type, monthly amount, target-linked) and the month's totals under them. */
+import { FormCheckbox, FormDate, formatMoney, FormNumber, FormRows, FormSelect, FormText, useFormScope } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import Checkbox from '@mui/material/Checkbox';
-import FormControlLabel from '@mui/material/FormControlLabel';
-import FormHelperText from '@mui/material/FormHelperText';
-import IconButton from '@mui/material/IconButton';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import type { CompLine, CompTotals } from '../api.ts';
-import { Choice, Field, Row } from '../common.tsx';
-import { LINE_KIND, PAY_REASON, options } from '../labels.ts';
-import { EMPLOYEE_LIMITS, payTotals, type PayLineValues, type PayValues } from './schemas.ts';
+import type { CompTotals } from '../api.ts';
+import { Row } from '../common.tsx';
+import { LINE_KIND, PAY_REASON, picks } from '../labels.ts';
+import { EMPLOYEE_LIMITS, emptyLine, payTotals } from './schemas.ts';
+import { applySalaryTemplate, fromTemplate, needsCtc, type TemplateLine } from './template.ts';
 
 export function Totals({ totals }: Readonly<{ totals: CompTotals }>) {
   const rows: Array<[string, number]> = [
@@ -32,56 +27,54 @@ export function Totals({ totals }: Readonly<{ totals: CompTotals }>) {
   );
 }
 
-/** Lines of a salary template as editable lines. */
-export const fromTemplate = (template: CompLine[]): PayLineValues[] =>
-  template.map((l) => ({ label: l.label, kind: l.kind, amount: l.amount ? String(l.amount) : '', targetLinked: !!l.targetLinked }));
-
-type Props = Readonly<{
-  value: PayValues;
-  onChange: (value: PayValues) => void;
-  errors: Record<string, string>;
-  /** The error keys' prefix ("pay." in the hire form). */
-  prefix?: string;
-  template?: CompLine[];
-  hideReason?: boolean;
-}>;
-
-export function PayFields({ value, onChange, errors, prefix = '', template = [], hideReason }: Props) {
-  const err = (key: string) => errors[`${prefix}${key}`];
-  const setLine = (index: number, patch: Partial<PayLineValues>) => onChange({ ...value, lines: value.lines.map((l, i) => (i === index ? { ...l, ...patch } : l)) });
+/** Fills the lines in from the salary template, worked out from an annual CTC when it has lines that need one. */
+function Template({ template, lines }: Readonly<{ template: TemplateLine[]; lines: string }>) {
+  const { getValues, setValue, setError, clearErrors } = useFormScope();
+  const ctc = 'annualCtc';
+  const apply = () => {
+    if (!needsCtc(template)) { setValue(lines, fromTemplate(template)); return; }
+    const annual = Number(getValues(ctc));
+    if (!(annual > 0) || annual > EMPLOYEE_LIMITS.amountMax * 12) { setError(ctc, { message: 'Enter what they cost a year, above zero.' }); return; }
+    const made = applySalaryTemplate(annual, template);
+    setValue(lines, made.lines);
+    clearErrors(ctc);
+    if (made.over) setError(ctc, { message: 'The template’s lines come to more than this CTC. Check them.' });
+  };
   return (
-    <Stack spacing={1.5}>
-      <Row>
-        <Field label="Effective from" type="date" value={value.effectiveFrom} onChange={(effectiveFrom) => onChange({ ...value, effectiveFrom })} error={err('effectiveFrom')} help="One revision per day. A future date starts later." required />
-        {hideReason
-          ? <Field label="Currency" value={value.currency} onChange={(currency) => onChange({ ...value, currency })} error={err('currency')} />
-          : <Choice label="Reason" value={value.reason} onChange={(reason) => onChange({ ...value, reason })} options={options(PAY_REASON)} error={err('reason')} />}
-      </Row>
-      {value.lines.map((line, index) => (
-        <Box key={index} sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '2fr 1.5fr 1.2fr auto auto' }, gap: 1, alignItems: 'start' }}>
-          <Field label="Pay line" value={line.label} onChange={(label) => setLine(index, { label })} error={err(`lines.${index}.label`)} maxLength={EMPLOYEE_LIMITS.componentLabelMax} />
-          <Choice label="Type" value={line.kind} onChange={(kind) => setLine(index, { kind: kind as PayLineValues['kind'], targetLinked: kind === 'earning' && line.targetLinked })} options={options(LINE_KIND)} />
-          <Field label="Monthly amount" type="number" value={line.amount} onChange={(amount) => setLine(index, { amount })} error={err(`lines.${index}.amount`)} />
-          <Box>
-            <FormControlLabel
-              control={<Checkbox size="small" checked={line.targetLinked} disabled={line.kind !== 'earning'} onChange={(e) => setLine(index, { targetLinked: e.target.checked })} />}
-              label="Linked to targets"
-            />
-            {err(`lines.${index}.targetLinked`) && <FormHelperText error>{err(`lines.${index}.targetLinked`)}</FormHelperText>}
-          </Box>
-          <IconButton aria-label={`Remove pay line ${index + 1}`} onClick={() => onChange({ ...value, lines: value.lines.filter((_, i) => i !== index) })}><Delete fontSize="small" /></IconButton>
-        </Box>
-      ))}
-      {err('lines') && <FormHelperText error>{err('lines')}</FormHelperText>}
-      <Stack direction="row" spacing={1}>
-        <Button size="small" color="inherit" startIcon={<Add />} disabled={value.lines.length >= EMPLOYEE_LIMITS.componentsMax}
-          onClick={() => onChange({ ...value, lines: [...value.lines, { label: '', kind: 'earning', amount: '', targetLinked: false }] })}>
-          Add pay line
-        </Button>
-        {template.length > 0 && <Button size="small" color="inherit" onClick={() => onChange({ ...value, lines: fromTemplate(template) })}>Apply salary template</Button>}
-      </Stack>
-      <Totals totals={payTotals(value.lines)} />
-      <Field label="Note" value={value.note} onChange={(note) => onChange({ ...value, note })} error={err('note')} multiline />
+    <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: 'start' }}>
+      {needsCtc(template) && <FormNumber name={ctc} label="Annual CTC" hint="The template works the pay lines out from it." />}
+      <Button variant="outlined" color="inherit" sx={{ flexShrink: 0 }} onClick={apply}>Apply salary template</Button>
     </Stack>
+  );
+}
+
+/** `at` is where the form keeps the pay ("compensation." in the hire, which needs no reason but may choose the currency). */
+export function PayFields({ at = '', template = [] }: Readonly<{ at?: string; template?: TemplateLine[] }>) {
+  const { watch, setValue } = useFormScope();
+  const lines = `${at}lines`;
+  return (
+    <>
+      <Row>
+        <FormDate name={`${at}effectiveFrom`} label="Effective from" hint="One revision per day. A future date starts later." required />
+        {at ? <FormText name={`${at}currency`} label="Currency" /> : <FormSelect name="reason" label="Reason" options={picks(PAY_REASON)} />}
+      </Row>
+      {template.length > 0 && <Template template={template} lines={lines} />}
+      <FormRows name={lines} label="Pay lines" rowTitle={(_, index) => `Pay line ${index + 1}`} newRow={emptyLine} addLabel="Add pay line" max={EMPLOYEE_LIMITS.componentsMax}>
+        {(nameOf) => (
+          <Stack spacing={1.5}>
+            <Row>
+              <FormText name={nameOf('label')} label="Pay line" />
+              <FormSelect name={nameOf('kind')} label="Type" options={picks(LINE_KIND)} onChange={(kind) => { if (kind !== 'earning') setValue(nameOf('targetLinked'), false); }} />
+            </Row>
+            <Row>
+              <FormNumber name={nameOf('amount')} label="Monthly amount" />
+              <FormCheckbox name={nameOf('targetLinked')} label="Linked to targets" disabled={watch(nameOf('kind')) !== 'earning'} />
+            </Row>
+          </Stack>
+        )}
+      </FormRows>
+      <Totals totals={payTotals(watch(lines))} />
+      <FormText name={`${at}note`} label="Note" multiline minRows={2} />
+    </>
   );
 }

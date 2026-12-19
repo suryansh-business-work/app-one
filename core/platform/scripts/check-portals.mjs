@@ -23,7 +23,7 @@ const SLUG = /^[a-z][a-z0-9-]{1,30}$/;
 const KEY = /^[a-z][a-zA-Z0-9]{0,30}$/;
 const OPTION = /^[a-z0-9][a-z0-9-]{0,40}$/;
 const ACTIONS = ['created', 'updated', 'deleted'];
-const SECTION_KINDS = ['overview', 'module', 'members', 'events', 'activity', 'custom'];
+const SECTION_KINDS = ['overview', 'module', 'members', 'events', 'activity', 'lists', 'custom'];
 const NUMERIC = ['number', 'currency'];
 const CHOICE = ['select', 'multiselect'];
 // The engine's def::MAX_MODULES and def::MAX_FIELDS.
@@ -63,6 +63,7 @@ function checkLinkField(portal, module, field, fw) {
   const isRef = field.type === 'ref';
   const isFile = field.type === 'file';
   if ((field.module !== undefined) !== isRef) fail(fw, 'module goes with ref fields (and they need one)');
+  if (field.maxLength !== undefined && (field.type !== 'longtext' || !Number.isInteger(field.maxLength) || field.maxLength < 1 || field.maxLength > 200_000)) fail(fw, 'maxLength goes with longtext fields and is 1 to 200000');
   if (!isFile && (field.accept !== undefined || field.maxSizeMb !== undefined || field.multiple !== undefined)) fail(fw, 'accept, maxSizeMb and multiple go with file fields');
   if (!isRef && !isFile) return;
   if (field.search) fail(fw, 'ref and file fields cannot be searched');
@@ -96,6 +97,7 @@ function checkModule(portal, module) {
     if (!FIELD_TYPES.includes(field.type)) fail(fw, `unknown type "${field.type}"`);
     if (!field.label) fail(fw, 'label is required');
     if (CHOICE.includes(field.type)) {
+      if (field.optionList !== undefined && !(portal.optionLists ?? []).some((l) => l.id === field.optionList)) fail(fw, `option list ${field.optionList} is not in optionLists`);
       if (!Array.isArray(field.options) || field.options.length < 2) fail(fw, 'choice fields need at least 2 options');
       const seen = new Set();
       for (const o of field.options ?? []) {
@@ -103,14 +105,16 @@ function checkModule(portal, module) {
         if (seen.has(o.value)) fail(fw, `duplicate option ${o.value}`);
         seen.add(o.value);
       }
-    } else if (field.options) fail(fw, 'only select and multiselect have options');
+    } else if (field.options || field.optionList) fail(fw, 'only select and multiselect have options');
     if (field.type === 'currency' && !/^[A-Z]{3}$/.test(field.currency ?? '')) fail(fw, 'currency fields need an ISO code');
     if (field.filter && !['select', 'multiselect', 'boolean', 'ref'].includes(field.type)) fail(fw, 'only select, multiselect, boolean and ref fields can be filters');
     if (field.search && !['text', 'longtext', 'email', 'phone', 'url'].includes(field.type)) fail(fw, 'only text-like fields can be searched');
     if (field.pattern) { try { new RegExp(field.pattern); } catch { fail(fw, 'pattern is not a valid regular expression'); } }
     if (field.defaultValue !== undefined) checkValue(fw, field, field.defaultValue);
+    if (field.private !== undefined && typeof field.private !== 'boolean') fail(fw, 'private must be true or false');
+    if (field.private && (field.filter || field.key === module.titleField)) fail(fw, 'a private field cannot be a filter or the title');
     checkLinkField(portal, module, field, fw);
-    for (const k of Object.keys(field)) if (!['key', 'label', 'type', 'help', 'required', 'options', 'pattern', 'patternMessage', 'defaultValue', 'list', 'search', 'filter', 'currency', 'module', 'accept', 'maxSizeMb', 'multiple'].includes(k)) fail(fw, `unknown property ${k}`);
+    for (const k of Object.keys(field)) if (!['key', 'label', 'type', 'help', 'required', 'options', 'optionList', 'pattern', 'patternMessage', 'defaultValue', 'list', 'search', 'filter', 'currency', 'module', 'accept', 'maxSizeMb', 'maxLength', 'multiple', 'private'].includes(k)) fail(fw, `unknown property ${k}`);
   }
   const title = module.fields?.find((f) => f.key === module.titleField);
   if (!title || !['text', 'email'].includes(title.type) || !title.required) fail(where, 'titleField must be a required text field');
@@ -130,6 +134,32 @@ function checkModule(portal, module) {
   for (const k of Object.keys(module)) if (!['id', 'name', 'singular', 'description', 'titleField', 'boardField', 'unique', 'defaultSort', 'fields', 'owner', 'writes'].includes(k)) fail(where, `unknown property ${k}`);
 }
 
+/** Gives every field with an `optionList` that list's options after its own, as the engine does. */
+export function fillOptions(portal) {
+  for (const m of portal.modules ?? []) for (const f of m.fields ?? []) {
+    const list = f.optionList && (portal.optionLists ?? []).find((l) => l.id === f.optionList);
+    if (list) f.options = [...(f.options ?? []), ...(list.options ?? [])];
+  }
+}
+
+// Choices an organization may make its own: portals with the same list id share what it made of them, by events.
+function checkLists(portal) {
+  const where = portal.id;
+  const lists = portal.optionLists ?? [];
+  const seen = new Set();
+  for (const l of lists) {
+    const lw = `${where} list ${l.id}`;
+    if (!SLUG.test(l.id ?? '') || seen.has(l.id)) fail(lw, 'use a kebab id of its own');
+    seen.add(l.id);
+    if (!l.name || !l.description) fail(lw, 'name and description are required');
+    if (!Array.isArray(l.options) || l.options.length < 2) fail(lw, 'use at least 2 options');
+    for (const o of l.options ?? []) if (Object.keys(o).some((k) => !['value', 'label'].includes(k))) fail(lw, `bad option ${JSON.stringify(o)}`);
+    if (!portal.modules.some((m) => m.fields.some((f) => f.optionList === l.id))) fail(lw, 'no field uses it');
+    for (const k of Object.keys(l)) if (!['id', 'name', 'description', 'options'].includes(k)) fail(lw, `unknown property ${k}`);
+  }
+  if ((portal.sections ?? []).some((s) => s.kind === 'lists') !== lists.length > 0) fail(where, 'a lists section goes with optionLists');
+}
+
 export function checkPortal(portal, app) {
   const where = portal.id ?? '?';
   if (portal.id !== app.id) fail(where, `id must be "${app.id}"`);
@@ -142,6 +172,7 @@ export function checkPortal(portal, app) {
     ids.add(m.id);
     checkModule(portal, m);
   }
+  checkLists(portal);
   const moduleOf = (id) => portal.modules.find((m) => m.id === id);
   for (const k of portal.kpis ?? []) {
     const kw = `${where} kpi ${k.id}`;
@@ -176,14 +207,24 @@ export function checkPortal(portal, app) {
     if (!['module', 'custom'].includes(s.kind) && s.module !== undefined) fail(where, `section ${s.id}: only module and custom sections name a module`);
     if (s.group !== undefined && (typeof s.group !== 'string' || !s.group.trim())) fail(where, `section ${s.id}: group must be a label`);
     if (s.admin !== undefined && typeof s.admin !== 'boolean') fail(where, `section ${s.id}: admin must be true or false`);
-    for (const k of Object.keys(s)) if (!['id', 'label', 'kind', 'module', 'group', 'admin'].includes(k)) fail(where, `section ${s.id}: unknown property ${k}`);
+    if (s.paths !== undefined && (s.kind !== 'custom' || !Array.isArray(s.paths) || s.paths.some((p) => !/^(POST )?[a-z][\w{}/-]*$/.test(p)))) fail(where, `section ${s.id}: paths are the routes of a custom page, without /o/{org}/`);
+    for (const k of Object.keys(s)) if (!['id', 'label', 'kind', 'module', 'group', 'admin', 'paths'].includes(k)) fail(where, `section ${s.id}: unknown property ${k}`);
     if (!SLUG.test(s.id ?? '') || !s.label) fail(where, `section ${s.id} needs a kebab id and a label`);
   }
   for (const m of portal.modules ?? []) if (!sections.some((s) => ['module', 'custom'].includes(s.kind) && s.module === m.id)) fail(where, `module ${m.id} has no section`);
   if (sections.some((s) => s.kind === 'events') !== (portal.store === 'audit')) fail(where, 'an events section goes with store "audit"');
   if (sections.some((s) => s.kind === 'activity') !== (portal.store === 'stats')) fail(where, 'an activity section goes with store "stats"');
   if (sections.some((s) => s.kind === 'members') && portal.id !== 'admin') fail(where, 'only the admin portal has a members section');
-  for (const k of Object.keys(portal)) if (!['id', 'name', 'description', 'modules', 'kpis', 'widgets', 'sections', 'subscribe', 'store', 'reactions'].includes(k)) fail(where, `unknown property ${k}`);
+  for (const k of Object.keys(portal)) if (!['id', 'name', 'description', 'modules', 'optionLists', 'kpis', 'widgets', 'sections', 'subscribe', 'store', 'reactions', 'tours'].includes(k)) fail(where, `unknown property ${k}`);
+  for (const [i, tour] of (portal.tours ?? []).entries()) {
+    const tw = `${where} tour ${tour.id ?? i + 1}`;
+    if (!SLUG.test(tour.id ?? '') || tour.id === 'start' || portal.tours.findIndex((o) => o.id === tour.id) !== i) fail(tw, 'needs a kebab id of its own (not "start")');
+    if (!tour.title || !tour.steps?.length) fail(tw, 'needs a title and steps');
+    for (const step of tour.steps ?? []) {
+      if (!step.title || !step.text) fail(tw, 'every step needs a title and a text');
+      if (step.section !== undefined && !sections.some((s) => s.id === step.section)) fail(tw, `unknown section ${step.section}`);
+    }
+  }
 }
 
 function sourceModule(portals, on) {
@@ -246,6 +287,7 @@ for (const app of catalog.apps) {
   if (!existsSync(file)) { fail(app.id, 'portal.json is missing'); continue; }
   let portal;
   try { portal = JSON.parse(readFileSync(file, 'utf8')); } catch (e) { fail(app.id, `invalid JSON: ${e.message}`); continue; }
+  fillOptions(portal);
   portals.set(app.id, portal);
   checkPortal(portal, app);
 }

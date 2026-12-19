@@ -1,34 +1,61 @@
 import { formatDistanceToNow } from 'date-fns';
+import { SOURCE_LANGUAGE, t, uiLanguage, uiLocale } from './i18n/texts.ts';
+import { dateText, dateTimeText, relativeText } from './i18n/formats.ts';
 import type { Field, ValueFormat } from './types.ts';
 
-/** Numbers, money and percentages in the viewer's locale. Percent values are fractions (0.25 → 25%). */
-export function formatValue(value: number | null | undefined, format: ValueFormat, currency = 'USD', compact = false): string {
+let currencyInUse = 'INR';
+
+/** The open organization's currency (set by the portal shell from the session). */
+export const orgCurrency = (): string => currencyInUse;
+export function setOrgCurrency(code: string): void {
+  currencyInUse = code;
+}
+
+/** "₹" for INR, "AED" for AED: what stands before an amount in a form. */
+export function currencySymbol(code: string = orgCurrency()): string {
+  try {
+    return new Intl.NumberFormat(uiLocale(), { style: 'currency', currency: code }).formatToParts(0).filter((part) => part.type === 'currency').map((part) => part.value).join('');
+  } catch {
+    return code;
+  }
+}
+
+/** A form label with the organization's currency: `Amount ({currency})` → "Amount (₹)". Call it while rendering. */
+export const moneyLabel = (label: string): string => label.replace('{currency}', currencySymbol());
+
+/**
+ * Numbers, money and percentages in the viewer's locale. Percent values are fractions (0.25 → 25%). A currency that came
+ * with a record may be no code at all: the amount then follows what was written.
+ */
+export function formatValue(value: number | null | undefined, format: ValueFormat, currency: string = orgCurrency(), compact = false): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '—';
-  if (format === 'percent') return new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 }).format(value);
+  if (format === 'percent') return new Intl.NumberFormat(uiLocale(), { style: 'percent', maximumFractionDigits: 1 }).format(value + 0);
   const options: Intl.NumberFormatOptions = format === 'currency'
     ? { style: 'currency', currency, maximumFractionDigits: compact ? 0 : 2 }
     : { maximumFractionDigits: 2 };
   if (compact && Math.abs(value) >= 10_000) Object.assign(options, { notation: 'compact', maximumFractionDigits: 1 });
-  return new Intl.NumberFormat(undefined, options).format(value);
+  const write = (how: Intl.NumberFormatOptions) => new Intl.NumberFormat(uiLocale(), how).format(value + 0); // -0, an empty sum, shows as 0
+  if (format !== 'currency' || /^[a-z]{3}$/i.test(currency)) return write(options);
+  return `${currency} ${write({ ...options, style: 'decimal', currency: undefined })}`.trim();
 }
 
 /** "15 Aug 2026" from YYYY-MM-DD, read as a local calendar date. */
 export function formatDate(value: string): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   if (!match) return value;
-  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
-  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(date);
+  return dateText(new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
 }
 
 export function formatDateTime(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+  return dateTimeText(date);
 }
 
 export function formatRelative(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
+  if ((uiLanguage()?.code ?? SOURCE_LANGUAGE) !== SOURCE_LANGUAGE) return relativeText(date);
   return formatDistanceToNow(date, { addSuffix: true });
 }
 
@@ -48,7 +75,7 @@ export function displayValue(field: Field, value: unknown): string {
     if (value.length === 0) return '—';
     return value.map((item) => (field.type === 'multiselect' ? optionLabel(field, String(item)) : String(item))).join(', ');
   }
-  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+  if (typeof value === 'boolean') return value ? t('Yes') : t('No');
   if (typeof value === 'number') return formatValue(value, field.type === 'currency' ? 'currency' : 'number', field.currency);
   const text = String(value);
   switch (field.type) {
@@ -69,7 +96,7 @@ export function formatBytes(bytes: number): string {
     value /= 1024;
     unit += 1;
   }
-  return `${new Intl.NumberFormat(undefined, { maximumFractionDigits: value < 10 ? 1 : 0 }).format(value)} ${units[unit]}`;
+  return `${new Intl.NumberFormat(uiLocale(), { maximumFractionDigits: value < 10 ? 1 : 0 }).format(value)} ${units[unit]}`;
 }
 
 /** Initials for an avatar: "Acme Corp" → "AC". */

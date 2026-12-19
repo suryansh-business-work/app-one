@@ -1,5 +1,5 @@
 /** A salary as its payslip: who, which month, days paid, earnings, deductions and net pay. Printable. */
-import { KeyValues, dates, formatDate, formatMoney, usePortal } from '@dashapp/platform-ui';
+import { DownloadButton, KeyValues, dates, formatDate, formatMoney, usePortal } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
@@ -7,7 +7,7 @@ import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import Divider from '@mui/material/Divider';
 import Stack from '@mui/material/Stack';
-import { num, parseJson, text, type Adjustment, type BreakdownLine, type Rec } from '../api.ts';
+import { hrApi, num, parseJson, text, type Adjustment, type BreakdownLine, type Rec } from '../api.ts';
 import { Amounts } from './parts.tsx';
 
 export function Payslip({ line, onClose }: Readonly<{ line: Rec; onClose: () => void }>) {
@@ -41,6 +41,7 @@ export function Payslip({ line, onClose }: Readonly<{ line: Rec; onClose: () => 
         </Stack>
       </DialogContent>
       <DialogActions>
+        <DownloadButton path={hrApi(org.slug, `payroll/lines/${line.id}/payslip`)} fileName={`payslip-${text(line, 'month')}-${text(line, 'employeeCode') || line.id}.pdf`}>Download PDF</DownloadButton>
         <Button color="inherit" onClick={() => window.print()}>Print</Button>
         <Button color="inherit" onClick={onClose}>Close</Button>
       </DialogActions>

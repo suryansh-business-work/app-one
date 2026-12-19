@@ -1,0 +1,97 @@
+# Tools next to DashApp: Redis (cache) with its UI, and SonarQube (code quality). Their own compose project at
+# /opt/dashapp-infra, set up by setup.sh and never touched by the deploy workflow: DashApp runs without them, and they
+# are updated without deploying DashApp. Passwords are in .env, made by setup.sh on the server.
+name: dashapp-infra
+
+services:
+  # A cache only: everything in it can be lost. No host port; the portals reach it as redis:6379 on DashApp's own network.
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "/etc/redis/redis.conf"]
+    volumes:
+      - ./redis.conf:/etc/redis/redis.conf:ro
+      - redis-data:/data
+    networks:
+      tools:
+      platform:
+        aliases: [redis]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+    mem_limit: 384m
+    security_opt: ["no-new-privileges:true"]
+
+  # redis.dashapp.cloud, only behind Nginx's password.
+  redis-ui:
+    image: ghcr.io/joeferner/redis-commander:latest
+    restart: unless-stopped
+    depends_on: { redis: { condition: service_healthy } }
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    ports: ["127.0.0.1:9201:8081"]
+    networks: [tools]
+    mem_limit: 192m
+    security_opt: ["no-new-privileges:true"]
+
+  sonar-db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: sonar
+      POSTGRES_PASSWORD: ${SONAR_DB_PASSWORD}
+      POSTGRES_DB: sonarqube
+    volumes: ["sonar-db:/var/lib/postgresql/data"]
+    networks: [sonar]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sonar -d sonarqube"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    mem_limit: 768m
+
+  # sonarqube.dashapp.cloud. Small heaps and one processor: this server also runs production.
+  sonarqube:
+    image: sonarqube:26.10.0.133078-community
+    restart: unless-stopped
+    depends_on: { sonar-db: { condition: service_healthy } }
+    environment:
+      SONAR_JDBC_URL: jdbc:postgresql://sonar-db:5432/sonarqube
+      SONAR_JDBC_USERNAME: sonar
+      SONAR_JDBC_PASSWORD: ${SONAR_DB_PASSWORD}
+      SONAR_CORE_SERVERBASEURL: https://sonarqube.dashapp.cloud
+      SONAR_WEB_JAVAOPTS: -Xmx512m -Xms128m -XX:+HeapDumpOnOutOfMemoryError
+      SONAR_CE_JAVAOPTS: -Xmx768m -Xms128m -XX:+HeapDumpOnOutOfMemoryError
+      SONAR_SEARCH_JAVAOPTS: -Xmx512m -Xms512m -XX:MaxDirectMemorySize=256m -XX:+HeapDumpOnOutOfMemoryError
+      SONAR_TELEMETRY_ENABLE: "false"
+    ports: ["127.0.0.1:9200:9000"]
+    volumes:
+      - sonar-data:/opt/sonarqube/data
+      - sonar-extensions:/opt/sonarqube/extensions
+      - sonar-logs:/opt/sonarqube/logs
+    networks: [sonar]
+    ulimits: { nofile: { soft: 65536, hard: 65536 } }
+    mem_limit: 2816m
+    cpus: 1.25
+    # When memory runs out, this goes before DashApp does.
+    oom_score_adj: 800
+
+networks:
+  tools:
+  sonar:
+  platform:
+    name: dashapp_platform
+    external: true
+
+volumes:
+  redis-data:
+  sonar-db:
+  sonar-data:
+  sonar-extensions:
+  sonar-logs:

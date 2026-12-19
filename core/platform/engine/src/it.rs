@@ -1,14 +1,25 @@
 //! Integration tests against a real MongoDB (`TEST_MONGODB_URI`, default the local replica set). Each test uses its
 //! own database and drops it at the end. Events are exercised through `events::handle`, without RabbitMQ.
 
+mod access;
 mod blocks;
 mod blocks_data;
 mod blocks_send;
+mod bulk;
+mod cache;
+mod definitions;
+mod guards;
+mod i18n;
 mod mcp;
+mod mcp_people;
+mod outside;
 mod portals;
+mod setup;
 
 use crate::auth::Auth;
 use crate::events::{self, Envelope, EventStatus, OUTBOX};
+use crate::records::{Actor, Outcome};
+use crate::testdata::SAMPLE;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use mongodb::bson::{Document, doc};
@@ -168,6 +179,39 @@ async fn records_flow_end_to_end() {
     ] {
         assert!(kinds.contains(&k.to_owned()), "{k} missing");
     }
+    h.drop().await;
+}
+
+#[tokio::test]
+async fn changes_at_the_same_moment_are_a_conflict_and_never_an_error() {
+    let h = Harness::new(SAMPLE, false, true).await;
+    let (records, me) = (&h.records, Actor::person("asha@acme.com"));
+    let values = |name: String| json!({ "name": name, "stage": "new" });
+    let first = values("Deal".into());
+    let first = first.as_object().unwrap();
+    let deal = records.create("demo", "deals", first, None, &me).await;
+    let deal = deal.unwrap_or_else(|e| panic!("{}", e.message));
+    for round in 1..=5 {
+        let change = |n: i32| {
+            let (id, me, values) = (&deal.id, &me, values(format!("Deal {round} {n}")));
+            async move {
+                let values = values.as_object().unwrap();
+                records
+                    .update("demo", "deals", id, values, round, me)
+                    .await
+                    .unwrap_or_else(|e| panic!("{}", e.message))
+            }
+        };
+        let all = futures::future::join_all((0..8).map(change)).await;
+        let done = all.iter().filter(|o| matches!(o, Outcome::Done(_)));
+        assert_eq!(done.count(), 1, "round {round}");
+        assert!(!all.iter().any(|o| matches!(o, Outcome::NotFound)));
+    }
+    let drop = || records.set_deleted("demo", "deals", &deal.id, true, None, &me);
+    let all = futures::future::join_all((0..6).map(|_| drop())).await;
+    let done = all.iter().filter(|o| matches!(o, Ok(Outcome::Done(_))));
+    assert_eq!(done.count(), 1);
+    assert!(all.iter().all(Result::is_ok));
     h.drop().await;
 }
 

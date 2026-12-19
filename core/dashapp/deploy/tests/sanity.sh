@@ -85,6 +85,7 @@ PORTAL_HOSTS=""
 PORTAL_IDS=$(jq -r '.apps[].id' "$CATALOG" 2>/dev/null || node -e 'for (const a of require(process.argv[1]).apps) console.log(a.id)' "$(cd "$(dirname "$CATALOG")" && pwd)/apps.json")
 for id in $PORTAL_IDS; do
   host="$id.dashapp.cloud"
+  if ! getent ahostsv4 "$host" >/dev/null; then echo "SKIP  $host has no DNS record yet"; continue; fi
   PORTAL_HOSTS="$PORTAL_HOSTS $host"
   check "$host page 200"                     test "$(code "https://$host/")" = 200
   check "$host health ok, database and events ok" bash -c "curl -s -m 15 'https://$host/health' | grep -q '\"status\":\"ok\",\"database\":\"ok\",\"events\":\"ok\"'"

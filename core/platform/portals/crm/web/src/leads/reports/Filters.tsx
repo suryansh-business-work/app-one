@@ -1,5 +1,5 @@
 /**
- * The filters of the leads dashboard and funnel (Duncit `forms/lead-funnel-filters`): From, To (To not before From),
+ * The filters of the leads dashboard and funnel: From, To (To not before From),
  * source (with "Any source"), city, assignee (with "Anyone") and, on the dashboard, priority. Apply sends only the
  * filters that are set.
  */

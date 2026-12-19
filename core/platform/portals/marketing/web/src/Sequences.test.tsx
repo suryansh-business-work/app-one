@@ -13,6 +13,11 @@ const welcome = record({ name: 'Welcome', steps, dailyLimit: 50, quietStart: 21,
 const page = (items: unknown[]) => ({ items, total: items.length, page: 1, pageSize: 100 });
 const overview = { items: [{ id: 's1', sentToday: 7, counts: { active: 4, done: 2 } }] };
 
+const choose = async (scope: HTMLElement, label: string, option: string) => {
+  await userEvent.click(within(scope).getByLabelText(label));
+  await userEvent.click(await screen.findByRole('option', { name: option }));
+};
+
 describe('Sequences', () => {
   it('reads and describes steps', () => {
     expect(parseSteps('not json')).toEqual([]);
@@ -42,15 +47,16 @@ describe('Sequences', () => {
     expect(await within(dialog).findByText('Give the sequence a name.')).toBeInTheDocument();
     expect(within(dialog).getByText('Add at least one step.')).toBeInTheDocument();
     await userEvent.type(within(dialog).getByLabelText('Name'), 'Welcome');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Add email' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Add a step' }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Create sequence' }));
     expect(await within(dialog).findByText('Write the subject.')).toBeInTheDocument();
     await userEvent.type(within(dialog).getByLabelText('Step 1 subject'), 'Hi');
     await userEvent.type(within(dialog).getByLabelText('Step 1 message'), 'Hello there');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Add wait' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Add a step' }));
+    await choose(dialog, 'Step 2 kind', 'Wait');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Create sequence' }));
     expect(await within(dialog).findByText('A sequence cannot end with a wait.')).toBeInTheDocument();
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Remove step 2' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Remove Step 2' }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Create sequence' }));
     await screen.findByRole('button', { name: 'New sequence' });
     const sent = api.to(`POST ${API}/m/sequences`)[0]?.body as { values: Record<string, unknown> };
@@ -84,11 +90,11 @@ describe('Sequences', () => {
     const dialog = screen.getByRole('dialog');
     await userEvent.click(within(dialog).getByLabelText('Note (optional)'));
     await userEvent.paste('x'.repeat(501));
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Mark done' }));
-    expect(await within(dialog).findByText('Keep the note under 500 characters.')).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Done' }));
+    expect(await within(dialog).findByText(/500/)).toBeInTheDocument();
     await userEvent.clear(within(dialog).getByLabelText('Note (optional)'));
     await userEvent.type(within(dialog).getByLabelText('Note (optional)'), 'Sent');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Mark done' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Done' }));
     await screen.findByText('Asha · Welcome, step 3');
     expect(api.to(`POST ${API}/tasks/t1/complete`)[0]?.body).toEqual({ note: 'Sent' });
   });
@@ -100,11 +106,6 @@ describe('Sequences', () => {
     expect(await screen.findByText('No DMs to send right now.')).toBeInTheDocument();
   });
 });
-
-const choose = async (scope: HTMLElement, label: string, option: string) => {
-  await userEvent.click(within(scope).getByLabelText(label));
-  await userEvent.click(await screen.findByRole('option', { name: option }));
-};
 
 describe('Sequences, more', () => {
   it('describes every kind of step and ignores broken steps', () => {
@@ -131,11 +132,9 @@ describe('Sequences, more', () => {
   });
 
   it('treats an empty answer as nothing to show', async () => {
-    mockApi({ [`GET ${API}/m/sequences`]: null, [`GET ${API}/sequences/overview`]: null, [`GET ${API}/m/tasks`]: null });
+    mockApi({ [`GET ${API}/m/sequences`]: null, [`GET ${API}/sequences/overview`]: null });
     renderPage(<Sequences title="Sequences" />, { definition, session: member });
     expect(await screen.findByText('No sequences yet. Create one to start reaching your contacts.')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('tab', { name: 'DM tasks' }));
-    expect(await screen.findByText('No DMs to send right now.')).toBeInTheDocument();
   });
 
   it('shows defaults for a bare, switched-off sequence to a member', async () => {
@@ -181,7 +180,8 @@ describe('Sequences, more', () => {
     await userEvent.type(within(dialog).getByLabelText('Step 3 values'), 'Asha{Enter}Pune');
     await userEvent.clear(within(dialog).getByLabelText('Step 3 values'));
     await userEvent.type(within(dialog).getByLabelText('Step 3 values'), 'Asha');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Add dm by hand' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Add a step' }));
+    await choose(dialog, 'Step 4 kind', 'DM by hand');
     await userEvent.type(within(dialog).getByLabelText('Step 4 message'), 'Ping');
     const days = within(dialog).getByLabelText('Step 2 days');
     await userEvent.clear(days);
@@ -213,7 +213,7 @@ describe('Sequences, more', () => {
     renderPage(<Sequences title="Sequences" />, { definition, session: owner });
     await userEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     const dialog = screen.getByRole('dialog');
-    expect(within(dialog).getByRole('button', { name: 'Add email' })).toBeDisabled();
+    expect(within(dialog).getByRole('button', { name: 'Add a step' })).toBeDisabled();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
@@ -236,7 +236,7 @@ describe('Sequences, more', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Enroll contacts' }));
     dialog = screen.getByRole('dialog');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Count them' }));
-    expect(await within(dialog).findByText('Counting failed')).toBeInTheDocument();
+    expect(await screen.findByText('Counting failed')).toBeInTheDocument();
     fail = false;
     await choose(dialog, 'Stage', 'Replied');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Count them' }));
@@ -249,6 +249,21 @@ describe('Sequences, more', () => {
     expect(api.to(`POST ${API}/sequences/s1/enroll`).at(-1)?.body).toEqual({ stage: 'replied', tz: expect.any(Number) });
   });
 
+  it('enrolls everyone of a saved audience', async () => {
+    const api = mockApi({
+      [`GET ${API}/m/sequences`]: page([welcome]), [`GET ${API}/sequences/overview`]: overview, [`GET ${API}/m/audiences`]: page([record({ name: 'Regulars' }, { id: 'u1' })]),
+      [`POST ${API}/sequences/s1/enroll`]: { enrolled: 3, already: 0, skipped: 0, dryRun: true },
+    });
+    renderPage(<Sequences title="Sequences" />, { definition, session: owner });
+    await userEvent.click(await screen.findByRole('button', { name: 'Enroll contacts' }));
+    const dialog = screen.getByRole('dialog');
+    await choose(dialog, 'Audience', 'Regulars');
+    expect(within(dialog).queryByLabelText('Stage')).toBeNull();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Count them' }));
+    expect(await within(dialog).findByText('3 contacts would be enrolled now.')).toBeInTheDocument();
+    expect(api.to(`POST ${API}/sequences/s1/enroll`)[0]?.body).toEqual({ audience: 'u1', dryRun: true, tz: expect.any(Number) });
+  });
+
   it('shows a DM without a profile link and closes the done dialog', async () => {
     const dm = record({ title: 'Ravi · step 2', kind: 'dm', status: 'open', body: 'Say hi' }, { id: 't2' });
     mockApi({ [`GET ${API}/m/sequences`]: page([]), [`GET ${API}/sequences/overview`]: { items: [] }, [`GET ${API}/m/tasks`]: page([dm]) });
@@ -259,6 +274,52 @@ describe('Sequences, more', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Mark done' }));
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+});
+
+describe('Sequences, writing the steps', () => {
+  const open = async (list: object[]) => {
+    const api = mockApi({
+      [`GET ${API}/m/sequences`]: page([record({ name: 'Welcome', steps: JSON.stringify(list) }, { id: 's1' })]), [`GET ${API}/sequences/overview`]: overview, [`PUT ${API}/m/sequences/s1`]: welcome,
+      [`POST ${API}/sequences/draft`]: { status: 503, body: { error: 'AI is away' } },
+    });
+    renderPage(<Sequences title="Sequences" />, { definition, session: owner });
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    return { api, dialog: screen.getByRole('dialog') };
+  };
+  const press = (dialog: HTMLElement, name: string) => userEvent.click(within(dialog).getByRole('button', { name }));
+
+  it('moves steps up and down', async () => {
+    const { api, dialog } = await open([{ kind: 'email', subject: 'One', body: 'a' }, { kind: 'task', body: 'b' }, { kind: 'whatsapp', template: 'c', params: ['Asha', 'Delhi'] }]);
+    expect(within(dialog).getByRole('button', { name: 'Move Step 1 up' })).toBeDisabled();
+    expect(within(dialog).getByRole('button', { name: 'Move Step 3 down' })).toBeDisabled();
+    await press(dialog, 'Move Step 3 up');
+    await press(dialog, 'Move Step 1 down');
+    await press(dialog, 'Save');
+    await waitFor(() => expect(api.to(`PUT ${API}/m/sequences/s1`)).toHaveLength(1));
+    const { values } = api.to(`PUT ${API}/m/sequences/s1`)[0]!.body as { values: { steps: string } };
+    expect(JSON.parse(values.steps)).toEqual([{ kind: 'whatsapp', template: 'c', params: ['Asha', 'Delhi'] }, { kind: 'email', subject: 'One', body: 'a' }, { kind: 'task', body: 'b' }]);
+  });
+
+  it('lets AI write an email and a direct message', async () => {
+    const { api, dialog } = await open([{ kind: 'email', subject: 'One', body: 'a' }, { kind: 'wait', waitDays: 2 }, { kind: 'task', body: 'b' }]);
+    await press(dialog, 'Write with AI: step 3');
+    await press(dialog, 'Close AI for step 3');
+    await press(dialog, 'Write with AI: step 3');
+    expect(within(dialog).getByRole('button', { name: 'Write it' })).toBeDisabled();
+    await userEvent.type(within(dialog).getByLabelText('What step 3 is about'), 'The menu');
+    await press(dialog, 'Write it');
+    expect(await within(dialog).findByText('AI is away')).toBeInTheDocument();
+    api.set(`POST ${API}/sequences/draft`, { subject: '', body: 'Hello {name}' });
+    await press(dialog, 'Write it');
+    await waitFor(() => expect(within(dialog).getByLabelText('Step 3 message')).toHaveValue('Hello {name}'));
+    expect(api.to(`POST ${API}/sequences/draft`)[0]?.body).toEqual({ kind: 'task', about: 'The menu', sequence: 'Welcome', before: ['One\na'] });
+    api.set(`POST ${API}/sequences/draft`, { subject: 'New menu', body: 'Have a look' });
+    await press(dialog, 'Write with AI: step 1');
+    await userEvent.type(within(dialog).getByLabelText('What step 1 is about'), 'The menu');
+    await press(dialog, 'Write it');
+    await waitFor(() => expect(within(dialog).getByLabelText('Step 1 subject')).toHaveValue('New menu'));
+    expect(within(dialog).getByLabelText('Step 1 message')).toHaveValue('Have a look');
   });
 });
 

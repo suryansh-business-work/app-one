@@ -1,0 +1,136 @@
+{
+  "id": "mcp",
+  "name": "MCP",
+  "description": "Connect Claude, ChatGPT and other AI apps to the portals: setup guides, connected apps, the tools they may use, limits, usage and a log of every call.",
+  "modules": [
+    {
+      "id": "connections",
+      "name": "Connections",
+      "singular": "Connection",
+      "description": "AI apps and personal tokens people use with the portals.",
+      "titleField": "name",
+      "writes": "extension",
+      "owner": "person",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [
+        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
+        {
+          "key": "kind",
+          "label": "Kind",
+          "type": "select",
+          "options": [
+            { "value": "app", "label": "AI app" },
+            { "value": "token", "label": "Personal token" }
+          ],
+          "required": true,
+          "list": true,
+          "filter": true
+        },
+        { "key": "person", "label": "Person", "type": "email", "required": true, "list": true, "search": true },
+        { "key": "portals", "label": "Portals", "type": "tags", "required": true, "list": true },
+        {
+          "key": "access",
+          "label": "May",
+          "type": "select",
+          "options": [
+            { "value": "read", "label": "Read" },
+            { "value": "write", "label": "Read and change" }
+          ],
+          "required": true,
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "options": [
+            { "value": "active", "label": "Active" },
+            { "value": "expired", "label": "Expired" },
+            { "value": "revoked", "label": "Removed" }
+          ],
+          "required": true,
+          "list": true,
+          "filter": true
+        },
+        { "key": "expiresAt", "label": "Works until", "type": "datetime", "list": true },
+        { "key": "returnsTo", "label": "Signs in through", "type": "text", "help": "Where the AI app sends people back after they allow it." },
+        { "key": "endedBy", "label": "Removed by", "type": "text" },
+        { "key": "endedWhy", "label": "Why it ended", "type": "text" }
+      ]
+    }
+  ],
+  "kpis": [
+    {
+      "id": "apps",
+      "label": "Connected AI apps",
+      "module": "connections",
+      "kind": "count",
+      "where": [
+        { "field": "status", "op": "eq", "value": "active" },
+        { "field": "kind", "op": "eq", "value": "app" }
+      ],
+      "format": "number",
+      "hint": "AI apps that work now",
+      "featured": true
+    },
+    {
+      "id": "tokens",
+      "label": "Personal tokens",
+      "module": "connections",
+      "kind": "count",
+      "where": [
+        { "field": "status", "op": "eq", "value": "active" },
+        { "field": "kind", "op": "eq", "value": "token" }
+      ],
+      "format": "number",
+      "hint": "Tokens that work now",
+      "featured": true
+    },
+    {
+      "id": "writers",
+      "label": "May change data",
+      "module": "connections",
+      "kind": "ratio",
+      "where": [
+        { "field": "status", "op": "eq", "value": "active" },
+        { "field": "access", "op": "eq", "value": "write" }
+      ],
+      "of": [{ "field": "status", "op": "eq", "value": "active" }],
+      "format": "percent",
+      "hint": "Share of active connections that may change data",
+      "featured": true
+    }
+  ],
+  "widgets": [
+    {
+      "id": "by-status",
+      "title": "Connections by status",
+      "module": "connections",
+      "kind": "group",
+      "field": "status",
+      "chart": "doughnut",
+      "description": "Active, expired and removed connections.",
+      "featured": true
+    },
+    {
+      "id": "by-portal",
+      "title": "Connections by portal",
+      "module": "connections",
+      "kind": "group",
+      "field": "portals",
+      "chart": "bar",
+      "description": "The portals AI apps are connected to."
+    }
+  ],
+  "sections": [
+    { "id": "overview", "label": "Overview", "kind": "overview" },
+    { "id": "connect", "label": "Connect an AI app", "kind": "custom", "group": "Connect" },
+    { "id": "connections", "label": "Connected apps", "kind": "custom", "group": "Connect", "module": "connections" },
+    { "id": "tokens", "label": "Personal tokens", "kind": "custom", "group": "Connect" },
+    { "id": "tools", "label": "Tools", "kind": "custom", "group": "Use" },
+    { "id": "calls", "label": "Calls", "kind": "custom", "group": "Use" },
+    { "id": "settings", "label": "Settings", "kind": "custom", "group": "Rules" }
+  ],
+  "reactions": []
+}

@@ -1,29 +1,35 @@
 /** One employee: overview, job, pay, bank, leave, targets and history, with the actions HR takes on the record. */
-import { Card, KeyValues, StatusChip, dates, errorMessage, formatDate, formatDateTime, formatMoney, useApi } from '@dashapp/platform-ui';
+import { Card, KeyValues, StatusChip, UrlTabs, dates, errorMessage, formatDate, formatDateTime, formatMoney, sectionPath, useApi, useChoices } from '@dashapp/platform-ui';
 import ArrowBack from '@mui/icons-material/ArrowBack';
 import Alert from '@mui/material/Alert';
+import Avatar from '@mui/material/Avatar';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
+import Link from '@mui/material/Link';
 import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
 import ListItemText from '@mui/material/ListItemText';
 import Stack from '@mui/material/Stack';
-import Tab from '@mui/material/Tab';
-import Tabs from '@mui/material/Tabs';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
+import { Link as RouterLink } from 'react-router-dom';
 import { hrApi, hrDelete, num, parseJson, text, type CompLine, type HistoryDetail, type Profile as ProfileData, type Rec } from '../api.ts';
 import { Loaded } from '../common.tsx';
 import { RevealNumber } from '../bank/Reveal.tsx';
 import { AdjustDialog } from '../leave/AdjustDialog.tsx';
 import { BalanceTable } from '../leave/BalanceTable.tsx';
-import { EMPLOYMENT, EXIT_TYPE, HISTORY, LEAVE_STATUS, LEAVE_TONE, LEAVE_TYPE, LINE_KIND, PAY_REASON, STATUS, STATUS_TONE, label } from '../labels.ts';
+import { HISTORY, LEAVE_STATUS, LEAVE_TONE, JOB_REASON, LINE_KIND, PAY_REASON, STATUS, STATUS_TONE, WEEKDAYS, label } from '../labels.ts';
 import { BankDialog, CancelExitDialog, ExitDialog, JobDialog, PayDialog, PersonalDialog, RehireDialog } from './dialogs.tsx';
+import { AboutDialog, WorkDialog } from './DetailDialogs.tsx';
+import { WORK_FROM, WORK_TIME, type Details } from './details.ts';
 import { useEmployees, useSettings } from './fields.tsx';
+import { photoUrl } from './photo.ts';
 
-type Dialog = 'personal' | 'job' | 'pay' | 'bank' | 'exit' | 'cancel-exit' | 'rehire' | 'adjust' | null;
-const TABS = ['Overview', 'Job', 'Pay', 'Bank & IDs', 'Leave', 'Targets', 'History'] as const;
+type Dialog = 'personal' | 'job' | 'pay' | 'bank' | 'exit' | 'cancel-exit' | 'rehire' | 'adjust' | 'work' | 'about' | null;
+
+/** Someone else's name, opening their profile. */
+const PersonLink = ({ id, name }: Readonly<{ id: string; name: string }>) => <Link component={RouterLink} to={`?employee=${encodeURIComponent(id)}`}>{name}</Link>;
 
 type Props = Readonly<{ org: string; id: string; canAct: boolean; onBack: () => void }>;
 
@@ -39,20 +45,21 @@ export function Profile({ org, id, canAct, onBack }: Props) {
 
 function ProfileBody({ org, profile, canAct, reload }: Readonly<{ org: string; profile: ProfileData; canAct: boolean; reload: () => void }>) {
   const e = profile.employee;
-  const [tab, setTab] = useState(0);
   const [dialog, setDialog] = useState<Dialog>(null);
   const settings = useSettings(org, canAct);
   // The pay form starts from the salary template, so it opens once the settings are in (or failed to load).
   const settingsReady = settings.data !== null || settings.error !== null;
-  const employees = useEmployees(org, dialog === 'job');
+  const working = useEmployees(org, dialog === 'job' || dialog === 'exit' || dialog === 'rehire').filter((m) => m.id !== e.id && m.values.status !== 'exited');
   const status = text(e, 'status');
   const close = () => setDialog(null);
   const done = () => { setDialog(null); reload(); };
   const base = { org, employee: e, onClose: close, onDone: done };
+  const lists = { managers: working, departments: settings.departments, locations: settings.locations };
 
   return (
     <Stack spacing={2}>
       <Stack direction="row" sx={{ alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+        <Avatar src={photoUrl(org, e.id, profile.details.photo)} alt="" aria-hidden sx={{ width: 56, height: 56 }}>{text(e, 'name').slice(0, 1)}</Avatar>
         <Box sx={{ flexGrow: 1 }}>
           <Typography variant="h1">{text(e, 'name')}</Typography>
           <Typography variant="body2" color="text.secondary">
@@ -67,6 +74,8 @@ function ProfileBody({ org, profile, canAct, reload }: Readonly<{ org: string; p
           {status !== 'exited' && <>
             <Button size="small" variant="outlined" color="inherit" onClick={() => setDialog('personal')}>Edit personal details</Button>
             <Button size="small" variant="outlined" color="inherit" onClick={() => setDialog('job')}>Change job</Button>
+            <Button size="small" variant="outlined" color="inherit" onClick={() => setDialog('work')}>Work arrangement</Button>
+            <Button size="small" variant="outlined" color="inherit" onClick={() => setDialog('about')}>Photo and bio</Button>
             <Button size="small" variant="outlined" color="inherit" onClick={() => setDialog('pay')}>Revise pay</Button>
             <Button size="small" variant="outlined" color="inherit" onClick={() => setDialog('bank')}>Edit bank details</Button>
             <Button size="small" variant="outlined" color="inherit" onClick={() => setDialog('adjust')}>Adjust leave</Button>
@@ -76,49 +85,72 @@ function ProfileBody({ org, profile, canAct, reload }: Readonly<{ org: string; p
           {status === 'exited' && <Button size="small" variant="outlined" color="inherit" onClick={() => setDialog('rehire')}>Rehire</Button>}
         </Stack>
       )}
-      <Tabs value={tab} onChange={(_, v: number) => setTab(v)} variant="scrollable" allowScrollButtonsMobile>
-        {TABS.map((t) => <Tab key={t} label={t} />)}
-      </Tabs>
-      {tab === 0 && <OverviewTab profile={profile} />}
-      {tab === 1 && <JobTab profile={profile} />}
-      {tab === 2 && <PayTab org={org} profile={profile} canAct={canAct} reload={reload} />}
-      {tab === 3 && <BankTab employee={e} />}
-      {tab === 4 && <LeaveTab profile={profile} />}
-      {tab === 5 && <TargetsTab targets={profile.targets} />}
-      {tab === 6 && <HistoryTab history={profile.history} />}
+      <UrlTabs label={`About ${text(e, 'name')}`} items={[
+        { value: 'overview', label: 'Overview', content: <OverviewTab org={org} profile={profile} /> },
+        { value: 'job', label: 'Job', content: <JobTab profile={profile} /> },
+        { value: 'pay', label: 'Pay', content: <PayTab org={org} profile={profile} canAct={canAct} reload={reload} /> },
+        { value: 'bank', label: 'Bank & IDs', content: <BankTab employee={e} /> },
+        { value: 'leave', label: 'Leave', content: <LeaveTab profile={profile} /> },
+        { value: 'targets', label: 'Targets', content: <TargetsTab targets={profile.targets} /> },
+        { value: 'history', label: 'History', content: <HistoryTab history={profile.history} /> },
+      ]} />
 
       {dialog === 'personal' && <PersonalDialog {...base} />}
-      {dialog === 'job' && <JobDialog {...base} managers={employees.filter((m) => m.values.status !== 'exited')} departments={settings.departments} locations={settings.locations} />}
-      {dialog === 'pay' && settingsReady && <PayDialog {...base} template={settings.template} />}
+      {dialog === 'work' && <WorkDialog {...base} details={profile.details} />}
+      {dialog === 'about' && <AboutDialog {...base} details={profile.details} />}
+      {dialog === 'job' && <JobDialog {...base} {...lists} />}
+      {dialog === 'pay' && settingsReady && <PayDialog {...base} template={settings.template} revisions={profile.compensation} />}
       {dialog === 'bank' && <BankDialog {...base} />}
-      {dialog === 'exit' && <ExitDialog {...base} />}
+      {dialog === 'exit' && <ExitDialog {...base} managers={working} reports={profile.reports.length} />}
       {dialog === 'cancel-exit' && <CancelExitDialog {...base} />}
-      {dialog === 'rehire' && <RehireDialog {...base} />}
+      {dialog === 'rehire' && <RehireDialog {...base} {...lists} />}
       {dialog === 'adjust' && <AdjustDialog org={org} year={profile.balances?.year ?? Number(dates.todayKey().slice(0, 4))} employee={{ id: e.id, name: text(e, 'name') }} onClose={close} onDone={done} />}
     </Stack>
   );
 }
 
-function OverviewTab({ profile }: Readonly<{ profile: ProfileData }>) {
-  const e = profile.employee;
+function OverviewTab({ org, profile }: Readonly<{ org: string; profile: ProfileData }>) {
+  const exits = useChoices('employees', 'exitType');
+  const genders = useChoices('employees', 'gender');
+  const { employee: e, details } = profile;
   return (
     <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 1.5 }}>
       <Card title="Personal details">
         <KeyValues items={[
           ['Work email', text(e, 'email')], ['Personal email', text(e, 'personalEmail')], ['Phone', text(e, 'phone')],
-          ['Date of birth', text(e, 'dateOfBirth') && formatDate(text(e, 'dateOfBirth'))], ['Address', text(e, 'address')],
-          ['Emergency contact', text(e, 'emergencyContact')],
+          ['Date of birth', text(e, 'dateOfBirth') && formatDate(text(e, 'dateOfBirth'))], ['Gender', genders.label(e.values.gender)],
+          ['Address', text(e, 'address')], ['Permanent address', text(e, 'permanentAddress')], ['Emergency contact', text(e, 'emergencyContact')],
         ]} />
       </Card>
       <Card title="Direct reports">
         {profile.reports.length === 0 ? <Typography variant="body2" color="text.secondary">No one reports to this person.</Typography> : (
-          <List dense disablePadding>{profile.reports.map((r) => <ListItem key={r.id} disableGutters><ListItemText primary={r.name} secondary={r.jobTitle ?? undefined} /></ListItem>)}</List>
+          <List dense disablePadding>{profile.reports.map((r) => <ListItem key={r.id} disableGutters><ListItemText primary={<PersonLink id={r.id} name={r.name} />} secondary={r.jobTitle ?? undefined} /></ListItem>)}</List>
         )}
       </Card>
+      {profile.seats.length > 0 && (
+        <Card title="On the org chart">
+          <List dense disablePadding>
+            {profile.seats.map((seat) => (
+              <ListItem key={seat.id} disableGutters>
+                <ListItemText primary={<Link variant="body2" component={RouterLink} to={`${sectionPath(org, 'org-chart')}?structure=${encodeURIComponent(seat.structure.id)}&seat=${encodeURIComponent(seat.id)}`}>{seat.title}</Link>}
+                  secondary={seat.structure.name} />
+              </ListItem>
+            ))}
+          </List>
+        </Card>
+      )}
+      {(details.bio || details.links.length > 0) && (
+        <Card title="About">
+          <Stack spacing={1}>
+            {details.bio && <Typography variant="body2" sx={{ whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}>{details.bio}</Typography>}
+            {details.links.map((l) => <Link key={l.url} variant="body2" href={l.url} target="_blank" rel="noopener noreferrer">{l.label}</Link>)}
+          </Stack>
+        </Card>
+      )}
       {text(e, 'exitDate') && (
         <Card title="Exit">
           <KeyValues items={[
-            ['Exit type', label(EXIT_TYPE, e.values.exitType)], ['Resignation date', text(e, 'resignationDate') && formatDate(text(e, 'resignationDate'))],
+            ['Exit type', exits.label(e.values.exitType)], ['Resignation date', text(e, 'resignationDate') && formatDate(text(e, 'resignationDate'))],
             ['Last working day', formatDate(text(e, 'exitDate'))], ['Reason', text(e, 'exitReason')],
             ['Eligible for rehire', e.values.eligibleForRehire === true ? 'Yes' : e.values.eligibleForRehire === false ? 'No' : ''],
           ]} />
@@ -129,14 +161,32 @@ function OverviewTab({ profile }: Readonly<{ profile: ProfileData }>) {
 }
 
 function JobTab({ profile }: Readonly<{ profile: ProfileData }>) {
+  const employment = useChoices('employees', 'employmentType');
   const e = profile.employee;
   return (
-    <Card title="Job">
+    <Stack spacing={1.5}>
+      <Card title="Job">
       <KeyValues items={[
         ['Job title', text(e, 'jobTitle')], ['Department', text(e, 'department')], ['Work location', text(e, 'location')],
-        ['Reports to', profile.manager?.name ?? ''], ['Employment type', label(EMPLOYMENT, e.values.employmentType)],
+        ['Reports to', profile.manager ? <PersonLink id={profile.manager.id} name={profile.manager.name} /> : ''], ['Employment type', employment.label(e.values.employmentType)],
         ['Date of joining', text(e, 'joinDate') && formatDate(text(e, 'joinDate'))], ['Probation ends', text(e, 'probationEndDate') && formatDate(text(e, 'probationEndDate'))],
         ['Notice period (days)', num(e, 'noticePeriodDays') ?? ''],
+      ]} />
+    </Card>
+    <WorkCard details={profile.details} />
+    </Stack>
+  );
+}
+
+function WorkCard({ details: d }: Readonly<{ details: Details }>) {
+  const countries = useChoices('holidays', 'countries');
+  return (
+    <Card title="Work arrangement">
+      <KeyValues items={[
+        ['Position', d.names.position], ['Team', d.names.team], ['Grade', d.names.grade], ['Shift', d.names.shift],
+        ['Working time', label(WORK_TIME, d.workTime)], ['Works from', [label(WORK_FROM, d.workFrom), d.workNote].filter(Boolean).join(' · ')],
+        ['Hours a day', d.hoursPerDay ?? 'As the company'], ['Work days', WEEKDAYS.filter(([day]) => d.workDays.includes(day)).map(([, name]) => name).join(', ') || 'As the company'],
+        ['Place', [d.city, d.region, countries.label(d.country)].filter(Boolean).join(', ') || 'As the company'],
       ]} />
     </Card>
   );
@@ -220,6 +270,7 @@ function BankTab({ employee: e }: Readonly<{ employee: Rec }>) {
 }
 
 function LeaveTab({ profile }: Readonly<{ profile: ProfileData }>) {
+  const kinds = useChoices('leave', 'leaveType');
   return (
     <Stack spacing={1.5}>
       <Card title={profile.balances ? `Leave balances ${formatDate(profile.balances.from)} to ${formatDate(profile.balances.to)}` : 'Leave balances'}>
@@ -232,7 +283,7 @@ function LeaveTab({ profile }: Readonly<{ profile: ProfileData }>) {
               const d = num(a, 'days') ?? 0;
               return (
                 <ListItem key={a.id} disableGutters>
-                  <ListItemText primary={`${Math.abs(d)} ${Math.abs(d) === 1 ? 'day' : 'days'} of ${label(LEAVE_TYPE, a.values.leaveType)} ${d > 0 ? 'added' : 'taken away'}`}
+                  <ListItemText primary={`${Math.abs(d)} ${Math.abs(d) === 1 ? 'day' : 'days'} of ${kinds.label(a.values.leaveType)} ${d > 0 ? 'added' : 'taken away'}`}
                     secondary={`${text(a, 'note')} (${a.createdBy}, ${formatDateTime(a.createdAt)})`} />
                 </ListItem>
               );
@@ -245,7 +296,7 @@ function LeaveTab({ profile }: Readonly<{ profile: ProfileData }>) {
           <List dense disablePadding>
             {profile.leave.map((l) => (
               <ListItem key={l.id} disableGutters secondaryAction={<StatusChip label={label(LEAVE_STATUS, l.values.status)} tone={LEAVE_TONE[text(l, 'status')]} />}>
-                <ListItemText primary={`${label(LEAVE_TYPE, l.values.leaveType)} · ${num(l, 'days') ?? ''} days`} secondary={`${formatDate(text(l, 'startDate'))} to ${formatDate(text(l, 'endDate'))}`} />
+                <ListItemText primary={`${kinds.label(l.values.leaveType)} · ${num(l, 'days') ?? ''} days`} secondary={`${formatDate(text(l, 'startDate'))} to ${formatDate(text(l, 'endDate'))}`} />
               </ListItem>
             ))}
           </List>
@@ -271,6 +322,9 @@ function TargetsTab({ targets }: Readonly<{ targets: Rec[] }>) {
   );
 }
 
+/** Job and pay changes keep the reason they chose from a list; others keep it in words. */
+const REASON = { ...PAY_REASON, ...JOB_REASON };
+
 const show = (v: unknown) => (v === null || v === undefined || v === '' ? 'Not set' : typeof v === 'object' ? JSON.stringify(v) : String(v));
 
 function HistoryTab({ history }: Readonly<{ history: Rec[] }>) {
@@ -286,7 +340,8 @@ function HistoryTab({ history }: Readonly<{ history: Rec[] }>) {
               secondary={
                 <>
                   {h.createdBy} · {formatDateTime(h.createdAt)}{text(h, 'effectiveDate') ? ` · Effective ${formatDate(text(h, 'effectiveDate'))}` : ''}
-                  {text(h, 'reason') && <><br />{text(h, 'reason')}</>}
+                  {text(h, 'reason') && <><br />{label(REASON, h.values.reason)}</>}
+                  {text(h, 'note') && <><br />{text(h, 'note')}</>}
                   {details.map((d) => <span key={d.field}><br />{d.label}: {show(d.from)} → {show(d.to)}</span>)}
                 </>
               }

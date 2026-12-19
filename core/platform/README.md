@@ -18,10 +18,18 @@ portal, read first. The colours are the website's tokens (`core/dashapp/website/
 (`var(--dash-card)`) that follow the mode; code that needs a concrete colour (Chart.js, a canvas, MUI's `alpha()`) reads
 `paletteOf(theme)` instead.
 
+**Density.** Portals are Comfortable by default: 44 px buttons, fields and menu items, 52 px table rows, 16 px text, more
+room between sections. The same header menu offers Compact for people who want dense tables; it is kept per person in the
+browser (`localStorage.dashapp_density` and the cookie of the same name). On touch screens everything people tap stays at
+least 44 px in both. The sizes live in `SIZES` in `ui/src/theme.ts`: leave sizes and paddings of controls to the theme.
+
+**Accessibility.** WCAG 2.2 AA, checked in every portal, page, size and mode by `e2e/` (see its README).
+
 ```
 core/platform/
   catalog/apps.json          every portal: id, name, group, host port, use case (the super-admin's Apps tree reads it too)
   engine/                    Rust library crate `portal-engine`: HTTP API, records, KPIs, SSO, events, MCP
+  e2e/                       end-to-end and accessibility tests of every portal in a real browser (its own npm package)
   ui/                        npm package `@dashapp/platform-ui`: theme, shell, records screens (React + MUI)
   portals/<id>/portal.json   the portal's definition (data only)
   portals/<id>/server/       bin crate `portal-<id>`: `portal_engine::run(include_str!("../../portal.json"))`
@@ -45,12 +53,14 @@ core/platform/
   "name": "CRM",                     // = catalog name
   "description": "One sentence shown under the portal name on the overview.",
   "modules": [Module, …],            // 1–20
+  "optionLists": [OptionList, …],    // optional: the choices each organization makes its own (needs a "lists" section)
   "kpis": [Kpi, …],                  // at least one "featured"
   "widgets": [Widget, …],
   "sections": [Section, …],          // first is { "id": "overview", "label": "Overview", "kind": "overview" }
   "subscribe": ["#"],                // optional extra routing keys to receive (logs and analytics only)
   "store": "audit" | "stats",        // optional: logs keeps every event (audit), analytics counts them (stats)
-  "reactions": [Reaction, …]         // optional: records this portal creates or updates from other portals' events
+  "reactions": [Reaction, …],        // optional: records this portal creates or updates from other portals' events
+  "tours": [Tour, …]                 // optional: guided tours through this portal (Guided tours)
 }
 ```
 
@@ -67,14 +77,33 @@ core/platform/
   write. The generic screens show such modules read-only (a portal may pass `createUrl` to `ModuleSection` to create
   through its own route), and MCP's `describe_portal` reports `writable: false`.
 
-**Field** `{ key, label, type, help?, required?, options?, pattern?, patternMessage?, defaultValue?, list?, search?, filter?, currency?, module?, accept?, maxSizeMb?, multiple? }`
+- `admin`: `true` marks a *section* for dashapp's platform admins only (the server itself: backups, certificates, rate
+  limits). When every section of a module is `admin`, the module is too: its records, figures and widgets answer 403 to
+  an organization's people, owners included.
+
+**Rules on generic writes.** An extension that lets a module keep the generic API but must check each write implements
+`Extension::before_write(records, &mut Draft)`. It runs for every create, update, delete and restore of the module API,
+the MCP tools and the reactions (`draft.via` says which), before the values are checked: change `draft.values` to save
+something else, or answer an error to refuse it. Communications uses it to skip people who opted out, Employee to lock
+an expense claim that Finance decided.
+
+**Decisions about oneself.** `tenancy::not_your_own(db, org, actor, owner, "approve your own …")` refuses a decision by
+the person it is about, unless the organization has no other owner or admin.
+
+**Bank account numbers** never stay in a record: `portal_engine::vault` seals them per record (HR and Finance, each with
+its own key) and logs every look, and the record keeps `•••• 9012`. The event log masks one that still arrives in full.
+The shared web component is `RevealNumber`.
+
+**Field** `{ key, label, type, help?, required?, options?, optionList?, pattern?, patternMessage?, defaultValue?, list?, search?, filter?, currency?, module?, accept?, maxSizeMb?, multiple?, maxLength?, private? }`
 - `key` camelCase; not `id orgId createdAt updatedAt createdBy updatedBy version deletedAt values source`.
 - `type`: `text longtext email phone url number currency date datetime select multiselect tags boolean ref file`.
 - `options` (select, multiselect only): `[{ "value": "in-progress", "label": "In progress" }]`, values lowercase-kebab.
+- `optionList` (select, multiselect) the id of one of the portal's `optionLists`: the field offers that list as the
+  organization keeps it, after the field's own `options` if it has any. See "An organization's own setup".
 - `list` table column and board card line; `search` matched by the search box (text-like types);
-  `filter` offered as a filter and indexed (select, multiselect, boolean, ref); `currency` ISO code, required for currency.
+  `filter` offered as a filter and indexed (select, multiselect, boolean, ref); `currency` ISO code, required for currency (`INR` means the organization's own currency).
 - Values: `date` is `YYYY-MM-DD`; `datetime` is an ISO 8601 instant; currency ≥ 0, 2 decimals; multiselect and tags are
-  string lists (≤ 30 items, tags ≤ 40 chars each); text ≤ 500, url ≤ 2000, longtext ≤ 10 000 characters;
+  string lists (≤ 30 items, tags ≤ 40 chars each); text ≤ 500, url ≤ 2000, longtext ≤ 10 000 characters, or the field's own `maxLength` (up to 200 000);
   phone matches `^\+?\d[\d ()-]{6,19}$`.
 - `ref` links to a record of `module` (a module of the same portal, the field's own included):
   `{ "key": "manager", "label": "Manager", "type": "ref", "module": "employees", "filter": true }`. The value is the
@@ -90,6 +119,9 @@ core/platform/
   (`POST /api/o/:org/files`), then save `{ id }` (or a list of them) in the field; the server stores the file's
   own `{ id, name, mime, size }` and refuses files of another organization, of another type or too large. Not
   `search`, `filter` or `unique`, no `defaultValue`.
+- `"private": true` (pay, tax numbers, home details, why someone is on leave) keeps a field on the portal's own pages:
+  the engine's MCP tools answer without it (`hidden` names what was left out, and their search skips it), a workflow's
+  answer leaves it out, and the files in it are not announced. Not for a `filter` or the title field.
 - Reactions cannot `set` ref or file fields (ids do not carry across portals).
 
 **Kpi** `{ id, label, module, kind: count|sum|ratio, field?, where?: [Filter], of?: [Filter], format: number|currency|percent, hint, featured? }`
@@ -101,11 +133,15 @@ core/platform/
   (by its title, the 12 largest), or the sum of `sumField`.
 - `trend`: records per day for the last 30 days by `createdAt` or a date field.
 
-**Section** `{ id, label, kind: overview|module|members|events|activity|custom, module? }`
+**Section** `{ id, label, kind: overview|module|members|events|activity|lists|custom, module?, paths? }`
 - `module` sections list one module. `members` (admin only) lists the organization's members and their portal
   access, read from the super-admin. `events` (logs, `store: "audit"`) is the event stream. `activity`
   (analytics, `store: "stats"`) charts events per portal and per day. `custom` renders the page the portal's
-  `web/src/custom.tsx` exports under the section id (its server adds the API it needs through an engine `Extension`).
+  `web/src/custom.tsx` exports under the section id (its server adds the API it needs through an engine `Extension`). The same map may hold
+  `header`: a component of the portal's own at the right of the header, such as the bell of its notices (`NoticeBell`).
+- `paths` (custom sections): the portal's own routes the page needs, without `/api/o/:org/` (`"error-groups"`, which
+  covers everything below it), and `"POST logs/{module}/search"` for a POST that only asks. Only a custom page with
+  `paths` can be given to a member alone (Read-only members and pages); `[]` says the records of its `module` are enough.
 
 **Reaction** — how portals work together without calling each other:
 ```jsonc
@@ -124,6 +160,49 @@ portal created earlier from the same source record (its `source` is `<portal>.<m
 record the event's own record came from (the event's `data.source` names this portal and module), and does nothing
 if there is neither. So HR approving a leave that Employee sent updates the employee's request.
 
+## An organization's own setup
+
+DashApp serves many kinds of business, so a definition never fixes what differs between them: lead types, expense
+categories, leave types, ticket categories, the currency. Each organization changes these itself, and records,
+summaries, sheets, MCP and the web app then work with that organization's definition.
+
+**Lists.** `"optionLists": [{ "id": "lead-sources", "name": "Lead sources", "description": "…", "options": [{ "value", "label" }] }]`
+gives the list every organization starts with. Owners and admins edit it in the `lists` section (rename, reorder, hide,
+add, remove) or an operator does over MCP.
+- A new option gets its code from its label. A code never changes, so records keep their value after a rename.
+- Options that come with the portal can be hidden, not removed (rules and reactions may name them). An option that
+  records use cannot be removed either; a hidden one stays readable and is no longer offered.
+- A list holds 2 to 100 options. Saves carry the version that was read; a stale one answers 409.
+- Portals that declare the same list id share it through `<portal>.option-lists.updated`. A portal keeps the options of
+  its own that the other one does not know.
+- Pipeline stages, statuses and anything else the code decides on stay plain `options`.
+
+**Currency.** It is set once, in Admin's App settings. Every field and figure defined in `INR` follows it; a field with
+another currency keeps its own. Amounts are not converted. A portal that starts asks for it with
+`platform.snapshot.requested`.
+
+**In code.** Use the organization's definition wherever choices or money are checked, named or shown:
+
+| Where | Use |
+| --- | --- |
+| Extension | `records.def_for(org)`; `records.choices(org, module, field)` (code and label, hidden ones included) to check and name; `records.offered(…)` for forms; `records.currency(org)`; `money::money(amount, &currency)` for text such as `₹12,34,567` |
+| Web | `useChoices(module, field)` → `{ options, label(value), offered(current?), initial(preferred) }`; `formatValue(amount, 'currency')`; `moneyLabel('Amount ({currency})')` |
+
+## Languages
+
+The screens speak the language each person chose in the account menu, else the organization's default, and write dates
+and times as its App settings (Admin) say. English is the source and the fallback: definitions and code stay in plain
+English, and a text without a translation shows in English.
+
+- The **Localization portal** (`portals/localization/README.md`) owns the languages, the translations and the
+  organization's own wording ("Leads" as "Enquiries"), and sends what is approved by event.
+- The **engine** (`engine/src/i18n.rs`) keeps each organization's bundle in the portal's own database, serves it, and
+  tells the Localization portal at start which texts the portal shows. Nothing to turn on. An extension that writes to
+  a person asks `records.language(org, email)` and `records.texts(org, locale)`.
+- The **web app** translates the shell, the shared components and everything `portal.json` names by itself. The texts of
+  a portal's own pages use `t()`, `tn()` and `msg()` (`ui/README.md`, "Languages"); `node ui/scripts/texts.mjs <id>`
+  then writes `portals/<id>/web/public/texts.json`, which is committed. A portal can adopt them page by page.
+
 ## HTTP API (every portal)
 
 All JSON. Errors are `{ "error": "message", "fields"?: { "key": "message" } }` with 400, 401, 403, 404, 409 or 422.
@@ -141,9 +220,11 @@ JSON bodies are limited to 256 KB and uploads to 25 MB (413 beyond). A value alr
 
 | Method | Path | Answer |
 | --- | --- | --- |
-| GET | `/health` | `{ status: "ok", database: "ok", events: "ok"/"off"/"down" }` |
+| GET | `/health` | `{ status: "ok", database: "ok", events: "ok"/"off"/"down", cache: { status: "ok"/"off"/"down", hits, misses } }` |
 | GET | `/api/session` | `Session` (401 `{ error, login }` when not signed in) |
 | GET | `/api/orgs/:org/logo` | the organization's logo image (cached; `?v=` busts) |
+| GET | `/api/o/:org/i18n/:locale?v=` | `{ locale, texts, places }`: the approved texts of this portal in a language the organization has on, cached by version |
+| PUT | `/api/o/:org/language` `{ language }` | `{ locale, chosen }`: the caller's own language, `null` for the organization's default |
 | GET | `/api/o/:org/summary?tz=&today=YYYY-MM-DD` | `{ kpis: KpiValue[], charts: ChartSpec[] }` |
 | GET | `/api/o/:org/m/:module?q=&page=1&pageSize=25&sort=&dir=&f.<field>=&deleted=1` | `{ items: Record[], total, page, pageSize }` (`f.<ref>=<record id>`) |
 | GET | `/api/o/:org/m/:module/board?q=&f.<field>=` | `{ columns: [{ value, label, total, items: Record[] }] }` (≤ 50 per column, last column `value: ""` "Other") |
@@ -154,18 +235,32 @@ JSON bodies are limited to 256 KB and uploads to 25 MB (413 beyond). A value alr
 | POST | `/api/o/:org/m/:module/:id/restore` | `Record` |
 | POST | `/api/o/:org/files?module=&field=` multipart, one part `file` | 201 `FileValue`; 422 `{ fields: { file } }` when empty, too large or of a type the field (or the default list) does not take |
 | GET | `/api/o/:org/files/:id` (members of the org; see Files) | the file, with its stored type, `X-Content-Type-Options: nosniff`, inline for images and PDF, attachment otherwise |
+| POST | `/api/o/:org/bulk-delete/:module` | 201 `Job` (Deleting many records) |
+| POST | `/api/o/:org/jobs/:id/undo` | 201 `Job` that brings the records back |
+| GET | `/api/o/:org/changes/:module?record=&field=&action=&by=&page=&pageSize=` | `{ items: [{ id, record, title, action, by, at, fields: [{ field, old?, new?, hidden? }] }], total, page, pageSize }`, newest first (Change log) |
+| GET | `/api/o/:org/access?q=` (admin) | who may open the portal, how each is limited, and the pages to choose from |
+| PUT | `/api/o/:org/access/:email` `{ readOnly, pages }` (admin) | the saved limits (Read-only members and pages) |
+| PUT | `/api/tours/:id` | 204: the signed-in person took this tour or put it away |
+| POST | `/api/o/:org/screen-errors` `{ errors: [{ name, message, stack, component, page, release }] }` | 202: what broke on a page (DashApp's own errors) |
 | GET | `/api/o/:org/members` (admin) | `{ items: [{ email, role, portals }] }` |
+| GET | `/api/o/:org/lists` (admin) | `{ items: [{ id, name, description, options: [{ value, label, hidden, builtIn, used }], fields, version, updatedAt, updatedBy }] }` |
+| PUT | `/api/o/:org/lists/:list` `{ options: [{ value?, label, hidden? }], version }` (admin) | the list; 409 on a stale version, 422 when an option is missing, repeated or in use |
 | GET | `/api/o/:org/events?q=&type=&source=&page=&pageSize=` (logs) | `{ items: EventRow[], total, page, pageSize }` |
 | GET | `/api/o/:org/activity?days=30` (analytics) | `{ charts: ChartSpec[], totals: [{ source, name, count }] }` |
-| POST | `/mcp` | MCP (streamable HTTP), `Authorization: Bearer <MCP_TOKEN>` |
+| POST | `/mcp` | MCP (streamable HTTP) with a person's access token, a personal access token or the operator's `MCP_TOKEN` (see MCP) |
+| GET | `/.well-known/oauth-protected-resource`, `/.well-known/oauth-protected-resource/mcp` | public: where an AI app signs people in for this portal's `/mcp` (RFC 9728) |
 
 `:org` is the organization's slug. `page` starts at 1; `pageSize` is 10, 25, 50 or 100.
 
 ```ts
 type Session = {
   user: { email: string; name: string; admin: boolean };
+  tours: string[];                       // the guided tours they took or put away
   portal: { id: string; name: string };
-  orgs: Array<{ slug: string; name: string; logo: string | null; role: 'owner' | 'admin' | 'member'; portals: string[] }>;
+  orgs: Array<{ slug: string; name: string; logo: string | null; role: 'owner' | 'admin' | 'member'; portals: string[];
+    limits: { readOnly: boolean; pages: string[] | null } | null;  // null: no limits (always so for owners and admins)
+    setup: { lists: { [listId: string]: Option[] }; currency: string } | null;  // null: everything as defined
+    i18n: { default: string; languages: Language[]; locale: string; chosen: string | null; version: string; dateFormat: string | null; timeFormat: string | null } | null }>;  // null: English
   apps: Array<{ id: string; name: string; group: string; summary: string; url: string }>;
   superadmin: { name: string; url: string };
   website: string;                       // https://dashapp.cloud/
@@ -190,12 +285,42 @@ type EventRow = { id: string; type: string; source: string; actor: string; occur
 
 ## MCP (`/mcp`)
 
-With `MCP_TOKEN` set, every portal serves MCP (streamable HTTP) at `/mcp` for operators' AI clients
-(`Authorization: Bearer <MCP_TOKEN>`). The engine's tools work on any organization of the portal: `list_organizations`,
+Every portal serves MCP (streamable HTTP, no sessions) at `/mcp`. The engine's tools are `whoami`, `list_organizations`,
 `describe_portal` (modules, fields, and the portal's own tools), `list_records`, `get_record`, `create_record`,
-`update_record`, `delete_record` and `summary` (`engine/src/mcp.rs`). Writes need a `reason` (3 to 500 characters) and
-the record's version, and modules with `"writes": "extension"` refuse them. They are written to `_mcp_audit` in the
-portal's database (tool, organization, reason, outcome, time).
+`update_record`, `delete_record`, `delete_records` (many, as a job), `record_changes` (the change log), `summary`,
+`get_org_lists`, `save_org_list`, `list_member_access` and `set_member_access` (`engine/src/mcp.rs`), and the job tools. Writes need a
+`reason` (3 to 500 characters) and the record's version, and modules with `"writes": "extension"` refuse them. They are
+written to `_mcp_audit` in the portal's database (who, tool, organization, reason, outcome, time).
+
+**Who calls** (`engine/src/mcp_access.rs`). Every request to `/mcp` carries a bearer token:
+
+| Token | Made in | Works as |
+| --- | --- | --- |
+| Access token (signed, 10 minutes) | an AI app signs the person in at the MCP portal (OAuth 2.1, PKCE) | the person, in the one organization and portal they chose |
+| Personal access token (`dash_pat_…`) | the MCP portal, shown once | the person, in one organization and the portals they picked |
+| `MCP_TOKEN` of the portal's server | `deploy.sh` | the operator `mcp@<portal>`, in any organization |
+
+A request without a good token answers 401 with `WWW-Authenticate: Bearer resource_metadata="…"`, which is how an AI app
+finds the sign-in. A person's call is never allowed more than the web app allows them, and may be allowed less:
+
+- The token holds no role. Each call looks the person up in this portal's own members, so a removed member, a portal
+  taken away and a suspended organization stop working at once. Being a platform admin does not count over MCP.
+- The organization's settings (saved in the MCP portal) come on top: AI apps on or off, read only, which portals, who
+  (owners and admins, or everyone), tools that are switched off, and how many calls per person, portal and hour.
+- A connection that may only read is not offered the tools that change data, and is refused them.
+- A plain member sees and changes only their own records in an `owner` module, and no admin-only module. A tool of the
+  portal's extension is for owners and admins unless it is marked `.for_members()`.
+- Writes go through `Extension::prepare` as `Via::Api` (the person's own rules, also the `adminOnly` ones), and the
+  record's history names the person.
+- A member who may only read is not offered the tools that change data. A member limited to some pages reaches the
+  records of those pages, and none of the portal's own tools.
+- `delete_record`, `delete_records`, `set_member_access` and `.confirmed()` tools need `confirm: true`.
+
+The MCP portal tells the others its public keys, the settings and the connections (a personal token only as its SHA-256
+hash) with `mcp.access.snapshot`; only that portal may publish `mcp.*`. Every portal answers `mcp.tool-requests.created`
+(and its own start) with `<portal>.mcp-tools.snapshot`, the list for the MCP portal's catalogue, and tells each call with
+`<portal>.mcp-calls.created`: who, app, tool, module, reason, ok or the error, and how long it took, never the arguments
+or the answer. Without RabbitMQ (`AMQP_URL`) only the operator's token works outside the MCP portal.
 
 **Portal tools.** A portal's extension adds tools of its own features (a payroll run, a lead score, a refund) with
 `Extension::mcp_tools`, the way Duncit's MCP gateway has one tool per feature. An `McpTool` has a snake_case name, a
@@ -204,8 +329,10 @@ description, a JSON Schema of its arguments, whether it writes, and an async han
 `McpTool::raw` from a hand-written schema and the raw arguments.
 - The engine adds `org` to every portal tool's arguments and `reason` to every write tool's, and checks them like its
   own tools: the organization must exist, the reason must be 3 to 500 characters. Then it calls the handler with a
-  `ToolCall` (`org`, `actor` = `mcp@<portal>`, `reason`, and `state`, the `AppState` the extension's routes get) and
-  the parsed arguments.
+  `ToolCall` (`org`, `actor` = the person, or `mcp@<portal>` for the operator, `person` with their role, `reason`, and
+  `state`, the `AppState` the extension's routes get) and the parsed arguments.
+- Only owners, admins and the operator may call a portal tool, until it is marked `.for_members()`. Mark it only when the
+  handler itself holds a plain member (`call.person` with `!person.manages()`) to what the portal's own pages show them.
 - The handler answers JSON, or an `ApiError` that MCP answers like the engine's tools answer one (its message, then
   its `fields` or `current`). Arguments that do not parse come back as a tool result marked `isError`, as for the
   engine's tools.
@@ -218,8 +345,9 @@ description, a JSON Schema of its arguments, whether it writes, and an async han
 - A change that is hard to undo (moving a lead to another type, a bulk delete) is marked `.confirmed()`: its schema
   gets a required boolean `confirm`, and the engine refuses the call unless it is `true`, with a message telling the AI
   client to show the user the exact change and ask first. `describe_portal` adds `"confirm": true` to such tools.
-- A portal with background jobs (`Extension::jobs`) also gets the engine's job tools: `list_jobs`, `get_job_status`,
-  `cancel_job` and `retry_job` (the last two confirmed). An extension may not use those names.
+- Every portal has the engine's job tools, for its own jobs (`Extension::jobs`) and for deleting many records:
+  `list_jobs`, `get_job_status`, `cancel_job` and `retry_job` (the last two confirmed). An extension may not use those
+  names.
 
 ```rust
 use portal_engine::mcp::{McpTool, ToolCall};
@@ -248,7 +376,8 @@ impl Extension for Hr {
 ```
 
 Tests: `Harness::mcp()` (`testing` feature) is an MCP client of the portal's tools over an in-memory connection
-(`tools()`, `call(name, args)`, `request(method, params)`); `engine/src/it/mcp.rs` shows it.
+(`tools()`, `call(name, args)`, `request(method, params)`); `engine/src/it/mcp.rs` shows it. `Harness::mcp_as(org, email,
+write)` is the same client for a signed-in person, who must be a member (`engine/src/it/mcp_people.rs`).
 
 ## Files
 
@@ -274,9 +403,17 @@ guard, `:org` access); "admins" means the organization's owners and admins and p
 | Building block | Module | Turned on by | HTTP |
 | --- | --- | --- | --- |
 | Background jobs (progress, cancel, retry) | `jobs.rs` | `Extension::jobs` | `/api/o/:org/jobs…` |
+| Change log of every module | `changes.rs` | always | `/api/o/:org/changes/:module` |
+| Deleting many records, with undo | `bulk.rs` | always | `/api/o/:org/bulk-delete/:module`, `/api/o/:org/jobs/:id/undo` |
+| Read-only members and pages | `access.rs` | always; custom pages by `paths` in `portal.json` | `/api/o/:org/access…` |
+| Guided tours | `tours.rs` | always; a portal's own by `tours` in `portal.json` | `/api/tours/:id` |
+| DashApp's own errors | `screen_errors.rs` | always | `/api/o/:org/screen-errors` |
+| Rate limits on DashApp's own requests | `limits/` | always (the rules come from Tech) | none |
 | Live push (server-sent events) | `live.rs` | always | `/api/o/:org/live` |
 | Scheduled jobs, one replica per tick | `schedule.rs` | `Extension::schedules` | none |
 | AI calls (prompt keys, strict JSON, usage limits) | `ai.rs` | `Extension::ai_prompts` | `/api/o/:org/ai/…` |
+| Web search, places search and email checks | `lookups.rs` | `Extension::lookups` | none |
+| What the other portals are made of | `definitions.rs` | `Extension::definitions` | none |
 | Staff directory | `staff.rs` | always | `/api/o/:org/staff` |
 | Mail through the portal's outbox, @mention emails | `mail.rs` | `Extension::mail_outbox` | none |
 | Saved table views and dashboard layouts (per person) | `views.rs` | always | `/api/o/:org/views/…`, `/api/o/:org/layouts/…` |
@@ -285,7 +422,87 @@ guard, `:org` access); "admins" means the organization's owners and admins and p
 | Throttled sender (caps, quiet hours, random gaps) | `sender.rs` | `Extension::senders` | `/api/o/:org/sending/…` |
 | Public token pages (no sign-in, rate limited) | `links.rs` | `Extension::public_pages` | `/api/t/:token`, `/api/o/:org/links…` |
 | Image groups per record | `media.rs` | `Extension::media` | `/api/o/:org/media/…` |
+| Languages of the screens | `i18n.rs` | always | `/api/o/:org/i18n/:locale`, `/api/o/:org/language` |
+| Read, create and save one record for a person (404 and 409 in words) | `writes.rs` | always | none |
+| PDF files: text, tables, pictures, page numbers | `pdf.rs` | always | none (`files::made` answers one as a download) |
+| A salary's payslip as a PDF, the same for HR and the employee | `payslip.rs` | always | none |
+| Is an address on the open internet | `net.rs` | always | none |
 | MCP confirmation for risky tools | `mcp.rs` | `McpTool::confirmed` | MCP `confirm: true` |
+| MCP for signed-in people, calls log, tools list | `mcp_access.rs` | always (`McpTool::for_members` for a portal's own tools) | `/mcp`, `/.well-known/oauth-protected-resource` |
+| Public routes outside `/api` (discovery documents) | `extension.rs` | `Extension::root_routes` | the extension's own paths |
+
+### DashApp's own errors
+
+What breaks in DashApp itself reaches the Logs portal by events, from every portal and without any code in it:
+
+- `<portal>.screen-errors.created`: a crashed panel or an error nobody caught on a page. The shared UI sends it to
+  `screen-errors` with the signed-in session (20 calls a minute from one address, 10 errors a call).
+- `<portal>.server-errors.created`: an answer 500, a panic, or an event, job or schedule that failed; the same one once a
+  minute.
+
+They are about the software, so they travel under the organization `platform`, and only platform admins see them in Logs.
+A person is only a hash. Bodies, queries and headers are never sent, and the text of an error goes without quoted
+values, emails, tokens and long numbers.
+
+### Rate limits
+
+The platform team writes the rules in the Tech portal and says whose rules count for DashApp's own portals (the
+organization's setting "These rules count for DashApp's own portals too", platform admins only). Tech tells them with
+`tech.traffic-rules.snapshot`; each portal keeps them and asks its own memory on every request to its API and `/mcp`, so
+no request waits for another portal and limits hold while Tech is away. Counters are per container. A refused request
+answers 429 with `Retry-After` and, when the settings say so, `RateLimit-*`. A platform admin in the Tech portal is never
+stopped, so a wrong rule can be undone.
+
+`<portal>.blocked-requests.created` tells Tech and Logs when a caller goes over a limit (or would, under a rule that only
+watches): the rule, the address, the person, and the path without ids and link tokens; it goes to the organization whose
+rules they are. `<portal>.traffic.snapshot` has the counts of a minute. Keys and tokens count only by their hash.
+
+### Change log
+
+Every write of a record, whoever makes it, keeps a row in `_changes` in the same transaction: who, when, and the old and
+new value of each field (300 characters at most). Of `private` fields only that they changed. Rows stay a year; records
+written before this existed have no rows.
+
+`GET changes/:module` takes the list's own `q`, `f.<field>` and `deleted` and answers the changes of those records only,
+so a plain member of an `owner` module sees only their own. Of a narrowed list longer
+than 10,000 records it looks at the 10,000 that changed last. The
+button "Change log" stands on every table (`ModuleSection`, `ModuleDataTable`).
+
+### Deleting many records
+
+`POST bulk-delete/:module` takes `{ ids }`, or `{ view, from?, to?, count? }`: what a list shows (its own query), all of it
+or rows `from` to `to`; with `count` nothing is deleted when the list changed since. It starts a job of at most 10,000
+records which deletes them one by one under the rules of a single delete (`before_write`, `writes`, `owner`, history,
+events). Progress, Cancel and the failures are in the header of every portal. For 30 minutes after it ended
+`POST jobs/:id/undo` brings back what it deleted and nobody touched since; its starter or an admin, once.
+
+### Guided tours
+
+```jsonc
+"tours": [{ "id": "first-steps", "title": "First steps in Logs", "steps": [
+  { "section": "explorer", "title": "Search the logs", "text": "…" },           // opens that page first
+  { "section": "explorer", "target": "page", "title": "…", "text": "…" }        // points at the element with data-tour="page"
+] }]
+```
+
+Every portal has the short tour `start` (menu, organization, apps, account), shown once to a new person, and lists its own
+under the account menu, where each can be taken again. Steps of pages somebody may not open are left out. Which tours
+somebody took or put away is kept per person on the server; `start` is told to the other portals
+(`<portal>.tours-seen.updated`), so nobody meets it 26 times. The frame's targets are `menu`, `organization`, `apps`,
+`account` and `page`; a portal's page adds its own with `data-tour="…"`. Arrow keys move, Escape ends, and each step is a
+labelled dialog that takes the focus and gives it back.
+
+### Read-only members and pages
+
+In "Who may do what" (account menu; owners and admins) a member may be told to only read, or to open only some pages of
+this portal. Owners, admins and platform admins are never limited. The server decides: one guard stands before every
+`/api/o/:org/…` route, and the same limits hold for live push, files, image groups and MCP.
+
+- The overview, the module pages and custom pages with `paths` can be given. Someone limited to pages is refused every
+  route that no page of theirs names, so a custom page without `paths` is never offered.
+- Reading one module may show titles of records it links to in another.
+- The guard covers routes under `/api/o/:org/`. An extension's public or `root_routes` check their own callers.
+- A change is told as `<portal>.member-access.updated`, and takes effect with the next request.
 
 ### HTTP contracts
 
@@ -369,11 +586,19 @@ the JSON asked for 502, a portal running without events 503.
 `<portal>.ai-requests.created` with `data = { id, title, values, changed: [], source: null }`, where `values` is
 `{ status: 'queued', channel: 'ai', feature: <prompt key>, system: <system text>, prompt: <user text>,
 responseFormat: 'text' | 'json_schema', schema: <JSON Schema as text> | null, model: <model or "">, maxTokens,
-person }`. Integrations answers with its `deliveries` record of that request (`integrations.deliveries.created` or
-`.updated`) whose `source` is `<portal>.ai-requests:<id>` and whose values carry `answer` (the model's text), `model`,
-`tokensIn` and `tokensOut`, or `status: 'failed'` and `error`. The waiting call takes the answer (polling every
-250 ms up to `timeoutSeconds`), and the tokens are added to the usage. Integrations' side of this contract (reacting
-to `*.ai-requests.created` with the organization's AI provider) belongs to `portals/integrations`.
+person }`, and `ask` for a question with a model somebody picked or with pictures (next paragraph). Integrations asks the organization's AI provider and answers with the event `integrations.ai-answers.created`, whose
+`source` is `<portal>.ai-requests:<id>` and whose values carry `answer` (the model's text), `model`, `tokensIn` and
+`tokensOut`, or `status: 'failed'` and `error`; its own `deliveries` log keeps the call (feature, model, tokens,
+outcome) without the text. The waiting call takes the answer (polling every 250 ms up to `timeoutSeconds`), and the
+tokens are added to the usage.
+
+*A picked model and pictures.* `AiAsk::new(key).model("…").image(bytes)` asks one question of a model a person picked, or
+about up to 4 pictures (PNG, JPEG or WebP, 3 MB together; 422 otherwise). The request then carries `ask: { prompt, model |
+null, images: [{ mime, data: <base64> }] }`, and its own `prompt` is empty on purpose: an Integrations that does not know
+`ask` refuses the question at once (501 here, "not available yet") instead of asking another model or answering without the
+pictures. Integrations must take the prompt from `ask`, ask `ask.model` only when a connection the portal may use offers it
+(`model` itself is what an admin set on the prompt), and send the pictures along. The audit log keeps no picture. Until
+Integrations does this no page offers it.
 
 **Staff directory.** `GET /api/o/:org/staff?q=&emails=a@x.com,b@x.com&limit=20` (any member): `{ items: Staff[] }`,
 the organization's members who may open this portal, sorted by name, matched by name or email (`limit` 1 to 50,
@@ -553,6 +778,41 @@ let v: Verdict = records.ai().ask_json(&org, AiAsk::new("crm.score.user").system
     .var("lead", lead_json).by(&user.email)).await?;
 ```
 
+**Lookups** (`portal_engine::lookups`). A places search, a web search and an email check through the provider the
+organization connected in Integrations (Serper, SerpApi, Reacher, ZeroBounce). The portal holds no key: the question
+goes out as `<portal>.lookup-requests.created`, the answer comes back as `integrations.lookup-answers.created`.
+`available` (believed for a minute) says which kinds are connected; a refusal keeps the provider's HTTP status.
+
+```rust
+fn lookups(&self) -> bool { true }
+
+let l = records.lookups();
+if l.available(&org).await.contains(PLACES) {
+    let found = l.ask(&org, Lookup::new(PLACES, "Blue Cafe Pune").limit(8).by(&user.email)).await?;
+    for place in found["items"].as_array().into_iter().flatten() { /* title, address, phoneNumber, … */ }
+}
+```
+
+Tests: `harness.connect_lookups(org, &["places"])`, then `harness.lookup_reply(org, Ok(data))` or `Err((429, why))`.
+
+**Definitions of other portals** (`portal_engine::definitions`). No portal is built with another's `portal.json`: every
+portal tells what it is made of when it starts, and a portal that turns this on keeps the newest of each in its own
+database (`_definitions`).
+
+```rust
+fn definitions(&self) -> bool { true }
+
+let book = records.definitions();
+let values = book.shareable("hr", "employees", &values);       // only fields HR named and did not call private
+if let Some(m) = book.module("crm", "deals") { /* m.name, m.fields, m.owner, m.section, m.admin_only */ }
+let mine: Arc<Known> = book.made(Known::read);                 // worked out once, again when a definition changes
+```
+
+A portal, module or field nobody heard of counts as private: never show or keep it. Intel finds and indexes nothing of
+such a portal (what it already has of it waits, hidden), and its events start no workflow. Tests:
+`harness.hear_definitions()` (all portals of this repository), `testing::definition_event("crm")` for one, to change and
+send.
+
 **Staff directory** (`portal_engine::staff`): `records.staff().search(&org, Some("asha"), &[], 20)`,
 `records.staff().is_staff(&org, email)` (an assignee or @mention must be a colleague), `records.staff().name_of(email)`.
 
@@ -644,6 +904,22 @@ let groups = records.media().list(&org, "leads", &id).await?;
 The files sweep keeps every file used as an image, and a file used as an image is readable by whoever may see its
 record.
 
+**PDF files** (`portal_engine::pdf`). The writer needs no library: A4 pages in Helvetica with the portal's own text, tables
+whose head repeats on each page, JPEG pictures and a foot with the page number. It prints Western European letters; `₹`
+becomes "Rs.". Any other letter (Hindi, Tamil, …) is refused with the letter named, never printed wrong: `or_print` turns
+that into a 422 that tells the person to print from the browser.
+
+```rust
+let mut pdf = Pdf::new();
+pdf.line("Stock list", true, 16.0)?;
+pdf.table(&[Column { title: "Item", share: 3.0, right: false }, Column { title: "Left", share: 1.0, right: true }], &rows, 10.0)?;
+let bytes = pdf::or_print(pdf.finish("Acme", ""), "list")?;
+Ok(files::made("stock.pdf", "application/pdf", bytes))
+```
+
+**The organization's day.** `records.today(&org).await` is the day key where the organization is, in the time zone of Admin's
+app settings. A portal hears the zone when it starts and at every change; until then it is the UTC day.
+
 **Tests.** The `testing` feature's `Harness` drives them without the background loops: `h.run_jobs()` runs every
 waiting job step, `h.run_schedules()` the due schedules, `h.ai_reply(org, Ok(text), tokens)` answers the newest AI
 request as Integrations would, `h.upload(path, file_name, bytes, cookie)` posts a file, and `h.raw(...)` reads a
@@ -673,18 +949,89 @@ applied once. Every event:
   "actor": "asha@acme.com", "hops": 0, "data": { … } }
 ```
 
+A message that carries a code or a private link is marked by its sender with `secret: true` in `values`. Only
+Communications and Integrations, which write and send it, get its text; every other portal (the audit log, Logs, webhooks,
+automations) hears of it with the texts replaced by "(hidden)".
+
 | Routing key | Sent by | `data` |
 | --- | --- | --- |
 | `superadmin.org.upserted` | super-admin | `{ slug, name, status, version, logo: { mime, data } or null }` |
 | `superadmin.org.deleted` | super-admin | `{ slug }` |
 | `superadmin.member.upserted` | super-admin | `{ org, email, role, portals, version }` |
 | `superadmin.member.removed` | super-admin | `{ org, email }` |
-| `platform.snapshot.requested` | a portal at start | `{ portal }`: the super-admin republishes every organization and member |
+| `platform.snapshot.requested` | a portal at start | `{ portal }`: the super-admin republishes every organization and member, Admin the organizations' currencies |
+| `admin.app-settings.snapshot` | Admin, as that answer | `{ id, title, values: { currency } }`; not counted or logged as activity |
+| `admin.pricing.snapshot` | Admin, after a change of plans or benefits and when Website starts | `{ org, at, plans, benefits }`, the public price list of one organization; without an organization on the event itself |
+| `localization.languages.snapshot`, `localization.texts-<portal>.snapshot`, `localization.people.snapshot` | Localization, after a change and when a portal starts | an organization's languages; a portal's approved texts in one language; who chose which language |
+| `localization.text-requests.created` | Localization at start | asks every portal for its texts |
+| `<portal>.screen-texts.snapshot` | every portal at start, and as that answer | `{ title, portal, hash, texts: [{ text, one?, uses: [{ place, kind }] }] }` |
+| `<portal>.person-languages.updated` | a portal where someone chose a language | `{ email, language, at }` |
+| `admin.screen-formats.snapshot` | Admin | how an organization writes dates and times, and its time zone (`values: { dateFormat, timeFormat, timeZone }`): `records.today(org)` is the day it is there |
+| `<portal>.option-lists.updated` | a portal whose list changed | `{ title, list, options, savedAt }` |
+| `<portal>.definition.snapshot` | every portal at start, and as the answer below | `{ id, name, hash, since, modules: [{ id, name, singular, titleField, owner?, adminOnly, section?, fields: [{ key, label, type, private, options?, currency?, module? }] }] }` (Definitions) |
+| `<portal>.definition-requests.created` | a portal that keeps definitions, at start | `{}`: every portal tells its definition again |
+| `<portal>.screen-errors.created`, `<portal>.server-errors.created` | every portal, when something broke | `{ title, values: { errors: [{ name, message, stack, component, page, release }], person } }`, organization `platform` (DashApp's own errors) |
+| `tech.traffic-rules.snapshot` | Tech, after a change of the rules and when a portal starts | the rules that count for DashApp's own requests (Rate limits) |
+| `<portal>.blocked-requests.created`, `<portal>.traffic.snapshot` | every portal | a caller who went over a limit; the counts of a minute |
+| `<portal>.member-access.updated` | a portal where an owner or admin limited a member | `{ title, values: { email, readOnly, pages }, changed }` |
+| `<portal>.tours-seen.updated` | a portal where someone took the short tour | `{ title, email, at }`, without an organization |
+| `<portal>.files.created/updated/deleted` | every portal that stores files | `{ id, title, values: { name, mime, size, width, height, module, field, record, uploadedBy, url } }` (File events) |
+| `uploads.sync-requests.created` | Uploads | `{ values: { portal? } }`: the organization's portals (or one) tell about their files again |
+| `workflows.record-actions.created` | Workflows | `{ values: { portal, module, action, record, values, person, platformAdmin?, run } }` (Record actions) |
+| `<portal>.record-action-results.created` | the portal named, as that answer | `{ values: { status, record, before, after, error }, source }` |
 | `<portal>.<module>.created/updated/deleted/restored` | every portal | `{ id, title, values, changed: [keys], source }` |
 
-Every portal binds `superadmin.#` and each `on` of its reactions; `subscribe` adds more (`#` for logs and analytics).
+Every portal binds `superadmin.#`, `admin.app-settings.*`, `*.definition-requests.created`, `tech.traffic-rules.snapshot`, `*.tours-seen.updated`, `*.option-lists.updated` when it has lists, and each `on` of its reactions; `subscribe` adds more (`#` for logs and analytics).
 A portal writes events to `_outbox` in the same step as the record and a publisher sends them with confirms, so
 nothing is lost while RabbitMQ is down. Events made by a reaction carry `hops + 1`; reactions stop at 4 hops (enough for a record → its Communications message → the Integrations delivery → the result back).
+
+### Definitions
+
+A portal describes only itself: the event's `source`, its name and `id` must agree (and RabbitMQ lets no portal publish
+under another's name). The one with the latest `since` (when the sender's process started) wins, so an old replica that
+answers late changes nothing. One that does not have the right shape goes to the dead letters and the last good one
+stays; a field of a type the listener does not know is left out. KPIs, reactions and other settings are not told. How
+to read them: "Using them from an extension".
+
+### File events
+
+A portal tells what its stored files are and where they hang, never their bytes: `created` when one is uploaded,
+`updated` when a record takes it up or lets it go (`module`, `field` and `record`, null when nothing holds it; an
+image group's id is its `field`), `deleted` when it is removed for good. `url` is the portal's own download address,
+behind its own sign-in and rules. Files in `private` fields are never told about. Files stored before are announced
+once, and again after `uploads.sync-requests.created`, so a listener keeps them by portal and id. An extension that
+stores a file itself calls `files::save` (`engine/src/file_events.rs`).
+
+### Record actions
+
+A workflow step creates or updates a record of any portal with `workflows.record-actions.created`. The portal named in
+it writes as `person`, with that person's access there: they must be able to open the portal, a plain member keeps to
+their own records of an `owner` module, and modules with `"writes": "extension"` stay closed. The extension's
+`before_write` sees it as `Via::Workflow`. `platformAdmin: true` is for the DashApp team, who are in no member list.
+The answer is `done` with the record `before` and `after` (without `private` fields), or `failed` with the reason; a
+request delivered twice creates one record, and a chain of workflows stops at 4 hops (`engine/src/record_actions.rs`).
+
+## Response cache (Redis)
+
+With `REDIS_URL` (`redis://redis:6379/0`) the expensive reads every portal has are kept in Redis for at most a minute:
+the dashboard's figures and charts, a board and a module's list. MongoDB stays the only source of truth. Without the
+variable, or while Redis is down or slow (150 ms, then a pause), a portal works exactly as before; it says so once in
+the log and `/health` shows `cache.status`.
+
+- **Whose answer it is.** The key holds the cache version, the portal and its database, the definition (the
+  organization's own one), the organization, the query and, in a module with an `owner`, the person. So nothing is
+  shared between organizations, between people who see different records, or between two versions of a portal.
+- **Fresh after every write.** Each organization and module has a generation, a part of the key that every write
+  renews. It is read before MongoDB, so a read that ran next to a write is never found again. `engine/src/cache.rs`
+  watches the commands sent to MongoDB, so writes an extension makes itself count too. Nothing to call.
+- **Never kept:** sessions, access, files, error answers, modules with a `private` field and answers above 256 KB.
+- While Redis cannot hear of a write, the writing portal reads from MongoDB only; the minute is the backstop.
+
+Redis holds business data, so it belongs on the private network with no port open and needs no disk:
+`redis-server --save "" --appendonly no --maxmemory 128mb --maxmemory-policy allkeys-lru`. Emptying it is always safe.
+
+Tests run without Redis (a store in memory). `TEST_CACHE=1` runs any portal's tests with the cache on; nothing may
+change. `TEST_REDIS_URL` also runs the test against a real Redis.
 
 ## Integrations (`integrations.dashapp.cloud`)
 
@@ -699,12 +1046,19 @@ with status `queued`, Integrations sends it through the organization's connectio
 | Email | Gmail / Google Workspace, Microsoft 365, SMTP, Mailflare, SendGrid, Resend |
 | Social | Facebook Pages, Instagram, Threads, LinkedIn, X, YouTube |
 | Maps | Google Maps, Leaflet (OpenStreetMap), Mapbox |
+| Search and checks | Serper, SerpApi (web and places search), Reacher, ZeroBounce (email checks) |
 
 | Request (portal.module) | Sends when | Result written back |
 | --- | --- | --- |
 | `communications.messages` | status becomes `queued` (channel email, sms or whatsapp) | `status` sent / failed, `sentAt`, `error` |
 | `crm.calls` | status `queued` (phone, agentPhone) | `status` initiated / failed, `sentAt`, `error` |
 | `marketing.posts` | status `queued` (network, text, mediaUrl, link) | `status` published / failed, `publishedAt`, `postUrl`, `error` |
+| `workflows.messages`, `agents.messages` | as `communications.messages`; WhatsApp also takes a file, buttons or a list, and `connection` (the number to send from) | the same |
+
+| Event it tells | When |
+| --- | --- |
+| `integrations.inbound-messages.created` | someone wrote to a connected WhatsApp number (once per message) |
+| `integrations.numbers.created`, `.updated`, `.deleted` | a WhatsApp connection was added, changed or removed; all of them again on `platform.snapshot.requested` |
 
 - **Where things are.** `providers.json` lists every provider: its fields, OAuth endpoints and scopes, setup steps
   and developer docs (the Connections page is built from it). `server/src/`: `adapters.rs` (email, social, maps),
@@ -718,6 +1072,10 @@ with status `queued`, Integrations sends it through the organization's connectio
   expires after 15 minutes. Access tokens refresh themselves before they expire.
 - **Calls** through Vobiz and Plivo fetch their call instructions from `/api/voice/answer`, a URL signed with HMAC
   that expires after 15 minutes.
+- **Incoming WhatsApp messages** (`inbound.rs`) come to `/api/inbound/<connection>/<token>`. "Receive messages" on a
+  connection shows the address, the verify token and where to enter them; a new address closes the old one. Meta's
+  signature is checked once the connection has its app secret. Providers that have no buttons get the choices as
+  numbered lines.
 - **One default per channel.** A connection can be limited to some portals; sends use the default connection the
   requesting portal may use. Every send, including "Send test", is logged in the Deliveries module.
 - **Maps.** `GET /api/o/<org>/maps` gives every portal's browser the default map's public settings. This portal's
@@ -725,7 +1083,8 @@ with status `queued`, Integrations sends it through the organization's connectio
 
 API (under `/api`; writes need an organization owner or admin): `GET integrations/providers`,
 `GET|POST o/<org>/connections`, `PUT|DELETE o/<org>/connections/<id>` (PUT needs `version`),
-`POST o/<org>/connections/<id>/test|send|authorize`, `GET oauth/callback`, `GET o/<org>/maps`, `GET voice/answer`.
+`POST o/<org>/connections/<id>/test|send|authorize`, `POST o/<org>/connections/<id>/inbound` (the address for incoming messages, `renew` makes a new one),
+`GET oauth/callback`, `GET o/<org>/maps`, `GET voice/answer`, `GET|POST inbound/<id>/<token>`.
 
 Tests run each adapter against a local mock server (`Ctx.base` swaps the provider's host), so no real account is
 needed: `cargo test -p portal-integrations`. Locally `PORTAL_DEV=1` uses a fixed development key.

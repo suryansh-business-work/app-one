@@ -8,14 +8,14 @@ import { FunnelChart, funnelRows, type FunnelStage } from './FunnelChart.tsx';
 import { PartsChart, partsSummary } from './PartsChart.tsx';
 import { ScoreQuickView, ScoreRing, scoreBand } from './ScoreRing.tsx';
 
-type Drawn = { kind: string; data: { labels: string[]; datasets: Array<Record<string, unknown>> }; options: Record<string, any> };
+type Drawn = { kind: string; data: { labels: string[]; datasets: Array<Record<string, unknown>> }; options: Record<string, any>; 'aria-label'?: string };
 const drawn: Drawn[] = [];
 
 // Chart.js cannot draw in jsdom: record what each chart is given instead.
 vi.mock('react-chartjs-2', () => {
   const stub = (kind: string) => (props: Omit<Drawn, 'kind'>) => {
     drawn.push({ kind, ...props });
-    return <canvas data-kind={kind} />;
+    return <canvas role="img" aria-label={props['aria-label']} data-kind={kind} />;
   };
   return { Doughnut: stub('doughnut'), PolarArea: stub('polar') };
 });

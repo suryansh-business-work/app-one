@@ -81,14 +81,14 @@ export function PromptTab({ projectId, projectExists }: Readonly<{ projectId: st
   const tooShort = prompt.trim().length < 10;
 
   return (
-    <Stack spacing={2}>
+    <Stack spacing={2.5}>
       <Card>
         <CardContent>
           <Typography variant="h6" component="h3">Change this app with a prompt</Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
             The agent plans the change against the standards, then updates the code, tests and docs in this app only. When it finishes, the portal commits and pushes the app; CI checks it and sends test builds to Google Play internal testing and TestFlight when the UI changed.
           </Typography>
-          <Stack spacing={1.5}>
+          <Stack spacing={2.5}>
             <TextField
               label="Describe the change" multiline minRows={4} maxRows={16} value={prompt} onChange={(event) => setPrompt(event.target.value.slice(0, MAX_PROMPT))}
               placeholder="Add appointment booking: a calendar screen, reminders by email a day before, and an admin list of bookings."

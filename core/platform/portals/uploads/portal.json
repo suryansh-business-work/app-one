@@ -1,0 +1,414 @@
+{
+  "id": "uploads",
+  "name": "Uploads",
+  "description": "Every file of the organization in one place: library with folders, details and history, bulk uploads, upload links, image tools, and size, format and compression rules.",
+  "modules": [
+    {
+      "id": "upload-rules",
+      "name": "Upload rules",
+      "singular": "Upload rule",
+      "description": "What may be uploaded where: sizes, formats, picture quality and how long files are kept.",
+      "titleField": "title",
+      "writes": "extension",
+      "unique": [
+        [
+          "surface"
+        ]
+      ],
+      "defaultSort": {
+        "field": "title",
+        "dir": "asc"
+      },
+      "fields": [
+        {
+          "key": "title",
+          "label": "Title",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "surface",
+          "label": "Used for",
+          "type": "select",
+          "required": true,
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "portals",
+              "label": "Portals"
+            },
+            {
+              "value": "mobile",
+              "label": "Mobile app"
+            },
+            {
+              "value": "website",
+              "label": "Website and upload links"
+            }
+          ]
+        },
+        {
+          "key": "imageMaxMb",
+          "label": "Largest image (MB)",
+          "type": "number",
+          "defaultValue": 15
+        },
+        {
+          "key": "imageFormats",
+          "label": "Image formats",
+          "type": "multiselect",
+          "options": [
+            {
+              "value": "jpg",
+              "label": "JPG"
+            },
+            {
+              "value": "png",
+              "label": "PNG"
+            },
+            {
+              "value": "webp",
+              "label": "WEBP"
+            },
+            {
+              "value": "gif",
+              "label": "GIF"
+            }
+          ],
+          "defaultValue": [
+            "jpg",
+            "png",
+            "webp",
+            "gif"
+          ]
+        },
+        {
+          "key": "videoMaxMb",
+          "label": "Largest video (MB)",
+          "type": "number",
+          "defaultValue": 100
+        },
+        {
+          "key": "videoFormats",
+          "label": "Video formats",
+          "type": "multiselect",
+          "options": [
+            {
+              "value": "mp4",
+              "label": "MP4"
+            },
+            {
+              "value": "mov",
+              "label": "MOV"
+            },
+            {
+              "value": "webm",
+              "label": "WEBM"
+            }
+          ],
+          "defaultValue": [
+            "mp4",
+            "mov",
+            "webm"
+          ]
+        },
+        {
+          "key": "audioMaxMb",
+          "label": "Largest audio file (MB)",
+          "type": "number",
+          "defaultValue": 25
+        },
+        {
+          "key": "audioFormats",
+          "label": "Audio formats",
+          "type": "multiselect",
+          "options": [
+            {
+              "value": "mp3",
+              "label": "MP3"
+            },
+            {
+              "value": "m4a",
+              "label": "M4A"
+            },
+            {
+              "value": "wav",
+              "label": "WAV"
+            },
+            {
+              "value": "ogg",
+              "label": "OGG"
+            }
+          ],
+          "defaultValue": [
+            "mp3",
+            "m4a",
+            "wav",
+            "ogg"
+          ]
+        },
+        {
+          "key": "documentMaxMb",
+          "label": "Largest document (MB)",
+          "type": "number",
+          "defaultValue": 25
+        },
+        {
+          "key": "documentFormats",
+          "label": "Document formats",
+          "type": "multiselect",
+          "options": [
+            {
+              "value": "pdf",
+              "label": "PDF"
+            },
+            {
+              "value": "docx",
+              "label": "DOCX"
+            },
+            {
+              "value": "xlsx",
+              "label": "XLSX"
+            },
+            {
+              "value": "pptx",
+              "label": "PPTX"
+            },
+            {
+              "value": "doc",
+              "label": "DOC"
+            },
+            {
+              "value": "xls",
+              "label": "XLS"
+            },
+            {
+              "value": "ppt",
+              "label": "PPT"
+            },
+            {
+              "value": "csv",
+              "label": "CSV"
+            },
+            {
+              "value": "txt",
+              "label": "TXT"
+            }
+          ],
+          "defaultValue": [
+            "pdf",
+            "docx",
+            "xlsx",
+            "pptx",
+            "doc",
+            "xls",
+            "ppt",
+            "csv",
+            "txt"
+          ]
+        },
+        {
+          "key": "archiveMaxMb",
+          "label": "Largest archive (MB)",
+          "type": "number",
+          "defaultValue": 50
+        },
+        {
+          "key": "archiveFormats",
+          "label": "Archive formats",
+          "type": "multiselect",
+          "options": [
+            {
+              "value": "zip",
+              "label": "ZIP"
+            },
+            {
+              "value": "gz",
+              "label": "GZ"
+            }
+          ],
+          "defaultValue": [
+            "zip",
+            "gz"
+          ]
+        },
+        {
+          "key": "compressImages",
+          "label": "Make pictures smaller before sending",
+          "type": "boolean",
+          "defaultValue": true,
+          "list": true
+        },
+        {
+          "key": "imageQuality",
+          "label": "Picture quality (%)",
+          "type": "number",
+          "defaultValue": 80
+        },
+        {
+          "key": "shrinkTo",
+          "label": "Shrink pictures to (pixels, longest side)",
+          "type": "number",
+          "defaultValue": 1920
+        },
+        {
+          "key": "convertTo",
+          "label": "Save pictures as",
+          "type": "select",
+          "defaultValue": "same",
+          "options": [
+            {
+              "value": "same",
+              "label": "The format they have"
+            },
+            {
+              "value": "webp",
+              "label": "WebP"
+            },
+            {
+              "value": "jpg",
+              "label": "JPG"
+            }
+          ]
+        },
+        {
+          "key": "maxSide",
+          "label": "Largest side accepted (pixels)",
+          "type": "number",
+          "defaultValue": 8000
+        },
+        {
+          "key": "keepVersions",
+          "label": "Older versions kept per file",
+          "type": "number",
+          "defaultValue": 5
+        },
+        {
+          "key": "trashDays",
+          "label": "Days a file stays in the trash",
+          "type": "number",
+          "defaultValue": 30
+        },
+        {
+          "key": "storageLimitMb",
+          "label": "Space for the library (MB, 0 = no limit)",
+          "type": "number",
+          "defaultValue": 0
+        }
+      ]
+    },
+    {
+      "id": "crop-presets",
+      "name": "Crop presets",
+      "singular": "Crop preset",
+      "description": "Picture shapes offered by the crop tool.",
+      "titleField": "name",
+      "writes": "extension",
+      "unique": [
+        [
+          "name"
+        ]
+      ],
+      "defaultSort": {
+        "field": "name",
+        "dir": "asc"
+      },
+      "fields": [
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "width",
+          "label": "Width (pixels)",
+          "type": "number",
+          "required": true,
+          "list": true
+        },
+        {
+          "key": "height",
+          "label": "Height (pixels)",
+          "type": "number",
+          "required": true,
+          "list": true
+        },
+        {
+          "key": "active",
+          "label": "Offered",
+          "type": "boolean",
+          "defaultValue": true,
+          "list": true,
+          "filter": true
+        }
+      ]
+    }
+  ],
+  "kpis": [
+    {
+      "id": "presets",
+      "label": "Crop presets",
+      "module": "crop-presets",
+      "kind": "count",
+      "where": [
+        {
+          "field": "active",
+          "op": "eq",
+          "value": true
+        }
+      ],
+      "format": "number",
+      "hint": "Picture shapes the crop tool offers",
+      "featured": true
+    }
+  ],
+  "widgets": [],
+  "sections": [
+    {
+      "id": "overview",
+      "label": "Storage",
+      "kind": "overview"
+    },
+    {
+      "id": "files",
+      "label": "Files",
+      "kind": "custom"
+    },
+    {
+      "id": "upload",
+      "label": "Upload",
+      "kind": "custom"
+    },
+    {
+      "id": "links",
+      "label": "Upload links",
+      "kind": "custom"
+    },
+    {
+      "id": "trash",
+      "label": "Trash",
+      "kind": "custom"
+    },
+    {
+      "id": "rules",
+      "label": "Upload rules",
+      "kind": "custom",
+      "module": "upload-rules",
+      "group": "Settings"
+    },
+    {
+      "id": "presets",
+      "label": "Crop presets",
+      "kind": "custom",
+      "module": "crop-presets",
+      "group": "Settings"
+    }
+  ],
+  "reactions": []
+}

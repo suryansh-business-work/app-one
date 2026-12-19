@@ -1,10 +1,13 @@
 import { mockApi } from '@dashapp/platform-ui/testing';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { TimeSpentAnswer } from './api.ts';
-import { API, show, window2 } from './fixtures.ts';
+import { API, eventList, profile, show, window2 } from './fixtures.ts';
 import { TimeSpent } from './TimeSpent.tsx';
+
+// jsdom has no canvas for a chart to draw itself again on; its figures are tested through the table beside it.
+vi.mock('react-chartjs-2', () => ({ Line: () => null, Bar: () => null, Doughnut: () => null, PolarArea: () => null }));
 
 const answer: TimeSpentAnswer = {
   window: window2,
@@ -12,7 +15,7 @@ const answer: TimeSpentAnswer = {
     totalTimeMs: 3_600_000, sessions: 6, activeUsers: 2, activeUserDays: 3, avgPerUserMs: 1_800_000, avgDailyPerUserMs: 1_200_000, avgMonthlyPerUserMs: null,
     avgSessionMs: 600_000, avgDaysActive: 1.5, buckets: window2.buckets, totalSeries: [1_800_000, 1_800_000], avgDailySeries: [900_000, 900_000],
     dailyBands: [{ key: 'under-1m', count: 0 }, { key: '15m-30m', count: 3 }], platforms: [{ key: 'ios', timeMs: 3_600_000 }],
-    users: [{ actor: 'u-1', totalTimeMs: 2_400_000, activeDays: 2, sessions: 4, avgDailyMs: 1_200_000, avgSessionMs: 600_000, lastSeenAt: 0 }],
+    users: [{ actor: 'u-1', totalTimeMs: 2_400_000, activeDays: 2, sessions: 4, avgDailyMs: 1_200_000, avgMonthlyMs: 2_400_000, avgSessionMs: 600_000, lastSeenAt: 0 }],
   },
 };
 
@@ -24,7 +27,17 @@ describe('TimeSpent', () => {
     expect(screen.getByText('6 sessions')).toBeInTheDocument();
     expect(screen.getByText('Active 1.5 days on average')).toBeInTheDocument();
     expect(screen.getByText('u-1')).toBeInTheDocument();
-    expect(screen.getByText('40 min')).toBeInTheDocument();
+    expect(screen.getAllByText('40 min')).toHaveLength(2);
+  });
+
+  it('opens a person', async () => {
+    mockApi({ [`GET ${API}/time-spent`]: answer, [`GET ${API}/users/u-1`]: profile, [`GET ${API}/event-list`]: eventList([]) });
+    show(<TimeSpent title="Time spent" />);
+    await userEvent.click(await screen.findByRole('cell', { name: 'u-1' }));
+    const dialog = await screen.findByRole('dialog', { name: 'u-1' });
+    expect(await within(dialog).findByText('Email · newsletter')).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 
   it('says when there are no sessions', async () => {

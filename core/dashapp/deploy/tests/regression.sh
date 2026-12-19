@@ -67,6 +67,7 @@ wf_files=$(grep -o 'tar -czf "$RUNNER_TEMP/deploy.tgz" .*' "$wf" 2>/dev/null | c
 check "workflow bundles exactly the files ci-deploy.sh installs" test -n "$ci_files" -a "$ci_files" = "$wf_files"
 check "every bundled file exists" bash -c "for f in $ci_files; do [ -f \"\$f\" ] || exit 1; done"
 check "ci-deploy.sh accepts only 'deploy <40-hex sha>'" grep -q '\^\[0-9a-f\]{40}\$' ci-deploy.sh
+check "ci-deploy.sh renews certificates without taking anything else" bash -c "grep -q 'renew-certificates \] && \[ -z' ci-deploy.sh"
 check "ci-deploy.sh never installs secrets" bash -c "! sed -n 's/^FILES=(\(.*\))\$/\1/p' ci-deploy.sh | grep -Eq '\.env|keyfile'"
 check "rollback never removes the portal database" bash -c "grep -q \"grep -vx 'portal-mongo'\" ci-deploy.sh && grep -q \"up -d portal-mongo api website portal\" ci-deploy.sh"
 # 2026-12-13: deploy.sh's portal wait looped over every `portal-*` service, portal-mongo included; it publishes no port
@@ -83,7 +84,7 @@ check "ci-deploy never prunes containers or volumes" bash -c "! grep -Eq 'system
 check "every MongoDB gets 64000 open files (1024 runs out with the portals' collections)" test "$(grep -A3 "image: mongo:8" docker-compose.yml | grep -c "nofile: { soft: 64000, hard: 64000 }")" = "$(grep -c "image: mongo:8" docker-compose.yml)"
 check "compose pins app images to IMAGE_TAG" test "$(grep -c 'dashapp-\(api\|website\|portal\):\${IMAGE_TAG:-latest}' docker-compose.yml)" = 3
 check "compose pins every organization portal image to IMAGE_TAG" test "$(grep -c 'dashapp-portal-[a-z]*:\${IMAGE_TAG:-latest}' docker-compose.yml)" = "$(grep -c '"port": 91' ../../platform/catalog/apps.json)"
-check "deploy job runs only on main pushes" grep -q "if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'" "$wf"
+check "deploy job runs only on main pushes" bash -c "sed -n '/^  deploy:/,/steps:/p' '$wf' | grep -q \"needs.result.result == 'success' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'\""
 
 # Standards Portal on app.dashapp.cloud.
 check "workflow bundles the portal sign-up allowlist" grep -q "deploy.tgz.* portal-allowed-emails$" "$wf"
@@ -105,6 +106,10 @@ check "every catalog portal is routed by nginx/platform.conf" bash -c '
   node -e "for (const a of require(process.argv[1]).apps) console.log(a.id + \".dashapp.cloud \" + a.port + \";\")" "$1" | while read -r line; do
     grep -qF "  $line" nginx/platform.conf || exit 1
   done' _ "$catalog"
+check "nginx lets through the largest file a portal accepts" bash -c '
+  max=$(sed -nE "s/^pub const MAX_SIZE_MB: u32 = ([0-9]+);.*/\1/p" ../../platform/engine/src/files.rs)
+  got=$(awk "/location \/api\//,/^  }/" nginx/platform.conf | sed -nE "s/^ *client_max_body_size ([0-9]+)m;.*/\1/p")
+  [ -n "$max" ] && [ -n "$got" ] && [ "$got" -gt "$max" ]'
 check "ci-deploy checks the health of every portal port" bash -c '
   want=$(node -e "console.log(require(process.argv[1]).apps.map(a => a.port).join(\" \"))" "$1")
   grep -qx "PLATFORM_PORTS=\"$want\"" ci-deploy.sh' _ "$catalog"
@@ -113,14 +118,20 @@ check "deploy.sh portal list equals the catalog" bash -c '
   grep -qx "PORTALS=\"$want\"" deploy.sh' _ "$catalog"
 check "the image build (docker-bake.hcl) covers every catalog portal" bash -c '
   for id in $(node -e "console.log(require(process.argv[1]).apps.map(a => a.id).join(\" \"))" "$1"); do
-    grep -E "^ +matrix" ../../platform/docker-bake.hcl | grep -qF "\"$id\"" || exit 1
+    grep -E "^ +default = .\[" ../../platform/docker-bake.hcl | grep -qF "\\\"$id\\\"" || exit 1
   done' _ "$catalog"
 check "deploy.sh generates the integrations encryption key once" bash -c "grep -q \"grep -q '^INTEGRATIONS_KEY=' platform/integrations.env\" deploy.sh && grep -q 'INTEGRATIONS_KEY=%s' deploy.sh"
 check "deploy.sh shares the server's keys with the Tech container only" bash -c "grep -q 'install -m 400 -o 65532 -g 65532 platform/tech-secrets.list.tmp platform/tech-secrets.list' deploy.sh && grep -q './platform/tech-secrets.list:/run/dashapp/secrets.list:ro' docker-compose.yml && grep -q 'TECH_SECRETS_FILE: /run/dashapp/secrets.list' docker-compose.yml"
 check "deploy.sh generates the HR bank sealing key once" bash -c "grep -q \"grep -q '^HR_SEAL_KEY=' platform/hr.env\" deploy.sh && grep -q 'HR_SEAL_KEY=%s' deploy.sh"
+check "deploy.sh generates the Finance bank sealing key once" bash -c "grep -q \"grep -q '^FINANCE_SEAL_KEY=' platform/finance.env\" deploy.sh && grep -q 'FINANCE_SEAL_KEY=%s' deploy.sh"
+check "deploy.sh generates the Developers webhook sealing key once" bash -c "grep -q \"grep -q '^DEVELOPERS_SEAL_KEY=' platform/developers.env\" deploy.sh && grep -q 'DEVELOPERS_SEAL_KEY=%s' deploy.sh"
+check "deploy.sh generates the bank transit key once and shares it with the HR portal only" bash -c "grep -q \"grep -q '^BANK_TRANSIT_KEY=' platform/employee.env\" deploy.sh && grep -q 'BANK_TRANSIT_KEY=%s' deploy.sh && grep -q \"grep '^BANK_TRANSIT_KEY=' platform/employee.env >> platform/hr.env.tmp\" deploy.sh"
+check "deploy.sh generates the payout transit key once and shares it with the Integrations portal only" bash -c "grep -q \"grep -q '^PAYOUT_TRANSIT_KEY=' platform/finance.env\" deploy.sh && grep -q 'PAYOUT_TRANSIT_KEY=%s' deploy.sh && grep -q \"grep '^PAYOUT_TRANSIT_KEY=' platform/finance.env >> platform/integrations.env.tmp\" deploy.sh"
 check "deploy.sh generates the payments key once and shares it with the client portal only" bash -c "grep -q \"grep -q '^PAYMENTS_KEY=' platform/tech.env\" deploy.sh && grep -q 'PAYMENTS_KEY=%s' deploy.sh && grep -q \"grep '^PAYMENTS_KEY=' platform/tech.env >> platform/client.env.tmp\" deploy.sh"
+check "deploy.sh gives every portal the cache of core/infra, and none when it is not there" bash -c "grep -q '/opt/dashapp-infra/.env' deploy.sh && grep -q 'REDIS_URL=redis://:%s@redis:6379/0' deploy.sh"
 check "the super-admin sends access emails through the private Postfix relay" bash -c "grep -q 'PORTAL_SMTP_URL=smtp://postfix:587' deploy.sh && grep -q 'networks: \[portal, platform, mail\]' docker-compose.yml"
-check "the platform certificate is expanded when a portal is added" bash -c "grep -q 'if ! platform_cert_covers; then' deploy.sh && grep -q -- '--expand --cert-name platform.dashapp.cloud' deploy.sh"
+check "the platform certificate is expanded when a portal is added" bash -c "grep -q '! platform_cert_covers \"\${hosts\[@\]}\"; then' deploy.sh && grep -q -- '--expand --cert-name platform.dashapp.cloud' deploy.sh"
+check "a portal without DNS does not hold back the certificate of the others" bash -c "! grep -q 'missing\[@\]} -eq 0 \]; then' deploy.sh && grep -q 'hosts+=(' deploy.sh"
 check "compose leaves container variables to the container (\$\$VAR, not \$VAR)" bash -c "! grep -nE '(^|[^\$])\\\$[A-Z_]{3,}' docker-compose.yml | grep -v '\${IMAGE_TAG'"
 check "deploy.sh declares the event exchanges before topic permissions" bash -c "awk '/import_definitions/{d=NR} /set_topic_permissions/{t=NR} END{exit !(d && t && d < t)}' deploy.sh && grep -q '\"name\":\"dashapp.events\",\"vhost\":\"/\",\"type\":\"topic\",\"durable\":true' deploy.sh && grep -q '\"name\":\"dashapp.dlx\",\"vhost\":\"/\",\"type\":\"direct\",\"durable\":true' deploy.sh"
 check "RabbitMQ publishes no port" bash -c "! awk '/^  rabbitmq:/,/^  platform-mongo:/' docker-compose.yml | grep -q 'ports:'"

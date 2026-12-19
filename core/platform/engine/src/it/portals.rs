@@ -182,8 +182,14 @@ fn text_value(f: &Field, n: usize) -> String {
         format!("27AAPFU0939F1Z{}", n % 10),
         format!("ITEM{n}"),
         format!("x{n}"),
+        // A time of the day.
+        format!("{:02}:{:02}", n / 60 % 24, n % 60),
+        // A colour.
+        format!("#{n:06x}"),
         // Capital letters only (code prefixes, currency codes).
         format!("AB{}", char::from(b'A' + u8::try_from(n % 26).unwrap_or(0))),
+        // A language code.
+        ["en", "hi", "ta", "bn", "mr"][n % 5].to_owned(),
         // Digits (bank accounts, UAN), an IFSC, a PAN and a month key.
         format!("{:012}", 100_000_000_000 + n),
         format!("HDFC0{:06}", n),
@@ -751,7 +757,8 @@ async fn exercise_reaction(
             .unwrap_or_else(|| panic!("{at}: no record was created")),
     };
     if existing.is_some() {
-        assert_eq!(record.version, 2, "{at}: the target was not updated");
+        // More than one reaction of a portal may listen to the same event.
+        assert!(record.version >= 2, "{at}: the target was not updated");
         assert_eq!(record.updated_by, ACTOR, "{at}");
     }
     for (k, v) in reactions::resolve(&r.set, &ev) {

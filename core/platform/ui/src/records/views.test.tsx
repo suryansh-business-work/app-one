@@ -170,9 +170,13 @@ describe('RecordTable', () => {
 
     await userEvent.click(within(table).getByText('Beta'));
     expect(p.onOpen).toHaveBeenCalledWith(page.items[1]);
+    const row = within(table).getByRole('row', { name: 'Open Beta' });
+    row.focus();
+    await userEvent.keyboard('{ArrowDown}{Enter}');
+    expect(p.onOpen).toHaveBeenCalledTimes(2);
     await userEvent.click(within(table).getAllByRole('button', { name: 'Delete deal' })[0]!);
     expect(p.onDelete).toHaveBeenCalledWith(page.items[0]);
-    expect(p.onOpen).toHaveBeenCalledTimes(1);
+    expect(p.onOpen).toHaveBeenCalledTimes(2);
 
     await userEvent.click(screen.getByRole('button', { name: 'Go to next page' }));
     expect(p.onPage).toHaveBeenCalledWith(3, 10);

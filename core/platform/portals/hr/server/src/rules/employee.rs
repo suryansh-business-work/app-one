@@ -52,6 +52,61 @@ pub fn lines_of(value: Option<&Value>) -> Vec<PayLine> {
         .unwrap_or_default()
 }
 
+/// How a salary template line gets its monthly amount from an annual CTC.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Calc {
+    /// The amount itself.
+    #[default]
+    Fixed,
+    /// A percentage of the monthly CTC.
+    PercentOfCtc,
+    /// A percentage of the first line, the basic.
+    PercentOfBasic,
+    /// What the other earnings and employer contributions leave of the monthly CTC.
+    Balance,
+}
+
+/// A line of the salary template (`settings.salaryTemplate`): `amount` is rupees or, for the percentages, a percent.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateLine {
+    pub label: String,
+    pub kind: Kind,
+    #[serde(default)]
+    pub calc: Calc,
+    #[serde(default)]
+    pub amount: f64,
+    #[serde(default)]
+    pub target_linked: bool,
+}
+
+/// What is wrong with a salary template (at most 20 lines), if anything.
+pub fn template_problem(lines: &[TemplateLine]) -> Option<&'static str> {
+    let percent = |l: &TemplateLine| matches!(l.calc, Calc::PercentOfCtc | Calc::PercentOfBasic);
+    let balances: Vec<&TemplateLine> = lines.iter().filter(|l| l.calc == Calc::Balance).collect();
+    let unnamed = |l: &TemplateLine| l.label.trim().is_empty() || l.label.chars().count() > 60;
+    if lines
+        .iter()
+        .any(|l| l.kind != Kind::Earning && l.target_linked)
+    {
+        Some("Only an earning can be linked to targets")
+    } else if lines.len() > 20 || lines.iter().any(|l| unnamed(l) || l.amount < 0.0) {
+        Some("Name every line and keep amounts at 0 or more (at most 20 lines)")
+    } else if lines.iter().any(|l| percent(l) && l.amount > 100.0) {
+        Some("A percentage is at most 100")
+    } else if lines
+        .first()
+        .is_some_and(|l| matches!(l.calc, Calc::PercentOfBasic | Calc::Balance))
+    {
+        Some("The first line is the basic: give it an amount or a percentage of the CTC")
+    } else if balances.len() > 1 || balances.iter().any(|l| l.kind != Kind::Earning) {
+        Some("Only one line can take the balance, and it must be an earning")
+    } else {
+        None
+    }
+}
+
 /// What a set of pay lines adds up to, a month (paise). Worked out on the server, never trusted from a page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Totals {
@@ -253,6 +308,45 @@ mod tests {
         assert_eq!(all.map(can_cancel_exit), [false, true, false]);
         assert_eq!(all.map(can_rehire), [false, false, true]);
         assert_eq!(all.map(is_editable), [true, true, false]);
+    }
+
+    #[test]
+    fn a_salary_template_starts_with_the_basic_and_has_one_balance() {
+        let line = |label: &str, kind: Kind, calc: Calc, amount: f64| TemplateLine {
+            label: label.into(),
+            kind,
+            calc,
+            amount,
+            target_linked: false,
+        };
+        let good = vec![
+            line("Basic", Kind::Earning, Calc::PercentOfCtc, 40.0),
+            line("HRA", Kind::Earning, Calc::PercentOfBasic, 50.0),
+            line("Employer PF", Kind::Employer, Calc::Fixed, 1800.0),
+            line("Special allowance", Kind::Earning, Calc::Balance, 0.0),
+        ];
+        assert_eq!(template_problem(&good), None);
+        assert_eq!(template_problem(&[]), None);
+        let problem = |change: &dyn Fn(&mut Vec<TemplateLine>)| {
+            let mut lines = good.clone();
+            change(&mut lines);
+            template_problem(&lines).unwrap_or_default()
+        };
+        assert!(problem(&|l| l.swap(0, 1)).starts_with("The first line is the basic"));
+        assert!(problem(&|l| l.swap(0, 3)).starts_with("The first line is the basic"));
+        assert!(problem(&|l| l[1].calc = Calc::Balance).starts_with("Only one line"));
+        assert!(problem(&|l| l[3].kind = Kind::Deduction).starts_with("Only one line"));
+        assert_eq!(
+            problem(&|l| l[0].amount = 101.0),
+            "A percentage is at most 100"
+        );
+        assert!(problem(&|l| l[2].amount = -1.0).starts_with("Name every line"));
+        assert!(problem(&|l| l[2].label = " ".into()).starts_with("Name every line"));
+        assert!(problem(&|l| l[2].target_linked = true).starts_with("Only an earning"));
+        // A template from before the calculations: its lines are fixed amounts.
+        let old: Vec<TemplateLine> =
+            serde_json::from_str(r#"[{"label":"Basic","kind":"earning","amount":0}]"#).unwrap();
+        assert_eq!(old[0].calc, Calc::Fixed);
     }
 
     #[test]

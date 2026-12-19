@@ -4,6 +4,7 @@ import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
 import { useCallback, useId, useRef, type ReactElement, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { t } from '../i18n/texts.ts';
 
 /** The query key tabs are kept in. A second, independent strip on the same page passes its own (`selectedtab_x`). */
 export const TAB_PARAM = 'selectedtab';
@@ -80,7 +81,7 @@ export function UrlTabs({ items, fallback, param = TAB_PARAM, label, children }:
         scrollButtons="auto"
         allowScrollButtonsMobile
         aria-label={label}
-        sx={{ borderBottom: 1, borderColor: 'divider', minHeight: 40, '& .MuiTab-root': { minHeight: 40, py: 0.5 } }}
+        sx={{ borderBottom: 1, borderColor: 'divider', '& .MuiTab-root': { py: 0.5 } }}
       >
         {items.map((item) => (
           <Tab
@@ -94,14 +95,14 @@ export function UrlTabs({ items, fallback, param = TAB_PARAM, label, children }:
             label={item.count === undefined || item.count === null ? item.label : (
               <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
                 {item.label}
-                <Chip label={item.count} size="small" sx={{ height: 18, fontSize: '0.6875rem' }} aria-label={`${item.count} items`} />
+                <Chip label={item.count} size="small" sx={{ height: 22 }} aria-label={t('{{count}} items', { count: item.count })} />
               </Box>
             )}
           />
         ))}
       </Tabs>
       {active && (
-        <Box role="tabpanel" id={`${id}-panel-${tabs.value}`} aria-labelledby={`${id}-tab-${tabs.value}`} sx={{ pt: 1.5, minWidth: 0 }}>
+        <Box role="tabpanel" id={`${id}-panel-${tabs.value}`} aria-labelledby={`${id}-tab-${tabs.value}`} sx={{ pt: 2, minWidth: 0 }}>
           {panel}
         </Box>
       )}

@@ -1,19 +1,19 @@
 /**
  * Files sent with every email of the template: image or video files, up to 25 MB each and 10 in all. Each is saved as
- * soon as it is added or removed and shows as a chip that links to the file. Images go with the email as attached
+ * soon as it is added or removed and shows as a tag that links to the file. Images go with the email as attached
  * files; videos (which the CRM keeps itself, see `server/src/templates/videos.rs`) go as a link in the email, since
- * the mail outbox takes image files only. Duncit's `AttachmentsSection`.
+ * the mail outbox takes image files only.
  */
 import { fileSize, notifyError, uploadFile, usePortal } from '@dashapp/platform-ui';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
-import CancelIcon from '@mui/icons-material/Cancel';
+import Close from '@mui/icons-material/Close';
 import ImageIcon from '@mui/icons-material/ImageOutlined';
 import VideoFileIcon from '@mui/icons-material/VideoFileOutlined';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import Chip from '@mui/material/Chip';
 import CircularProgress from '@mui/material/CircularProgress';
+import IconButton from '@mui/material/IconButton';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
@@ -92,14 +92,11 @@ export function AttachmentsSection({ templateId, attachments, busy, onChange }: 
   };
 
   const chip = (key: string, name: string, url: string, detail: string, icon: ReactElement, onDelete: () => void) => (
-    <Chip
-      key={key}
-      variant="outlined"
-      icon={icon}
-      label={<Link href={url} target="_blank" rel="noopener noreferrer" underline="hover" color="inherit" title={detail}>{name || url.split('/').pop()}</Link>}
-      onDelete={busy || uploading ? undefined : onDelete}
-      deleteIcon={<CancelIcon role="button" aria-hidden={false} aria-label={`Remove ${name}`} />}
-    />
+    <Stack key={key} direction="row" spacing={1} sx={{ alignItems: 'center', border: 1, borderColor: 'divider', borderRadius: 1, pl: 1, minHeight: 36, maxWidth: '100%', color: 'text.secondary' }}>
+      {icon}
+      <Link variant="body2" href={url} target="_blank" rel="noopener noreferrer" color="text.primary" noWrap title={detail}>{name || url.split('/').pop()}</Link>
+      <IconButton size="small" aria-label={`Remove ${name}`} disabled={busy || uploading} onClick={onDelete}><Close fontSize="small" /></IconButton>
+    </Stack>
   );
 
   return (

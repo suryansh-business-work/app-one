@@ -15,7 +15,8 @@ export const ISSUER = 'app.dashapp.cloud';
 export const AUDIENCE = 'dashapp-portals';
 export const SSO_TTL_SECONDS = 12 * 60 * 60;
 
-export type SsoUser = { id: string; email: string; name: string; admin: boolean };
+/** `session`: the id of the sign-in this token belongs to, so a portal can end it (account/sessions.ts). */
+export type SsoUser = { id: string; email: string; name: string; admin: boolean; session?: string };
 
 let key: KeyObject | null | undefined;
 
@@ -48,6 +49,7 @@ export function signToken(user: SsoUser, now = Math.floor(Date.now() / 1000)): s
   const header = b64(JSON.stringify({ alg: 'EdDSA', typ: 'JWT' }));
   const payload = b64(JSON.stringify({
     iss: ISSUER, aud: AUDIENCE, sub: user.id, email: user.email, name: user.name, adm: user.admin, iat: now, exp: now + SSO_TTL_SECONDS,
+    ...(user.session ? { sid: user.session } : {}),
   }));
   const signature = sign(null, Buffer.from(`${header}.${payload}`), k);
   return `${header}.${payload}.${b64(signature)}`;

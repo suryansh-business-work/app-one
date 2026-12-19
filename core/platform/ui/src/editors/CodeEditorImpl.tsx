@@ -15,6 +15,7 @@ import Stack from '@mui/material/Stack';
 import ToggleButton from '@mui/material/ToggleButton';
 import Typography from '@mui/material/Typography';
 import { useEffect, useId, useRef, useState } from 'react';
+import { t } from '../i18n/texts.ts';
 import { tokens } from '../theme.ts';
 import { formatJson, formatMarkup, type CodeEditorProps, type CodeLanguage } from './CodeEditor.tsx';
 
@@ -103,10 +104,10 @@ export default function CodeEditorImpl({ label, value, onChange, language, readO
     <Box>
       <Stack direction="row" sx={{ alignItems: 'center', gap: 1, mb: 0.5 }}>
         <Typography id={labelId} variant="body2" color={error ? 'error' : 'text.secondary'} sx={{ flexGrow: 1 }}>{label}</Typography>
-        <ToggleButton value="wrap" size="small" selected={wrapping} onChange={() => setWrapping((w) => !w)} aria-label="Wrap long lines" sx={{ py: 0.25 }}>
+        <ToggleButton value="wrap" size="small" selected={wrapping} onChange={() => setWrapping((w) => !w)} aria-label={t('Wrap long lines')} sx={{ py: 0.25 }}>
           <WrapText fontSize="small" />
         </ToggleButton>
-        {!readOnly && language !== 'text' && <Button size="small" color="inherit" startIcon={<AutoFixHigh fontSize="small" />} onClick={format}>Format</Button>}
+        {!readOnly && language !== 'text' && <Button size="small" color="inherit" startIcon={<AutoFixHigh fontSize="small" />} onClick={format}>{t('Format')}</Button>}
       </Stack>
       <Box ref={host} data-language={language} sx={{ height, overflow: 'hidden', border: 1, borderColor: error ? 'error.main' : 'divider', borderRadius: 1, '&:focus-within': { borderColor: error ? 'error.main' : tokens.focus }, '& .cm-editor': { height: '100%' } }} />
       {helperText && <FormHelperText error={error}>{helperText}</FormHelperText>}

@@ -1,4 +1,6 @@
 import type { ReactNode } from 'react';
+import { t } from '../i18n/texts.ts';
+import { dateText, dateTimeText, numberText } from '../i18n/formats.ts';
 import type { Sort } from '../types.ts';
 
 /**
@@ -108,16 +110,16 @@ export function displayText<T>(column: DataColumn<T>, row: T): string {
   if (value === null || value === undefined || value === '') return '';
   if (Array.isArray(value)) return value.map((item) => (columnType(column) === 'enum' ? optionLabelOf(column, item) : String(item))).join(', ');
   switch (columnType(column)) {
-    case 'boolean': return value ? 'Yes' : 'No';
+    case 'boolean': return value ? t('Yes') : t('No');
     case 'enum': return optionLabelOf(column, value);
-    case 'number': return typeof value === 'number' ? new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(value) : String(value);
+    case 'number': return typeof value === 'number' ? numberText(value, { maximumFractionDigits: 2 }) : String(value);
     case 'date': {
       const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value));
-      return match ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))) : String(value);
+      return match ? dateText(new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))) : String(value);
     }
     case 'datetime': {
       const date = new Date(String(value));
-      return Number.isNaN(date.getTime()) ? String(value) : new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+      return Number.isNaN(date.getTime()) ? String(value) : dateTimeText(date);
     }
     default: return String(value);
   }
@@ -223,17 +225,17 @@ export function describeFilter<T>(filter: ColumnFilter, columns: readonly DataCo
   const show = (value: string) => {
     if (type === 'enum') return optionLabelOf(column!, value);
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-    if ((type === 'date' || type === 'datetime') && m) return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+    if ((type === 'date' || type === 'datetime') && m) return dateText(new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
     return value;
   };
   const value = show(filter.value ?? '');
   const list = filter.values ?? [];
   switch (filter.op) {
-    case 'is_true': return `${header}: Yes`;
-    case 'is_false': return `${header}: No`;
-    case 'contains': return `${header} contains “${value}”`;
+    case 'is_true': return `${header}: ${t('Yes')}`;
+    case 'is_false': return `${header}: ${t('No')}`;
+    case 'contains': return t('{{column}} contains “{{value}}”', { column: header, value });
     case 'eq': return `${header}: ${value}`;
-    case 'ne': return `${header} is not ${value}`;
+    case 'ne': return t('{{column}} is not {{value}}', { column: header, value });
     case 'in': return `${header}: ${list.map(show).join(', ')}`;
     case 'gte': return `${header} ≥ ${value}`;
     case 'lte': return `${header} ≤ ${value}`;
@@ -270,7 +272,7 @@ export function exportCell<T>(column: DataColumn<T>, row: T): string | number | 
 export function toCsv<T>(rows: readonly T[], columns: readonly DataColumn<T>[]): string {
   const quote = (value: string | number | boolean | null) => {
     if (value === null) return '';
-    const text = typeof value === 'boolean' ? (value ? 'Yes' : 'No') : String(value);
+    const text = typeof value === 'boolean' ? (value ? t('Yes') : t('No')) : String(value);
     return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
   };
   const lines = [columns.map((c) => quote(c.header)).join(','), ...rows.map((row) => columns.map((c) => quote(exportCell(c, row))).join(','))];

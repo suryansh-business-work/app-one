@@ -1,6 +1,6 @@
 //! The list pages' server side for the CRM's data catalogues (call prompts, services offered, option lists): the
-//! `DataTable` query (search, typed column filters, sort, page) over rows already shaped for the page. Duncit's
-//! `runTableQuery` with its allowlists: a filter or sort on a field the list does not allow is dropped.
+//! `DataTable` query (search, typed column filters, sort, page) over rows already shaped for the page.
+//! Each list says what it allows: a filter or sort on a field the list does not allow is dropped.
 
 use serde::Deserialize;
 use serde_json::{Value, json};

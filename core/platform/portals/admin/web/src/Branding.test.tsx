@@ -3,14 +3,14 @@ import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Branding } from './Branding.tsx';
-import { ADMIN, member, owner } from './fixtures.ts';
+import { ADMIN, definition, member, owner } from './fixtures.ts';
 
 const upload = vi.hoisted(() => vi.fn());
 vi.mock('@dashapp/platform-ui', async (original) => ({ ...(await original<object>()), uploadFile: upload }));
 
 const PATH = `${ADMIN}/settings/branding`;
 const stored = record({ appName: 'Acme', key: 'default', primaryColor: '#5B3DF5', fontFamily: 'poppins', colorMode: 'dark', tagline: 'Hello' }, { id: 'b1', version: 4 });
-const page = (session = owner) => renderPage(<Branding title="Branding" />, { session });
+const page = (session = owner) => renderPage(<Branding title="Branding" />, { definition, session });
 
 describe('Branding', () => {
   beforeEach(() => upload.mockReset());
@@ -56,12 +56,53 @@ describe('Branding', () => {
     expect(await screen.findByText('Branding saved.')).toBeInTheDocument();
     expect(api.to(`PUT ${PATH}`)[0]?.body).toEqual({
       values: {
-        appName: 'Acme', tagline: 'Hello', primaryColor: '#5B3DF5', accentColor: '', colorMode: 'dark', fontFamily: 'poppins',
+        appName: 'Acme', tagline: 'Hello', primaryColor: '#5B3DF5', accentColor: '', primaryColorDark: '', accentColorDark: '', colorMode: 'dark', fontFamily: 'poppins',
         supportEmail: '', supportPhone: '', website: 'https://acme.com', termsUrl: '', privacyUrl: '', emailFooter: '',
-        logo, logoDark: null, favicon: null, loginBackground: null,
+        logo, logoDark: null, favicon: null, loginBackground: null, emailLogo: null, appIcon: null, appSplash: null, tokens: '{"light":{},"dark":{}}',
       },
       version: 4,
     });
+  });
+
+  it('takes ready-made colours, previews them on dark and warns about what is hard to read', async () => {
+    const warning = 'White text on the main colour is hard to read: 1.5 to 1, where 4.5 is needed.';
+    const api = mockApi({ [`GET ${PATH}`]: { record: stored, warnings: [warning] }, [`PUT ${PATH}`]: { record: stored, warnings: [] } });
+    page();
+    expect(await screen.findByText(warning)).toBeInTheDocument();
+    const name = within(screen.getByRole('figure', { name: 'Preview' })).getByText('Acme');
+    expect(name.parentElement).toHaveStyle({ backgroundColor: '#5B3DF5' });
+    await userEvent.click(screen.getByRole('button', { name: 'Dark' }));
+    expect(name.parentElement).toHaveStyle({ backgroundColor: '#5B3DF5' });
+    await userEvent.click(screen.getByRole('button', { name: 'Ocean' }));
+    expect(name.parentElement).toHaveStyle({ backgroundColor: '#7DD3FC' });
+    await userEvent.type(screen.getByLabelText('Email footer'), 'Acme, Pune');
+    expect(within(screen.getByRole('figure', { name: 'Preview' })).getByText('Acme, Pune')).toHaveStyle({ color: '#a1a1aa' });
+    await userEvent.click(screen.getByRole('button', { name: 'Light' }));
+    expect(name.parentElement).toHaveStyle({ backgroundColor: '#075985' });
+    await userEvent.click(screen.getByLabelText('Font'));
+    expect((await screen.findAllByRole('option')).length).toBeGreaterThan(30);
+    await userEvent.click(screen.getByRole('option', { name: 'Sora' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save branding' }));
+    expect(await screen.findByText('Branding saved.')).toBeInTheDocument();
+    expect(screen.queryByText(warning)).not.toBeInTheDocument();
+    expect((api.to(`PUT ${PATH}`)[0]!.body as { values: unknown }).values).toMatchObject({ primaryColor: '#075985', accentColor: '#0F766E', primaryColorDark: '#7DD3FC', accentColorDark: '#5EEAD4', fontFamily: 'sora' });
+  });
+
+  it('takes a colour of the own theme, and drops them all again', async () => {
+    const api = mockApi({ [`GET ${PATH}`]: { record: { ...stored, values: { ...stored.values, tokens: '{"dark":{"text":"#abc"}}' } } }, [`PUT ${PATH}`]: { record: stored } });
+    page();
+    fireEvent.change(await screen.findByLabelText('Pick: Page'), { target: { value: '#f0f0f0' } });
+    expect(screen.getByLabelText('Page')).toHaveValue('#f0f0f0');
+    await userEvent.type(screen.getByLabelText('Text'), '#dddddd');
+    expect(screen.getAllByText(/Hard to read/).length).toBeGreaterThan(0);
+    await userEvent.click(screen.getByRole('button', { name: 'Dark' }));
+    expect(screen.getByLabelText('Pick: Text')).toHaveValue('#aabbcc');
+    await userEvent.click(screen.getByRole('button', { name: "Use the app's own dark colours" }));
+    expect(screen.getByLabelText('Text')).toHaveValue('');
+    await userEvent.click(screen.getByRole('button', { name: 'Dark' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save branding' }));
+    expect(await screen.findByText('Branding saved.')).toBeInTheDocument();
+    expect((api.to(`PUT ${PATH}`)[0]!.body as { values: unknown }).values).toMatchObject({ tokens: '{"light":{"background":"#f0f0f0","text":"#dddddd"},"dark":{}}' });
   });
 
   it('puts server field errors under the fields', async () => {
@@ -103,6 +144,9 @@ describe('Branding, more cases', () => {
     expect(within(preview).getByText('Hello')).toBeInTheDocument();
     expect(preview.querySelector('img')?.getAttribute('src')).toContain('f7');
     expect(screen.getByText('Logo: mark.png')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Remove logo' }));
+    expect(screen.queryByText('Logo: mark.png')).not.toBeInTheDocument();
+    expect(preview.querySelector('img')).toBeNull();
     await userEvent.clear(screen.getByLabelText('App name'));
     expect(within(preview).getByText('App name')).toBeInTheDocument();
   });
@@ -119,7 +163,7 @@ describe('Branding, more cases', () => {
     fireEvent.change(favicon, { target: { files: [new File(['x'], 'f.png', { type: 'image/png' })] } });
     expect(await screen.findByText('Too large')).toBeInTheDocument();
     fireEvent.change(favicon, { target: { files: [new File(['x'], 'f.png', { type: 'image/png' })] } });
-    expect(await screen.findByText('The upload failed')).toBeInTheDocument();
+    expect(await screen.findByText('Something went wrong')).toBeInTheDocument();
   });
 
   it('shows a failed save without field errors', async () => {

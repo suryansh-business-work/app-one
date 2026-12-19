@@ -6,6 +6,7 @@
 //! are a day old.
 
 use crate::error::{ApiError, ApiResult};
+use crate::file_events::Place;
 use crate::http::AppState;
 use crate::values::{FieldErrors, is_id};
 use axum::body::{Body, Bytes};
@@ -180,7 +181,7 @@ impl FileMeta {
         json!({ "id": self.id, "name": self.name, "mime": self.mime, "size": self.size })
     }
 
-    fn from_doc(d: &Document) -> Option<Self> {
+    pub(crate) fn from_doc(d: &Document) -> Option<Self> {
         let meta = d.get_document("metadata").ok()?;
         #[allow(clippy::cast_sign_loss)]
         let size = match d.get("length") {
@@ -205,7 +206,7 @@ pub fn bucket(db: &Database) -> GridFsBucket {
     )
 }
 
-fn files_coll(db: &Database) -> mongodb::Collection<Document> {
+pub(crate) fn files_coll(db: &Database) -> mongodb::Collection<Document> {
     db.collection(&format!("{BUCKET}.files"))
 }
 
@@ -242,7 +243,83 @@ pub async fn lookup(
         .collect())
 }
 
-/// Stores `bytes` for `org` and returns what records keep of it.
+/// An image's width and height from its header; `None` for anything else.
+pub fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    let b = bytes;
+    let be16 = |i: usize| Some(u32::from(u16::from_be_bytes([*b.get(i)?, *b.get(i + 1)?])));
+    let le16 = |i: usize| Some(u32::from(u16::from_le_bytes([*b.get(i)?, *b.get(i + 1)?])));
+    let le24 = |i: usize| Some(le16(i)? | (u32::from(*b.get(i + 2)?) << 16));
+    if b.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Some((
+            u32::from_be_bytes(b.get(16..20)?.try_into().ok()?),
+            u32::from_be_bytes(b.get(20..24)?.try_into().ok()?),
+        ));
+    }
+    if b.starts_with(b"GIF8") {
+        return Some((le16(6)?, le16(8)?));
+    }
+    if b.starts_with(b"RIFF") && b.get(8..12)? == b"WEBP" {
+        return match b.get(12..16)? {
+            b"VP8X" => Some((le24(24)? + 1, le24(27)? + 1)),
+            b"VP8 " => Some((le16(26)? & 0x3FFF, le16(28)? & 0x3FFF)),
+            b"VP8L" => {
+                let bits = u32::from_le_bytes(b.get(21..25)?.try_into().ok()?);
+                Some(((bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1))
+            }
+            _ => None,
+        };
+    }
+    if !b.starts_with(&[0xFF, 0xD8]) {
+        return None;
+    }
+    // JPEG: segment by segment to the frame header (SOF), which holds height then width.
+    let mut i = 2;
+    loop {
+        if *b.get(i)? != 0xFF {
+            return None;
+        }
+        match *b.get(i + 1)? {
+            0xFF => i += 1,
+            0x01 | 0xD0..=0xD8 => i += 2,
+            0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF => {
+                return Some((be16(i + 7)?, be16(i + 5)?));
+            }
+            _ => i += 2 + usize::try_from(be16(i + 2)?).ok()?,
+        }
+    }
+}
+
+/// [`store`], and tells the other portals about the file (`file_events`).
+pub async fn save(
+    records: &crate::records::Records,
+    org: &str,
+    by: &str,
+    name: &str,
+    mime: &str,
+    bytes: &[u8],
+) -> Result<FileMeta, mongodb::error::Error> {
+    save_for(records, org, by, name, mime, bytes, &Place::default()).await
+}
+
+async fn save_for(
+    records: &crate::records::Records,
+    org: &str,
+    by: &str,
+    name: &str,
+    mime: &str,
+    bytes: &[u8],
+    place: &Place,
+) -> Result<FileMeta, mongodb::error::Error> {
+    let meta = store(&records.db, org, by, name, mime, bytes).await?;
+    // The file is there; a failed word about it is said again by `file_events::announce`.
+    if let Err(e) = crate::file_events::created(records, org, &meta.id, place).await {
+        tracing::warn!(error = %e, file = %meta.id, "telling about a stored file failed");
+    }
+    Ok(meta)
+}
+
+/// Stores `bytes` for `org` and returns what records keep of it. Other portals hear of it within the hour;
+/// [`save`] tells them at once.
 pub async fn store(
     db: &Database,
     org: &str,
@@ -252,10 +329,15 @@ pub async fn store(
     bytes: &[u8],
 ) -> Result<FileMeta, mongodb::error::Error> {
     let id = uuid::Uuid::new_v4().simple().to_string();
+    let mut metadata = doc! { "orgId": org, "mime": mime, "uploadedBy": by };
+    if let Some((width, height)) = dimensions(bytes) {
+        metadata.insert("width", i64::from(width));
+        metadata.insert("height", i64::from(height));
+    }
     let mut up = bucket(db)
         .open_upload_stream(name)
         .id(Bson::String(id.clone()))
-        .metadata(doc! { "orgId": org, "mime": mime, "uploadedBy": by })
+        .metadata(metadata)
         .await?;
     let written = async {
         up.write_all(bytes).await?;
@@ -283,11 +365,15 @@ pub async fn sweep(
     let db = &records.db;
     let old: Vec<Document> = files_coll(db)
         .find(doc! { "uploadDate": { "$lt": cutoff } })
-        .projection(doc! { "_id": 1, "metadata.orgId": 1 })
+        .projection(doc! { "_id": 1, "metadata.orgId": 1, "filename": 1 })
         .await?
         .try_collect()
         .await?;
     let mut by_org: HashMap<String, Vec<String>> = HashMap::new();
+    let names: HashMap<&str, &str> = old
+        .iter()
+        .filter_map(|d| Some((d.get_str("_id").ok()?, d.get_str("filename").ok()?)))
+        .collect();
     for d in &old {
         if let (Ok(id), Ok(meta)) = (d.get_str("_id"), d.get_document("metadata")) {
             by_org
@@ -328,7 +414,11 @@ pub async fn sweep(
             }
             for id in batch.iter().filter(|id| !used.contains(*id)) {
                 match bucket.delete(Bson::String(id.clone())).await {
-                    Ok(()) => removed += 1,
+                    Ok(()) => {
+                        removed += 1;
+                        let name = names.get(id.as_str()).copied().unwrap_or("file");
+                        crate::file_events::deleted(records, &org, id, name).await?;
+                    }
                     Err(e) if matches!(*e.kind, mongodb::error::ErrorKind::GridFs(_)) => {} // already gone
                     Err(e) => return Err(e),
                 }
@@ -401,7 +491,12 @@ pub async fn upload(
                 f.label
             )));
         }
-        let meta = store(&s.records.db, &org, &user.email, &name, mime, &bytes).await?;
+        let place = Place {
+            module: q.get("module").cloned(),
+            field: q.get("field").cloned(),
+            record: None,
+        };
+        let meta = save_for(&s.records, &org, &user.email, &name, mime, &bytes, &place).await?;
         return Ok((StatusCode::CREATED, axum::Json(meta.json())).into_response());
     }
     Err(ApiError::bad_request("Send the file in a part named file."))
@@ -461,6 +556,30 @@ pub async fn member_may_read(
     Ok(!held_by_others)
 }
 
+/// Does a record of one of `modules` hold file `id`?
+async fn held_in(
+    records: &crate::records::Records,
+    org: &str,
+    id: &str,
+    modules: &[String],
+) -> Result<bool, mongodb::error::Error> {
+    let all = records
+        .def
+        .modules
+        .iter()
+        .filter(|m| modules.contains(&m.id));
+    for m in all {
+        let files = m.fields.iter();
+        for f in files.filter(|f| f.kind == crate::def::FieldType::File) {
+            let holds = doc! { "orgId": org, format!("values.{}.id", f.key): id };
+            if records.coll(&m.id).find_one(holds).await?.is_some() {
+                return Ok(true);
+            }
+        }
+    }
+    crate::media::held_in(&records.db, org, id, modules).await
+}
+
 /// `GET /api/o/:org/files/:id`: the file, to members of the organization it belongs to; a file on records of an
 /// owned module only to those records' owners, the organization's owners and admins, and platform admins.
 pub async fn download(
@@ -475,6 +594,11 @@ pub async fn download(
     }
     if crate::http::limited(&user, &access)
         && !member_may_read(&s.records, &org, &id, &user.email).await?
+    {
+        return Err(missing());
+    }
+    if let Some(open) = crate::access::modules(&s.records, &user, &org).await?
+        && !held_in(&s.records, &org, &id, &open).await?
     {
         return Err(missing());
     }
@@ -522,6 +646,27 @@ pub async fn download(
     Ok(res)
 }
 
+/// Bytes made just now (a PDF) as a file to save. Never cached: the next one may say something else.
+pub fn made(name: &str, mime: &str, bytes: Vec<u8>) -> Response {
+    let value = |v: &str| {
+        HeaderValue::from_str(v).unwrap_or(HeaderValue::from_static("application/octet-stream"))
+    };
+    let named = content_disposition("application/octet-stream", name);
+    (
+        [
+            (header::CONTENT_TYPE, value(mime)),
+            (header::CONTENT_DISPOSITION, value(&named)),
+            (
+                header::X_CONTENT_TYPE_OPTIONS,
+                HeaderValue::from_static("nosniff"),
+            ),
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+        ],
+        bytes,
+    )
+        .into_response()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -558,6 +703,42 @@ mod tests {
             "the name never decides alone"
         );
         assert_eq!(sniff(b"", "x.txt"), None);
+    }
+
+    #[test]
+    fn reads_an_images_size_from_its_header() {
+        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        png.extend([0, 0, 1, 0, 0, 0, 0, 80, 8, 6]);
+        assert_eq!(dimensions(&png), Some((256, 80)));
+        assert_eq!(dimensions(&png[..20]), None, "cut short");
+        assert_eq!(dimensions(b"GIF89a\x0A\0\x05\0"), Some((10, 5)));
+        let jpeg = [
+            0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 1, 2, 0xFF, 0xFF, 0xC2, 0, 17, 8, 0, 30, 0, 40, 3,
+        ];
+        assert_eq!(dimensions(&jpeg), Some((40, 30)));
+        assert_eq!(dimensions(&[0xFF, 0xD8, 0, 0]), None);
+        let webp = |kind: &[u8], rest: &[u8]| {
+            let mut b = b"RIFF\0\0\0\0WEBP".to_vec();
+            b.extend(kind);
+            b.extend([0; 4]);
+            b.extend(rest);
+            b
+        };
+        assert_eq!(
+            dimensions(&webp(b"VP8X", &[0, 0, 0, 0, 99, 0, 0, 49, 0, 0])),
+            Some((100, 50))
+        );
+        assert_eq!(
+            dimensions(&webp(b"VP8 ", &[0, 0, 0, 0x9D, 1, 0x2A, 64, 0, 32, 0])),
+            Some((64, 32))
+        );
+        // 14 bits of width - 1, then 14 of height - 1.
+        let bits: u32 = 63 | (31 << 14);
+        let mut lossless = vec![0x2F];
+        lossless.extend(bits.to_le_bytes());
+        assert_eq!(dimensions(&webp(b"VP8L", &lossless)), Some((64, 32)));
+        assert_eq!(dimensions(&webp(b"ALPH", &[])), None);
+        assert_eq!(dimensions(b"%PDF-1.7"), None);
     }
 
     #[test]

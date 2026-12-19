@@ -59,10 +59,10 @@ export function EnvironmentPanel({ projectId, refreshKey }: Readonly<{ projectId
                     <TableHead><TableRow><TableCell>Name</TableCell><TableCell>Value</TableCell></TableRow></TableHead>
                     <TableBody>
                       {Object.entries(env.variables).map(([name, value]) => (
-                        <TableRow key={name}><TableCell sx={{ fontFamily: monoFont, fontSize: 12 }}>{name}</TableCell><TableCell sx={{ fontFamily: monoFont, fontSize: 12, wordBreak: 'break-all' }}>{value}</TableCell></TableRow>
+                        <TableRow key={name}><TableCell sx={{ fontFamily: monoFont, fontSize: 13 }}>{name}</TableCell><TableCell sx={{ fontFamily: monoFont, fontSize: 13, wordBreak: 'break-all' }}>{value}</TableCell></TableRow>
                       ))}
                       {env.secretNames.map((name) => (
-                        <TableRow key={name}><TableCell sx={{ fontFamily: monoFont, fontSize: 12 }}>{name}</TableCell><TableCell><Chip size="small" label="secret" /></TableCell></TableRow>
+                        <TableRow key={name}><TableCell sx={{ fontFamily: monoFont, fontSize: 13 }}>{name}</TableCell><TableCell><Chip size="small" label="secret" /></TableCell></TableRow>
                       ))}
                     </TableBody>
                   </Table>

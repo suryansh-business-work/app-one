@@ -72,6 +72,10 @@ struct NoArgs {}
 pub(super) struct Blocks;
 
 impl Extension for Blocks {
+    fn lookups(&self) -> bool {
+        true
+    }
+
     fn jobs(self: Arc<Self>) -> Vec<JobKind> {
         vec![
             // Counts to params.total, one item per step; fails at params.failAt.
@@ -611,14 +615,15 @@ async fn schedules_run_once_per_tick() {
     assert_eq!(ran, vec!["crm.tick", "engine.sending"]);
     let ticks = h.records.db.collection::<Document>("ticks");
     assert_eq!(ticks.count_documents(doc! {}).await.unwrap(), 1);
+    // The engine's own queue runs every ten seconds, so a slow run may meet it again; the hourly one it must not.
     assert!(
-        h.run_schedules().await.is_empty(),
+        !h.run_schedules().await.contains(&"crm.tick".to_string()),
         "not due again for an hour"
     );
     crate::schedule::due_now(&h.records, "crm.tick")
         .await
         .unwrap();
-    assert_eq!(h.run_schedules().await, vec!["crm.tick"]);
+    assert!(h.run_schedules().await.contains(&"crm.tick".to_string()));
     assert_eq!(ticks.count_documents(doc! {}).await.unwrap(), 2);
     let row = h
         .records

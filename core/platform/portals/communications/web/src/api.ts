@@ -1,5 +1,7 @@
 /** The Communications portal's own API (`/api/o/:org/...`, server/src/routes.rs) and the shapes it answers with. */
+import type { Design } from './design.ts';
 import { moduleApi, orgApi, recordApi, request, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
+import type { Health } from './deskApi.ts';
 
 export type Bucket = { key: string; count: number };
 
@@ -14,6 +16,7 @@ export type EmailDashboard = {
   not_delivered_reasons: Bucket[];
   not_delivered_templates: Bucket[];
   repeat_failures: Array<{ address: string; failures: number; last_reason: string; last_failed_at: string | null }>;
+  alerts: Health[];
 };
 
 export type TemplateUsage = {
@@ -27,7 +30,7 @@ export type TemplateUsage = {
 };
 
 export type Rendered = { html: string; subject: string; errors: string[]; warnings: string[]; variables: string[]; wrapped: boolean };
-export type RenderInput = { body: string; subject: string; fragment: string | null; footerNote: string; vars: Record<string, string> };
+export type RenderInput = { design?: Design; body: string; subject: string; fragment: string | null; footerNote: string; vars: Record<string, string> };
 
 export type CategoryRow = { category: string; opted_out_now: number; opt_outs: number; opt_ins: number };
 export type PreferenceSummary = {
@@ -47,6 +50,8 @@ export type PersonPreferences = {
 };
 export type PreferenceInput = {
   email: string;
+  /** The number a WhatsApp change is about ('' for email). */
+  phone: string;
   name: string;
   category: string;
   channel: 'email' | 'whatsapp';
@@ -55,6 +60,8 @@ export type PreferenceInput = {
   reason: string;
   ref: string;
   note: string;
+  /** Send the person an email that says what changed. */
+  confirm: boolean;
 };
 
 export type OtpDay = {
@@ -108,18 +115,16 @@ export const callStatsPath = (org: string, days: number) => `${orgApi(org)}/call
 export const slackSummaryPath = (org: string) => `${orgApi(org)}/slack/summary`;
 
 /** Every record of a module that matches `filters`, in the module's own order (at most 100: these lists are short). */
-export const listPath = (org: string, module: string, filters: Record<string, string> = {}, sort?: string) => {
+export const listPath = (org: string, module: string, filters: Record<string, string>, sort: string) => {
   const params = new URLSearchParams({ pageSize: '100' });
   for (const [k, v] of Object.entries(filters)) params.set(`f.${k}`, v);
-  if (sort) {
-    params.set('sort', sort);
-    params.set('dir', 'asc');
-  }
+  params.set('sort', sort);
+  params.set('dir', 'asc');
   return `${moduleApi(org, module)}?${params.toString()}`;
 };
 export type { RecordPage };
 
-export const render = (org: string, body: RenderInput) => request<Rendered>(`${orgApi(org)}/email/render`, { method: 'POST', body });
+export const render = (org: string, body: RenderInput) => request<Rendered & { body?: string }>(`${orgApi(org)}/email/render`, { method: 'POST', body });
 export const sendTest = (org: string, id: string, body: { to: string; vars: Record<string, string> }) =>
   request<{ ok: boolean; message: string; record: PortalRecord; warnings: string[] }>(`${orgApi(org)}/email/templates/${enc(id)}/test`, { method: 'POST', body });
 export const recordChange = (org: string, body: PreferenceInput) => request<PortalRecord>(`${orgApi(org)}/preferences`, { method: 'POST', body });

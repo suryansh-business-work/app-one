@@ -1,18 +1,22 @@
 /** Test data shared by the Website page tests: sessions, API paths and sample records. */
+import type { PortalDefinition } from '@dashapp/platform-ui';
 import { record, sessionAs } from '@dashapp/platform-ui/testing';
+import portal from '../../portal.json';
 
-export const admin = { session: sessionAs('website', 'admin') };
-export const member = { session: sessionAs('website', 'member', 'ravi@acme.com') };
+export const definition = portal as unknown as PortalDefinition;
+
+export const admin = { definition, session: sessionAs('website', 'admin') };
+export const member = { definition, session: sessionAs('website', 'member', 'ravi@acme.com') };
 
 export const API = '/api/o/acme';
 export const M = (module: string) => `${API}/m/${module}`;
 export const R = (module: string, id: string) => `${API}/m/${module}/${id}`;
 
-export const page = <T>(items: T[]) => ({ items, total: items.length, page: 1, pageSize: 200 });
+export const page = <T>(items: T[]) => ({ items, total: items.length, page: 1, pageSize: 100 });
 
 export const settings = {
   hrEmail: 'hr@acme.com', hrName: 'Meera', hrPhone: '', countryCode: 'IN', defaultExpiryDays: 30,
-  showClosedJobs: false, showApplicantCount: false, requirePhone: false, requireResume: false, notifyHr: true,
+  showClosedJobs: false, showApplicantCount: false, requirePhone: false, requireResume: false, notifyHr: true, confirmApplicants: true,
 };
 
 export const job = record({

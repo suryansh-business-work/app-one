@@ -1,73 +1,60 @@
 /** HR settings: employee codes, defaults for new hires, the working week, the leave year and the pay calendar. */
-import { z } from '@dashapp/platform-ui';
-import type { CompLine } from '../api.ts';
+import { rules, y } from '@dashapp/platform-ui';
+import { CALC, type Calc, type TemplateLine } from '../people/template.ts';
 
-export const SETTINGS_LIMITS = {
-  prefixMax: 6,
-  digitsMin: 2,
-  digitsMax: 8,
-  noticeDaysMax: 365,
-  probationMonthsMax: 24,
-  listMax: 100,
-  listItemMax: 80,
-  templateMax: 20,
-  templateLabelMax: 60,
-  fixedMax: 100_000_000,
-  backdateMax: 90,
-  payDayMin: 1,
-  payDayMax: 31,
-  leadDaysMin: 0,
-  leadDaysMax: 25,
-} as const;
+export const SETTINGS_LIMITS = { prefixMax: 6, templateMax: 20, templateLabelMax: 60, fixedMax: 100_000_000 } as const;
 const S = SETTINGS_LIMITS;
 
-export type TemplateRow = { label: string; kind: CompLine['kind']; amount: string; targetLinked: boolean };
-export type SettingsValues = {
-  codePrefix: string; codeDigits: string; nextCode: string; defaultNoticeDays: string; probationMonths: string;
-  departments: string[]; locations: string[]; weeklyOffDays: string[]; leaveYearStartMonth: string; backdateDays: string;
-  trackingStartYear: string; payTiming: string; payDay: string; draftLeadDays: string; salaryTemplate: TemplateRow[];
-};
+const whole = (min: number, max: number, message = `Between ${min} and ${max}`) => rules.whole(min, max, message);
 
-const whole = (min: number, max: number, message: string) =>
-  z.string().trim().refine((v) => /^\d+$/.test(v) && Number(v) >= min && Number(v) <= max, message).transform(Number);
-const range = (min: number, max: number) => `Between ${min} and ${max}`;
+const templateRow = y.object({
+  label: rules.text(S.templateLabelMax).required('Name this pay line'),
+  kind: y.string().oneOf(['earning', 'deduction', 'employer'] as const).required(),
+  calc: y.string().oneOf(Object.keys(CALC) as Calc[]).required(),
+  amount: rules.money().max(S.fixedMax, `Enter an amount from 0 to ${S.fixedMax}`)
+    .when('calc', ([calc], amount) => (String(calc).startsWith('percent') ? amount.max(100, 'A percentage is at most 100') : amount)),
+  targetLinked: y.boolean().required(),
+});
 
-const templateRow = z
-  .object({
-    label: z.string().trim().min(1, 'Name this pay line').max(S.templateLabelMax, `Must be at most ${S.templateLabelMax} characters`),
-    kind: z.enum(['earning', 'deduction', 'employer']),
-    amount: z.string().trim().refine((v) => v === '' || (Number.isFinite(Number(v)) && Number(v) >= 0 && Number(v) <= S.fixedMax), `Enter an amount from 0 to ${S.fixedMax}`),
-    targetLinked: z.boolean(),
-  })
-  .superRefine((row, ctx) => {
-    if (row.targetLinked && row.kind !== 'earning') ctx.addIssue({ code: 'custom', path: ['targetLinked'], message: 'Only an earning can be linked to targets' });
-  })
-  .transform((row): CompLine => ({ label: row.label, kind: row.kind, amount: Number(row.amount || 0), ...(row.targetLinked ? { targetLinked: true } : {}) }));
+/** The template as a whole: it starts with the basic, and one earning at most takes the balance. */
+function templateProblem(rows: ReadonlyArray<{ calc: string; kind: string }>): string | null {
+  const balances = rows.filter((r) => r.calc === 'balance');
+  if (rows[0]?.calc === 'percent-of-basic' || rows[0]?.calc === 'balance') return 'The first line is the basic: give it an amount or a percentage of the CTC';
+  if (balances.length > 1 || balances.some((r) => r.kind !== 'earning')) return 'Only one line can take the balance, and it must be an earning';
+  return null;
+}
 
-const listItem = z.string().trim().min(1, 'This field is required').max(S.listItemMax, `Must be at most ${S.listItemMax} characters`);
+export const settingsSchema = y.object({
+  codePrefix: y.string().trim().uppercase().matches(/^[A-Z]{1,6}$/, `Capital letters only, at most ${S.prefixMax}`).default(''),
+  codeDigits: whole(2, 8),
+  nextCode: whole(1, 99_999_999),
+  defaultNoticeDays: whole(0, 365),
+  probationMonths: whole(0, 24),
+  weeklyOffDays: y.array().of(y.string().required()).max(6, 'Keep at least one working day in the week').required(),
+  hoursPerDay: y.number().nullable().default(null).min(0.25, 'Use 0.25 to 24 hours').max(24, 'Use 0.25 to 24 hours'),
+  country: y.string().default(''),
+  leaveYearStartMonth: y.string().required('Choose a month'),
+  backdateDays: whole(0, 90, 'Choose 0 to 90 days'),
+  trackingStartYear: whole(2000, 2100).notRequired().nullable().default(null),
+  payTiming: y.string().required(),
+  payDay: whole(1, 31, 'Choose a day from 1 to 31'),
+  draftLeadDays: whole(0, 25, 'Choose 0 to 25 days'),
+  runFromDay: whole(1, 31, 'Choose a day from 1 to 31').notRequired().nullable().default(null),
+  autoDraft: y.boolean().required(),
+  managerDecides: y.boolean().required(),
+  timeZone: y.string().default(''),
+  targetReminders: y.boolean().required(),
+  targetRemindBefore: whole(0, 28, 'Choose 0 to 28 days'),
+  targetRemindAfter: whole(0, 28, 'Choose 0 to 28 days'),
+  salaryTemplate: y.array().of(templateRow).max(S.templateMax, `At most ${S.templateMax} pay lines`).required()
+    .test('template', (rows, context) => {
+      const problem = templateProblem(rows);
+      return problem === null || context.createError({ message: problem });
+    }),
+});
 
-export const settingsSchema = z
-  .object({
-    codePrefix: z.string().trim().toUpperCase().refine((v) => /^[A-Z]{1,6}$/.test(v), `Capital letters only, at most ${S.prefixMax}`),
-    codeDigits: whole(S.digitsMin, S.digitsMax, range(S.digitsMin, S.digitsMax)),
-    nextCode: whole(1, 99_999_999, range(1, 99_999_999)),
-    defaultNoticeDays: whole(0, S.noticeDaysMax, range(0, S.noticeDaysMax)),
-    probationMonths: whole(0, S.probationMonthsMax, range(0, S.probationMonthsMax)),
-    departments: z.array(listItem).max(S.listMax),
-    locations: z.array(listItem).max(S.listMax),
-    weeklyOffDays: z.array(z.enum(['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'])).max(6, 'Keep at least one working day in the week'),
-    leaveYearStartMonth: z.string().refine((v) => /^([1-9]|1[0-2])$/.test(v), 'Choose a month'),
-    backdateDays: whole(0, S.backdateMax, `Choose 0 to ${S.backdateMax} days`),
-    trackingStartYear: z.string().trim().refine((v) => v === '' || (/^\d{4}$/.test(v) && Number(v) >= 2000 && Number(v) <= 2100), range(2000, 2100)),
-    payTiming: z.enum(['same-month', 'next-month']),
-    payDay: whole(S.payDayMin, S.payDayMax, `Choose a day from ${S.payDayMin} to ${S.payDayMax}`),
-    draftLeadDays: whole(S.leadDaysMin, S.leadDaysMax, `Choose ${S.leadDaysMin} to ${S.leadDaysMax} days`),
-    salaryTemplate: z.array(templateRow).max(S.templateMax, `At most ${S.templateMax} pay lines`),
-  })
-  .transform(({ trackingStartYear, salaryTemplate, ...v }) => ({
-    ...v,
-    departments: [...new Set(v.departments)],
-    locations: [...new Set(v.locations)],
-    trackingStartYear: trackingStartYear ? Number(trackingStartYear) : null,
-    salaryTemplate: JSON.stringify(salaryTemplate),
-  }));
+/** A row of the form as the template keeps it. */
+export const toLine = (row: { label: string; kind: TemplateLine['kind']; calc: Calc; amount?: number | null; targetLinked: boolean }): TemplateLine => ({
+  label: row.label, kind: row.kind, ...(row.calc === 'fixed' ? {} : { calc: row.calc }),
+  amount: row.calc === 'balance' ? 0 : row.amount ?? 0, ...(row.targetLinked ? { targetLinked: true } : {}),
+});

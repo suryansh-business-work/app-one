@@ -1,11 +1,12 @@
 import type { ZodType } from 'zod';
+import { t } from '../i18n/texts.ts';
 
 /** Messages by field path ("lines.0.label") from a failed zod parse: the first message of each path. */
 export function zodErrors(error: { issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey>; message: string }> }): Record<string, string> {
   const out: Record<string, string> = {};
   for (const issue of error.issues) {
     const key = issue.path.map(String).join('.') || '_';
-    out[key] ??= issue.message;
+    out[key] ??= t(issue.message);
   }
   return out;
 }

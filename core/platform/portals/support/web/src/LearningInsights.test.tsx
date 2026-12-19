@@ -1,11 +1,12 @@
-import { check } from '@dashapp/platform-ui';
-import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { fireEvent, screen } from '@testing-library/react';
+import { dates } from '@dashapp/platform-ui';
+import { checkForm, mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { Insights } from './api.ts';
 import { agent, API, M, page, settings } from './fixtures.ts';
-import { LearningInsights, windowSchema } from './LearningInsights.tsx';
+import { LearningInsights } from './LearningInsights.tsx';
+import { windowSchema } from './schemas.ts';
 
 const zero = { views: 0, plays: 0, likes: 0, comments: 0, saves: 0, shares: 0, downloads: 0, helpful: 0, notHelpful: 0 };
 const insights: Insights = {
@@ -20,10 +21,11 @@ const render = () => renderPage(<LearningInsights title="Insights" />, { session
 
 describe('Learning insights', () => {
   it('checks the window like the server', () => {
-    expect(check(windowSchema, { from: '', to: '2026-12-01' }).errors.from).toBe('Pick the first and last day');
-    expect(check(windowSchema, { from: '2026-12-02', to: '2026-12-01' }).errors.to).toBe('The window ends before it starts.');
-    expect(check(windowSchema, { from: '2025-01-01', to: '2026-12-01' }).errors.to).toBe('Pick at most 366 days.');
-    expect(check(windowSchema, { from: '2026-01-01', to: '2026-12-31' }).ok).toBe(true);
+    const wrong = (from: string, to: string) => checkForm(windowSchema, { from, to }).errors;
+    expect(wrong('', '2026-12-01').from).toBe('Pick the first and last day');
+    expect(wrong('2026-12-02', '2026-12-01').to).toBe('The window ends before it starts.');
+    expect(wrong('2025-01-01', '2026-12-01').to).toBe('Pick at most 366 days.');
+    expect(wrong('2026-01-01', '2026-12-31')).toEqual({});
   });
 
   it('shows the figures for the last 30 days', async () => {
@@ -76,6 +78,23 @@ describe('Learning insights', () => {
     await vi.waitFor(() => expect(api.to(`GET ${API}/insights`).at(-1)?.query.get('to')).toBe('2026-11-30'));
     const last = api.to(`GET ${API}/insights`).at(-1);
     expect([last?.query.get('from'), last?.query.get('learning')]).toEqual(['2026-11-01', 'l1']);
+  });
+
+  it('jumps to the last week, and shows another figure by day', async () => {
+    const api = mockApi({ [`GET ${API}/settings`]: settings, [`GET ${M('learnings')}`]: page([]), [`GET ${API}/insights`]: insights });
+    render();
+    await screen.findByText('Getting started');
+    const last = within(screen.getByRole('group', { name: 'Last days' }));
+    expect(last.getByRole('button', { name: '30 days' })).toHaveAttribute('aria-pressed', 'true');
+    await userEvent.click(last.getByRole('button', { name: '7 days' }));
+    expect(last.getByRole('button', { name: '7 days' })).toHaveAttribute('aria-pressed', 'true');
+    const today = dates.todayKey();
+    await waitFor(() => expect(api.to(`GET ${API}/insights`).at(-1)?.query.get('from')).toBe(dates.addDays(today, -6)));
+    expect(api.to(`GET ${API}/insights`).at(-1)?.query.get('to')).toBe(today);
+    expect(await screen.findByLabelText('Views per day from 2026-12-01 to 2026-12-02')).toBeInTheDocument();
+    await userEvent.click(screen.getByLabelText('Show'));
+    await userEvent.click(await screen.findByRole('option', { name: 'Likes' }));
+    expect(await screen.findByLabelText('Likes per day from 2026-12-01 to 2026-12-02')).toBeInTheDocument();
   });
 
   it('shows when the figures cannot be loaded', async () => {

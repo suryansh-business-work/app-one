@@ -12,6 +12,8 @@ import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
+import { translateSummary } from '../i18n/definition.ts';
+import { t } from '../i18n/texts.ts';
 import { orgApi, useApi } from '../api.ts';
 import { ChartGrid } from '../charts/SpecChart.tsx';
 import { usePortal } from '../context.ts';
@@ -23,7 +25,7 @@ const RANGES = [7, 30, 90] as const;
 
 /** Analytics: events per portal and per day, and totals per portal. */
 export function ActivitySection({ title }: Readonly<{ title: string }>) {
-  const { org } = usePortal();
+  const { org, definition } = usePortal();
   const [days, setDays] = useState<number>(30);
   const { data, error, reload } = useApi<Activity>(`${orgApi(org.slug)}/activity?days=${days}`);
   const totals = data ? [...data.totals].sort((a, b) => b.count - a.count) : [];
@@ -32,29 +34,29 @@ export function ActivitySection({ title }: Readonly<{ title: string }>) {
   return (
     <Stack spacing={1.5}>
       <SectionHeader
-        title={title} description={`Activity across every portal of ${org.name}.`}
+        title={title} description={t('Activity across every portal of {{org}}.', { org: org.name })}
         actions={(
-          <ToggleButtonGroup exclusive value={days} onChange={(_, value: number | null) => value && setDays(value)} aria-label="Date range">
-            {RANGES.map((value) => <ToggleButton key={value} value={value}>{value} days</ToggleButton>)}
+          <ToggleButtonGroup exclusive value={days} onChange={(_, value: number | null) => value && setDays(value)} aria-label={t('Date range')}>
+            {RANGES.map((value) => <ToggleButton key={value} value={value}>{t('{{count}} days', { count: value })}</ToggleButton>)}
           </ToggleButtonGroup>
         )}
       />
-      {error && <Alert severity="error" action={<Button color="inherit" onClick={reload}>Retry</Button>}>{error.message}</Alert>}
+      {error && <Alert severity="error" action={<Button color="inherit" onClick={reload}>{t('Retry')}</Button>}>{error.message}</Alert>}
       {!data && !error && <Skeleton variant="rounded" height={320} />}
-      {data && <ChartGrid charts={data.charts} />}
+      {data && <ChartGrid charts={translateSummary({ kpis: [], charts: data.charts }, definition).charts} />}
       {data && (
         <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 1, bgcolor: 'background.paper', overflowX: 'auto' }}>
-          <Table aria-label="Events per portal">
+          <Table aria-label={t('Events per portal')}>
             <TableHead>
-              <TableRow><TableCell>Portal</TableCell><TableCell align="right">Events</TableCell><TableCell align="right">Share</TableCell></TableRow>
+              <TableRow><TableCell>{t('Portal')}</TableCell><TableCell align="right">{t('Events')}</TableCell><TableCell align="right">{t('Share')}</TableCell></TableRow>
             </TableHead>
             <TableBody>
               {totals.length === 0 && (
-                <TableRow><TableCell colSpan={3}><Typography variant="body2" color="text.secondary" sx={{ py: 2, textAlign: 'center' }}>No activity in the last {days} days.</Typography></TableCell></TableRow>
+                <TableRow><TableCell colSpan={3}><Typography variant="body2" color="text.secondary" sx={{ py: 2, textAlign: 'center' }}>{t('No activity in the last {{count}} days.', { count: days })}</Typography></TableCell></TableRow>
               )}
               {totals.map((row) => (
                 <TableRow key={row.source}>
-                  <TableCell sx={{ fontWeight: 600 }}>{row.name || row.source}</TableCell>
+                  <TableCell sx={{ fontWeight: 600 }}>{t(row.name || row.source)}</TableCell>
                   <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>{formatValue(row.count, 'number')}</TableCell>
                   <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums', color: 'text.secondary' }}>{formatValue(all ? row.count / all : null, 'percent')}</TableCell>
                 </TableRow>

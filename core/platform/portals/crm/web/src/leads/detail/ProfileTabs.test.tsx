@@ -2,7 +2,7 @@ import { record, renderPage } from '@dashapp/platform-ui/testing';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { definition, member, stages } from '../../fixtures.ts';
+import { definition, member, stages, usualGroups } from '../../fixtures.ts';
 import type { Contact, Profile } from '../api.ts';
 import { valuesOf } from '../model.ts';
 import type { LeadView } from './api.ts';
@@ -21,7 +21,7 @@ function view(values: Record<string, unknown>, over: Partial<LeadView> = {}, pro
     contacts: [],
     profile: { ...blank, ...profile },
     customValues: {},
-    fields: [],
+    groups: usualGroups, fields: [],
     stages: stages.map((s) => ({ ...s, allowed: true })),
     assignee: { email: '', name: '' },
     labels: { leadType: 'Community', priority: 'Medium', leadSource: 'Referral', platform: 'Meetup', lostReason: 'Too pricey' },

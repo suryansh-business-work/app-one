@@ -1,4 +1,4 @@
-//! Lead surveys (Duncit's `leadSurvey`): the organization's surveys (Settings › Lead surveys: questions in sections,
+//! Lead surveys: the organization's surveys (Settings › Lead surveys: questions in sections,
 //! picked by lead type and category), and per lead every generation of one: filled by a teammate (MANUAL), sent as a
 //! public link (LINK) or filled in an app (APP).
 //!
@@ -7,6 +7,7 @@
 //! - Answers are checked against the survey: a required question needs an answer ("Please answer <label>"), a choice
 //!   must be one of the options, a single choice is one value.
 
+use crate::leads::comms::{iso, s};
 use crate::leads::service;
 use crate::rules::text;
 use crate::store;
@@ -57,17 +58,6 @@ pub struct SurveyInput {
     pub sub_category: String,
     pub active: Option<bool>,
     pub questions: Vec<Question>,
-}
-
-fn s(d: &Document, k: &str) -> String {
-    d.get_str(k).unwrap_or_default().to_owned()
-}
-
-fn iso(d: &Document, k: &str) -> Value {
-    match d.get(k) {
-        Some(Bson::DateTime(t)) => json!(t.try_to_rfc3339_string().unwrap_or_default()),
-        _ => Value::Null,
-    }
 }
 
 fn coll(records: &Records, name: &str) -> mongodb::Collection<Document> {

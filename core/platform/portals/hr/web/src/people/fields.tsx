@@ -1,25 +1,24 @@
 /** The employee forms' field groups (personal, job, bank), shared by the hire wizard and the profile dialogs. */
-import { listQuery, moduleApi, useApi, withQuery, type RecordPage } from '@dashapp/platform-ui';
-import { hrApi, parseJson, text, type CompLine, type Rec } from '../api.ts';
-import { Choice, Field, Row } from '../common.tsx';
-import { EMPLOYMENT, options } from '../labels.ts';
-import { EMPLOYEE_LIMITS as L, type BankValues, type JobValues, type PersonalValues } from './schemas.ts';
+import { FormDate, FormNumber, FormSelect, FormText, listQuery, moduleApi, useApi, useChoices, useFormScope, withQuery, type AnyForm } from '@dashapp/platform-ui';
+import { useRef } from 'react';
+import { hrApi, parseJson, useEvery, type Rec, type SettingsAnswer } from '../api.ts';
+import { asChoices, Row } from '../common.tsx';
+import { PersonPicker } from './PersonPicker.tsx';
+import type { TemplateLine } from './template.ts';
 
-type Errors = Record<string, string>;
+const BY_NAME = { sort: { field: 'name', dir: 'asc' } } as const;
 
-/** Everyone on record, by name (the manager picker, the balance adjuster). */
-export function useEmployees(org: string, enabled = true) {
-  const state = useApi<RecordPage>(enabled ? employeesPath(org) : null);
-  return state.data?.items ?? [];
-}
+const NOBODY: Rec[] = [];
 
-/** The employees list path: every record of the org's employees, by name. */
-export const employeesPath = (org: string, q = '', status = '') =>
-  withQuery(moduleApi(org, 'employees'), listQuery({ q, filters: status ? { status } : {}, sort: { field: 'name', dir: 'asc' }, pageSize: 100 }));
+/** Everyone on record, by name (the person pickers and the org chart). */
+export const useEmployees = (org: string, enabled = true): Rec[] => useEvery(org, 'employees', BY_NAME, enabled).data ?? NOBODY;
+
+/** The employees that match a search, by name. */
+export const employeesPath = (org: string, q: string) => withQuery(moduleApi(org, 'employees'), listQuery({ q, ...BY_NAME, pageSize: 100 }));
 
 /** HR settings, for the defaults the forms start from. */
 export function useSettings(org: string, enabled = true) {
-  const state = useApi<{ settings: Rec }>(enabled ? hrApi(org, 'settings') : null);
+  const state = useApi<SettingsAnswer>(enabled ? hrApi(org, 'settings') : null);
   const s = state.data?.settings ?? null;
   const tags = (key: string) => (Array.isArray(s?.values[key]) ? (s?.values[key] as string[]) : []);
   return {
@@ -27,78 +26,89 @@ export function useSettings(org: string, enabled = true) {
     noticeDays: typeof s?.values.defaultNoticeDays === 'number' ? s.values.defaultNoticeDays : 30,
     departments: tags('departments'),
     locations: tags('locations'),
-    template: parseJson<CompLine[]>(s?.values.salaryTemplate, []),
-    nextCode: s ? `${text(s, 'codePrefix') || 'EMP'}-${String(typeof s.values.nextCode === 'number' ? s.values.nextCode : 1).padStart(typeof s.values.codeDigits === 'number' ? s.values.codeDigits : 4, '0')}` : null,
+    template: parseJson<TemplateLine[]>(s?.values.salaryTemplate, []),
+    /** The next free code, as the server would give it. */
+    nextCode: state.data?.nextCode ?? null,
   };
 }
 
-export function PersonalFields({ value, onChange, errors, prefix = '' }: Readonly<{ value: PersonalValues; onChange: (v: PersonalValues) => void; errors: Errors; prefix?: string }>) {
-  const set = (key: keyof PersonalValues) => (v: string) => onChange({ ...value, [key]: v });
-  const err = (key: string) => errors[`${prefix}${key}`];
+/** A day of a form that follows from another one until someone chooses it: give the answer the other day's new values. */
+export function useFollowing(form: AnyForm, name: string, from: (day: string) => string) {
+  const followed = useRef('');
+  return (day: string) => {
+    const next = from(day);
+    if (form.getValues(name) === followed.current) form.setValue(name, next, { shouldValidate: name in form.errors });
+    followed.current = next;
+  };
+}
+
+export function PersonalFields() {
+  const genders = useChoices('employees', 'gender');
   return (
     <>
-      <Field label="Name" value={value.name} onChange={set('name')} error={err('name')} required maxLength={L.nameMax * 2} />
+      <FormText name="name" label="Name" required />
       <Row>
-        <Field label="Phone" type="tel" value={value.phone} onChange={set('phone')} error={err('phone')} />
-        <Field label="Personal email" type="email" value={value.personalEmail} onChange={set('personalEmail')} error={err('personalEmail')} />
+        <FormText name="phone" label="Phone" type="tel" />
+        <FormText name="personalEmail" label="Personal email" type="email" />
       </Row>
       <Row>
-        <Field label="Date of birth" type="date" value={value.dateOfBirth} onChange={set('dateOfBirth')} error={err('dateOfBirth')} />
-        <Field label="Emergency contact" value={value.emergencyContact} onChange={set('emergencyContact')} error={err('emergencyContact')} help="Name and phone number." />
+        <FormDate name="dateOfBirth" label="Date of birth" />
+        <FormSelect name="gender" label="Gender" options={genders.offered(useFormScope().watch('gender'))} none="Not given" />
       </Row>
-      <Field label="Address" value={value.address} onChange={set('address')} error={err('address')} multiline maxLength={L.addressMax} />
+      <FormText name="address" label="Address" multiline minRows={2} />
+      <FormText name="permanentAddress" label="Permanent address" hint="When it is another one." multiline minRows={2} />
+      <Row>
+        <FormText name="contactName" label="Emergency contact" hint="Who to call, by name." />
+        <FormText name="contactRelation" label="Relation" hint="Such as brother or friend." />
+      </Row>
+      <FormText name="contactPhone" label="Emergency phone" type="tel" />
     </>
   );
 }
 
-type JobProps = Readonly<{
-  value: JobValues; onChange: (v: JobValues) => void; errors: Errors; prefix?: string;
-  managers: Rec[]; departments: string[]; locations: string[]; withEmail?: boolean; withJoinDate?: boolean;
-}>;
+/** A name of the organization's list; typed while there is no list. */
+const Listed = ({ names, ...props }: Readonly<{ name: string; label: string; names: string[] }>) => (
+  names.length ? <FormSelect {...props} options={asChoices(names)} none="None" /> : <FormText {...props} />
+);
 
-export function JobFields({ value, onChange, errors, prefix = '', managers, departments, locations, withEmail, withJoinDate = true }: JobProps) {
-  const set = (key: keyof JobValues) => (v: string) => onChange({ ...value, [key]: v });
-  const err = (key: string) => errors[`${prefix}${key}`];
+export type JobLists = Readonly<{ managers: Rec[]; departments: string[]; locations: string[] }>;
+type JobProps = JobLists & Readonly<{ withEmail?: boolean; withJoinDate?: boolean; onJoined?: (day: string) => void }>;
+
+export function JobFields({ managers, departments, locations, withEmail, withJoinDate, onJoined }: JobProps) {
+  const employment = useChoices('employees', 'employmentType');
   return (
     <>
-      {withEmail && <Field label="Work email" type="email" value={value.email} onChange={set('email')} error={err('email')} required help="They open the Employee portal with this email." />}
-      <Field label="Job title" value={value.jobTitle} onChange={set('jobTitle')} error={err('jobTitle')} required maxLength={L.titleMax} />
+      {withEmail && <FormText name="email" label="Work email" type="email" required hint="They open the Employee portal with this email." />}
+      <FormText name="jobTitle" label="Job title" required />
       <Row>
-        {departments.length
-          ? <Choice label="Department" value={value.department} onChange={set('department')} options={departments.map((d) => [d, d])} allowEmpty="None" error={err('department')} />
-          : <Field label="Department" value={value.department} onChange={set('department')} error={err('department')} />}
-        {locations.length
-          ? <Choice label="Work location" value={value.location} onChange={set('location')} options={locations.map((d) => [d, d])} allowEmpty="None" error={err('location')} />
-          : <Field label="Work location" value={value.location} onChange={set('location')} error={err('location')} />}
+        <Listed name="department" label="Department" names={departments} />
+        <Listed name="location" label="Work location" names={locations} />
       </Row>
       <Row>
-        <Choice label="Reports to" value={value.managerId} onChange={set('managerId')} options={managers.map((m) => [m.id, text(m, 'name')])} allowEmpty="Nobody" />
-        <Choice label="Employment type" value={value.employmentType} onChange={set('employmentType')} options={options(EMPLOYMENT)} error={err('employmentType')} />
+        <PersonPicker name="managerId" label="Reports to" people={managers} empty="Nobody" />
+        <FormSelect name="employmentType" label="Employment type" options={employment.offered(useFormScope().watch('employmentType'))} />
       </Row>
       <Row>
-        {withJoinDate && <Field label="Date of joining" type="date" value={value.joinDate} onChange={set('joinDate')} error={err('joinDate')} required />}
-        <Field label="Probation ends" type="date" value={value.probationEndDate} onChange={set('probationEndDate')} error={err('probationEndDate')} />
+        {withJoinDate && <FormDate name="joinDate" label="Date of joining" required onChange={onJoined} />}
+        <FormDate name="probationEndDate" label="Probation ends" />
       </Row>
-      <Field label="Notice period (days)" type="number" value={value.noticePeriodDays} onChange={set('noticePeriodDays')} error={err('noticePeriodDays')} help="Defaults from HR settings." />
+      <FormNumber name="noticePeriodDays" label="Notice period (days)" hint="Defaults from HR settings." />
     </>
   );
 }
 
-export function BankFields({ value, onChange, errors, prefix = '' }: Readonly<{ value: BankValues; onChange: (v: BankValues) => void; errors: Errors; prefix?: string }>) {
-  const set = (key: keyof BankValues) => (v: string) => onChange({ ...value, [key]: v });
-  const err = (key: string) => errors[`${prefix}${key}`];
-  return (
-    <>
-      <Field label="Account holder name" value={value.accountName} onChange={set('accountName')} error={err('accountName')} />
-      <Row>
-        <Field label="Account number" value={value.accountNumber} onChange={set('accountNumber')} error={err('accountNumber')} />
-        <Field label="IFSC" value={value.ifsc} onChange={set('ifsc')} error={err('ifsc')} />
-      </Row>
-      <Field label="Bank name" value={value.bankName} onChange={set('bankName')} error={err('bankName')} maxLength={L.bankNameMax} />
-      <Row>
-        <Field label="PAN" value={value.pan} onChange={set('pan')} error={err('pan')} />
-        <Field label="UAN (PF)" value={value.uan} onChange={set('uan')} error={err('uan')} />
-      </Row>
-    </>
-  );
-}
+/** `at` is where the form keeps them ("bank." in the hire). */
+export const BankFields = ({ at = '' }: Readonly<{ at?: string }>) => (
+  <>
+    <FormText name={`${at}accountName`} label="Account holder name" />
+    <Row>
+      <FormText name={`${at}accountNumber`} label="Account number" />
+      <FormText name={`${at}ifsc`} label="IFSC" />
+    </Row>
+    <FormText name={`${at}bankName`} label="Bank name" />
+    <Row>
+      <FormText name={`${at}pan`} label="PAN" />
+      <FormText name={`${at}uan`} label="UAN (PF)" />
+    </Row>
+  </>
+);

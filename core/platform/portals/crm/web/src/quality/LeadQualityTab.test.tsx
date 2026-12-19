@@ -1,10 +1,11 @@
-import { mockApi, renderPage, type ApiCall } from '@dashapp/platform-ui/testing';
+import { type ApiCall, checkForm, mockApi, renderPage } from '@dashapp/platform-ui/testing';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { config, CRM, definition, owner, score } from '../fixtures.ts';
 import type { ItemRow, LeadPreview, LeadQuality, QualityEvent } from './api.ts';
-import { checkEvidence, EvidenceDialog, isHttpUrl } from './EvidenceDialog.tsx';
+import { evidenceSchema } from '../schemas.ts';
+import { EvidenceDialog } from './EvidenceDialog.tsx';
 import { isExpired, LeadQualityTab } from './LeadQualityTab.tsx';
 import { PreviewDialog } from './PreviewDialog.tsx';
 
@@ -42,13 +43,14 @@ const routes = (over: Record<string, unknown> = {}) => ({ [`GET ${Q}`]: quality(
 
 describe('Lead quality tab helpers', () => {
   it('checks evidence and links, and knows when an observation expired', () => {
+    const checkEvidence = (form: object) => checkForm(evidenceSchema, form).errors;
     expect(checkEvidence({ status: 'verified', evidence: 'ok', source: '', notes: '' }).evidence).toMatch(/at least 3/);
     expect(checkEvidence({ status: 'failed', evidence: '', source: '', notes: '' }).evidence).toMatch(/not met/);
     expect(checkEvidence({ status: 'verified', evidence: 'Seen on the site', source: 'ftp://x', notes: '' }).source).toMatch(/http/);
     expect(checkEvidence({ status: 'verified', evidence: 'Seen on the site', source: 'https://blue.cafe', notes: 'x'.repeat(1001) }).notes).toMatch(/1000/);
     expect(checkEvidence({ status: 'pending', evidence: '', source: '', notes: '' })).toEqual({});
-    expect(isHttpUrl('https://blue.cafe/menu')).toBe(true);
-    expect(isHttpUrl('blue.cafe')).toBe(false);
+    expect(checkEvidence({ status: 'verified', evidence: 'Seen on the site', source: 'https://blue.cafe/menu' })).toEqual({});
+    expect(checkEvidence({ status: 'verified', evidence: 'Seen on the site', source: 'blue.cafe' }).source).toMatch(/http/);
     expect(isExpired('2000-01-01T00:00:00Z')).toBe(true);
     expect(isExpired('2999-01-01T00:00:00Z')).toBe(false);
     expect(isExpired(null)).toBe(false);
@@ -83,7 +85,7 @@ describe('Lead quality tab', () => {
     mockApi(routes({ [`GET ${Q}`]: quality({ scored: false, stale: true, scoredVersion: 1, publishedVersion: 2, findings: [] }) }));
     renderPage(<LeadQualityTab org="acme" leadId="l1" />, { session: owner, definition });
     expect(await screen.findByText('This lead has not been scored yet. Recalculate to score it.')).toBeInTheDocument();
-    expect(screen.getByText(/Scored with model version 1; version 2 is published/)).toBeInTheDocument();
+    expect(screen.getByText(/The scoring model changed since this lead was scored \(version 1 then, version 2 now\)/)).toBeInTheDocument();
     expect(screen.getByText('Not scored')).toBeInTheDocument();
   });
 

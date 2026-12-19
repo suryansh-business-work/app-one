@@ -88,6 +88,37 @@ pub fn shift_month(month: &str, by: i64) -> String {
     )
 }
 
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
+/// "2026-12" as "December 2026"; anything else as it is.
+pub fn month_name(month: &str) -> String {
+    parse_month(month).map_or_else(
+        || month.to_owned(),
+        |(y, m)| format!("{} {y}", MONTHS[m as usize - 1]),
+    )
+}
+
+/// "2026-12-04" as "4 December 2026"; anything else as it is.
+pub fn day_name(day: &str) -> String {
+    match (parse_date(day), day.get(..7)) {
+        (Some((_, _, d)), Some(month)) => format!("{d} {}", month_name(month)),
+        _ => day.to_owned(),
+    }
+}
+
 /// Whole years from one day key to another, the way a birthday counts them.
 pub fn years_between(from: &str, to: &str) -> i64 {
     match (parse_date(from), parse_date(to)) {
@@ -182,6 +213,16 @@ mod tests {
         assert_eq!(weekday("2026-11-30"), Some(1));
         assert_eq!(weekday("2026-12-25"), Some(5));
         assert_eq!(weekday("2026-02-30"), None);
+    }
+
+    #[test]
+    fn writes_months_and_days_in_words() {
+        assert_eq!(month_name("2026-12"), "December 2026");
+        assert_eq!(day_name("2026-01-04"), "4 January 2026");
+        assert_eq!(
+            (month_name("soon"), day_name("")),
+            ("soon".into(), String::new())
+        );
     }
 
     #[test]

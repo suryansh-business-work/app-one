@@ -6,7 +6,7 @@ import { REPO_ROOT } from './config.ts';
 import { HttpError, toStandardFileName } from './validate.ts';
 
 const EDITABLE_EXTENSIONS = new Set(['.md', '.yml', '.yaml', '.json']);
-const SKIPPED_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'output', '.remotion']);
+const SKIPPED_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'output', '.remotion', 'target']);
 const SKIPPED_FILES = new Set(['package-lock.json']);
 // The portal itself, the dashapp.cloud service and generated apps are not standards files.
 const EXCLUDED_PREFIXES = [path.join('core', 'portal'), path.join('core', 'dashapp'), 'apps'];
@@ -79,7 +79,11 @@ function titleOf(content: string, relative: string): string {
 
 export async function listEditableFiles(): Promise<FileEntry[]> {
   async function walk(directory: string): Promise<FileEntry[]> {
-    const dirents = await fs.readdir(directory, { withFileTypes: true });
+    // A folder may go away while this walks (another program's build output).
+    const dirents = await fs.readdir(directory, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    });
     const nested = await Promise.all(
       dirents.map(async (dirent): Promise<FileEntry[]> => {
         const absolute = path.join(directory, dirent.name);

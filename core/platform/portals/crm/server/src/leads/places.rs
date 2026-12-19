@@ -1,13 +1,13 @@
-//! Where leads sit on the map (Duncit `leadGeo.place`): a lead's own map-link pin, else its area's centre, else its
-//! city's, read from the organization's location list (Duncit's admin Location list: cities, each with its areas).
-//! Until an admin edits the list it holds the main Indian cities (no areas). Also the centre of a "Nearby leads"
+//! Where leads sit on the map: a lead's own map-link pin, else its area's centre, else its
+//! city's, read from the organization's location list.
+//! Until an admin edits the list, one that works in rupees has the main Indian cities (no areas). Also the centre of a "Nearby leads"
 //! search around a picked city and area.
 
 use portal_engine::geo::{self, GeoPoint, Precision};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// Leads placed in one go (Duncit `PLACE_BATCH`): the nearby search places this many not-yet-placed leads first, and
+/// Leads placed in one go: the nearby search places this many not-yet-placed leads first, and
 /// the "Locate leads" job works through every lead this many at a time.
 pub const PLACE_BATCH: usize = 1000;
 /// The most cities a location list holds, and areas a city holds.
@@ -63,7 +63,7 @@ pub fn find_city<'a>(list: &'a [Location], name: &str) -> Option<&'a Location> {
     list.iter().find(|l| canonical(&l.name) == wanted)
 }
 
-/// Duncit `cityAreaPoint`: the centre of a city, or of one of its areas when an area is named and known.
+/// The centre of a city, or of one of its areas when an area is named and known.
 pub fn city_area_point(list: &[Location], city: &str, area: Option<&str>) -> Option<(f64, f64)> {
     let c = find_city(list, city)?;
     if let Some(a) = area.map(str::trim).filter(|a| !a.is_empty()) {
@@ -76,7 +76,7 @@ pub fn city_area_point(list: &[Location], city: &str, area: Option<&str>) -> Opt
     Some((c.lat, c.lng))
 }
 
-/// Where a lead is (Duncit `leadPlace`): its map-link pin, else its area's centre, else its city's. An area that
+/// Where a lead is: its map-link pin, else its area's centre, else its city's. An area that
 /// is not on the list, or sits on the city's own point, is reported as the city, so the table never claims more
 /// precision than it has.
 pub fn place_of(list: &[Location], map_link: &str, city: &str, area: &str) -> Option<GeoPoint> {

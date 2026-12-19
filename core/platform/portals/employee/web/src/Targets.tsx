@@ -1,13 +1,15 @@
 /** My targets: what HR set for each month, my report on it, and HR's review. */
-import { Card, check, FormDialog, formatDate, KeyValues, SectionHeader, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import { Card, FormDialog, FormField, FormNumber, FormRows, FormText, formatDate, KeyValues, SectionHeader, SliderField, useApi, usePortal, useSchemaForm, type PortalRecord } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
-import { minePath, num, str, submitTarget, type Mine } from './api.ts';
+import { jsonList, minePath, num, str, submitTarget, type Achievement, type Mine } from './api.ts';
 import { Empty, Loading, Problem, Status } from './common.tsx';
 import { targetSchema } from './schemas.ts';
+
+/** Until HR reviews a target, its report can be sent again. */
+export const canReport = (t: PortalRecord): boolean => t.values.status === 'assigned' || t.values.status === 'submitted';
 
 export function Targets({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
@@ -28,7 +30,7 @@ export function Targets({ title }: Readonly<{ title: string }>) {
         return (
           <Card key={t.id} title={`${str(v.title)} · ${str(v.month)}`} action={<Status value={v.status} />}>
             <Stack spacing={1}>
-              {str(v.goal) && <Typography variant="body2">{str(v.goal)}</Typography>}
+              {str(v.goal) && <Typography variant="body2" sx={{ whiteSpace: 'pre-line' }}>{str(v.goal)}</Typography>}
               <KeyValues
                 columns={3}
                 items={[
@@ -37,12 +39,17 @@ export function Targets({ title }: Readonly<{ title: string }>) {
                   ['Achieved', num(v.achievedValue)],
                   ['My assessment', num(v.selfPercent) === null ? null : `${num(v.selfPercent)}%`],
                   ['Completion (HR)', num(v.completionPercent) === null ? null : `${num(v.completionPercent)}%`],
-                  ['My comment', str(v.selfComment)],
                   ['HR\'s note', str(v.reviewNote)],
                 ]}
               />
-              {v.status === 'assigned' && (
-                <div><Button variant="contained" color="inherit" size="small" onClick={() => setReporting(t)}>Report progress</Button></div>
+              {str(v.selfComment) && (
+                <div>
+                  <Typography variant="caption" color="text.secondary">My report</Typography>
+                  <Typography variant="body2" sx={{ whiteSpace: 'pre-line' }}>{str(v.selfComment)}</Typography>
+                </div>
+              )}
+              {canReport(t) && (
+                <div><Button variant={v.status === 'assigned' ? 'contained' : 'outlined'} color="inherit" size="small" onClick={() => setReporting(t)}>{v.status === 'assigned' ? 'Report progress' : 'Correct my report'}</Button></div>
               )}
             </Stack>
           </Card>
@@ -64,35 +71,40 @@ export function Targets({ title }: Readonly<{ title: string }>) {
 
 export function SubmitTargetDialog({ target, onClose, onDone }: Readonly<{ target: PortalRecord; onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
-  const [percent, setPercent] = useState('');
-  const [achieved, setAchieved] = useState('');
-  const [comment, setComment] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const v = target.values;
+  const form = useSchemaForm(targetSchema, {
+    defaultValues: {
+      selfPercent: num(v.selfPercent) ?? 0,
+      achievedValue: String(num(v.achievedValue) ?? ''),
+      selfComment: str(v.reportNote) || str(v.selfComment),
+      achievements: jsonList<Achievement>(v.achievements),
+    },
+    onSubmit: async (values) => {
+      await submitTarget(org.slug, target.id, { ...values, version: target.version });
+      onDone();
+    },
+  });
 
   return (
     <FormDialog
       title="Report progress"
-      description={`${str(target.values.title)} for ${str(target.values.month)}. HR reviews it; you cannot change it after sending.`}
+      description={`${str(v.title)} for ${str(v.month)}. You can correct it until HR reviews it.`}
       submitLabel="Send to HR"
       busyLabel="Sending…"
+      form={form}
       onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const input = {
-          selfPercent: percent.trim() === '' ? undefined : Number(percent),
-          achievedValue: achieved.trim() === '' ? null : Number(achieved),
-          selfComment: comment,
-        };
-        const checked = check(targetSchema, input);
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        await submitTarget(org.slug, target.id, checked.value);
-        onDone();
-      }}
     >
-      <TextField label="How much is done (%)" type="number" value={percent} onChange={(e) => setPercent(e.target.value)} error={Boolean(errors.selfPercent)} helperText={errors.selfPercent} size="small" fullWidth />
-      <TextField label="Achieved value" type="number" value={achieved} onChange={(e) => setAchieved(e.target.value)} error={Boolean(errors.achievedValue)} helperText={errors.achievedValue} size="small" fullWidth />
-      <TextField label="What you achieved" value={comment} onChange={(e) => setComment(e.target.value)} error={Boolean(errors.selfComment)} helperText={errors.selfComment} size="small" fullWidth multiline minRows={3} />
+      <FormField<number> name="selfPercent">{({ value, onChange }) => <SliderField label="How much is done" value={value} onChange={onChange} min={0} max={100} unit="%" />}</FormField>
+      <FormNumber name="achievedValue" label="Achieved value" />
+      <FormText name="selfComment" label="What you achieved" multiline minRows={3} />
+      <FormRows<Achievement> name="achievements" label="Achievements" newRow={() => ({ title: '', details: '' })} rowTitle={(_, i) => `Achievement ${i + 1}`} addLabel="Add an achievement" max={30}>
+        {(nameOf) => (
+          <Stack spacing={1}>
+            <FormText name={nameOf('title')} label="Achievement" />
+            <FormText name={nameOf('details')} label="Details" multiline />
+          </Stack>
+        )}
+      </FormRows>
     </FormDialog>
   );
 }

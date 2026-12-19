@@ -286,21 +286,33 @@ struct Viewer {
     org: String,
     user: User,
     admin: bool,
+    /// The modules whose records they may see, when they may open only some pages.
+    modules: Option<Vec<String>>,
 }
 
 impl Viewer {
-    fn new(org: &str, user: User, access: &OrgAccess) -> Self {
+    fn new(org: &str, user: User, access: &OrgAccess, modules: Option<Vec<String>>) -> Self {
         let admin = !limited(&user, access);
         Self {
             org: org.to_owned(),
             user,
             admin,
+            modules,
         }
     }
 
     /// The event as this viewer gets it, if they may see it. A job gets `mine` and `canCancel` for them.
     fn frame(&self, ev: &LiveEvent) -> Option<Event> {
         if ev.org != self.org || !ev.audience.includes(&self.user.email, self.admin) {
+            return None;
+        }
+        // What a portal pushes itself says nothing of the page it is for.
+        if let Some(open) = &self.modules
+            && ev.name != "job"
+            && !open
+                .iter()
+                .any(|m| ev.name == "record" && ev.data["module"] == m.as_str())
+        {
             return None;
         }
         let data = if ev.name == "job" {
@@ -326,7 +338,8 @@ pub async fn stream(
             "Too many live connections. Close a tab and try again.",
         )
     })?;
-    let viewer = Viewer::new(&org, user, &access);
+    let modules = crate::access::modules(&s.records, &user, &org).await?;
+    let viewer = Viewer::new(&org, user, &access, modules);
     let ready = Event::default().event("ready").data(
         json!({ "org": org, "at": DateTime::now().try_to_rfc3339_string().unwrap_or_default() })
             .to_string(),
@@ -397,8 +410,13 @@ fn frames(
                         &crate::catalog::catalog().ids(),
                     )
                     .await;
-                    match still {
-                        Ok(Some(access)) => st.viewer.admin = !limited(&st.viewer.user, &access),
+                    let (records, viewer) = (&st.s.records, &st.viewer);
+                    let modules = crate::access::modules(records, &viewer.user, &viewer.org).await;
+                    match (still, modules) {
+                        (Ok(Some(access)), Ok(modules)) => {
+                            st.viewer.admin = !limited(&st.viewer.user, &access);
+                            st.viewer.modules = modules;
+                        }
                         // Removed from the organization (or the database is down): end the stream.
                         _ => return None,
                     }
@@ -434,6 +452,7 @@ mod tests {
             org: "acme".into(),
             user,
             admin: false,
+            modules: None,
         };
         let ev = |org: &str, audience: Audience| LiveEvent {
             org: org.into(),
@@ -445,6 +464,19 @@ mod tests {
         assert!(v.frame(&ev("other", Audience::everyone())).is_none());
         assert!(v.frame(&ev("acme", Audience::admins())).is_none());
         assert!(v.frame(&ev("acme", Audience::people(["a@x.io"]))).is_some());
+        // Only the records of their pages.
+        let pages = |m: &str| Viewer {
+            org: "acme".into(),
+            user: v.user.clone(),
+            admin: false,
+            modules: Some(vec![m.into()]),
+        };
+        let mut deal = ev("acme", Audience::everyone());
+        deal.data = json!({ "module": "deals" });
+        assert!(pages("deals").frame(&deal).is_some());
+        assert!(pages("people").frame(&deal).is_none());
+        deal.name = "crm.call".into();
+        assert!(pages("deals").frame(&deal).is_none());
     }
 
     #[tokio::test]

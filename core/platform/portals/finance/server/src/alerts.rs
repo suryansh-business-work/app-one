@@ -3,8 +3,10 @@
 //! The Communications portal sends them (a reaction there turns each into a message or Slack message) and its
 //! reactions report the result back onto the alert message.
 
+use mongodb::bson::DateTime;
 use portal_engine::error::ApiResult;
 use portal_engine::events::Envelope;
+use portal_engine::money::money;
 use portal_engine::records::{Actor, Records};
 use serde_json::{Map, Value, json};
 
@@ -19,6 +21,7 @@ pub const EVENTS: &[&str] = &[
     "finance.refunds.updated",
     "finance.failed-payments.created",
     "finance.expenses.created",
+    "finance.salaries.updated",
 ];
 
 /// One alert event, read off a record event.
@@ -58,7 +61,7 @@ fn changed_to(data: &Value, field: &str, value: &str) -> bool {
 }
 
 /// The alert a record event raises, if any.
-pub fn alert_of(kind: &str, data: &Value) -> Option<Alert> {
+pub fn alert_of(kind: &str, data: &Value, currency: &str) -> Option<Alert> {
     let mut parts = kind.splitn(3, '.');
     let (_, module, action) = (parts.next()?, parts.next()?, parts.next()?);
     let title = data
@@ -125,6 +128,12 @@ pub fn alert_of(kind: &str, data: &Value) -> Option<Alert> {
                 num(data, "amount"),
                 text(data, "error"),
             ),
+            ("salaries", "updated") if changed_to(data, "status", "failed") => (
+                "payroll-payout-failed",
+                "A salary payout failed",
+                None,
+                text(data, "error"),
+            ),
             ("expenses", "created") => (
                 "expense-claim",
                 "An expense was submitted",
@@ -136,7 +145,7 @@ pub fn alert_of(kind: &str, data: &Value) -> Option<Alert> {
     let id = data.get("id").and_then(Value::as_str)?;
     let mut body = format!("{label}: {title}.");
     if let Some(a) = amount {
-        body.push_str(&format!("\nAmount: INR {a:.2}"));
+        body.push_str(&format!("\nAmount: {}", money(a, currency)));
     }
     if !detail.trim().is_empty() {
         body.push_str(&format!("\n{}", detail.trim()));
@@ -173,10 +182,100 @@ pub async fn raise(records: &Records, ev: &Envelope) -> ApiResult<usize> {
     if ev.source != records.def.id || !EVENTS.contains(&ev.kind.as_str()) {
         return Ok(0);
     }
-    let Some(alert) = alert_of(&ev.kind, &ev.data) else {
+    let Some(alert) = alert_of(&ev.kind, &ev.data, &records.currency(&ev.org_id)) else {
         return Ok(0);
     };
-    let org = &ev.org_id;
+    let by = if ev.actor.is_empty() {
+        "finance@events"
+    } else {
+        &ev.actor
+    };
+    queue(records, &ev.org_id, by, &alert).await
+}
+
+/// How long after a test the same rule may send another one.
+const TEST_EVERY_MS: i64 = 60_000;
+
+/// Alerts about refunds that do not move on. Each refund alerts once per rule.
+pub async fn stuck_refunds(records: &Records, org: &str) -> ApiResult<usize> {
+    let before =
+        portal_engine::calendar::add_days(&crate::rules::today(), -crate::orders::STUCK_DAYS);
+    let currency = records.currency(org);
+    let mut queued = 0;
+    for status in ["requested", "processing"] {
+        let waiting = Map::from_iter([("status".to_owned(), json!(status))]);
+        for r in records.all(org, "refunds", &waiting).await? {
+            let since = r
+                .values
+                .get("statusAt")
+                .and_then(Value::as_str)
+                .unwrap_or(&r.created_at);
+            if since.get(..10).unwrap_or_default() > before.as_str() {
+                continue;
+            }
+            let get = |k: &str| r.values.get(k).and_then(Value::as_str).unwrap_or_default();
+            let amount = r.values.get("amount").and_then(Value::as_f64);
+            let alert = Alert {
+                event: "refund-stuck",
+                amount,
+                subject: format!("A refund is stuck: {}", get("reference")),
+                body: format!(
+                    "The refund {} to {} has been {status} since {}.\nAmount: {}",
+                    get("reference"),
+                    if get("customer").is_empty() {
+                        "the customer"
+                    } else {
+                        get("customer")
+                    },
+                    since.get(..10).unwrap_or_default(),
+                    money(amount.unwrap_or(0.0), &currency)
+                ),
+                record: format!("refunds:{}", r.id),
+            };
+            queued += queue(records, org, "finance@events", &alert).await?;
+        }
+    }
+    Ok(queued)
+}
+
+/// Sends one rule's alert as a trial, so the team sees where it arrives. A second click within a minute sends nothing.
+pub async fn test(records: &Records, org: &str, by: &str, id: &str) -> ApiResult<Value> {
+    let rule = crate::routes::one(records, org, "alert-rules", id).await?;
+    let word = |k: &str| crate::rules::text(&rule.values, k).unwrap_or_default();
+    let (channel, to) = (word("channel"), word("destination"));
+    crate::locks::hold(records, org, "alert-test", async {
+        let key = Map::from_iter([("record".to_owned(), json!(format!("alert-rules:{id}")))]);
+        let now = DateTime::now().timestamp_millis();
+        let just_now = records
+            .all(org, "alert-messages", &key)
+            .await?
+            .iter()
+            .any(|m| {
+                DateTime::parse_rfc3339_str(&m.created_at)
+                    .is_ok_and(|at| now - at.timestamp_millis() < TEST_EVERY_MS)
+            });
+        if just_now {
+            return Err(crate::routes::refuse(
+                "A test went out a moment ago. Try again in a minute.",
+            ));
+        }
+        let mut values = key;
+        values.extend(crate::routes::obj(json!({
+            "event": word("event"), "channel": channel, "to": to, "rule": word("name"), "status": "queued",
+            "subject": format!("Test of the alert \"{}\"", word("name")),
+            "body": "This is a test. Alerts of this rule arrive here. Nothing happened to any money.",
+        })));
+        let actor = Actor::person(by);
+        let sent = records
+            .create(org, "alert-messages", &values, None, &actor)
+            .await?;
+        Ok(json!({ "record": sent, "to": to, "channel": channel }))
+    })
+    .await
+}
+
+/// One message per enabled rule that takes the alert; a rule alerts once per record and event.
+pub async fn queue(records: &Records, org: &str, by: &str, alert: &Alert) -> ApiResult<usize> {
     let rules = records
         .all(
             org,
@@ -184,13 +283,9 @@ pub async fn raise(records: &Records, ev: &Envelope) -> ApiResult<usize> {
             &Map::from_iter([("event".to_owned(), json!(alert.event))]),
         )
         .await?;
-    let actor = Actor::person(if ev.actor.is_empty() {
-        "finance@events"
-    } else {
-        &ev.actor
-    });
+    let actor = Actor::person(by);
     let mut queued = 0;
-    for rule in rules.iter().filter(|r| rule_takes(&r.values, &alert)) {
+    for rule in rules.iter().filter(|r| rule_takes(&r.values, alert)) {
         let channel = rule
             .values
             .get("channel")
@@ -241,27 +336,28 @@ mod tests {
         let a = alert_of(
             "finance.withdrawals.created",
             &data(json!({ "amountRequested": 2500.5 }), &["amountRequested"]),
+            "INR",
         )
         .unwrap();
         assert_eq!(a.event, "withdrawal-requested");
         assert_eq!(a.amount, Some(2500.5));
         assert_eq!(a.record, "withdrawals:r1");
         assert_eq!(a.subject, "A withdrawal is requested: Asha");
-        assert!(a.body.contains("INR 2500.50"));
+        assert!(a.body.contains("₹2,500.50"));
 
         let failed = data(
             json!({ "status": "failed", "amount": 10, "failureReason": "Account closed" }),
             &["status"],
         );
-        let t = alert_of("finance.transfers.updated", &failed).unwrap();
+        let t = alert_of("finance.transfers.updated", &failed, "INR").unwrap();
         assert_eq!(t.event, "transfer-failed");
         assert!(t.body.ends_with("Account closed"));
         // Failed before, changed something else: no new alert.
         let still = data(json!({ "status": "failed", "amount": 10 }), &["notes"]);
-        assert!(alert_of("finance.transfers.updated", &still).is_none());
+        assert!(alert_of("finance.transfers.updated", &still, "INR").is_none());
         let reversed = data(json!({ "status": "reversed", "amount": 10 }), &["status"]);
         assert_eq!(
-            alert_of("finance.transfers.updated", &reversed)
+            alert_of("finance.transfers.updated", &reversed, "INR")
                 .unwrap()
                 .event,
             "payout-reversed"
@@ -271,16 +367,22 @@ mod tests {
             &["kind"],
         );
         assert_eq!(
-            alert_of("finance.refunds.created", &refund).unwrap().event,
+            alert_of("finance.refunds.created", &refund, "INR")
+                .unwrap()
+                .event,
             "cancellation-refund-due"
         );
         let goodwill = data(json!({ "kind": "goodwill", "status": "requested" }), &[]);
-        assert!(alert_of("finance.refunds.created", &goodwill).is_none());
-        assert!(alert_of("finance.invoices.created", &refund).is_none());
+        assert!(alert_of("finance.refunds.created", &goodwill, "INR").is_none());
+        assert!(alert_of("finance.invoices.created", &refund, "INR").is_none());
         assert_eq!(
-            alert_of("finance.payroll.created", &data(json!({ "net": 9 }), &[]))
-                .unwrap()
-                .event,
+            alert_of(
+                "finance.payroll.created",
+                &data(json!({ "net": 9 }), &[]),
+                "INR"
+            )
+            .unwrap()
+            .event,
             "payroll-approved"
         );
     }

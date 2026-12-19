@@ -25,6 +25,7 @@ function mockServer(current: Session = session) {
     if (path === '/api/o/acme/m/deals' && init.method === 'POST') return jsonResponse(record({ name: 'New one', stage: 'new' }), 201);
     if (path === '/api/o/acme/m/deals/r1' && init.method === 'DELETE') return new Response(null, { status: 204 });
     if (path === '/api/o/acme/m/deals/r1/restore') return jsonResponse(record({ name: 'Big deal' }));
+    if (path === '/api/o/acme/lists') return jsonResponse({ items: [] });
     return jsonResponse({ error: 'Not found' }, 404);
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -42,8 +43,20 @@ describe('PortalApp', () => {
     expect(await screen.findByText('Open deals')).toBeInTheDocument();
     expect(window.location.pathname).toBe('/o/acme');
     expect(screen.getByText('Deals by stage')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Switch organization' })).toHaveTextContent('Acme Corp');
+    expect(screen.getByRole('button', { name: 'Acme Corp' })).toHaveAccessibleDescription('Switch organization');
     expect(screen.getByRole('link', { name: 'dashapp.cloud website' })).toHaveAttribute('href', 'https://dashapp.cloud/');
+  });
+
+  it('puts the portal’s own part in the header of every page of an organization', async () => {
+    mockServer();
+    goTo('/o/acme/deals');
+    const { unmount } = render(<PortalApp definition={definition} custom={{ header: ({ title }) => <button type="button">Bell of {title}</button> }} />);
+    expect(within(await screen.findByRole('banner')).getByRole('button', { name: 'Bell of CRM' })).toBeInTheDocument();
+    unmount();
+    goTo('/o/umbrella/deals');
+    render(<PortalApp definition={definition} custom={{ header: () => <p>Never</p> }} />);
+    expect(await screen.findByText('Organization not found')).toBeInTheDocument();
+    expect(screen.queryByText('Never')).not.toBeInTheDocument();
   });
 
   it('says so when the user has no organization', async () => {
@@ -57,6 +70,19 @@ describe('PortalApp', () => {
     goTo('/o/umbrella/deals');
     render(<PortalApp definition={definition} />);
     expect(await screen.findByText('Organization not found')).toBeInTheDocument();
+  });
+
+  it('opens the lists for owners and admins only', async () => {
+    const withLists: PortalDefinition = { ...definition, sections: [...definition.sections, { id: 'lists', label: 'Lists', kind: 'lists' }] };
+    mockServer();
+    goTo('/o/acme/lists');
+    const { unmount } = render(<PortalApp definition={withLists} />);
+    expect(await screen.findByText(/The choices Acme Corp uses/)).toBeInTheDocument();
+    unmount();
+    goTo('/o/globex/lists');
+    render(<PortalApp definition={withLists} />);
+    expect(await screen.findByRole('button', { name: 'Globex' })).toBeInTheDocument();
+    expect(screen.queryByText('Lists')).not.toBeInTheDocument();
   });
 
   it('lists records, creates one and deletes with undo', async () => {
@@ -131,9 +157,19 @@ describe('PortalApp sections and loading states', () => {
     mockServer();
     goTo('/o/acme/future');
     render(<PortalApp definition={wide} />);
-    await screen.findByRole('button', { name: 'Switch organization' });
+    await screen.findByRole('button', { name: 'Acme Corp' });
     expect(document.title).toBe('Future · Acme Corp · CRM · DashApp');
     expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
+  });
+
+  it('keeps the menu when a page breaks, so people can go on', async () => {
+    mockServer();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    goTo('/o/acme/report');
+    render(<PortalApp definition={wide} custom={{ report: () => { throw new Error('odd data'); } }} />);
+    expect(await screen.findByText('This panel could not be shown: odd data')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('link', { name: 'Missing page' }));
+    expect(await screen.findByText('This portal has no page for “Missing page”.')).toBeInTheDocument();
   });
 
   it('lets a portal draw its own overview', async () => {
@@ -183,6 +219,6 @@ describe('PortalApp sections and loading states', () => {
     expect(await screen.findByText('Could not open CRM: Down for maintenance')).toBeInTheDocument();
     fail = false;
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(await screen.findByRole('button', { name: 'Switch organization' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Acme Corp' })).toBeInTheDocument();
   });
 });

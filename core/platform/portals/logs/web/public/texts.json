@@ -1,0 +1,16 @@
+{
+  "screen": [],
+  "message": [
+    "A page has 1 to 100 rows.",
+    "Only platform admins can do this.",
+    "Only the organization's owners and admins can do this.",
+    "Payment logs cannot be deleted.",
+    "Search first: say what to delete and send the moment of that search as \"before\".",
+    "That file has no logs in it.",
+    "That file is not a logs export — it has no \"logs\" list.",
+    "There are no logs of that kind.",
+    "There is no error like that any more.",
+    "There is no working key like that.",
+    "Use a day like 2026-12-31 or an instant like 2026-12-31T09:30:00Z."
+  ]
+}

@@ -4,7 +4,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { definition, member, pick } from '../fixtures.ts';
-import { optionNames, serviceTitlesFor, type CallPrompt, type ManagedOption, type OptionList, type ServiceRow } from './api.ts';
+import { serviceTitlesFor, type CallPrompt, type ManagedOption, type OptionList, type ServiceRow } from './api.ts';
 import { CallPrompts } from './CallPrompts.tsx';
 import { OptionLists } from './OptionLists.tsx';
 import { ServicesOffered } from './ServicesOffered.tsx';
@@ -54,14 +54,12 @@ function captureDownload(): () => Promise<string> {
 }
 
 describe('data API calls', () => {
-  it('reads the service titles of a lead type, with or without a group, and the names of a list', async () => {
+  it('reads the service titles of a lead type, with or without a group', async () => {
     const api = mockApi({
       [`GET ${C}/services-offered/titles/business`]: { titles: ['Catering'] },
-      [`GET ${L}/amenities/names`]: { names: ['Parking'] },
     });
     await expect(serviceTitlesFor('acme', 'business')).resolves.toEqual({ titles: ['Catering'] });
     await serviceTitlesFor('acme', 'business', 'Food & drink');
-    await expect(optionNames('acme', 'amenities')).resolves.toEqual({ names: ['Parking'] });
     expect(api.calls[0]!.query.toString()).toBe('');
     expect(api.calls[1]!.query.get('group')).toBe('Food & drink');
   });
@@ -79,13 +77,13 @@ describe('Call prompts, more', () => {
     expect(within(table).getByText('robots')).toBeInTheDocument();
   });
 
-  it('offers "Any lead type" when the portal has no audience field', async () => {
+  it('offers nothing to pick when the portal has no audience field', async () => {
     mockApi({ [`POST ${C}/call-prompts/table`]: { rows: [], total: 0 } });
     renderPage(<CallPrompts title="Call prompts" />, { session: member, definition: bare, path: '/o/acme/call-scripts' });
     await userEvent.click(await screen.findByRole('button', { name: 'Add Static Content' }));
     const dialog = await screen.findByRole('dialog');
     await userEvent.click(within(dialog).getByRole('combobox', { name: 'For' }));
-    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Any lead type']);
+    expect(screen.queryAllByRole('option')).toHaveLength(0);
   });
 
   it('keeps the prompt when the delete is cancelled, and shows a failed delete', async () => {
@@ -120,7 +118,7 @@ describe('Call prompts, more', () => {
     await pick('Language', 'English (India)', dialog);
     await pick('For', 'Partner', dialog);
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }));
-    expect(await within(dialog).findByText('Saving failed')).toBeInTheDocument();
+    expect(await within(dialog).findByText('Something went wrong')).toBeInTheDocument();
 
     api.set(`PUT ${M}/call-scripts/p1`, {});
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }));
@@ -137,7 +135,8 @@ describe('Call prompts, more', () => {
     const api = mockApi({ [`POST ${C}/call-prompts/table`]: { rows: [], total: 0 } });
     renderPage(<CallPrompts title="Call prompts" />, { session: member, definition, path: '/o/acme/call-scripts' });
     await userEvent.click(await screen.findByRole('button', { name: 'Add Static Content' }));
-    fireEvent.submit(screen.getByTestId('call-prompt-form'));
+    await userEvent.type(screen.getByLabelText(/^Name/), '{Enter}');
+    expect(await screen.findByText('Name must be at least 2 characters')).toBeInTheDocument();
     expect(api.to(`POST ${M}/call-scripts`)).toHaveLength(0);
     expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
@@ -182,7 +181,7 @@ describe('Services offered, more', () => {
     expect(within(dialog).getByText('Events')).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('switch', { name: 'Active' }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
-    expect(await within(dialog).findByText('Saving failed')).toBeInTheDocument();
+    expect(await within(dialog).findByText('Something went wrong')).toBeInTheDocument();
     api.set(`PUT ${C}/services-offered/s1`, service({ active: false }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('Service saved')).toBeInTheDocument();
@@ -201,7 +200,7 @@ describe('Services offered, more', () => {
     await userEvent.type(within(dialog).getByLabelText(/^Group/), 'Food');
     await userEvent.type(within(dialog).getByLabelText(/^Service titles/), 'Snacks{Enter}');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Add' }));
-    expect(await within(dialog).findByText('Adding failed')).toBeInTheDocument();
+    expect(await within(dialog).findByText('Something went wrong')).toBeInTheDocument();
     api.set(`POST ${C}/services-offered`, { status: 201, body: { created: [service()], skipped: 0 } });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Add' }));
     expect(await screen.findByText('1 added')).toBeInTheDocument();
@@ -287,7 +286,7 @@ describe('Option lists, more', () => {
     expect(api.to(`POST ${L}`)[0]!.body).toEqual({ name: 'Vibes', key: 'moods', itemName: '', description: 'How it feels', starter: [] });
     api.set(`POST ${L}`, offline);
     await userEvent.click(within(dialog).getByRole('button', { name: 'Create' }));
-    expect(await within(dialog).findByText('Saving failed')).toBeInTheDocument();
+    expect(await within(dialog).findByText('Something went wrong')).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await userEvent.click(screen.getByRole('button', { name: 'New list' }));
@@ -313,11 +312,12 @@ describe('Managed option list, more', () => {
     expect(await screen.findByText('Loading failed')).toBeInTheDocument();
   });
 
-  it('adds an inactive entry, cancels a new row, and dismisses a save error', async () => {
+  it('adds an inactive entry, cancels a new row, shows why one was not saved, and dismisses a failed switch', async () => {
     const api = mockApi({
       [`GET ${L}`]: { items: [list()] },
       [`GET ${L}/amenities/values`]: { items: [option()] },
       [`POST ${L}/amenities/values`]: offline,
+      [`PUT ${L}/amenities/values/o1`]: offline,
     });
     renderPage(<OptionLists title="Option lists" />, { session: member, definition, path: '/o/acme/option-lists' });
     expect(await screen.findByText('Parking')).toBeInTheDocument();
@@ -329,10 +329,15 @@ describe('Managed option list, more', () => {
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Wifi' } });
     await userEvent.click(screen.getByRole('switch', { name: 'Active' }));
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByText('Saving failed')).toBeInTheDocument();
+    expect(await screen.findByText('Something went wrong')).toBeInTheDocument();
     expect(api.to(`POST ${L}/amenities/values`)[0]!.body).toEqual({ name: 'Wifi', sortOrder: 1, active: false });
-    await userEvent.click(within(screen.getByText('Saving failed').closest('[role="alert"]') as HTMLElement).getByRole('button', { name: 'Close' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await userEvent.click(screen.getByRole('switch', { name: 'Active: Parking' }));
+    await userEvent.click(within((await screen.findByText('Saving failed')).closest('[role="alert"]') as HTMLElement).getByRole('button', { name: 'Close' }));
     expect(screen.queryByText('Saving failed')).not.toBeInTheDocument();
+    api.set(`PUT ${L}/amenities/values/o1`, { status: 409, body: { error: 'Someone else changed this entry.' } });
+    await userEvent.click(screen.getByRole('switch', { name: 'Active: Parking' }));
+    expect(await screen.findByText('Someone else changed this entry.')).toBeInTheDocument();
   });
 
   it('keeps an entry when its delete is cancelled', async () => {
@@ -343,5 +348,97 @@ describe('Managed option list, more', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(screen.getByText('Parking')).toBeInTheDocument();
     expect(api.calls.filter((c) => c.method === 'DELETE')).toHaveLength(0);
+  });
+
+  it('asks what the leads that have a deleted entry get instead', async () => {
+    let entries = [option({ leads: 1 }), option({ id: 'o2', name: 'Wifi', leads: 3 }), option({ id: 'o3', name: 'Lift', active: false }), option({ id: 'o4', name: 'Other', leads: 2 })];
+    let answer: unknown = { status: 422, body: { error: 'Pick another entry of this list for its leads.' } };
+    const api = mockApi({
+      [`GET ${L}`]: { items: [list()] }, [`GET ${L}/amenities/values`]: () => ({ items: entries }), [`DELETE ${L}/amenities/values/o1`]: () => answer,
+      [`DELETE ${L}/amenities/values/o4`]: { job: {} },
+    });
+    renderPage(<OptionLists title="Option lists" />, { session: member, definition, path: '/o/acme/option-lists' });
+    expect(await screen.findByText('1 lead')).toBeInTheDocument();
+    expect(screen.getByText('3 leads')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Parking' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Delete "Parking"' });
+    expect(within(dialog).getByText(/^1 lead has it\./)).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    expect(await within(dialog).findByText('Pick what they get instead.')).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('combobox', { name: 'Change it on those leads to' }));
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Wifi', 'Other']);
+    await userEvent.click(screen.getByRole('option', { name: 'Wifi' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    expect(await within(dialog).findByText('Pick another entry of this list for its leads.')).toBeInTheDocument();
+
+    answer = { job: {} };
+    entries = entries.slice(1);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    expect(await screen.findByText('"Parking" is deleted. Its leads get "Wifi" in the background.')).toBeInTheDocument();
+    expect(api.to(`DELETE ${L}/amenities/values/o1`)[1]!.query.get('moveTo')).toBe('Wifi');
+    await waitFor(() => expect(screen.queryByText('Parking')).not.toBeInTheDocument());
+
+    // "Other" itself goes to a real entry.
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Other' }));
+    const other = await screen.findByRole('dialog', { name: 'Delete "Other"' });
+    expect(within(other).getByText(/^2 leads have it\./)).toBeInTheDocument();
+    await userEvent.click(within(other).getByRole('combobox', { name: 'Change it on those leads to' }));
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Wifi']);
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(within(other).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+});
+
+describe('what the organization switched off', () => {
+  /** The organization's own lists: Creator is off, Hindi is off and there is a language of its own. */
+  const own: PortalDefinition = {
+    ...definition,
+    modules: definition.modules.map((m) => ({
+      ...m,
+      fields: m.fields.map((f) => {
+        if (m.id === 'leads' && f.key === 'leadType') return { ...f, optionList: undefined, options: [{ value: 'business', label: 'Shop' }, { value: 'creator', label: 'Creator', hidden: true }] };
+        if (m.id === 'call-scripts' && f.key === 'language') return { ...f, optionList: undefined, options: [{ value: 'fr', label: 'French' }, { value: 'hi-in', label: 'Hindi', hidden: true }] };
+        return f;
+      }),
+    })),
+  };
+
+  it('offers the call languages of the organization, and keeps the one a prompt has', async () => {
+    mockApi({ [`POST ${C}/call-prompts/table`]: { rows: [prompt()], total: 1 } });
+    renderPage(<CallPrompts title="Call prompts" />, { session: member, definition: own, path: '/o/acme/call-scripts' });
+    expect(await screen.findByText('Hindi')).toBeInTheDocument();
+    const languages = async () => {
+      const dialog = await screen.findByRole('dialog');
+      await userEvent.click(within(dialog).getByRole('combobox', { name: 'Language' }));
+      const names = screen.getAllByRole('option').map((o) => o.textContent);
+      await userEvent.keyboard('{Escape}');
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      return names;
+    };
+    await userEvent.click(screen.getByRole('button', { name: 'Edit Venue pitch' }));
+    expect(await languages()).toEqual(['French', 'Hindi']);
+    await userEvent.click(screen.getByRole('button', { name: 'Add Static Content' }));
+    expect(within(await screen.findByRole('dialog')).getByRole('combobox', { name: 'Language' })).toHaveTextContent('French');
+    expect(await languages()).toEqual(['French']);
+  });
+
+  it('asks about a switched-off lead type only where a service still has it', async () => {
+    mockApi({
+      [`POST ${C}/services-offered/table`]: { rows: [service(), service({ id: 's2', title: 'Reels', appliesTo: ['creator'] })], total: 2 },
+      [`GET ${C}/services-offered/groups`]: { groups: [], leadTypes: [] },
+    });
+    renderPage(<ServicesOffered title="Services offered" />, { session: member, definition: own, path: '/o/acme/services-offered' });
+    // The one type that is on is every type.
+    expect(await screen.findByText('All lead types')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Edit Catering' }));
+    let dialog = await screen.findByRole('dialog');
+    expect(within(dialog).queryByRole('switch', { name: 'Creator' })).not.toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: 'Edit Reels' }));
+    dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('switch', { name: 'Creator' })).toBeChecked();
   });
 });

@@ -4,9 +4,12 @@ use axum::http::{HeaderMap, StatusCode};
 use mongodb::Database;
 use mongodb::bson::{Document, doc};
 use portal_engine::error::{ApiError, ApiResult};
+use portal_engine::events::{Envelope, OUTBOX};
 use portal_engine::http::{AppState, limited};
 use portal_engine::records::{Actor, Outcome, RecordView, Records};
 use portal_engine::values::FieldErrors;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
 /// Clicks on short links (one document per click).
@@ -85,6 +88,24 @@ pub async fn live(records: &Records, org: &str, module: &str, id: &str) -> ApiRe
         .ok_or_else(|| ApiError::not_found("That record no longer exists."))
 }
 
+/// Tells the other portals something that is no record change of this portal.
+pub async fn tell(
+    records: &Records,
+    org: &str,
+    kind: &str,
+    actor: &str,
+    data: Value,
+) -> ApiResult<()> {
+    if !records.events {
+        return Ok(());
+    }
+    let ev = Envelope::new(kind, "marketing", org, actor, 0, data);
+    let outbox = records.db.collection::<Document>(OUTBOX);
+    outbox.insert_one(ev.outbox_doc()).await?;
+    records.outbox_ready.notify_one();
+    Ok(())
+}
+
 /// Changes some values of a record, keeping the rest.
 pub async fn save(
     records: &Records,
@@ -115,6 +136,42 @@ pub async fn save(
         )),
         Outcome::NotFound => Err(ApiError::not_found("That record no longer exists.")),
     }
+}
+
+/// The organization's saved settings of one `kind`, or the defaults.
+pub async fn settings<T: DeserializeOwned + Default>(
+    records: &Records,
+    org: &str,
+    kind: &str,
+) -> ApiResult<T> {
+    let d = records
+        .db
+        .collection::<Document>(SETTINGS)
+        .find_one(doc! { "_id": format!("{kind}:{org}") })
+        .await?;
+    Ok(d.and_then(|d| d.get_document("settings").ok().cloned())
+        .and_then(|s| mongodb::bson::from_document(s).ok())
+        .unwrap_or_default())
+}
+
+pub async fn keep_settings<T: Serialize>(
+    records: &Records,
+    org: &str,
+    kind: &str,
+    settings: &T,
+    by: &str,
+) -> ApiResult<()> {
+    let body = mongodb::bson::to_bson(settings).map_err(|e| ApiError::internal(&e))?;
+    records
+        .db
+        .collection::<Document>(SETTINGS)
+        .update_one(
+            doc! { "_id": format!("{kind}:{org}") },
+            doc! { "$set": { "orgId": org, "settings": body, "updatedBy": by, "updatedAt": crate::util::now_ms() } },
+        )
+        .upsert(true)
+        .await?;
+    Ok(())
 }
 
 /// One step of a run.
@@ -157,6 +214,15 @@ pub async fn log_run(
     };
     if let Err(e) = db.collection::<Document>(RUNS).insert_one(run).await {
         tracing::warn!(error = %e, "could not log a run");
+    }
+}
+
+/// The address of whoever acts, for an email field; nothing for an AI client (`mcp@marketing`).
+pub fn address(by: &str) -> Value {
+    if portal_engine::values::is_email(by) {
+        Value::String(by.to_owned())
+    } else {
+        Value::Null
     }
 }
 

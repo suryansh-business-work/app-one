@@ -2,6 +2,7 @@
 //! service stores passes through `normalize`, whether it comes from a person, MCP or a reaction.
 
 use crate::def::{Field, FieldType, Module};
+use mongodb::bson;
 use serde_json::{Map, Number, Value, json};
 use std::collections::BTreeMap;
 
@@ -11,9 +12,9 @@ const MAX_ABS: f64 = 1e12;
 const MAX_ITEMS: usize = 30;
 const MAX_TAG: usize = 40;
 
-fn max_len(kind: FieldType) -> usize {
-    match kind {
-        FieldType::Longtext => 10_000,
+fn max_len(field: &Field) -> usize {
+    match field.kind {
+        FieldType::Longtext => field.max_length.unwrap_or(10_000),
         FieldType::Url => 2_000,
         _ => 500,
     }
@@ -167,7 +168,7 @@ fn text(raw: &Value) -> Result<String, String> {
 }
 
 fn check_text(field: &Field, s: &str) -> Result<(), String> {
-    let max = max_len(field.kind);
+    let max = max_len(field);
     if s.chars().count() > max {
         return Err(format!("Use at most {max} characters."));
     }
@@ -316,6 +317,20 @@ pub fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
+/// A moment as text, always with three decimals: `2026-12-19T03:05:09.120Z`. Such texts sort by time. The BSON one
+/// drops zeros at the end, and "09.12Z" sorts after "09.121Z".
+pub fn stamp(at: bson::DateTime) -> String {
+    const DAY_MS: i64 = 86_400_000;
+    let ms = at.timestamp_millis();
+    let (day, rest) = (
+        civil_from_days(ms.div_euclid(DAY_MS)),
+        ms.rem_euclid(DAY_MS),
+    );
+    let (hours, minutes) = (rest / 3_600_000, rest / 60_000 % 60);
+    let (seconds, millis) = (rest / 1000 % 60, rest % 1000);
+    format!("{day}T{hours:02}:{minutes:02}:{seconds:02}.{millis:03}Z")
+}
+
 /// The civil date `days` after 1970-01-01, as `YYYY-MM-DD`.
 pub fn civil_from_days(days: i64) -> String {
     let z = days + 719_468;
@@ -335,6 +350,16 @@ mod tests {
     use super::*;
     use crate::def::PortalDef;
     use serde_json::json;
+
+    #[test]
+    fn stamps_sort_by_time() {
+        let at = |ms: i64| stamp(bson::DateTime::from_millis(ms));
+        assert_eq!(at(0), "1970-01-01T00:00:00.000Z");
+        assert_eq!(at(-1), "1969-12-31T23:59:59.999Z");
+        assert_eq!(at(1_797_649_509_120), "2026-12-19T03:05:09.120Z");
+        let around = [119, 120, 121, 200, 201, 1000, 1001].map(|ms| at(1_797_649_509_000 + ms));
+        assert!(around.is_sorted(), "{around:?}");
+    }
 
     fn module() -> Module {
         PortalDef::parse(crate::testdata::SAMPLE)
@@ -367,6 +392,17 @@ mod tests {
         .unwrap_err();
         assert_eq!(err.len(), 3, "{err:?}");
         assert!(err["name"].contains("required"));
+    }
+
+    #[test]
+    fn a_long_text_takes_as_much_as_its_field_says() {
+        let long = json!("a".repeat(10_001));
+        assert_eq!(
+            normalize_value(&field("longtext", json!({})), long.clone()).unwrap_err(),
+            "Use at most 10000 characters."
+        );
+        let article = field("longtext", json!({ "maxLength": 20_000 }));
+        assert_eq!(normalize_value(&article, long.clone()).unwrap(), long);
     }
 
     #[test]

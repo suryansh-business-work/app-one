@@ -1,10 +1,10 @@
 /** Add days to (or take days from) one employee's leave balance for a leave year, with the reason. */
-import { FormDialog, check } from '@dashapp/platform-ui';
-import { useState } from 'react';
-import { hrPost, text, type Rec } from '../api.ts';
-import { Choice, Field, Row } from '../common.tsx';
-import { LEAVE_TYPE, options } from '../labels.ts';
-import { adjustmentSchema, type AdjustValues } from './schemas.ts';
+import { FormAutocomplete, FormDialog, FormNumber, FormSelect, FormText, useChoices, useSchemaForm } from '@dashapp/platform-ui';
+import { useEffect } from 'react';
+import { hrPost, type Rec } from '../api.ts';
+import { peopleOptions, Row } from '../common.tsx';
+import { adjustmentSchema } from './schemas.ts';
+import { useLeaveTypes } from './types.ts';
 
 type Props = Readonly<{
   org: string;
@@ -12,31 +12,35 @@ type Props = Readonly<{
   /** The employee, when adjusting from a profile; otherwise pick one of `employees`. */
   employee?: { id: string; name: string };
   employees?: Rec[];
-  leaveType?: string;
   onClose: () => void;
   onDone: () => void;
 }>;
 
-export function AdjustDialog({ org, year, employee, employees = [], leaveType = '', onClose, onDone }: Props) {
-  const [values, setValues] = useState<AdjustValues>({ employeeId: employee?.id ?? '', leaveType, leaveYear: String(year), days: '', note: '' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const set = (key: keyof AdjustValues) => (v: string) => setValues((c) => ({ ...c, [key]: v }));
-  const save = async () => {
-    const r = check(adjustmentSchema, values);
-    setErrors(r.errors);
-    if (!r.ok) return;
-    await hrPost(org, 'leave/adjustments', r.value);
-    onDone();
-  };
+export function AdjustDialog({ org, year, employee, employees = [], onClose, onDone }: Props) {
+  const kinds = useChoices('leave', 'leaveType');
+  const form = useSchemaForm(adjustmentSchema, {
+    defaultValues: { employeeId: employee?.id ?? '', leaveType: '', days: '', note: '' },
+    onSubmit: async (values) => {
+      await hrPost(org, 'leave/adjustments', { ...values, leaveYear: year });
+      onDone();
+    },
+  });
+  // Only paid types in use have a balance; every kind is offered when the types cannot be read.
+  const { adjustable } = useLeaveTypes(org);
+  const types = adjustable.length ? adjustable.map(([value, label]) => ({ value, label })) : kinds.offered();
+  const only = types.length === 1 ? types[0]!.value : '';
+  const { setValue } = form;
+  useEffect(() => {
+    if (only) setValue('leaveType', only);
+  }, [only, setValue]);
   return (
-    <FormDialog title={`Adjust a leave balance for ${values.leaveYear}`} submitLabel="Adjust" onClose={onClose} onFieldErrors={setErrors} onSubmit={save}
-      description={employee ? employee.name : undefined}>
-      {!employee && <Choice label="Employee" value={values.employeeId} onChange={set('employeeId')} options={employees.map((e) => [e.id, text(e, 'name')])} error={errors.employeeId} />}
+    <FormDialog title={`Adjust a leave balance for ${year}`} submitLabel="Adjust" description={employee?.name} form={form} onClose={onClose}>
+      {!employee && <FormAutocomplete name="employeeId" label="Employee" options={peopleOptions(employees)} />}
       <Row>
-        <Choice label="Leave type" value={values.leaveType} onChange={set('leaveType')} options={options(LEAVE_TYPE)} error={errors.leaveType} />
-        <Field label="Days" type="number" value={values.days} onChange={set('days')} error={errors.days} help="Positive adds days, negative takes them away; in half days." />
+        <FormSelect name="leaveType" label="Leave type" options={types} />
+        <FormNumber name="days" label="Days" hint="Positive adds days, negative takes them away; in half days." slotProps={{ htmlInput: { step: 0.5 } }} />
       </Row>
-      <Field label="Reason" value={values.note} onChange={set('note')} error={errors.note} multiline />
+      <FormText name="note" label="Reason" multiline minRows={2} />
     </FormDialog>
   );
 }

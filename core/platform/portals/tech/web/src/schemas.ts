@@ -2,49 +2,49 @@
  * The forms' rules: the same limits and messages the Tech server checks, so a request it would refuse is caught here
  * first.
  */
-import { z } from '@dashapp/platform-ui';
+import { rules, y } from '@dashapp/platform-ui';
 
 const tooLong = (max: number) => `Use at most ${max} characters.`;
+const text = (max = 500) => y.string().trim().max(max, tooLong(max)).default('');
+/** Text that must say something, with one message for both limits. */
+const said = (max: number, message: string) => y.string().trim().required(message).max(max, message);
+const flag = y.boolean().default(false);
+const list = y.array(y.string().defined()).default([]);
+
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const emails = (v: string) => v.split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
-const firstBadEmail = (v: string) => emails(v).find((e) => !EMAIL.test(e));
+const ADDRESS = 'Enter an email address like name@example.com.';
+const email = (message = ADDRESS) => y.string().trim().matches(EMAIL, { message, excludeEmptyString: true }).default('');
+/** The first part of a list typed one to a line that is not what it should be. */
+const firstBad = (typed: string, good: RegExp) => typed.split(/[\n,]/).map((s) => s.trim()).filter(Boolean).find((s) => !good.test(s));
+const listed = (good: RegExp, what: string) =>
+  y.string().default('').test('listed', ({ value }) => `"${firstBad(value as string, good)}" is not ${what}.`, (typed) => !firstBad(typed, good));
 
 export const ENVIRONMENTS = ['development', 'staging', 'production'] as const;
 export const ENVIRONMENT_LABELS: Record<string, string> = { development: 'Development', staging: 'Staging', production: 'Production' };
 
 // ---- Feature flags ----
 
-const emailList = z.string().superRefine((v, ctx) => {
-  const bad = firstBadEmail(v);
-  if (bad) ctx.addIssue({ code: 'custom', message: `"${bad}" is not an email address.` });
+const SHARE = 'Use a share from 0 to 100.';
+export const flagSchema = y.object({
+  key: y.string().trim().lowercase().required('Key is required').max(60, 'Key must be 60 characters or fewer')
+    .matches(/^[a-z0-9]+([-_][a-z0-9]+)*$/, { message: 'Key may contain lowercase letters, digits, dashes and underscores', excludeEmptyString: true }),
+  name: y.string().trim().required('Name is required').max(120, 'Name must be 120 characters or fewer'),
+  description: text(),
+  enabled: flag,
+  group: rules.textOrNull(),
+  rolloutPercent: y.number().typeError(SHARE).required(SHARE).min(0, SHARE).max(100, SHARE),
+  environments: list,
+  includeEmails: listed(EMAIL, 'an email address'),
+  /** Typed with commas or spaces between. */
+  includeDomains: y.array(y.string().defined()).transform((_, typed) => String(typed).toLowerCase().split(/[\s,]+/).filter(Boolean)).default([])
+    .test('domains', 'Use email domains such as example.com.', (domains) => domains.every((d) => d.replace(/^@/, '').includes('.'))),
+  excludeEmails: listed(EMAIL, 'an email address'),
+  owner: email('Enter an email address.'),
+  removeBy: rules.day(),
+  protected: flag,
 });
 
-export const flagSchema = z.object({
-  key: z
-    .string()
-    .trim()
-    .toLowerCase()
-    .min(1, 'Key is required')
-    .max(60, 'Key must be 60 characters or fewer')
-    .regex(/^[a-z0-9]+([-_][a-z0-9]+)*$/, 'Key may contain lowercase letters, digits, dashes and underscores'),
-  name: z.string().trim().min(1, 'Name is required').max(120, 'Name must be 120 characters or fewer'),
-  description: z.string().trim().max(500, tooLong(500)),
-  enabled: z.boolean(),
-  group: z.string().nullable(),
-  rolloutPercent: z.number({ message: 'Use a share from 0 to 100.' }).min(0, 'Use a share from 0 to 100.').max(100, 'Use a share from 0 to 100.'),
-  environments: z.array(z.enum(ENVIRONMENTS)),
-  includeEmails: emailList,
-  includeDomains: z.array(z.string().trim().toLowerCase().refine((d) => d.replace(/^@/, '').includes('.') && !d.includes(' '), 'Use email domains such as example.com.')),
-  excludeEmails: emailList,
-  owner: z.string().trim().refine((v) => !v || EMAIL.test(v), 'Enter an email address.'),
-  removeBy: z.string().trim().refine((v) => !v || /^\d{4}-\d{2}-\d{2}$/.test(v), 'Use a date.'),
-});
-export type FlagDraft = z.input<typeof flagSchema>;
-
-export const evaluateSchema = z.object({
-  email: z.string().trim().refine((v) => !v || EMAIL.test(v), 'Enter an email address like name@example.com.'),
-  environment: z.string(),
-});
+export const evaluateSchema = y.object({ email: email(), environment: text() });
 
 // ---- Rate-limit rules ----
 
@@ -54,100 +54,162 @@ export const KEYS = ['ip', 'user', 'device', 'ip-user', 'api-key', 'system', 'gl
 export const ALGORITHMS = ['fixed-window', 'sliding-window', 'token-bucket'] as const;
 export const METHODS = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options'] as const;
 
-const whole = (min: number, max: number, minMessage: string) =>
-  z.number({ message: 'Use whole numbers.' }).int('Use whole numbers.').min(min, minMessage).max(max, `Use at most ${max}.`);
+const WHOLE = 'Use whole numbers.';
+const whole = (min: number, max: number, minMessage: string) => y.number().typeError(WHOLE).required(WHOLE).integer(WHOLE).min(min, minMessage).max(max, `Use at most ${max}.`);
 
-export const ruleSchema = z
-  .object({
-    name: z.string().trim().min(3, 'Give the rule a name of at least 3 characters.').max(80, tooLong(80)),
-    description: z.string().trim().max(400, tooLong(400)),
-    enabled: z.boolean(),
-    mode: z.enum(['enforce', 'monitor']),
-    priority: whole(0, 10_000, 'Use 0 or more.'),
-    surface: z.enum(['all', ...SURFACES]),
-    app: z.string().trim().min(1, 'Name the app, or * for every app.').max(40, tooLong(40)),
-    channel: z.enum(['all', ...CHANNELS]),
-    audience: z.enum(['all', 'anonymous', 'authenticated']),
-    operations: z.string().max(600, tooLong(600)),
-    operationType: z.enum(['all', 'query', 'mutation', 'subscription']),
-    paths: z.string().max(600, tooLong(600)),
-    methods: z.array(z.enum(METHODS)),
-    keyBy: z.enum(KEYS),
-    algorithm: z.enum(ALGORITHMS),
-    limit: whole(1, 1_000_000, 'Allow at least 1.'),
-    windowSeconds: whole(1, 86_400, 'Allow at least 1.'),
-    burst: whole(0, 1_000_000, 'Use 0 or more.'),
-    blockSeconds: whole(0, 86_400, 'Use 0 or more.'),
-    exemptRoles: z.array(z.string().trim().min(1)),
-    exemptIps: z.string().max(600, tooLong(600)),
-    message: z.string().trim().max(300, tooLong(300)),
-    notifyTeam: z.boolean(),
-  })
+export const ruleSchema = y.object({
+  name: y.string().trim().default('').min(3, 'Give the rule a name of at least 3 characters.').max(80, tooLong(80)),
+  description: text(400),
+  enabled: flag,
+  mode: text(),
+  priority: whole(0, 10_000, 'Use 0 or more.'),
+  surface: text(),
+  app: text(40).required('Name the app, or * for every app.'),
+  channel: text(),
+  audience: text(),
+  operations: text(600),
+  operationType: text(),
+  paths: text(600),
+  methods: list,
+  keyBy: text(),
+  algorithm: text(),
+  limit: whole(1, 1_000_000, 'Allow at least 1.'),
+  windowSeconds: whole(1, 86_400, 'Allow at least 1.'),
   // "60 a minute with a burst of 20" must not quietly enforce 60.
-  .refine((v) => v.algorithm === 'token-bucket' || v.burst === 0, { message: 'A burst only applies to the token bucket.', path: ['burst'] });
-export type RuleDraft = z.input<typeof ruleSchema>;
+  burst: whole(0, 1_000_000, 'Use 0 or more.').test('bucket', 'A burst only applies to the token bucket.', (burst, { parent }) => burst === 0 || parent.algorithm === 'token-bucket'),
+  blockSeconds: whole(0, 86_400, 'Use 0 or more.'),
+  exemptRoles: list,
+  exemptIps: text(600),
+  message: text(300),
+  notifyTeam: flag,
+});
 
-export const simulateSchema = z.object({
-  offsets: z
-    .string()
-    .transform((v) => v.split(/[\s,]+/).filter(Boolean).map(Number))
-    .pipe(
-      z
-        .array(z.number().int('Use whole milliseconds.').min(0, 'Times run from 0 ms.').max(86_400_000, 'Times run up to 86400000 ms.'))
-        .min(1, 'Give at least one request time.')
-        .max(500, 'Give at most 500 request times.'),
-    ),
+/** One request to try against the rules; every part may be left empty. */
+export const tryRequestSchema = y.object({ channel: text(), surface: text(), app: text(), operation: text(), path: text(), method: text(), ip: text(), userId: text() });
+
+const MS = 'Use whole milliseconds.';
+export const simulateSchema = y.object({
+  ruleId: text().required('Pick a rule.'),
+  /** Typed with commas or spaces between. */
+  offsets: y.array(y.number().typeError(MS).required(MS).integer(MS).min(0, 'Times run from 0 ms.').max(86_400_000, 'Times run up to 86400000 ms.'))
+    .transform((_, typed) => String(typed).split(/[\s,]+/).filter(Boolean).map(Number)).default([])
+    .min(1, 'Give at least one request time.').max(500, 'Give at most 500 request times.'),
 });
 
 // ---- Settings ----
 
 const IP = /^(\d{1,3}(\.\d{1,3}){3}|[0-9a-fA-F:.]*:[0-9a-fA-F:.]*)(\/\d{1,3})?$/;
-const ipList = z.string().superRefine((v, ctx) => {
-  const bad = v.split(/[\n,]/).map((s) => s.trim()).filter(Boolean).find((s) => !IP.test(s));
-  if (bad) ctx.addIssue({ code: 'custom', message: `"${bad}" is not an IP address or range.` });
+const addresses = () => listed(IP, 'an IP address or range');
+const days = (min: number, max: number, unit = 'days') => rules.whole(min, max, `Use a whole number of ${unit} from ${min} to ${max}.`);
+
+export const rateLimitSettingsSchema = y.object({
+  enabled: flag,
+  monitorOnly: flag,
+  /** Typed with commas between. */
+  exemptRoles: y.array(y.string().defined()).transform((_, typed) => String(typed).split(',').map((role) => role.trim()).filter(Boolean)).default([]),
+  allowIps: addresses(),
+  blockIps: addresses(),
+  defaultMessage: text(300).required('Write what a blocked caller is told.'),
+  headers: flag,
+  logBlocks: flag,
+  logDays: days(1, 365),
+  alertAfter: days(1, 100_000, 'refusals'),
+  portals: flag,
 });
 
-export const rateLimitSettingsSchema = z.object({
-  enabled: z.boolean(),
-  monitorOnly: z.boolean(),
-  exemptRoles: z.array(z.string()),
-  allowIps: ipList,
-  blockIps: ipList,
-  defaultMessage: z.string().trim().min(1, 'Write what a blocked caller is told.').max(300, tooLong(300)),
+export const authSettingsSchema = y.object({
+  jwtNoExpiry: flag,
+  value: y.number().typeError('Use a whole number.').when('jwtNoExpiry', {
+    is: false, then: (value) => value.required('Use 1 or more.').integer('Use a whole number.').min(1, 'Use 1 or more.'),
+  }),
+  unit: text(),
 });
 
-export const authSettingsSchema = z
-  .object({ jwtNoExpiry: z.boolean(), value: z.number().int('Use a whole number.').min(1, 'Use 1 or more.'), unit: z.enum(['m', 'h', 'd']) })
-  .transform((v) => ({ jwtNoExpiry: v.jwtNoExpiry, jwtExpiresIn: v.jwtNoExpiry ? null : `${v.value}${v.unit}` }));
-
-export const RETENTION_MIN = 1;
-export const RETENTION_MAX = 365;
-export const deletionSettingsSchema = z.object({
-  retentionDays: z.coerce
-    .number()
-    .int('Use a whole number of days from 1 to 365.')
-    .min(RETENTION_MIN, 'Use a whole number of days from 1 to 365.')
-    .max(RETENTION_MAX, 'Use a whole number of days from 1 to 365.'),
+export const deletionSettingsSchema = y.object({
+  retentionDays: days(1, 365),
+  /** Typed one to a line. */
+  places: y.array(y.string().defined()).transform((_, typed) => String(typed).split('\n').map((place) => place.trim()).filter(Boolean)).default([])
+    .test('size', 'Use at most 20 places, each of at most 60 characters.', (places) => places.length <= 20 && places.every((place) => place.length <= 60))
+    .test('named', 'Name the places customers are kept in first, so nobody is forgotten in one.', (places, { parent }) => places.length > 0 || !parent.autoComplete),
+  autoComplete: flag,
 });
 
-export const backupSettingsSchema = z.object({
-  enabled: z.boolean(),
-  frequency: z.enum(['daily', 'weekly'], { message: 'Pick daily or weekly.' }),
-  timeOfDay: z.string().regex(/^([01]?\d|2[0-3]):[0-5]\d$/, 'Use a 24-hour time such as 03:00.'),
-  weekday: z.number().int().min(0, 'Pick a day of the week.').max(6, 'Pick a day of the week.'),
-  keepLast: z.coerce.number().int('Keep from 1 to 90 scheduled backups.').min(1, 'Keep from 1 to 90 scheduled backups.').max(90, 'Keep from 1 to 90 scheduled backups.'),
-  utcOffset: z.string().regex(/^([+-](0\d|1[0-4]):[0-5]\d|Z)$/i, 'Use an offset such as +05:30 or -04:00.'),
+export const signInSettingsSchema = y.object({ keepDays: days(7, 730), logDays: days(30, 1825), exceptionHours: days(1, 720, 'hours') });
+
+export const backupSettingsSchema = y.object({
+  enabled: flag,
+  frequency: text(),
+  timeOfDay: text().matches(/^([01]?\d|2[0-3]):[0-5]\d$/, 'Use a 24-hour time such as 03:00.'),
+  weekday: y.number().required(),
+  keepLast: rules.whole(1, 90, 'Keep from 1 to 90 scheduled backups.'),
+  utcOffset: text().matches(/^([+-](0\d|1[0-4]):[0-5]\d|Z)$/i, 'Use an offset such as +05:30 or -04:00.'),
 });
+
+export const statusPageSettingsSchema = y.object({ title: said(80, 'Use from 1 to 80 characters.'), intro: text(400), acceptReports: flag });
+
+/** The Razorpay account. A secret that is stored already may stay empty: it is kept. */
+export const paymentsSchema = (stored: { keySecretSet: boolean; webhookSecretSet: boolean }) => {
+  const secret = (isStored: boolean, long: string, missing: string) => y.string().trim().default('').max(200, long).test('stored', missing, (typed) => isStored || typed !== '');
+  return y.object({
+    keyId: y.string().trim().default('').max(60, 'This is too long for a Razorpay key id.').matches(/^rzp_(live|test)_[A-Za-z0-9_]*$/, 'Paste the Key Id from Razorpay → Account & Settings → API Keys (rzp_live_… or rzp_test_…).'),
+    keySecret: secret(stored.keySecretSet, 'This is too long for a Razorpay key secret.', 'Paste the Key Secret shown when the key was generated.'),
+    webhookSecret: secret(stored.webhookSecretSet, 'Keep the webhook secret under 200 characters.', 'Set a webhook secret in Razorpay → Webhooks and paste it here.'),
+    enabled: flag,
+  });
+};
 
 // ---- Account deletions and verification requests ----
 
-export const deletionRequestSchema = z.object({
-  email: z.string().trim().toLowerCase().regex(EMAIL, 'Enter an email address like name@example.com.'),
-  name: z.string().trim().max(200, tooLong(200)),
-  reason: z.string().trim().max(1000, tooLong(1000)),
-  channel: z.enum(['app', 'website', 'email', 'support']),
+export const deletionRequestSchema = y.object({ email: email().lowercase().required(ADDRESS), name: text(200), reason: text(1000), channel: text() });
+
+const WHY = 'Say why, in at most 500 characters.';
+export const rejectSchema = y.object({ note: text().required('Say why the request is rejected.') });
+export const completeSchema = y.object({ note: text(), purgeLog: text(8000) });
+export const cancelSchema = y.object({ note: text() });
+export const moveSchema = y.object({ date: rules.day().required('Pick a day from today to a year from now.'), reason: said(500, WHY) });
+export const decideSchema = y.object({ note: text(300) });
+
+// ---- Status page, incidents and keys ----
+
+/** What a visitor of the status page reports. */
+export const reportSchema = y.object({
+  summary: said(150, 'Say what is wrong in one line, at most 150 characters.'),
+  details: text(4000),
+  email: email(),
+  service: text(),
+  website: y.string().default(''),
 });
 
-export const rejectSchema = z.object({ note: z.string().trim().min(1, 'Say why the request is rejected.').max(500, tooLong(500)) });
-export const completeSchema = z.object({ note: z.string().trim().max(500, tooLong(500)), purgeLog: z.string().trim().max(10_000, tooLong(10_000)) });
-export const decideSchema = z.object({ approve: z.boolean(), note: z.string().trim().max(300, tooLong(300)) });
+export const REPORT_STATES = ['open', 'investigating', 'resolved', 'dismissed'] as const;
+export const SEVERITIES = ['low', 'medium', 'high', 'critical'] as const;
+/** A closed report says what helped, or why nothing was done. */
+export const reportMoveSchema = y.object({
+  status: text(),
+  severity: text(),
+  resolution: text(4000).when('status', { is: (status: string) => ['resolved', 'dismissed'].includes(status), then: (words) => words.required('Say what helped, or why nothing is done.') }),
+});
+
+export const INCIDENT_STEPS = ['investigating', 'identified', 'monitoring', 'resolved'] as const;
+export const updateSchema = y.object({ status: text(), message: said(2000, 'Say what is known, in at most 2000 characters.') });
+
+export const KEY_USES: Record<string, string> = { flags: 'Read feature flags', releases: 'Add releases', 'sign-ins': 'Report sign-ins and ask about exceptions', limits: 'Ask the rate limiter' };
+export const keySchema = y.object({ name: said(80, 'Say what it is for, in at most 80 characters.'), use: text() });
+
+// ---- Lists filled from what exists ----
+
+const named = (what: string) => y.string().trim().required(`Name the ${what}.`).max(80, `Name the ${what}, in at most 80 characters.`);
+const environment = y.string().oneOf(ENVIRONMENTS).required();
+export const manifestSchema = y.object({ project: named('project'), text: y.string().trim().required('Paste the whole file.') });
+
+/** The names in an example file (`NAME=value`, also after `export`), each once; what is behind the = is dropped. */
+export const keyNamesIn = (text: string) => [...new Set([...text.matchAll(/^[ \t]*(?:export[ \t]+)?([A-Z][A-Z0-9_]*)[ \t]*=/gm)].map((m) => m[1]!))];
+export const keyNamesSchema = y.object({
+  service: named('service'),
+  environment,
+  text: y.string().defined().test('names', 'Paste lines such as DATABASE_URL=, at most 500 names.', (v) => {
+    const { length } = keyNamesIn(v);
+    return length > 0 && length <= 500;
+  }),
+  present: y.boolean().defined(),
+});
+export const compareKeysSchema = y.object({ environment });

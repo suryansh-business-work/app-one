@@ -3,7 +3,9 @@
  * and whether people must accept them. Every change of wording keeps the old one; when a published policy changes,
  * everyone who accepted it can be told.
  */
-import { check, FormDialog, formatDateTime, LogView, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import {
+  formatDateTime, FormAutocomplete, FormDate, FormDialog, FormNumber, FormSwitch, FormText, LogView, type PortalRecord, useApi, useFormScope, usePortal, useSchemaForm,
+} from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -11,20 +13,21 @@ import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { AcceptanceForm } from './AcceptanceLog.tsx';
 import { api, num, str, type PolicyHistory, type Reach } from './api.ts';
-import { Confirm, Empty, Loading, OptionField, Problem, toneOf, useManager, useModule } from './common.tsx';
-import { consentSchema, policySchema, slugify } from './schemas.ts';
+import { Confirm, Empty, Loading, OptionField, Problem, Row, toneOf, useManager, useModule, useOpened } from './common.tsx';
+import { noticeSchema, POLICY_TYPES, policySchema, slugify } from './schemas.ts';
+import { SigningCard } from './Signing.tsx';
+import { FormWording, WordingView } from './wording.tsx';
 
 export function Policies({ title, consent = false }: Readonly<{ title: string; consent?: boolean }>) {
   const module = useModule('policies');
-  const [editing, setEditing] = useState<PortalRecord | 'new' | null>(null);
+  const [creating, setCreating] = useState(false);
+  const { opened, problem, open } = useOpened('policies');
+  const close = () => { setCreating(false); open(null); };
   const [recording, setRecording] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const noun = consent ? 'consent form' : 'policy';
@@ -37,6 +40,7 @@ export function Policies({ title, consent = false }: Readonly<{ title: string; c
           The wording people agree to when they give consent. Each consent is recorded with the exact wording and the name it was signed with.
         </Typography>
       )}
+      {problem && <Problem error={problem} />}
       <LogView
         module={module}
         pinned={consent ? { category: 'consent' } : {}}
@@ -45,22 +49,22 @@ export function Policies({ title, consent = false }: Readonly<{ title: string; c
         columns={['title', 'policyNo', 'slug', 'category', 'status', 'effectiveDate', 'requiresAcceptance']}
         tone={toneOf}
         reloadKey={reloadKey}
-        onOpen={setEditing}
+        onOpen={open}
         empty={consent ? 'No consent forms yet.' : 'No policies yet.'}
         actions={(
           <Stack direction="row" spacing={1}>
             {consent && <Button color="inherit" onClick={() => setRecording(true)}>Record consent</Button>}
-            <Button variant="contained" color="inherit" onClick={() => setEditing('new')}>{`New ${noun}`}</Button>
+            <Button variant="contained" color="inherit" onClick={() => setCreating(true)}>{`New ${noun}`}</Button>
           </Stack>
         )}
       />
-      {editing && (
+      {(creating || opened) && (
         <PolicyForm
-          key={editing === 'new' ? 'new' : editing.id}
-          policy={editing === 'new' ? null : editing}
+          key={opened?.id ?? 'new'}
+          policy={opened}
           consent={consent}
-          onClose={() => setEditing(null)}
-          onSaved={() => { setEditing(null); setReloadKey((k) => k + 1); }}
+          onClose={close}
+          onSaved={() => { close(); setReloadKey((k) => k + 1); }}
         />
       )}
       {recording && <AcceptanceForm consent onClose={() => setRecording(false)} onSaved={() => setRecording(false)} />}
@@ -68,12 +72,7 @@ export function Policies({ title, consent = false }: Readonly<{ title: string; c
   );
 }
 
-type Draft = {
-  title: string; slug: string; category: string; policyType: string; revision: string; status: string; requiresAcceptance: boolean;
-  sortOrder: string; effectiveDate: string; nextReview: string; owner: string; url: string; content: string;
-};
-
-const draftOf = (p: PortalRecord | null, consent: boolean): Draft => ({
+const valuesOf = (p: PortalRecord | null, consent: boolean) => ({
   title: str(p?.values.title),
   slug: str(p?.values.slug),
   category: str(p?.values.category) || (consent ? 'consent' : 'other'),
@@ -87,25 +86,23 @@ const draftOf = (p: PortalRecord | null, consent: boolean): Draft => ({
   owner: str(p?.values.owner),
   url: str(p?.values.url),
   content: str(p?.values.content),
+  notify: false,
+  notifySummary: '',
 });
 
 /** Who a change notice would reach, and whether this wording was already announced. */
-function NotifyField({ policy, notify, summary, onNotify, onSummary }: Readonly<{
-  policy: PortalRecord; notify: boolean; summary: string; onNotify: (v: boolean) => void; onSummary: (v: string) => void;
-}>) {
+function NotifyField({ policy }: Readonly<{ policy: PortalRecord }>) {
   const { org } = usePortal();
+  const form = useFormScope();
   const reach = useApi<Reach>(api.reach(org.slug, policy.id));
   const count = reach.data?.count ?? 0;
   return (
     <Stack spacing={1} sx={{ p: 1.5, border: 1, borderColor: 'divider', borderRadius: 1 }}>
-      <FormControlLabel
-        control={<Switch checked={notify} onChange={(e) => onNotify(e.target.checked)} disabled={count === 0} />}
-        label="Tell everyone who accepted this policy about the change"
+      <FormSwitch
+        name="notify" label="Tell everyone who accepted this policy about the change" disabled={count === 0}
+        hint={reach.loading && !reach.data ? 'Counting who accepted it…' : `${count} ${count === 1 ? 'person has' : 'people have'} accepted this policy.`}
       />
-      <Typography variant="caption" color="text.secondary">
-        {reach.loading && !reach.data ? 'Counting who accepted it…' : `${count} ${count === 1 ? 'person has' : 'people have'} accepted this policy.`}
-      </Typography>
-      {notify && <TextField label="What changed" value={summary} onChange={(e) => onSummary(e.target.value)} size="small" fullWidth multiline minRows={2} helperText="A short summary for the notice (optional)." />}
+      {form.watch('notify') && <FormText name="notifySummary" label="What changed" multiline minRows={2} hint="A short summary for the notice (optional)." />}
     </Stack>
   );
 }
@@ -113,20 +110,19 @@ function NotifyField({ policy, notify, summary, onNotify, onSummary }: Readonly<
 export function PolicyForm({ policy, consent, onClose, onSaved }: Readonly<{ policy: PortalRecord | null; consent: boolean; onClose: () => void; onSaved: () => void }>) {
   const { org } = usePortal();
   const manager = useManager();
-  const [draft, setDraft] = useState<Draft>(() => draftOf(policy, consent));
   const [slugTouched, setSlugTouched] = useState(Boolean(policy));
-  const [notify, setNotify] = useState(false);
-  const [summary, setSummary] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [view, setView] = useState<'history' | 'notice' | null>(null);
+  const [view, setView] = useState<'history' | 'notice' | 'people' | 'delete' | null>(null);
   const [done, setDone] = useState<string | null>(null);
-  const set = (key: keyof Draft) => (e: { target: { value: string } }) =>
-    setDraft((d) => ({ ...d, [key]: e.target.value, ...(key === 'title' && !slugTouched ? { slug: slugify(e.target.value) } : {}) }));
-  const text = (key: keyof Draft, label: string, extra: object = {}) => (
-    <TextField label={label} value={draft[key] as string} onChange={set(key)} error={Boolean(errors[key])} helperText={errors[key]} size="small" fullWidth {...extra} />
-  );
-  const day = { type: 'date', slotProps: { inputLabel: { shrink: true } } };
-  const reworded = policy !== null && draft.content !== str(policy.values.content);
+  const isReworded = (content: string) => policy !== null && content !== str(policy.values.content);
+  const form = useSchemaForm(policySchema, {
+    defaultValues: valuesOf(policy, consent),
+    onSubmit: async (values) => {
+      const body = { ...values, notify: values.notify && isReworded(values.content), version: policy?.version };
+      if (policy) await api.editPolicy(org.slug, policy.id, body);
+      else await api.createPolicy(org.slug, body);
+      onSaved();
+    },
+  });
   const noun = consent ? 'consent form' : 'policy';
 
   return (
@@ -137,62 +133,59 @@ export function PolicyForm({ policy, consent, onClose, onSaved }: Readonly<{ pol
       submitLabel={policy ? 'Save' : `Create ${noun}`}
       maxWidth="md"
       onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(policySchema, draft);
-        const found: Record<string, string> = checked.ok ? {} : { ...checked.errors };
-        if (draft.category === 'consent') {
-          const c = check(consentSchema, draft);
-          if (!c.ok) Object.assign(found, c.errors);
-        }
-        if (!checked.ok || Object.keys(found).length) return { fields: found };
-        setErrors({});
-        const v = checked.value;
-        const body = { ...v, sortOrder: v.sortOrder ? Number(v.sortOrder) : 0, notify: notify && reworded, notifySummary: summary, version: policy?.version };
-        if (policy) await api.editPolicy(org.slug, policy.id, body);
-        else await api.createPolicy(org.slug, body);
-        onSaved();
-      }}
+      form={form}
     >
       {policy && (
-        <Stack direction="row" spacing={1}>
+        <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap' }}>
           <Button size="small" color="inherit" onClick={() => setView('history')}>Version history ({(num(policy.values.versionCount) ?? 0) + 1})</Button>
           {manager && policy.values.status === 'published' && <Button size="small" color="inherit" onClick={() => setView('notice')}>Send change notice</Button>}
+          <Button color="inherit" onClick={() => setView('people')}>Asked to accept</Button>
+          <Button color="inherit" component="a" href={api.pdf(org.slug, 'policies', policy.id)}>PDF</Button>
+          {manager && <Button color="error" onClick={() => setView('delete')}>Delete</Button>}
         </Stack>
       )}
       {done && <Alert severity="success">{done}</Alert>}
-      {text('title', 'Title')}
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-        <TextField
-          label="Slug" value={draft.slug} size="small" fullWidth error={Boolean(errors.slug)}
-          helperText={errors.slug ?? 'The address of the policy: lowercase words joined by hyphens.'}
-          onChange={(e) => { setSlugTouched(true); setDraft((d) => ({ ...d, slug: e.target.value })); }}
-        />
-        {!consent && <OptionField module="policies" field="category" value={draft.category} onChange={(v) => setDraft((d) => ({ ...d, category: v }))} error={errors.category} />}
-      </Stack>
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-        <OptionField module="policies" field="status" value={draft.status} onChange={(v) => setDraft((d) => ({ ...d, status: v }))} error={errors.status} />
-        {text('policyType', 'Type')}
-        {text('revision', 'Revision')}
-      </Stack>
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-        {text('effectiveDate', 'Effective date', day)}
-        {text('nextReview', 'Next review', day)}
-        {text('sortOrder', 'Order', { type: 'number' })}
-      </Stack>
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-        {text('owner', 'Owner')}
-        {text('url', 'Published at (link)')}
-      </Stack>
-      <FormControlLabel
-        control={<Switch checked={draft.requiresAcceptance} onChange={(e) => setDraft((d) => ({ ...d, requiresAcceptance: e.target.checked }))} />}
-        label="People must accept it"
-      />
-      {text('content', consent ? 'Consent text' : 'Content', { multiline: true, minRows: 8 })}
-      {policy && reworded && manager && draft.status === 'published' && (
-        <NotifyField policy={policy} notify={notify} summary={summary} onNotify={setNotify} onSummary={setSummary} />
-      )}
+      <FormText name="title" label="Title" onChange={(title) => { if (!slugTouched) form.setValue('slug', slugify(title)); }} />
+      <Row>
+        <FormText name="slug" label="Slug" hint="The address of the policy: lowercase words joined by hyphens." onChange={() => setSlugTouched(true)} />
+        {!consent && <OptionField module="policies" field="category" />}
+      </Row>
+      <Row>
+        <OptionField module="policies" field="status" />
+        <FormAutocomplete name="policyType" label="Type" freeSolo options={POLICY_TYPES.map((value) => ({ value, label: value }))} />
+        <FormText name="revision" label="Revision" />
+      </Row>
+      <Row>
+        <FormDate name="effectiveDate" label="Effective date" />
+        <FormDate name="nextReview" label="Next review" />
+        <FormNumber name="sortOrder" label="Order" />
+      </Row>
+      <Row>
+        <FormText name="owner" label="Owner" />
+        <FormText name="url" label="Published at (link)" />
+      </Row>
+      <FormSwitch name="requiresAcceptance" label="People must accept it" />
+      <FormWording name="content" label={consent ? 'Consent text' : 'Content'} />
+      {policy && isReworded(form.watch('content')) && manager && form.watch('status') === 'published' && <NotifyField policy={policy} />}
     </FormDialog>
+      {view === 'people' && policy && (
+        <Dialog open onClose={() => setView(null)} fullWidth maxWidth="md" aria-labelledby="people-title">
+          <DialogTitle id="people-title">{str(policy.values.title)}</DialogTitle>
+          <DialogContent dividers><SigningCard module="policies" record={policy} onChanged={() => {}} /></DialogContent>
+          <DialogActions><Button color="inherit" onClick={() => setView(null)}>Close</Button></DialogActions>
+        </Dialog>
+      )}
+      {view === 'delete' && policy && (
+        <Confirm
+          title={`Delete ${noun}?`} confirmLabel="Delete" danger onClose={() => setView(null)}
+          onConfirm={async () => {
+            await api.remove(org.slug, 'policies', policy);
+            onSaved();
+          }}
+        >
+          “{str(policy.values.title)}” is taken down and nobody can accept it any more. Who accepted it stays on record.
+        </Confirm>
+      )}
       {view === 'history' && policy && <VersionsDialog policy={policy} onClose={() => setView(null)} />}
       {view === 'notice' && policy && (
         <NoticeDialog policy={policy} onClose={() => setView(null)} onSent={(n) => { setView(null); setDone(`Change notice queued for ${n} ${n === 1 ? 'person' : 'people'}.`); }} />
@@ -218,7 +211,7 @@ export function VersionsDialog({ policy, onClose }: Readonly<{ policy: PortalRec
               Version {w.versionNo}{w.isCurrent ? ' (current)' : ''} · {formatDateTime(w.createdAt)} · {w.editedBy || 'unknown author'}
             </Typography>
             <Typography variant="caption" color="text.secondary" sx={{ fontFamily: 'monospace' }}>{w.contentHash.slice(0, 12)}</Typography>
-            <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', maxHeight: 160, overflow: 'auto' }}>{w.content || '—'}</Typography>
+            <Box tabIndex={0} role="group" aria-label={`Version ${w.versionNo}`} sx={{ maxHeight: 200, overflow: 'auto' }}><WordingView content={w.content} empty="—" /></Box>
           </Box>
         ))}
       </DialogContent>
@@ -231,17 +224,17 @@ export function VersionsDialog({ policy, onClose }: Readonly<{ policy: PortalRec
 export function NoticeDialog({ policy, onClose, onSent }: Readonly<{ policy: PortalRecord; onClose: () => void; onSent: (n: number) => void }>) {
   const { org } = usePortal();
   const reach = useApi<Reach>(api.reach(org.slug, policy.id));
-  const [summary, setSummary] = useState('');
+  const form = useSchemaForm(noticeSchema, { defaultValues: { summary: '' }, onSubmit: async ({ summary }) => onSent((await api.notify(org.slug, policy.id, summary)).notified) });
   const count = reach.data?.count ?? 0;
   return (
-    <Confirm title="Send change notice?" confirmLabel="Send notice" onClose={onClose} onConfirm={async () => onSent((await api.notify(org.slug, policy.id, summary)).notified)}>
+    <FormDialog title="Send change notice?" submitLabel="Send notice" busyLabel="Working…" maxWidth="xs" onClose={onClose} form={form}>
       <Typography variant="body2">
         {reach.data?.alreadyNotified
           ? 'Everyone who accepted this policy has already been told about this wording.'
           : `A notice about “${str(policy.values.title)}” goes to the ${count} ${count === 1 ? 'person' : 'people'} who accepted it.`}
       </Typography>
-      <TextField label="What changed" value={summary} onChange={(e) => setSummary(e.target.value)} size="small" fullWidth multiline minRows={2} sx={{ mt: 1.5 }} />
-    </Confirm>
+      <FormText name="summary" label="What changed" multiline minRows={2} />
+    </FormDialog>
   );
 }
 

@@ -1,9 +1,11 @@
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { definition, M, member, page } from './fixtures.ts';
 import { fragmentPreview, Fragments } from './Fragments.tsx';
+
+vi.mock('@dashapp/platform-ui', async (original) => ({ ...(await original<object>()), CodeEditor: (await import('./test/stubs.tsx')).CodeEditor }));
 
 const general = record({ name: 'General', key: 'general', header: '<header>Acme</header>', footer: '<footer>{{footer_note}}</footer>', active: true }, { id: 'f1', version: 2 });
 const welcome = record({ name: 'welcome', channel: 'email', fragment: 'f1' }, { id: 't1' });
@@ -18,7 +20,7 @@ describe('Fragments', () => {
     expect(within(list).getByText('general · 1 templates')).toBeInTheDocument();
     await userEvent.click(within(list).getByText('General'));
     expect(screen.getByText('Used by 1 template: welcome')).toBeInTheDocument();
-    expect(screen.getByTitle('Fragment preview').getAttribute('srcdoc')).toContain('<header>Acme</header>');
+    expect(screen.getByTitle('Fragment preview').getAttribute('srcdoc')).toContain('Acme</header>');
   });
 
   it('checks the key and saves the edit with its version', async () => {

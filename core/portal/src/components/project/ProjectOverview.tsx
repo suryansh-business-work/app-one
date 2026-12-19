@@ -20,7 +20,7 @@ export function ProjectOverview({ config, onOpenIntegrations }: Readonly<{ confi
   const others = data?.charts.filter((chart) => chart.id !== 'activity') ?? [];
 
   return (
-    <Stack spacing={2}>
+    <Stack spacing={2.5}>
       {error && <Alert severity="error" action={<Button onClick={() => void reload()}>Retry</Button>}>Could not load the app summary: {error}</Alert>}
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '5fr 7fr' }, gap: 2, alignItems: 'stretch' }}>
         <AppBrief config={config} brief={data?.brief ?? null} />

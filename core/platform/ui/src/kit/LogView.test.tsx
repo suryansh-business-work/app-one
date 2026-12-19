@@ -30,7 +30,7 @@ describe('prettyJson and CodeBlock', () => {
     expect(prettyJson('not json')).toBe('not json');
     expect(prettyJson(null)).toBe('');
     renderPage(<CodeBlock label="Body" text='{"b":2}' />);
-    expect(screen.getByLabelText('Body').textContent).toBe('{\n  "b": 2\n}');
+    expect(screen.getByText('Body').nextElementSibling?.textContent).toBe('{\n  "b": 2\n}');
   });
 });
 
@@ -56,10 +56,27 @@ describe('LogView', () => {
     await userEvent.click(await screen.findByText('Welcome mail'));
     const panel = screen.getByRole('region', { name: 'Message log details' });
     expect(within(panel).getByText('Mailbox full')).toBeInTheDocument();
-    expect(within(panel).getByLabelText('Content').textContent).toContain('"to": "a@b.co"');
+    expect(within(panel).getByText('Content').nextElementSibling?.textContent).toContain('"to": "a@b.co"');
     expect(within(panel).getByText('Extra for m1')).toBeInTheDocument();
     await userEvent.click(within(panel).getByRole('button', { name: 'Close' }));
     expect(screen.queryByRole('region', { name: 'Message log details' })).not.toBeInTheDocument();
+  });
+
+  it('puts buttons at the end of each row that do not open it', async () => {
+    const onOpen = vi.fn();
+    const onSign = vi.fn();
+    mockApi({ [`GET ${PATH}`]: { items: [failed], total: 1, page: 1, pageSize: 25 } });
+    renderPage(<LogView module={module} columns={['summary']} onOpen={onOpen} rowActions={(r) => <button type="button" aria-label={`Send ${r.id} again`} onClick={() => onSign(r.id)}>Send again</button>} />);
+    const button = await screen.findByRole('button', { name: 'Send m1 again' });
+    expect(screen.getAllByRole('columnheader').map((c) => c.textContent)).toEqual(['Summary', 'Actions']);
+    await userEvent.click(button);
+    button.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(onSign).toHaveBeenCalledTimes(2);
+    await userEvent.click(button.closest('td')!);
+    expect(onOpen).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByText('Welcome mail'));
+    expect(onOpen).toHaveBeenCalledTimes(1);
   });
 
   it('hands a row to onOpen instead, says when nothing is logged and shows errors', async () => {

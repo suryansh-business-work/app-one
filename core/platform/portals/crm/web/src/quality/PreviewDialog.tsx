@@ -2,7 +2,7 @@
  * What a recheck of the lead would change, item by item, with the published model or the draft. Nothing is saved and
  * nothing outside is called: the outside checks keep their last stored results.
  */
-import { errorMessage, StatusChip } from '@dashapp/platform-ui';
+import { errorMessage, ScrollBox, StatusChip } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
@@ -69,21 +69,23 @@ export function PreviewDialog({ org, leadId, hasDraft, onClose }: Readonly<{ org
               {preview.changes.length === 0 ? (
                 <Typography variant="body2" color="text.secondary">No item would change.</Typography>
               ) : (
-                <Table size="small" aria-label="Item changes">
-                  <TableHead>
-                    <TableRow><TableCell>Item</TableCell><TableCell>Before</TableCell><TableCell>After</TableCell><TableCell align="right">Points</TableCell></TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {preview.changes.map((c) => (
-                      <TableRow key={c.key}>
-                        <TableCell>{c.name}</TableCell>
-                        <TableCell><StatusChip label={statusOf(c.before).label} tone={statusOf(c.before).tone} /></TableCell>
-                        <TableCell><StatusChip label={statusOf(c.after).label} tone={statusOf(c.after).tone} /></TableCell>
-                        <TableCell align="right">{c.earnedBefore ?? 0} → {c.earnedAfter ?? 0}</TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+                <ScrollBox label="Item changes">
+                  <Table size="small" aria-label="Item changes">
+                    <TableHead>
+                      <TableRow><TableCell>Item</TableCell><TableCell>Before</TableCell><TableCell>After</TableCell><TableCell align="right">Points</TableCell></TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {preview.changes.map((c) => (
+                        <TableRow key={c.key}>
+                          <TableCell>{c.name}</TableCell>
+                          <TableCell><StatusChip label={statusOf(c.before).label} tone={statusOf(c.before).tone} /></TableCell>
+                          <TableCell><StatusChip label={statusOf(c.after).label} tone={statusOf(c.after).tone} /></TableCell>
+                          <TableCell align="right">{c.earnedBefore ?? 0} → {c.earnedAfter ?? 0}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </ScrollBox>
               )}
             </>
           )}

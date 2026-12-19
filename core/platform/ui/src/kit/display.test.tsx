@@ -11,6 +11,9 @@ describe('formatMoney', () => {
     expect(formatMoney(1234.5)).toBe(formatValue(1234.5, 'currency', 'INR'));
     expect(formatMoney(1234.5, 'USD')).toBe(formatValue(1234.5, 'currency', 'USD'));
     expect(formatMoney(null)).toBe('—');
+    // A currency somebody wrote by hand, or none.
+    expect(formatMoney(1234.5, 'Rupees')).toBe(`Rupees ${formatValue(1234.5, 'number')}`);
+    expect(formatMoney(1234.5, '')).toBe(formatValue(1234.5, 'number'));
     expect(formatMoney(undefined)).toBe('—');
   });
 });

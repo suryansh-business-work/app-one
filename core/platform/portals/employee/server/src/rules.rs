@@ -1,11 +1,14 @@
 //! What the Employee portal checks before it writes, with no database in it: a leave request's dates and the days
-//! it costs, contact details, a target report and a bank-account change. Messages are the ones the pages show.
+//! it costs, contact details, a target report, an expense claim and a bank-account change. Messages are the ones the pages show.
 
 use portal_engine::calendar::{
-    add_days, calendar_days, each_day, parse_month, round_days, weekday_numbers, working_days,
+    add_days, calendar_days, days_in_month, each_day, parse_month, round_days, shift_month,
+    weekday_numbers, working_days,
 };
+pub use portal_engine::calendar::{day_name, month_name};
+use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::values::{FieldErrors, is_date, is_email};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -20,6 +23,13 @@ pub const NAME_MAX: usize = 120;
 pub const BANK_NAME_MAX: usize = 80;
 pub const NOTE_MAX: usize = 1000;
 pub const COMMENT_MAX: usize = 2000;
+pub const RELATION_MAX: usize = 40;
+pub const ACHIEVEMENTS_MAX: usize = 30;
+pub const ACHIEVEMENT_TITLE_MAX: usize = 120;
+/// A whole target report, as one text for HR.
+pub const REPORT_MAX: usize = 8000;
+pub const MERCHANT_MAX: usize = 200;
+pub const BILL_NUMBER_MAX: usize = 120;
 
 const SECONDS_A_DAY: u64 = 86_400;
 
@@ -29,7 +39,8 @@ fn since_epoch() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// Today (UTC) as a day key.
+/// Today in UTC as a day key, for tests; people work by the organization's own day (`store::today`).
+#[cfg(test)]
 pub fn today() -> String {
     let days = i64::try_from(since_epoch() / SECONDS_A_DAY).unwrap_or(0);
     add_days("1970-01-01", days)
@@ -47,6 +58,69 @@ pub fn now_rfc3339() -> String {
         rest % 3600 / 60,
         rest % 60
     )
+}
+
+/// Now as RFC 3339 with milliseconds: a second change in the same second is another moment.
+pub fn moment() -> String {
+    mongodb::bson::DateTime::now()
+        .try_to_rfc3339_string()
+        .unwrap_or_else(|_| now_rfc3339())
+}
+
+/// A link to a page on the web that a person typed.
+pub fn is_web_link(s: &str) -> bool {
+    let rest = s
+        .strip_prefix("https://")
+        .or_else(|| s.strip_prefix("http://"));
+    rest.is_some_and(|r| !r.is_empty() && !r.starts_with('/') && !r.contains(char::is_whitespace))
+}
+
+/// What is wrong with a form, field by field.
+#[derive(Debug, Default)]
+pub struct Problems(FieldErrors);
+
+impl Problems {
+    /// Keeps the first problem of a field.
+    pub fn fail(&mut self, key: &str, message: impl Into<String>) {
+        self.0
+            .entry(key.to_owned())
+            .or_insert_with(|| message.into());
+    }
+
+    /// An optional text of at most `max` characters, trimmed.
+    pub fn longest(&mut self, key: &str, given: Option<&String>, max: usize) -> Option<String> {
+        let out = blank(given);
+        if out.as_ref().is_some_and(|t| t.chars().count() > max) {
+            self.fail(key, format!("At most {max} characters"));
+        }
+        out
+    }
+
+    /// A day that has to be given; "" when it is wrong.
+    pub fn day(&mut self, key: &str, given: Option<&String>) -> String {
+        let out = blank(given).filter(|d| is_date(d));
+        if out.is_none() {
+            self.fail(key, "Choose a day");
+        }
+        out.unwrap_or_default()
+    }
+
+    /// An email address that has to be given; "" when it is wrong.
+    pub fn email(&mut self, key: &str, given: Option<&String>) -> String {
+        let out = blank(given).filter(|e| is_email(e));
+        if out.is_none() {
+            self.fail(key, "Choose a person");
+        }
+        out.unwrap_or_default()
+    }
+
+    pub fn done(self) -> ApiResult<()> {
+        if self.0.is_empty() {
+            Ok(())
+        } else {
+            Err(ApiError::invalid(self.0))
+        }
+    }
 }
 
 /// Text of a value, trimmed; None when absent or blank.
@@ -70,6 +144,11 @@ pub struct WorkRules {
     pub weekly_offs: Vec<u32>,
     pub leave_year_start_month: u32,
     pub backdate_days: i64,
+    /// The day of the month salaries are paid, when HR has told us.
+    pub pay_day: Option<u32>,
+    pub pays_next_month: bool,
+    /// Days before and after a target's due day with a reminder; None: no reminders.
+    pub reminders: Option<(i64, i64)>,
 }
 
 impl Default for WorkRules {
@@ -78,6 +157,9 @@ impl Default for WorkRules {
             weekly_offs: vec![0, 6],
             leave_year_start_month: 1,
             backdate_days: 30,
+            pay_day: None,
+            pays_next_month: false,
+            reminders: Some((3, 3)),
         }
     }
 }
@@ -105,12 +187,44 @@ impl WorkRules {
             .get("backdateDays")
             .and_then(Value::as_i64)
             .map_or(30, |d| d.clamp(0, 90));
+        let days = |key: &str| whole(v, key).map_or(3, |d| d.clamp(0, 28));
+        let off = v.get("targetReminders").and_then(Value::as_bool) == Some(false);
         Self {
             weekly_offs: weekday_numbers(&names),
             leave_year_start_month: start,
             backdate_days: backdate,
+            pay_day: whole(v, "payDay").and_then(|d| u32::try_from(d.clamp(1, 31)).ok()),
+            pays_next_month: text(v, "payTiming").as_deref() == Some("next-month"),
+            reminders: (!off).then(|| (days("targetRemindBefore"), days("targetRemindAfter"))),
         }
     }
+
+    /// The salaries whose pay day falls in `month`: the month worked and the date.
+    pub fn pay_dates_in(&self, month: &str) -> Option<(String, String)> {
+        let day = self.pay_day?;
+        let (y, m) = parse_month(month)?;
+        let worked = shift_month(month, if self.pays_next_month { -1 } else { 0 });
+        Some((
+            worked,
+            format!("{month}-{:02}", day.min(days_in_month(y, m))),
+        ))
+    }
+}
+
+/// A whole number of a stored value (a number may come back as a float).
+#[allow(clippy::cast_possible_truncation)]
+fn whole(v: &Map<String, Value>, key: &str) -> Option<i64> {
+    v.get(key).and_then(Value::as_f64).map(|n| n as i64)
+}
+
+/// When a target is due: the day HR chose, else the last day of its month.
+pub fn due_day(target: &Map<String, Value>) -> Option<String> {
+    text(target, "dueDate").or_else(|| Some(month_range(&text(target, "month")?)?.1))
+}
+
+/// Is it time to remind someone of something due on `due`?
+pub fn remind_on(today: &str, due: &str, (before, after): (i64, i64)) -> bool {
+    today >= add_days(due, -before).as_str() && today <= add_days(due, after).as_str()
 }
 
 /// A leave request as the apply form (and the preview) sends it.
@@ -134,7 +248,7 @@ pub struct LeaveDates {
     pub half_day: Option<String>,
 }
 
-fn blank(s: Option<&String>) -> Option<String> {
+pub fn blank(s: Option<&String>) -> Option<String> {
     s.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty())
 }
 
@@ -308,6 +422,32 @@ pub fn balance_problem(
     None
 }
 
+/// What is left of the type before and after the request, when HR's balances cover its dates. None for a type that
+/// never runs out.
+pub fn left_after(
+    balances: Option<&Value>,
+    code: &str,
+    days: &[(String, f64)],
+) -> Option<(f64, f64)> {
+    let b = balances?;
+    let (from, to) = (b.get("from")?.as_str()?, b.get("to")?.as_str()?);
+    if days
+        .iter()
+        .any(|(d, _)| d.as_str() < from || d.as_str() > to)
+    {
+        return None;
+    }
+    let available = b
+        .get("balances")?
+        .as_array()?
+        .iter()
+        .find(|r| r.get("code").and_then(Value::as_str) == Some(code))?
+        .get("available")?
+        .as_f64()?;
+    let need: f64 = days.iter().map(|(_, d)| d).sum();
+    Some((available, round_days(available - need)))
+}
+
 /// The holidays HR keeps that fall from `from` to `to` (removed ones left out).
 pub fn holidays_between(
     holidays: &[Map<String, Value>],
@@ -361,7 +501,23 @@ pub struct ContactInput {
     pub phone: Option<String>,
     pub personal_email: Option<String>,
     pub address: Option<String>,
-    pub emergency_contact: Option<String>,
+    pub permanent_address: Option<String>,
+    pub emergency_name: Option<String>,
+    pub emergency_relation: Option<String>,
+    pub emergency_phone: Option<String>,
+    /// The record's version when the form was opened: a change made since then answers 409.
+    pub version: Option<i64>,
+}
+
+/// The emergency contact in one line, as HR keeps it: "Ravi Rao (brother), +91 98765 43210".
+pub fn emergency_line(values: &Map<String, Value>) -> Option<String> {
+    let part = |k: &str| text(values, k);
+    Some(format!(
+        "{} ({}), {}",
+        part("emergencyName")?,
+        part("emergencyRelation")?,
+        part("emergencyPhone")?
+    ))
 }
 
 /// The contact values to save (blank ones become null), or what is wrong.
@@ -381,11 +537,38 @@ pub fn check_contact(input: &ContactInput) -> Result<Map<String, Value>, FieldEr
     put("personalEmail", input.personal_email.as_ref(), 254, &mut e);
     put("address", input.address.as_ref(), ADDRESS_MAX, &mut e);
     put(
-        "emergencyContact",
-        input.emergency_contact.as_ref(),
-        CONTACT_MAX,
+        "permanentAddress",
+        input.permanent_address.as_ref(),
+        ADDRESS_MAX,
         &mut e,
     );
+    let emergency = [
+        (
+            "emergencyName",
+            input.emergency_name.as_ref(),
+            CONTACT_MAX,
+            "Enter their name",
+        ),
+        (
+            "emergencyRelation",
+            input.emergency_relation.as_ref(),
+            RELATION_MAX,
+            "Say who they are to you",
+        ),
+        (
+            "emergencyPhone",
+            input.emergency_phone.as_ref(),
+            20,
+            "Enter their phone number",
+        ),
+    ];
+    let any = emergency.iter().any(|(_, v, _, _)| blank(*v).is_some());
+    for (key, v, max, missing) in emergency {
+        put(key, v, max, &mut e);
+        if any && blank(v).is_none() {
+            e.insert(key.into(), missing.into());
+        }
+    }
     if let Some(Value::String(m)) = out.get("personalEmail")
         && !is_email(m)
     {
@@ -397,6 +580,14 @@ pub fn check_contact(input: &ContactInput) -> Result<Map<String, Value>, FieldEr
     if e.is_empty() { Ok(out) } else { Err(e) }
 }
 
+/// One thing achieved, in a target report.
+#[derive(Debug, Default, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Achievement {
+    pub title: String,
+    pub details: String,
+}
+
 /// A target report.
 #[derive(Debug, Default, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -404,6 +595,63 @@ pub struct TargetInput {
     pub achieved_value: Option<f64>,
     pub self_percent: Option<f64>,
     pub self_comment: Option<String>,
+    pub achievements: Vec<Achievement>,
+    /// The target's version when the form was opened: a change made since then answers 409.
+    pub version: Option<i64>,
+}
+
+/// The achievements worth keeping (rows left empty are dropped), trimmed.
+fn achievements_of(input: &TargetInput, e: &mut FieldErrors) -> Vec<Achievement> {
+    let mut out = Vec::new();
+    for (i, a) in input.achievements.iter().enumerate() {
+        let (title, details) = (a.title.trim(), a.details.trim());
+        if title.is_empty() && details.is_empty() {
+            continue;
+        }
+        if title.is_empty() {
+            e.insert(format!("achievements.{i}.title"), "Name it".into());
+        } else if title.chars().count() > ACHIEVEMENT_TITLE_MAX {
+            e.insert(
+                format!("achievements.{i}.title"),
+                format!("At most {ACHIEVEMENT_TITLE_MAX} characters"),
+            );
+        }
+        if details.chars().count() > COMMENT_MAX {
+            e.insert(
+                format!("achievements.{i}.details"),
+                format!("At most {COMMENT_MAX} characters"),
+            );
+        }
+        out.push(Achievement {
+            title: title.to_owned(),
+            details: details.to_owned(),
+        });
+    }
+    if out.len() > ACHIEVEMENTS_MAX {
+        e.insert(
+            "achievements".into(),
+            format!("At most {ACHIEVEMENTS_MAX} achievements"),
+        );
+    }
+    out
+}
+
+/// The report as one text, which is how HR reads it.
+fn report_text(comment: Option<&str>, achievements: &[Achievement]) -> String {
+    let rows = achievements.iter().enumerate().map(|(i, a)| {
+        let details = if a.details.is_empty() {
+            String::new()
+        } else {
+            format!(": {}", a.details)
+        };
+        format!("{}. {}{details}", i + 1, a.title)
+    });
+    comment
+        .map(str::to_owned)
+        .into_iter()
+        .chain(rows)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 pub fn check_target(input: &TargetInput) -> Result<Map<String, Value>, FieldErrors> {
@@ -435,7 +683,9 @@ pub fn check_target(input: &TargetInput) -> Result<Map<String, Value>, FieldErro
     {
         e.insert("achievedValue".into(), "Enter 0 or more".into());
     }
+    let achievements = achievements_of(input, &mut e);
     let comment = blank(input.self_comment.as_ref());
+    let report = report_text(comment.as_deref(), &achievements);
     match &comment {
         Some(c) if c.chars().count() > COMMENT_MAX => {
             e.insert(
@@ -443,7 +693,14 @@ pub fn check_target(input: &TargetInput) -> Result<Map<String, Value>, FieldErro
                 format!("At most {COMMENT_MAX} characters"),
             );
         }
+        _ if report.chars().count() > REPORT_MAX => {
+            e.insert(
+                "achievements".into(),
+                format!("The whole report can have at most {REPORT_MAX} characters"),
+            );
+        }
         Some(c) if c.chars().count() >= 3 => {}
+        None if !achievements.is_empty() => {}
         _ => {
             e.insert("selfComment".into(), "Say what you achieved".into());
         }
@@ -460,11 +717,78 @@ pub fn check_target(input: &TargetInput) -> Result<Map<String, Value>, FieldErro
         "achievedValue".into(),
         input.achieved_value.map_or(Value::Null, Value::from),
     );
+    out.insert("selfComment".into(), Value::String(report));
     out.insert(
-        "selfComment".into(),
+        "reportNote".into(),
         comment.map_or(Value::Null, Value::String),
     );
+    out.insert(
+        "achievements".into(),
+        if achievements.is_empty() {
+            Value::Null
+        } else {
+            Value::String(serde_json::to_string(&achievements).unwrap_or_default())
+        },
+    );
     Ok(out)
+}
+
+/// An expense claim's own rules, for every way a person can write one. The fields' types are the engine's to check.
+pub fn check_claim(values: &Map<String, Value>, today: &str) -> Result<(), FieldErrors> {
+    let mut e = FieldErrors::new();
+    if values
+        .get("amount")
+        .and_then(Value::as_f64)
+        .is_some_and(|a| a <= 0.0)
+    {
+        e.insert("amount".into(), "Enter an amount greater than 0".into());
+    }
+    // A day of slack: the server counts in UTC, and the person may already be in tomorrow.
+    if text(values, "date").is_some_and(|d| d > add_days(today, 1)) {
+        e.insert(
+            "date".into(),
+            "The spend date cannot be in the future".into(),
+        );
+    }
+    for (key, max) in [
+        ("merchant", MERCHANT_MAX),
+        ("billNumber", BILL_NUMBER_MAX),
+        ("notes", NOTE_MAX),
+    ] {
+        if text(values, key).is_some_and(|v| v.chars().count() > max) {
+            e.insert(key.into(), format!("At most {max} characters"));
+        }
+    }
+    if e.is_empty() { Ok(()) } else { Err(e) }
+}
+
+/// A manager's answer on a report's leave.
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TeamDecision {
+    pub decision: Option<String>,
+    pub note: Option<String>,
+}
+
+/// `approved` or `declined`, with the note; declining says why.
+pub fn check_decision(input: &TeamDecision) -> Result<(String, Option<String>), FieldErrors> {
+    let mut e = FieldErrors::new();
+    let decision = blank(input.decision.as_ref()).unwrap_or_default();
+    if decision != "approved" && decision != "declined" {
+        e.insert("decision".into(), "Approve or decline".into());
+    }
+    let note = blank(input.note.as_ref());
+    let length = note.as_ref().map_or(0, |n| n.chars().count());
+    if length > REASON_MAX {
+        e.insert("note".into(), format!("At most {REASON_MAX} characters"));
+    } else if decision == "declined" && length < 3 {
+        e.insert("note".into(), "Say why you decline it".into());
+    }
+    if e.is_empty() {
+        Ok((decision, note))
+    } else {
+        Err(e)
+    }
 }
 
 /// A new salary account.
@@ -473,6 +797,8 @@ pub fn check_target(input: &TargetInput) -> Result<Map<String, Value>, FieldErro
 pub struct BankInput {
     pub account_name: Option<String>,
     pub account_number: Option<String>,
+    /// The number typed a second time.
+    pub confirm_number: Option<String>,
     pub ifsc: Option<String>,
     pub bank_name: Option<String>,
     pub reason: Option<String>,
@@ -512,6 +838,11 @@ pub fn check_bank(input: &BankInput) -> Result<Map<String, Value>, FieldErrors> 
         e.insert(
             "accountNumber".into(),
             "Account number is 6 to 18 digits".into(),
+        );
+    } else if blank(input.confirm_number.as_ref()).as_deref() != Some(number.as_str()) {
+        e.insert(
+            "confirmNumber".into(),
+            "The two account numbers are not the same".into(),
         );
     }
     let ifsc = blank(input.ifsc.as_ref())
@@ -736,11 +1067,150 @@ mod tests {
     }
 
     #[test]
+    fn an_emergency_contact_is_whole_or_empty() {
+        let e = check_contact(&ContactInput {
+            emergency_name: Some("Ravi Rao".into()),
+            ..ContactInput::default()
+        })
+        .unwrap_err();
+        assert_eq!(e["emergencyRelation"], "Say who they are to you");
+        assert_eq!(e["emergencyPhone"], "Enter their phone number");
+        let ok = check_contact(&ContactInput {
+            emergency_name: Some("Ravi Rao".into()),
+            emergency_relation: Some("brother".into()),
+            emergency_phone: Some("+91 98765 00000".into()),
+            ..ContactInput::default()
+        })
+        .unwrap();
+        assert_eq!(
+            emergency_line(&ok).unwrap(),
+            "Ravi Rao (brother), +91 98765 00000"
+        );
+        assert_eq!(
+            emergency_line(&check_contact(&ContactInput::default()).unwrap()),
+            None
+        );
+    }
+
+    #[test]
+    fn names_months_and_days() {
+        assert_eq!(month_name("2026-12"), "December 2026");
+        assert_eq!(month_name("soon"), "soon");
+        assert_eq!(day_name("2026-01-04"), "4 January 2026");
+        assert_eq!(day_name("soon"), "soon");
+    }
+
+    #[test]
+    fn tells_what_is_left_after_a_request() {
+        let b = json!({ "from": "2026-01-01", "to": "2026-12-31", "balances": [
+            { "code": "casual", "available": 1.5 }, { "code": "unpaid", "available": null }
+        ]});
+        let day = [("2026-12-14".to_owned(), 0.5)];
+        assert_eq!(left_after(Some(&b), "casual", &day), Some((1.5, 1.0)));
+        assert_eq!(left_after(Some(&b), "unpaid", &day), None);
+        assert_eq!(
+            left_after(Some(&b), "casual", &[("2027-01-04".to_owned(), 1.0)]),
+            None
+        );
+        assert_eq!(left_after(None, "casual", &day), None);
+    }
+
+    #[test]
+    fn checks_a_claim_and_a_managers_answer() {
+        let v = |j: Value| j.as_object().unwrap().clone();
+        let e = check_claim(
+            &v(json!({ "amount": 0, "date": "2026-12-14", "merchant": "x".repeat(201) })),
+            "2026-12-12",
+        )
+        .unwrap_err();
+        assert_eq!(e["amount"], "Enter an amount greater than 0");
+        assert_eq!(e["date"], "The spend date cannot be in the future");
+        assert_eq!(e["merchant"], "At most 200 characters");
+        assert!(
+            check_claim(
+                &v(json!({ "amount": 5, "date": "2026-12-13" })),
+                "2026-12-12"
+            )
+            .is_ok()
+        );
+
+        let answer = |d: &str, n: &str| {
+            check_decision(&TeamDecision {
+                decision: Some(d.into()),
+                note: Some(n.into()),
+            })
+        };
+        assert_eq!(answer("approved", " "), Ok(("approved".into(), None)));
+        assert_eq!(
+            answer("declined", "ok").unwrap_err()["note"],
+            "Say why you decline it"
+        );
+        assert_eq!(
+            answer("maybe", "").unwrap_err()["decision"],
+            "Approve or decline"
+        );
+        assert_eq!(
+            answer("approved", &"x".repeat(501)).unwrap_err()["note"],
+            "At most 500 characters"
+        );
+    }
+
+    #[test]
+    fn a_report_is_one_text_for_hr() {
+        let row = |t: &str, d: &str| Achievement {
+            title: t.into(),
+            details: d.into(),
+        };
+        let report = TargetInput {
+            self_percent: Some(90.0),
+            self_comment: Some("A good month".into()),
+            achievements: vec![
+                row(" Ten deals ", "two above plan"),
+                row("", ""),
+                row("Hired Ravi", ""),
+            ],
+            ..TargetInput::default()
+        };
+        let out = check_target(&report).unwrap();
+        assert_eq!(
+            out["selfComment"],
+            "A good month\n1. Ten deals: two above plan\n2. Hired Ravi"
+        );
+        assert_eq!(out["reportNote"], "A good month");
+        assert_eq!(
+            out["achievements"],
+            r#"[{"title":"Ten deals","details":"two above plan"},{"title":"Hired Ravi","details":""}]"#
+        );
+        // Achievements alone are a report too.
+        let mut rows_only = report.clone();
+        rows_only.self_comment = None;
+        assert_eq!(check_target(&rows_only).unwrap()["reportNote"], Value::Null);
+
+        let mut bad = report.clone();
+        bad.achievements = vec![row("", "no name"), row(&"x".repeat(121), &"y".repeat(2001))];
+        let e = check_target(&bad).unwrap_err();
+        assert_eq!(e["achievements.0.title"], "Name it");
+        assert_eq!(e["achievements.1.title"], "At most 120 characters");
+        assert_eq!(e["achievements.1.details"], "At most 2000 characters");
+        bad.achievements = vec![row("x", ""); 31];
+        assert_eq!(
+            check_target(&bad).unwrap_err()["achievements"],
+            "At most 30 achievements"
+        );
+        bad.achievements = vec![row("x", &"y".repeat(1900)); 5];
+        assert_eq!(
+            check_target(&bad).unwrap_err()["achievements"],
+            "The whole report can have at most 8000 characters"
+        );
+    }
+
+    #[test]
     fn checks_a_target_report() {
         let ok = TargetInput {
             achieved_value: Some(12.0),
             self_percent: Some(80.0),
             self_comment: Some("Closed twelve deals".into()),
+            ..TargetInput::default()
         };
         assert_eq!(check_target(&ok).unwrap()["selfPercent"], 80.0);
         let e = check_target(&TargetInput {
@@ -764,6 +1234,7 @@ mod tests {
         let good = BankInput {
             account_name: Some("Asha Rao".into()),
             account_number: Some("123456789012".into()),
+            confirm_number: Some("123456789012".into()),
             ifsc: Some("hdfc0001234".into()),
             bank_name: None,
             reason: None,
@@ -786,6 +1257,15 @@ mod tests {
         assert_eq!(
             e["proof"],
             "Upload a cancelled cheque or the first page of your passbook"
+        );
+        let e = check_bank(&BankInput {
+            confirm_number: Some("123456789013".into()),
+            ..good.clone()
+        })
+        .unwrap_err();
+        assert_eq!(
+            e["confirmNumber"],
+            "The two account numbers are not the same"
         );
         let e = check_bank(&BankInput {
             proof: Some(json!({ "id": "f1", "mime": "text/csv" })),
@@ -820,6 +1300,46 @@ mod tests {
     #[test]
     fn knows_today_and_months() {
         assert!(is_date(&today()));
+    }
+
+    #[test]
+    fn a_pay_day_fits_the_month_and_belongs_to_the_month_worked() {
+        let rules = |timing: &str, day: i64| {
+            let v = serde_json::json!({ "payDay": day, "payTiming": timing });
+            WorkRules::from_values(v.as_object())
+        };
+        let pair = |a: &str, b: &str| Some((a.to_owned(), b.to_owned()));
+        assert_eq!(
+            rules("same-month", 31).pay_dates_in("2026-02"),
+            pair("2026-02", "2026-02-28")
+        );
+        assert_eq!(
+            rules("next-month", 5).pay_dates_in("2026-01"),
+            pair("2025-12", "2026-01-05")
+        );
+        assert_eq!(WorkRules::default().pay_dates_in("2026-01"), None);
+        assert_eq!(rules("same-month", 5).pay_dates_in("soon"), None);
+    }
+
+    #[test]
+    fn a_target_is_due_on_its_day_or_at_the_end_of_its_month_and_reminded_around_it() {
+        let due = |v: serde_json::Value| due_day(v.as_object().unwrap());
+        assert_eq!(
+            due(serde_json::json!({ "month": "2026-02" })).unwrap(),
+            "2026-02-28"
+        );
+        let own = serde_json::json!({ "month": "2026-02", "dueDate": "2026-02-10" });
+        assert_eq!(due(own).unwrap(), "2026-02-10");
+        assert_eq!(due(serde_json::json!({})), None);
+        let on = |today: &str| remind_on(today, "2026-02-28", (3, 1));
+        assert!(!on("2026-02-24") && on("2026-02-25") && on("2026-03-01") && !on("2026-03-02"));
+        let off = serde_json::json!({ "targetReminders": false, "targetRemindBefore": 9 });
+        assert_eq!(WorkRules::from_values(off.as_object()).reminders, None);
+        let nine = serde_json::json!({ "targetRemindBefore": 9, "targetRemindAfter": 90 });
+        assert_eq!(
+            WorkRules::from_values(nine.as_object()).reminders,
+            Some((9, 28))
+        );
         assert!(now_rfc3339().ends_with('Z'));
         assert_eq!(
             month_range("2026-02"),

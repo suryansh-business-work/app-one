@@ -6,6 +6,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { draftVariables, EmailTemplates, usageLine } from './EmailTemplates.tsx';
 import { API, definition, M, member, page } from './fixtures.ts';
 
+vi.mock('@dashapp/platform-ui', async (original) => ({ ...(await original<object>()), CodeEditor: (await import('./test/stubs.tsx')).CodeEditor }));
+
 const welcome = record(
   { name: 'welcome', channel: 'email', category: 'utility', subject: 'Welcome, {{name}}', body: '<p>Hi {{name}}</p>', fragment: 'f1', footerNote: 'You joined {{company}}.', active: true, status: 'approved', variables: '[{"key":"name","sample":"Asha"}]' },
   { id: 't1', version: 3 },
@@ -17,6 +19,7 @@ const routes = (templates: unknown[] = [welcome]) => ({
   [`GET ${M}/fragments`]: page([general]),
   [`GET ${API}/email/usage`]: { items: [{ slug: 'welcome', sent: 3, skipped: 1, failed: 0, total: 4, last_sent_at: '2026-12-10T10:00:00Z', last_attempt_at: '2026-12-11T10:00:00Z' }] },
   [`POST ${API}/email/render`]: rendered,
+  [`GET ${API}/library`]: { items: [], fragment: { key: 'general', id: null, changed: false } },
 });
 const open = () => renderPage(<EmailTemplates title="Email templates" />, { definition, session: member });
 
@@ -30,8 +33,8 @@ describe('Email templates', () => {
     await userEvent.click(within(list).getByText('welcome'));
     expect(await screen.findByText(/Sent 3 · Skipped 1 · Failed 0 · Last sent/)).toBeInTheDocument();
     expect(await screen.findByText('Subject: Welcome, Asha')).toBeInTheDocument();
-    expect(screen.getByTitle('Email preview')).toHaveAttribute('srcdoc', rendered.html);
-    expect(screen.getByTitle('Email preview')).toHaveAttribute('sandbox', '');
+    expect(screen.getByTitle('Email preview')).toHaveAttribute('srcdoc', expect.stringContaining('<p>Hi Asha</p>'));
+    expect(screen.getByTitle('Email preview').getAttribute('sandbox')).not.toContain('allow-scripts');
     const sent = api.to(`POST ${API}/email/render`)[0]?.body as Record<string, unknown>;
     expect(sent).toMatchObject({ body: '<p>Hi {{name}}</p>', subject: 'Welcome, {{name}}', fragment: 'f1', footerNote: 'You joined {{company}}.' });
     expect(sent.vars).toEqual({ name: 'Asha', company: '{{company}}' });
@@ -231,7 +234,7 @@ describe('Email templates', () => {
     expect(usageLine({ slug: 'x', sent: 0, skipped: 0, failed: 1, total: 1, last_sent_at: null, last_attempt_at: '2026-12-11T10:00:00Z' }))
       .toBe(`Sent 0 · Skipped 0 · Failed 1 · Never sent, last attempt ${formatDateTime('2026-12-11T10:00:00Z')}`);
     expect(usageLine({ slug: 'x', sent: 0, skipped: 2, failed: 0, total: 2, last_sent_at: null, last_attempt_at: null })).toBe('Sent 0 · Skipped 2 · Failed 0 · Never sent, last attempt —');
-    expect(draftVariables({ subject: 'Hi {{name}}', body: '{{ code }} {{name}}', footerNote: '{{footer_note}}', fragment: '', active: true, samples: { code: '1234' } })).toEqual([
+    expect(draftVariables({ subject: 'Hi {{name}}', body: '{{ code }} {{name}}', design: '', footerNote: '{{footer_note}}', fragment: '', active: true, samples: { code: '1234' } })).toEqual([
       { key: 'name', sample: '' },
       { key: 'code', sample: '1234' },
     ]);

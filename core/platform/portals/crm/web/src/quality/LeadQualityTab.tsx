@@ -3,7 +3,7 @@
  * verification and Preview changes; the gates; the breakdown by criterion with each item's evidence and provenance;
  * diagnostics (API trouble apart from evidence problems); findings; and the history of score events.
  */
-import { Card, errorMessage, formatDateTime, notifySuccess, ScoreRing, StatusChip, useApi, useJob } from '@dashapp/platform-ui';
+import { Card, errorMessage, formatDateTime, notifySuccess, ScoreRing, ScrollBox, StatusChip, useApi, useJob } from '@dashapp/platform-ui';
 import ExpandLessIcon from '@mui/icons-material/ExpandLess';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import Alert from '@mui/material/Alert';
@@ -100,81 +100,85 @@ function Breakdown({ items, onRecord }: Readonly<{ items: ItemRow[]; onRecord: (
     else groups.push({ name: it.criterion, rows: [it] });
   }
   return (
-    <Table size="small" aria-label="Score breakdown">
-      <TableHead>
-        <TableRow><TableCell /><TableCell>Criterion</TableCell><TableCell align="right">Max</TableCell><TableCell align="right">Earned</TableCell><TableCell>Status</TableCell></TableRow>
-      </TableHead>
-      <TableBody>
-        {groups.map((g) => {
-          const max = g.rows.reduce((t, r) => t + r.points, 0);
-          const earned = g.rows.reduce((t, r) => t + r.earned, 0);
-          const statuses = new Set(g.rows.map((r) => r.status));
-          const status = statuses.size === 1 ? [...statuses][0]! : statuses.has('verified') ? 'partial' : statuses.has('pending') ? 'pending' : 'failed';
-          const isOpen = open[g.name] ?? false;
-          return (
-            <Fragment key={g.name}>
-              <TableRow>
-                <TableCell padding="checkbox">
-                  <IconButton size="small" aria-label={`${isOpen ? 'Hide' : 'Show'} the items of ${g.name}`} aria-expanded={isOpen} onClick={() => setOpen((o) => ({ ...o, [g.name]: !isOpen }))}>
-                    {isOpen ? <ExpandLessIcon fontSize="small" /> : <ExpandMoreIcon fontSize="small" />}
-                  </IconButton>
-                </TableCell>
-                <TableCell>{g.name}{g.rows.some((r) => r.mandatory) ? ' · required' : ''}</TableCell>
-                <TableCell align="right">{max}</TableCell>
-                <TableCell align="right">{earned}</TableCell>
-                <TableCell><StatusChip label={statusOf(status).label} tone={statusOf(status).tone} /></TableCell>
-              </TableRow>
-              <TableRow>
-                <TableCell colSpan={5} sx={{ py: 0, borderBottom: isOpen ? undefined : 'none' }}>
-                  <Collapse in={isOpen} unmountOnExit>
-                    <Stack spacing={1} sx={{ py: 1 }}>
-                      {g.rows.map((r) => (
-                        <Box key={r.key} sx={{ border: 1, borderColor: 'divider', borderRadius: 1, p: 1 }}>
-                          <Stack direction="row" sx={{ gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
-                            <Typography variant="body2" sx={{ fontWeight: 600, flex: 1, minWidth: 160 }}>{r.name}{r.mandatory ? ' (required)' : ''}</Typography>
-                            <Typography variant="body2">{r.earned} / {r.points} points</Typography>
-                            <StatusChip label={statusOf(r.status).label} tone={statusOf(r.status).tone} />
-                            {r.evidence?.conflict && <StatusChip label="Conflict" tone="warn" />}
-                            <Button size="small" color="inherit" onClick={() => setShown(shown === r.key ? null : r.key)}>{shown === r.key ? 'Hide evidence' : 'Evidence'}</Button>
-                            <Button size="small" variant="outlined" color="inherit" onClick={() => onRecord(r)}>Record evidence</Button>
-                          </Stack>
-                          <Typography variant="caption" color="text.secondary">
-                            {checkLabel(r.autoCheck)}{r.threshold !== null ? ` · threshold ${r.threshold}` : ''}{r.guidance ? ` · ${r.guidance}` : ''}
-                          </Typography>
-                          {shown === r.key && <Box sx={{ mt: 1 }}><EvidencePanel evidence={r.evidence} /></Box>}
-                        </Box>
-                      ))}
-                    </Stack>
-                  </Collapse>
-                </TableCell>
-              </TableRow>
-            </Fragment>
-          );
-        })}
-      </TableBody>
-    </Table>
+    <ScrollBox label="Score breakdown">
+      <Table size="small" aria-label="Score breakdown">
+        <TableHead>
+          <TableRow><TableCell /><TableCell>Criterion</TableCell><TableCell align="right">Max</TableCell><TableCell align="right">Earned</TableCell><TableCell>Status</TableCell></TableRow>
+        </TableHead>
+        <TableBody>
+          {groups.map((g) => {
+            const max = g.rows.reduce((t, r) => t + r.points, 0);
+            const earned = g.rows.reduce((t, r) => t + r.earned, 0);
+            const statuses = new Set(g.rows.map((r) => r.status));
+            const status = statuses.size === 1 ? [...statuses][0]! : statuses.has('verified') ? 'partial' : statuses.has('pending') ? 'pending' : 'failed';
+            const isOpen = open[g.name] ?? false;
+            return (
+              <Fragment key={g.name}>
+                <TableRow>
+                  <TableCell padding="checkbox">
+                    <IconButton size="small" aria-label={`${isOpen ? 'Hide' : 'Show'} the items of ${g.name}`} aria-expanded={isOpen} onClick={() => setOpen((o) => ({ ...o, [g.name]: !isOpen }))}>
+                      {isOpen ? <ExpandLessIcon fontSize="small" /> : <ExpandMoreIcon fontSize="small" />}
+                    </IconButton>
+                  </TableCell>
+                  <TableCell>{g.name}{g.rows.some((r) => r.mandatory) ? ' · required' : ''}</TableCell>
+                  <TableCell align="right">{max}</TableCell>
+                  <TableCell align="right">{earned}</TableCell>
+                  <TableCell><StatusChip label={statusOf(status).label} tone={statusOf(status).tone} /></TableCell>
+                </TableRow>
+                <TableRow>
+                  <TableCell colSpan={5} sx={{ py: 0, borderBottom: isOpen ? undefined : 'none' }}>
+                    <Collapse in={isOpen} unmountOnExit>
+                      <Stack spacing={1} sx={{ py: 1 }}>
+                        {g.rows.map((r) => (
+                          <Box key={r.key} sx={{ border: 1, borderColor: 'divider', borderRadius: 1, p: 1 }}>
+                            <Stack direction="row" sx={{ gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
+                              <Typography variant="body2" sx={{ fontWeight: 600, flex: 1, minWidth: 160 }}>{r.name}{r.mandatory ? ' (required)' : ''}</Typography>
+                              <Typography variant="body2">{r.earned} / {r.points} points</Typography>
+                              <StatusChip label={statusOf(r.status).label} tone={statusOf(r.status).tone} />
+                              {r.evidence?.conflict && <StatusChip label="Conflict" tone="warn" />}
+                              <Button size="small" color="inherit" onClick={() => setShown(shown === r.key ? null : r.key)}>{shown === r.key ? 'Hide evidence' : 'Evidence'}</Button>
+                              <Button size="small" variant="outlined" color="inherit" onClick={() => onRecord(r)}>Record evidence</Button>
+                            </Stack>
+                            <Typography variant="caption" color="text.secondary">
+                              {checkLabel(r.autoCheck)}{r.threshold !== null ? ` · threshold ${r.threshold}` : ''}{r.guidance ? ` · ${r.guidance}` : ''}
+                            </Typography>
+                            {shown === r.key && <Box sx={{ mt: 1 }}><EvidencePanel evidence={r.evidence} /></Box>}
+                          </Box>
+                        ))}
+                      </Stack>
+                    </Collapse>
+                  </TableCell>
+                </TableRow>
+              </Fragment>
+            );
+          })}
+        </TableBody>
+      </Table>
+    </ScrollBox>
   );
 }
 
 function History({ events }: Readonly<{ events: QualityEvent[] }>) {
   if (events.length === 0) return <Typography variant="body2" color="text.secondary">No score events yet.</Typography>;
   return (
-    <Table size="small" aria-label="Score history">
-      <TableHead>
-        <TableRow><TableCell>When</TableCell><TableCell>What</TableCell><TableCell>Score</TableCell><TableCell>Qualification</TableCell><TableCell>By</TableCell></TableRow>
-      </TableHead>
-      <TableBody>
-        {events.map((e) => (
-          <TableRow key={e.id}>
-            <TableCell>{e.at ? formatDateTime(e.at) : '—'}</TableCell>
-            <TableCell>{e.kind === 'evidence' ? `Evidence: ${(e.items ?? []).join(', ')}` : TRIGGERS[e.trigger ?? ''] ?? e.trigger ?? e.kind}</TableCell>
-            <TableCell>{e.kind === 'score' ? `${e.scoreBefore ?? '—'} → ${e.scoreAfter ?? '—'} (${signed(e.delta)})` : ''}</TableCell>
-            <TableCell>{e.qualification ? QUALIFICATION[e.qualification]?.label ?? e.qualification : ''}</TableCell>
-            <TableCell>{e.by} · {VIA[e.via] ?? e.via}</TableCell>
-          </TableRow>
-        ))}
-      </TableBody>
-    </Table>
+    <ScrollBox label="Score history">
+      <Table size="small" aria-label="Score history">
+        <TableHead>
+          <TableRow><TableCell>When</TableCell><TableCell>What</TableCell><TableCell>Score</TableCell><TableCell>Qualification</TableCell><TableCell>By</TableCell></TableRow>
+        </TableHead>
+        <TableBody>
+          {events.map((e) => (
+            <TableRow key={e.id}>
+              <TableCell>{e.at ? formatDateTime(e.at) : '—'}</TableCell>
+              <TableCell>{e.kind === 'evidence' ? `Evidence: ${(e.items ?? []).join(', ')}` : TRIGGERS[e.trigger ?? ''] ?? e.trigger ?? e.kind}</TableCell>
+              <TableCell>{e.kind === 'score' ? `${e.scoreBefore ?? '—'} → ${e.scoreAfter ?? '—'} (${signed(e.delta)})` : ''}</TableCell>
+              <TableCell>{e.qualification ? QUALIFICATION[e.qualification]?.label ?? e.qualification : ''}</TableCell>
+              <TableCell>{e.by} · {VIA[e.via] ?? e.via}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </ScrollBox>
   );
 }
 
@@ -226,7 +230,7 @@ export function LeadQualityTab({ org, leadId }: Readonly<{ org: string; leadId: 
   return (
     <Stack spacing={2}>
       {!d.scored && <Alert severity="info">This lead has not been scored yet. Recalculate to score it.</Alert>}
-      {d.stale && <Alert severity="warning">Scored with model version {d.scoredVersion}; version {d.publishedVersion} is published. Recalculate to bring it up to date.</Alert>}
+      {d.stale && <Alert severity="warning">The scoring model changed since this lead was scored (version {d.scoredVersion} then, version {d.publishedVersion} now). Recalculate to bring it up to date.</Alert>}
       {skipped.length > 0 && (
         <Alert severity="warning" onClose={() => setSkipped([])}>
           Some checks were skipped:

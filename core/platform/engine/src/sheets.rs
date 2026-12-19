@@ -404,7 +404,8 @@ async fn export(
     q.remove("pageSize");
     let mut lq = list_query(&q)?;
     lq.owner = owner;
-    let module = s.records.module(&module_id)?;
+    let def = s.records.def_for(&org);
+    let module = crate::records::module_of(&def, &module_id)?;
     let filter = Records::list_filter(module, &org, &lq)?;
     #[allow(clippy::cast_possible_wrap)]
     let docs: Vec<Document> = s

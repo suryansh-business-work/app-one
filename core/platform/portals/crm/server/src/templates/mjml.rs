@@ -1,5 +1,4 @@
-//! The email design every CRM template renders in (Duncit's `catalogue/tokens.ts`, `mjml.head.ts`, the "service"
-//! header and footer fragment and the starter body, restated with the dashapp palette), plus the placeholder rules
+//! The email design every CRM template renders in, plus the placeholder rules
 //! (`applyVars`, `detectVariables`), the slug rule and the MJML compile (mrml).
 //!
 //! A stored template is only its body (`<mj-body>`) and its title and preview line: the shared head (attributes,

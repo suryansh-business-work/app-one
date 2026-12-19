@@ -9,7 +9,7 @@ const upload = vi.hoisted(() => vi.fn());
 vi.mock('@dashapp/platform-ui', async (original) => ({ ...(await original<object>()), uploadFile: upload }));
 
 const proof = { key: 'acme/bank-changes/cheque.pdf', name: 'cheque.pdf', size: 1200, type: 'application/pdf' };
-const pending = record({ accountName: 'Asha Rao', accountNumber: '123456789012', ifsc: 'ICIC0000001', status: 'pending' }, { id: 'b1' });
+const pending = record({ accountName: 'Asha Rao', accountNumber: '•••• 9012', ifsc: 'ICIC0000001', status: 'pending' }, { id: 'b1' });
 const page = () => renderPage(<Bank title="Bank account" />, { session: member });
 
 describe('Bank account', () => {
@@ -45,6 +45,9 @@ describe('Bank account', () => {
     fireEvent.change(within(dialog).getByLabelText('Proof'), { target: { files: [new File(['x'], 'notes.txt', { type: 'text/plain' })] } });
     expect(await within(dialog).findByText('Upload the proof as an image or a PDF')).toBeInTheDocument();
     expect(upload).not.toHaveBeenCalled();
+    const choose = vi.spyOn(within(dialog).getByLabelText('Proof'), 'click');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Upload proof (image or PDF)' }));
+    expect(choose).toHaveBeenCalled();
   });
 
   it('uploads the proof and sends the change', async () => {
@@ -59,16 +62,22 @@ describe('Bank account', () => {
     const dialog = screen.getByRole('dialog');
     await userEvent.type(within(dialog).getByLabelText('Name on the account'), 'Asha Rao');
     await userEvent.type(within(dialog).getByLabelText('Account number'), '123456789012');
+    await userEvent.type(within(dialog).getByLabelText('Account number again'), '123456789013');
     await userEvent.type(within(dialog).getByLabelText('IFSC'), 'icic0000001');
     await userEvent.type(within(dialog).getByLabelText('Bank'), 'ICICI Bank');
     fireEvent.change(within(dialog).getByLabelText('Proof'), { target: { files: [new File(['%PDF'], 'cheque.pdf', { type: 'application/pdf' })] } });
     expect(await within(dialog).findByText('Proof: cheque.pdf')).toBeInTheDocument();
     expect(upload.mock.calls[0]?.[0]).toBe('acme');
     expect(upload.mock.calls[0]?.[2]).toEqual({ module: 'bank-changes', field: 'proof' });
+    const again = within(dialog).getByLabelText('Account number again');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Send to HR' }));
+    expect(await within(dialog).findByText('The two account numbers are not the same')).toBeInTheDocument();
+    expect(fireEvent.paste(again)).toBe(false);
+    fireEvent.change(again, { target: { value: '123456789012' } });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Send to HR' }));
     await screen.findByRole('button', { name: 'Change account' });
     expect(api.to(`POST ${ME}/bank-changes`)[0]?.body).toEqual({
-      accountName: 'Asha Rao', accountNumber: '123456789012', ifsc: 'ICIC0000001', bankName: 'ICICI Bank', reason: '', proof,
+      accountName: 'Asha Rao', accountNumber: '123456789012', confirmNumber: '123456789012', ifsc: 'ICIC0000001', bankName: 'ICICI Bank', reason: '', proof,
     });
   });
   it('shows a failed load with a retry', async () => {
@@ -119,5 +128,18 @@ describe('Bank account', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(api.to(`POST ${ME}/bank-changes`)).toHaveLength(0);
+  });
+
+  it('withdraws a change that still waits', async () => {
+    const api = mockApi({ [`GET ${ME}`]: meAnswer(), [`GET ${ME}/records/bank-changes`]: { items: [pending] }, [`POST ${ME}/bank-changes/${pending.id}/withdraw`]: { change: pending } });
+    page();
+    await userEvent.click(await screen.findByRole('button', { name: 'Withdraw' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Withdraw' }));
+    api.set(`GET ${ME}/records/bank-changes`, { items: [{ ...pending, values: { ...pending.values, status: 'withdrawn' } }] });
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Withdraw' }));
+    expect(await screen.findByText('Withdrawn')).toBeInTheDocument();
+    expect(api.to(`POST ${ME}/bank-changes/${pending.id}/withdraw`)).toHaveLength(1);
   });
 });

@@ -100,7 +100,7 @@ describe('Email verifier page, more', () => {
     expect(await screen.findByText('That domain cannot be checked')).toBeInTheDocument();
     api.set(`POST ${T}/email/verify`, offline);
     await userEvent.click(screen.getByRole('button', { name: 'Check' }));
-    expect(await screen.findByText('The check failed')).toBeInTheDocument();
+    expect(await screen.findByText('Something went wrong')).toBeInTheDocument();
   });
 
   it('checks a history address that was never checked from its badge', async () => {
@@ -191,8 +191,8 @@ describe('Move leads page, more', () => {
     expect(screen.getByRole('combobox', { name: 'To' })).toHaveTextContent('Partner');
     await waitFor(() => expect(api.to(`GET ${T}/move/leads`).at(-1)!.query.get('from')).toBe('individual'));
     await userEvent.click(await within(screen.getByRole('table', { name: 'Leads to move' })).findByRole('checkbox', { name: 'Select l1' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Move 1 leads' }));
-    const dialog = screen.getByRole('dialog', { name: 'Move 1 leads from Individual to Partner?' });
+    await userEvent.click(screen.getByRole('button', { name: 'Move 1 lead' }));
+    const dialog = screen.getByRole('dialog', { name: 'Move 1 lead from Individual to Partner?' });
     expect(within(dialog).getByText('Moving: .')).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());

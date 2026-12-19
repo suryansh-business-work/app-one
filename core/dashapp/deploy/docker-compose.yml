@@ -179,13 +179,15 @@ services:
     ulimits:
       nofile: { soft: 64000, hard: 64000 }
     restart: unless-stopped
-    command: ["--replSet", "rs0", "--keyFile", "/etc/mongo/keyfile", "--bind_ip_all", "--wiredTigerCacheSizeGB", "0.25"]
+    command: ["--replSet", "rs0", "--keyFile", "/etc/mongo/keyfile", "--bind_ip_all", "--wiredTigerCacheSizeGB", "0.25", "--wiredTigerEngineConfigString", "file_manager=(close_idle_time=300,close_scan_interval=60)"]
     env_file: platform-mongo.env
     volumes:
       - platform-mongo-data:/data/db
       - ./mongo/platform-keyfile:/etc/mongo/keyfile:ro
     networks: [platform]
-    mem_limit: 768m
+    # Every open table and index takes about 50 KB next to the cache, and all portals together have over ten thousand.
+    # Idle ones are closed after five minutes; the first start of a release opens them all.
+    mem_limit: 1536m
     healthcheck:
       test: ["CMD-SHELL", "mongosh --quiet -u \"$$MONGO_INITDB_ROOT_USERNAME\" -p \"$$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin --eval \"try { rs.status().ok } catch (e) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'platform-mongo:27017' }] }).ok }\" | grep -q 1"]
       interval: 10s
@@ -317,6 +319,76 @@ services:
     env_file: platform/client.env
     ports:
       - "127.0.0.1:9117:8080"
+
+  portal-ecomm:
+    <<: *portal
+    image: suryanshbusiness/dashapp-portal-ecomm:${IMAGE_TAG:-latest}
+    env_file: platform/ecomm.env
+    ports:
+      - "127.0.0.1:9118:8080"
+
+  portal-uploads:
+    <<: *portal
+    image: suryanshbusiness/dashapp-portal-uploads:${IMAGE_TAG:-latest}
+    env_file: platform/uploads.env
+    ports:
+      - "127.0.0.1:9119:8080"
+
+  portal-workflows:
+    <<: *portal
+    image: suryanshbusiness/dashapp-portal-workflows:${IMAGE_TAG:-latest}
+    env_file: platform/workflows.env
+    ports:
+      - "127.0.0.1:9120:8080"
+
+  portal-agents:
+    <<: *portal
+    image: suryanshbusiness/dashapp-portal-agents:${IMAGE_TAG:-latest}
+    env_file: platform/agents.env
+    ports:
+      - "127.0.0.1:9121:8080"
+
+  portal-intel:
+    <<: *portal
+    image: suryanshbusiness/dashapp-portal-intel:${IMAGE_TAG:-latest}
+    env_file: platform/intel.env
+    ports:
+      - "127.0.0.1:9122:8080"
+
+  portal-localization:
+    <<: *portal
+    image: suryanshbusiness/dashapp-portal-localization:${IMAGE_TAG:-latest}
+    env_file: platform/localization.env
+    ports:
+      - "127.0.0.1:9123:8080"
+
+  portal-mcp:
+    <<: *portal
+    image: suryanshbusiness/dashapp-portal-mcp:${IMAGE_TAG:-latest}
+    env_file: platform/mcp.env
+    ports:
+      - "127.0.0.1:9124:8080"
+
+  portal-tests:
+    <<: *portal
+    image: suryanshbusiness/dashapp-portal-tests:${IMAGE_TAG:-latest}
+    env_file: platform/tests.env
+    ports:
+      - "127.0.0.1:9125:8080"
+
+  portal-tracker:
+    <<: *portal
+    image: suryanshbusiness/dashapp-portal-tracker:${IMAGE_TAG:-latest}
+    env_file: platform/tracker.env
+    ports:
+      - "127.0.0.1:9126:8080"
+
+  portal-bookings:
+    <<: *portal
+    image: suryanshbusiness/dashapp-portal-bookings:${IMAGE_TAG:-latest}
+    env_file: platform/bookings.env
+    ports:
+      - "127.0.0.1:9127:8080"
 
 networks:
   backend:

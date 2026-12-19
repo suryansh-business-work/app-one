@@ -2,7 +2,97 @@
  * The forms' rules: the same limits and messages the Marketing server checks, so a request it would refuse is caught
  * here first.
  */
-import { z } from '@dashapp/platform-ui';
+import { rules, y } from '@dashapp/platform-ui';
+import type { Group } from './api.ts';
+import { groupsProblem } from './filters.ts';
+
+// ---- Campaigns ----
+type Text = ReturnType<typeof rules.text>;
+/** A field checked only while another one, `key`, has the value `is`. */
+const whenIs = (key: string, is: string, checked: Text) => y.string().default('').when(key, ([v], plain) => (v === is ? checked : plain));
+const only = (channel: string, checked: Text) => whenIs('channel', channel, checked);
+const written = (v: string | undefined) => String(v).replace(/<[^>]*>|&nbsp;|\s/g, '') !== '' || /<img/i.test(String(v));
+const media = () => rules.url().matches(/^https:/, { message: 'Use an address that starts with https://', excludeEmptyString: true });
+export const campaignSchema = y.object({
+  name: rules.text(200).required('Give the campaign a name'),
+  goal: rules.textOrNull(500),
+  channel: y.string().required(),
+  audience: y.string().required('Pick the audience it goes to'),
+  exclude: y.array().of(y.string().required()).default([]),
+  subject: only('email', rules.text(200).required('Write a subject')),
+  preheader: rules.textOrNull(200),
+  bodyMode: y.string(),
+  body: only('email', y.string().default('').test('written', 'Write the message', written).max(9000, 'Keep the message under 9,000 characters')),
+  template: only('whatsapp', rules.text(200).required('Name the approved template')),
+  params: rules.textOrNull(5000),
+  mediaUrl: media(),
+  scheduledAt: y.string(),
+});
+
+const tests = (s: string) => s.split(/[\s,;]+/).filter(Boolean);
+export const sendingSchema = y.object({
+  quietOn: y.boolean(),
+  quietFrom: rules.whole(0, 23), quietTo: rules.whole(0, 23), offset: rules.whole(-840, 840),
+  emailPerMinute: rules.whole(1, 600), whatsappPerMinute: rules.whole(1, 600), cap: rules.whole(0, 100), capDays: rules.whole(1, 90),
+  testAddresses: y.string().default('').test('many', 'Keep at most 10 test addresses', (v) => tests(v).length <= 10)
+    .test('email', 'Check the addresses: one is not an email address', (v) => tests(v).every((a) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(a))),
+  utm: y.boolean(), attributionDays: rules.whole(1, 90), conversionSources: y.array().of(y.string().required()).default([]),
+});
+export const mediaSchema = y.object({ image: media(), video: media(), document: media() });
+export const priceSchema = y.object({ price: y.number().min(0, 'Enter a price from 0 to 10,000').max(10_000, 'Enter a price from 0 to 10,000').nullable().default(null) });
+export const testSchema = y.object({ to: y.string().default('') });
+export const submitSchema = y.object({ reviewer: rules.email(), note: rules.text(1000) });
+export const keepSchema = y.object({ name: rules.text(120).required('Give the list a name') });
+
+const when = (action: string, checked: Text) => whenIs('action', action, checked);
+export const followUpSchema = y.object({
+  group: y.string().required(), hours: rules.whole(1, 720), action: y.string().required(),
+  sequence: when('sequence', rules.text().required('Pick a sequence')),
+  name: when('audience', rules.text(120).required('Give the list a name')),
+  title: when('notification', rules.text(120).required('Write a title')),
+  body: when('notification', rules.text(500).required('Write the text')),
+  link: rules.text(2000),
+});
+export const planSchema = y.object({
+  every: rules.whole(1, 365), unit: y.string().required(), first: y.string().required('Pick the first time'), until: y.string()
+    .test('after', 'It has to end after the first time', (v, { parent }) => !v || !parent.first || v > parent.first),
+  newOnly: y.boolean(),
+});
+
+// ---- Website campaigns ----
+const needsStart = (v: string | undefined, { parent: p }: { parent: { yearly?: boolean; startsAt?: string } }) => !p.yearly || Boolean(p.startsAt && v);
+const colour = () => y.string().default('').matches(/^#[0-9a-f]{6}$/i, { message: 'Pick a colour, like #c2185b', excludeEmptyString: true });
+/** The campaign a version belongs to. */
+const campaignOf = (ctx: { from?: Array<{ value: unknown }> }) => ctx.from!.at(-1)!.value as { kind: string; form: { on: boolean } };
+export const paths = (text: string) => text.split('\n').map((l) => l.trim()).filter(Boolean);
+const pagesText = () => y.string().default('').test('paths', 'Write up to 30 paths like /sale or /shop/*, one per line', (v) => paths(v).length <= 30 && paths(v).every((p) => /^\/\S*$/.test(p)));
+export const webCampaignSchema = y.object({
+  name: rules.text(120).required('Give it a name'), kind: y.string().required(), startsAt: y.string().default(''),
+  endsAt: y.string().default('').test('after', 'It has to end after it starts', (v, { parent }) => !v || !parent.startsAt || v > parent.startsAt)
+    .test('yearly', 'A yearly one needs a start and an end within a year', needsStart),
+  yearly: y.boolean().default(false), pages: pagesText(), exceptPages: pagesText(), device: y.string().required(), trigger: y.string().required(),
+  triggerValue: y.number().default(0).when('trigger', ([t]) => ({ delay: rules.whole(1, 600), scroll: rules.whole(1, 100) })[t as string] ?? y.number().default(0)),
+  againHours: rules.whole(0, 8760), priority: rules.whole(0, 100),
+  variants: y.array().default([]).of(y.object({
+    id: y.string().default(''), weight: rules.whole(1, 100), text: rules.text(600), buttonLabel: rules.text(40), image: media(),
+    title: rules.text(120).test('said', 'Each version needs a title or a text', (v, ctx) => Boolean(v || ctx.parent.text) || campaignOf(ctx).kind === 'look'),
+    buttonLink: rules.text(2000).test('link', 'Use an https:// address or a path like /sale', (v) => !v || /^(https?:\/\/\S+|\/\S*)$/.test(v))
+      .test('both', 'A button needs a label and a link', (v, ctx) => campaignOf(ctx).form.on || Boolean(v) === Boolean(ctx.parent.buttonLabel)),
+    background: colour(), color: colour(),
+  })),
+  form: y.object({
+    on: y.boolean().default(false), askName: y.boolean().default(false), askPhone: y.boolean().default(false), askMessage: y.boolean().default(false),
+    consent: rules.text(400).when('on', ([on], plain) => (on ? plain.required('Say what people agree to') : plain)), thanks: rules.text(300),
+  }),
+  accent: colour(), winner: y.string().default(''),
+});
+export const safetySchema = y.object({
+  off: y.boolean().default(false), maxPerVisit: rules.whole(1, 5),
+  reason: rules.text(300).when('off', ([off], plain) => (off ? plain.min(3, 'Say why, so your team knows').required('Say why, so your team knows') : plain)),
+});
+export const visitSchema = y.object({
+  page: rules.text(500).default('/').test('path', 'Write a path like / or /sale', (v) => /^\/\S*$/.test(v)), device: y.string().required(), at: y.string().default(''), closed: y.array().of(y.string().required()).default([]),
+});
 
 // ---- Links ----
 export const SOURCES: Array<[string, string]> = [
@@ -17,76 +107,73 @@ export const MEDIUMS: Array<[string, string]> = [
   ['affiliate', 'Affiliate'], ['influencer', 'Influencer'], ['qr-code', 'QR code'], ['push-notification', 'Push notification'], ['sms', 'SMS'],
   ['banner', 'Banner'], ['video', 'Video'], ['display-ad', 'Display ad'], ['in-app', 'In-app'], ['direct', 'Direct'], ['other', 'Other'],
 ];
-export const CUSTOM_CODE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const CUSTOM_CODE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const other = (key: string, message: string) => whenIs(key, 'other', rules.text(60).required(message));
 
-export const linkSchema = z
-  .object({
-    label: z.string().trim().min(3, 'Label must be at least 3 characters').max(120, 'Label must be 120 characters or fewer'),
-    destination: z.string().trim().min(1, 'Destination is required').max(2048, 'Destination must be 2048 characters or fewer')
-      .refine((v) => /^https?:\/\/\S+$/i.test(v), 'Enter a full link starting with https://'),
-    channel: z.string().min(1, 'Pick where this link is going'),
-    channelOther: z.string().trim().max(60, 'Keep it under 60 characters'),
-    medium: z.string().min(1, 'Pick a medium'),
-    mediumOther: z.string().trim().max(60, 'Keep it under 60 characters'),
-    code: z.string().trim().refine((v) => v === '' || (v.length >= 3 && v.length <= 40 && CUSTOM_CODE.test(v)), 'Use 3 to 40 lowercase letters, digits and single hyphens for the link path'),
-  })
-  .refine((v) => v.channel !== 'other' || v.channelOther !== '', { message: 'Say what the channel is', path: ['channelOther'] })
-  .refine((v) => v.medium !== 'other' || v.mediumOther !== '', { message: 'Say what the medium is', path: ['mediumOther'] });
-
-export const RETENTION = { min: 30, max: 1095 };
-export const policySchema = z.object({
-  retentionDays: z.number({ error: 'Retention has to be a number of days' }).int('Retention has to be a whole number of days')
-    .min(RETENTION.min, 'Keep clicks for at least 30 days').max(RETENTION.max, 'Keep clicks for at most 1095 days'),
-  blockedDomains: z.string().refine((v) => v.split('\n').every((l) => !l.trim().includes(' ')), 'One domain per line, with no spaces'),
-  ownDomains: z.string().refine((v) => v.split('\n').every((l) => !l.trim().includes(' ')), 'One domain per line, with no spaces'),
-  honourConsent: z.boolean(),
+export const linkSchema = y.object({
+  label: rules.text(120).required('Label must be at least 3 characters').min(3, 'Label must be at least 3 characters'),
+  destination: rules.url().required('Destination is required'),
+  channel: y.string().required('Pick where this link is going'), channelOther: other('channel', 'Say what the channel is'),
+  medium: y.string().required('Pick a medium'), mediumOther: other('medium', 'Say what the medium is'),
+  campaign: y.string().default(''), previewTitle: rules.text(120), previewDescription: rules.text(300), previewImage: media(),
+  code: rules.text(40).test('path', 'Use 3 to 40 lowercase letters, digits and single hyphens for the link path', (v) => !v || (v.length >= 3 && CUSTOM_CODE.test(v))),
 });
 
+const domains = () => y.string().default('').test('lines', 'One domain per line, with no spaces', (v) => v.split('\n').every((l) => !l.trim().includes(' ')));
+export const policySchema = y.object({ retentionDays: rules.whole(30, 1095), blockedDomains: domains(), ownDomains: domains(), honourConsent: y.boolean().default(true) });
+
 // ---- Coupons ----
-const whole = (label = 'Must be a whole number') => z.number({ error: 'Must be a number' }).int(label);
-export const couponSchema = z
-  .object({
-    code: z.string().trim().toUpperCase().regex(/^[A-Z0-9][A-Z0-9_-]{2,29}$/, 'Code must be 3-30 chars: A-Z, 0-9, - or _'),
-    description: z.string().trim().max(500, 'At most 500 characters'),
-    discountPct: z.number({ error: 'Discount must be a number' }).min(1, 'Minimum 1%').max(100, 'Maximum 100%'),
-    minOrder: z.number({ error: 'Must be a number' }).min(0, 'Must be 0 or greater').nullable(),
-    maxUses: whole().min(1, 'Must be at least 1').nullable(),
-    perUserLimit: whole().min(1, 'Must be at least 1').nullable(),
-    validFrom: z.string(),
-    validUntil: z.string(),
-    active: z.boolean(),
-  })
-  .refine((v) => !v.validFrom || !v.validUntil || v.validUntil >= v.validFrom, { message: 'The coupon must end on or after the day it starts', path: ['validUntil'] });
+const uses = () => y.number().integer().min(1, 'Must be at least 1').nullable().default(null);
+export const couponSchema = y.object({
+  code: y.string().trim().uppercase().default('').matches(/^[A-Z0-9][A-Z0-9_-]{2,29}$/, 'Code must be 3-30 chars: A-Z, 0-9, - or _'),
+  description: rules.textOrNull(500),
+  discountPct: y.number().required('Discount must be a number').min(1, 'Minimum 1%').max(100, 'Maximum 100%'),
+  minOrder: rules.money().nullable().default(null), maxUses: uses(), perUserLimit: uses(),
+  validFrom: rules.textOrNull(10),
+  validUntil: rules.textOrNull(10).test('after', 'The coupon must end on or after the day it starts', (v, { parent }) => !v || !parent.validFrom || v >= parent.validFrom),
+  active: y.boolean().default(true),
+});
+export const quoteSchema = y.object({ code: rules.text(40).required('Enter a code.'), amount: rules.money().required('Enter the order amount.') });
 
 // ---- Sequences ----
 export const MAX_STEPS = 20;
 const days = 'Enter a whole number of days from 1 to 60.';
-export const stepSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('email'), subject: z.string().trim().min(1, 'Write the subject.').max(150, 'Keep the subject under 150 characters.'), body: z.string().trim().min(1, 'Write the message.').max(4000, 'Keep the message under 4000 characters.') }),
-  z.object({ kind: z.literal('whatsapp'), template: z.string().trim().min(1, 'Pick a template.'), params: z.array(z.string().max(200, 'Keep each value under 200 characters.')).max(10, 'Use at most 10 values.') }),
-  z.object({ kind: z.literal('task'), body: z.string().trim().min(1, 'Write the message.').max(4000, 'Keep the message under 4000 characters.') }),
-  z.object({ kind: z.literal('wait'), waitDays: z.number({ error: days }).int(days).min(1, days).max(60, days) }),
-]);
-export const sequenceSchema = z
-  .object({
-    name: z.string().trim().min(1, 'Give the sequence a name.').max(80, 'Keep the name under 80 characters.'),
-    description: z.string().trim().max(500, 'At most 500 characters'),
-    steps: z.array(stepSchema).min(1, 'Add at least one step.').max(MAX_STEPS, `Use at most ${MAX_STEPS} steps.`),
-    dailyLimit: z.number({ error: 'Enter a whole number from 1 to 500.' }).int('Enter a whole number from 1 to 500.').min(1, 'Enter a whole number from 1 to 500.').max(500, 'Enter a whole number from 1 to 500.'),
-    quietStart: z.number().int().min(0).max(23),
-    quietEnd: z.number().int().min(0).max(23),
-    stopOnReply: z.boolean(),
-  })
-  .refine((v) => v.steps.length === 0 || v.steps.at(-1)?.kind !== 'wait', { message: 'A sequence cannot end with a wait.', path: ['steps'] })
-  .refine((v) => v.steps.some((s) => s.kind !== 'wait') || v.steps.length === 0, { message: 'Add at least one step that reaches the contact.', path: ['steps'] });
-
-export const noteSchema = z.string().max(500, 'Keep the note under 500 characters.');
+const limit = 'Enter a whole number from 1 to 500.';
+/** A field only some kinds of step have; another kind leaves it out. */
+const stepText = (kinds: string[], checked: Text) => y.string().when('kind', ([kind], plain) => (kinds.includes(kind as string) ? checked : plain.strip()));
+const stepSchema = y.object({
+  kind: y.string<'email' | 'whatsapp' | 'task' | 'wait'>().required(),
+  subject: stepText(['email'], rules.text(150).required('Write the subject.')),
+  body: stepText(['email', 'task'], rules.text(4000).required('Write the message.')),
+  template: stepText(['whatsapp'], rules.text().required('Pick a template.')),
+  // Written one a line.
+  params: y.array().of(y.string().default('').max(200)).max(10).transform((_, typed: string) => (typed ? typed.split('\n') : []))
+    .when('kind', ([kind], plain) => (kind === 'whatsapp' ? plain.default([]) : plain.strip())),
+  waitDays: y.number().when('kind', ([kind], plain) => (kind === 'wait' ? rules.whole(1, 60, days) : plain.strip())),
+});
+export const sequenceSchema = y.object({
+  name: rules.text(80).required('Give the sequence a name.'),
+  description: rules.textOrNull(500),
+  steps: y.array().of(stepSchema).default([]).min(1, 'Add at least one step.').max(MAX_STEPS)
+    .test('end', 'A sequence cannot end with a wait.', (steps) => steps.at(-1)?.kind !== 'wait'),
+  dailyLimit: rules.whole(1, 500, limit), quietStart: rules.whole(0, 23), quietEnd: rules.whole(0, 23), stopOnReply: y.boolean().default(true),
+});
+export const enrollSchema = y.object({ audience: y.string().default(''), stage: y.string().required(), city: rules.text(120) });
+export const noteSchema = y.object({ note: rules.text(500) });
 
 // ---- Audiences ----
-export const audienceNameSchema = z.object({
-  name: z.string().trim().min(1, 'Give the list a name').max(120, 'Keep the name under 120 characters'),
-  owner: z.string().trim().min(1, 'Pick who owns this list'),
+const listName = () => rules.text(120).required('Give the list a name');
+export const copySchema = y.object({ name: listName() });
+export const audienceSchema = y.object({
+  kind: y.string().required(), match: y.string().required(), mode: y.string().required(),
+  groups: y.mixed<Group[]>().required().test('finished', (groups, ctx) => {
+    const problem = ctx.parent.kind === 'list' ? null : groupsProblem(groups);
+    return problem === null || ctx.createError({ message: problem });
+  }),
+  name: listName(), description: rules.textOrNull(500), owner: rules.text().required('Pick who owns this list'),
 });
+export const moveToSchema = y.object({ list: y.string().default('').required('Pick the list they go to'), stay: y.boolean().default(false) });
+export const peopleSchema = y.object({ people: y.array().of(y.string().required()).default([]).min(1, 'Select at least one person to add') });
 
 // ---- Social ----
 export const REPLY_LIMITS: Record<string, [number, string]> = {
@@ -94,24 +181,62 @@ export const REPLY_LIMITS: Record<string, [number, string]> = {
 };
 export function replySchema(network: string) {
   const [max, name] = REPLY_LIMITS[network] ?? [2200, 'this network'];
-  return z.string().trim().min(1, 'Write the reply first.').max(max, `A reply on ${name} is at most ${max} characters.`);
+  return y.object({ text: y.string().trim().default('').required('Write the reply first.').max(max, `A reply on ${name} is at most ${max} characters.`) });
 }
 
 const shift = 'Enter a whole number other than 0, within one year.';
-export const moveSchema = z.discriminatedUnion('how', [
-  z.object({ how: z.literal('time'), to: z.string().min(1, 'Pick a time in the future.') }),
-  z.object({ how: z.literal('shift'), amount: z.number({ error: shift }).int(shift).refine((n) => n !== 0, shift), unit: z.enum(['days', 'hours', 'minutes']) }),
-]).superRefine((v, ctx) => {
-  if (v.how === 'time' && v.to && new Date(v.to).getTime() < Date.now() - 60_000) ctx.addIssue({ code: 'custom', message: 'Pick a time in the future.', path: ['to'] });
-  if (v.how === 'shift') {
-    const minutes = Math.abs(v.amount) * (v.unit === 'days' ? 1440 : v.unit === 'hours' ? 60 : 1);
-    if (minutes > 365 * 1440) ctx.addIssue({ code: 'custom', message: shift, path: ['amount'] });
-  }
+const MINUTES: Record<string, number> = { days: 1440, hours: 60, minutes: 1 };
+/** How far posts move: a whole number, not 0 and within a year. */
+const far = () => y.number().required(shift).integer(shift).test('within', shift, (n, { parent }) => n !== 0 && Math.abs(n) * MINUTES[parent.unit as string]! <= 365 * 1440);
+export const moveSchema = y.object({
+  how: y.string<'time' | 'shift'>().required(),
+  to: whenIs('how', 'time', y.string().default('').test('future', 'Pick a time in the future.', (v) => Boolean(v) && new Date(v).getTime() >= Date.now() - 60_000)),
+  amount: y.number().default(0).when('how', ([how], plain) => (how === 'shift' ? far() : plain)), unit: y.string().required(),
 });
 
-export const decisionSchema = z
-  .object({ decision: z.enum(['approved', 'changes-requested', 'rejected']), note: z.string().trim().max(1000, 'At most 1000 characters') })
-  .refine((v) => v.decision === 'approved' || v.note !== '', { message: 'Add a note so the requester knows why.', path: ['note'] });
+export const decisionSchema = y.object({
+  decision: y.string().required(), note: rules.text(1000).when('decision', ([d], plain) => (d === 'approved' ? plain : plain.required('Add a note so the requester knows why.'))),
+});
+
+// ---- The planner ----
+const names = () => y.array().of(y.string().required()).default([]);
+export const bulkSchemas = {
+  schedule: y.object({ at: y.string().required('Pick when the first one goes out'), gap: y.number().required('Enter the hours between two posts').min(0).max(8760) }),
+  shift: y.object({ amount: far(), unit: y.string().required() }),
+  labels: y.object({ add: names().test('any', 'Pick a label to add or to take off', (v, { parent }) => v.length + (parent.remove as string[]).length > 0), remove: names() }),
+};
+export const reasonSchema = y.object({ reason: rules.text(500) });
+export const plannerSchema = y.object({
+  approvalRequired: y.boolean().default(false), voice: rules.text(1000), minScore: rules.whole(0, 100), parameters: y.string().default(''), labels: y.string().default(''),
+  goals: y.mixed<Record<string, string>>().required().test('whole', 'Enter whole numbers from 0 to 100', (goals) => Object.values(goals).every((g) => /^(100|\d{0,2})$/.test(String(g).trim()))),
+  times: y.array().of(y.object({ weekday: rules.whole(1, 7), time: y.string().required('Pick a time'), network: y.string().default('') })).default([]),
+  hashtagGroups: y.array().of(y.object({ name: rules.text(60).required('Name the group'), tags: rules.text(2000).required('Write the hashtags') })).default([]),
+});
+export const ideasSchema = y.object({ topic: rules.text(1000).required('Say what it is about'), count: rules.whole(1, 10) });
+export const handSchema = y.object({ assignee: y.string().default('').required('Pick who publishes it'), due: rules.day(), note: rules.text(1000) });
+export const postedSchema = y.object({ url: rules.url().required('Paste the post\'s full https:// link') });
+export const composeSchema = y.object({
+  title: y.string().default(''), text: y.string().default(''), brief: y.string().default(''), targets: names().min(1, 'Pick where it goes'), labels: names(),
+  media: rules.text(2000), more: y.string().default(''), comment: rules.text(10_000), link: rules.url(), campaign: y.string().default(''), action: y.string().default(''),
+  at: y.string().default('').when('action', ([action], plain) => (action === 'schedule' ? plain.required('Pick a day and time') : plain)),
+  captions: y.mixed<Record<string, string>>().default({}), formats: y.mixed<Record<string, string>>().default({}),
+});
+
+// ---- Competitors ----
+export const competitorSchema = y.object({
+  name: rules.text(120).required('Give the name'), status: y.string().required(), category: rules.text(120), website: rules.text(500), place: rules.text(200), note: rules.text(2000),
+  accounts: y.array().of(y.object({ network: y.string().required(), handle: rules.text(200).required('Write the account') })).default([]),
+});
+const figure = (most: number) => y.number().min(0).max(most);
+export const figuresSchema = y.object({
+  network: y.string().required(), day: rules.day().required('Pick the day'), followers: figure(1e10), engagement: figure(1000), postsPerWeek: figure(1000), rating: figure(5), reviews: figure(1e9),
+});
+export const setupSchema = y.object({
+  weights: y.mixed<Record<string, number>>().required().test('some', 'At least one part has to count.', (w) => Object.values(w).some((n) => n > 0)),
+  auto: y.boolean().default(true), refreshDays: rules.whole(1, 30), what: rules.text(120), area: rules.text(120),
+});
+export const searchSchema = y.object({ what: rules.text(120).required('Say what to look for'), area: rules.text(120) });
+export const taskSchema = y.object({ assignee: y.string().default('').required('Pick who does it'), dueDate: rules.day() });
 
 // ---- Studio ----
 export const SIZES: Record<string, { label: string; width: number; height: number; hint: string }> = {
@@ -120,18 +245,13 @@ export const SIZES: Record<string, { label: string; width: number; height: numbe
   story: { label: 'Story', width: 1080, height: 1920, hint: 'Stories and reels covers, 9:16' },
   landscape: { label: 'Landscape', width: 1200, height: 628, hint: 'Link previews, LinkedIn and X' },
 };
-export const bannerSchema = z.object({
-  name: z.string().trim().min(1, 'Give the banner a name.').max(80, 'Keep the name under 80 characters.'),
-  headline: z.string().trim().min(1, 'Write the headline.').max(60, 'Keep the headline under 60 characters.'),
-  ctaText: z.string().trim().max(18, 'Keep the button under 18 characters.'),
-  size: z.enum(['portrait', 'square', 'story', 'landscape']),
-  style: z.enum(['bold', 'elegant', 'night', 'playful', 'calm']),
+export const bannerSchema = y.object({
+  name: rules.text(80).required('Give the banner a name.'), headline: rules.text(60).required('Write the headline.'), ctaText: rules.textOrNull(18),
+  size: y.string().required(), style: y.string().required(), status: y.string().required(),
+  background: rules.textOrNull(), photo: rules.textOrNull(), logo: rules.textOrNull(), campaign: rules.textOrNull(),
 });
 
-// ---- Preferences ----
-export const preferenceSchema = z.object({
-  email: z.string().trim().min(1, 'Enter the email address.').refine((v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), 'Enter a valid email address.'),
-  category: z.enum(['marketing', 'service', 'notification', 'support']),
-  enabled: z.boolean(),
-  reason: z.string().trim().max(500, 'Keep the reason under 500 characters.'),
-});
+// ---- Preferences and notifications ----
+export const preferenceSchema = y.object({ email: rules.email().required('Enter the email address.'), category: y.string().required(), enabled: y.boolean().required(), reason: rules.text(500) });
+export const reachSchema = y.object({ audience: y.string().default(''), platform: y.string().required() });
+export const pushTestSchema = y.object({ notification: y.string().default('').required('Pick a push notification'), to: y.string().default('') });

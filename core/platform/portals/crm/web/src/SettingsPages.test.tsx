@@ -31,9 +31,7 @@ describe('Email settings page', () => {
     expect(await screen.findByText('Someone else saved first.')).toBeInTheDocument();
     api.set(`PUT ${CRM}/settings/email`, offline);
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByText('Saving failed')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
-    expect(screen.queryByText('Saving failed')).not.toBeInTheDocument();
+    expect(await screen.findByText('Something went wrong')).toBeInTheDocument();
   });
 
   it('previews a template, shows why a preview failed, and clears it', async () => {
@@ -49,7 +47,7 @@ describe('Email settings page', () => {
     api.set(`POST ${CRM}/templates/render`, offline);
     await pick('Template', 'Pick a template');
     await pick('Template', 'Intro');
-    expect(await screen.findByText('The preview failed')).toBeInTheDocument();
+    expect(await screen.findByText('Something went wrong')).toBeInTheDocument();
     api.set(`POST ${CRM}/templates/render`, { subject: 'Hi Asha', body: 'Hello', placeholders: [], unknown: [], variables: {} });
     await pick('Template', 'Pick a template');
     await pick('Template', 'Intro');

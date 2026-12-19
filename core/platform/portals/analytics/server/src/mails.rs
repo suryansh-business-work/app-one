@@ -1,5 +1,5 @@
 //! Scheduled analytics mails: each subscriber gets the dashboards they picked, daily or weekly, at the organization's
-//! send time. A server that was down through the send time sends as soon as it is back: a late report is still a
+//! send time, and so do the recipients of a saved report. A server that was down through the send time sends as soon as it is back: a late report is still a
 //! report. Each subscriber is claimed before its mail is written, so two servers never send it twice.
 //!
 //! The mail itself is a `deliveries` record (one per recipient); the Communications portal sends it.
@@ -7,16 +7,24 @@
 use crate::alerts::{SYSTEM, format_value};
 use crate::boards;
 use crate::business::{Board, change_pct};
-use crate::period::{DAY_MS, day_key, last_days};
+use crate::dashboards;
+use crate::explain;
+use crate::letter::{Letter, Part, Row};
+use crate::period::{DAY_MS, day_key, iso, last_days, round1};
+use crate::product::shift_month;
+use crate::reports;
+use crate::settings;
 use crate::store::{self, MAIL_SETTINGS, MAIL_STATE};
 use futures::TryStreamExt;
 use mongodb::Database;
 use mongodb::bson::{Bson, DateTime, Document, doc};
+use portal_engine::calendar::day_number;
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::records::{Actor, RecordView, Records};
 use portal_engine::values::FieldErrors;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use std::collections::HashMap;
 
 /// When an organization's mails go out: a time of day at its UTC offset, and the weekday weekly mails go on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,89 +74,119 @@ pub fn check_schedule(s: &Schedule) -> Result<(), FieldErrors> {
     if e.is_empty() { Ok(()) } else { Err(e) }
 }
 
-/// The last moment this schedule fired at or before `now`, or None when it is off.
-pub fn last_due_at(s: &Schedule, weekly: bool, now: i64) -> Option<i64> {
-    if !s.enabled {
-        return None;
-    }
+/// How often something is sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Every {
+    Day,
+    /// On the schedule's weekday.
+    Week,
+    /// On the first of the month.
+    Month,
+}
+
+/// The send time on the day `back` periods before the newest one that begins today or earlier (-1 is the next one).
+fn send_time(s: &Schedule, every: Every, now: i64, back: i64) -> Option<i64> {
     let minutes = parse_time(&s.time)?;
     let shift = s.offset * 60_000;
     let today = (now + shift).div_euclid(DAY_MS);
     // 1970-01-01 was a Thursday.
     let weekday = (today + 4).rem_euclid(7);
-    let back = if weekly {
-        (weekday - s.weekday).rem_euclid(7)
-    } else {
-        0
+    let day = match every {
+        Every::Day => today - back,
+        Every::Week => today - (weekday - s.weekday).rem_euclid(7) - back * 7,
+        Every::Month => day_number(&shift_month(&day_key(now, s.offset), -back))?,
     };
-    let at = |day: i64| day * DAY_MS + minutes * 60_000 - shift;
-    let candidate = at(today - back);
-    if candidate <= now {
-        return Some(candidate);
+    Some(day * DAY_MS + minutes * 60_000 - shift)
+}
+
+/// The last moment this schedule fired at or before `now`, or None when it is off.
+pub fn last_due_at(s: &Schedule, every: Every, now: i64) -> Option<i64> {
+    if !s.enabled {
+        return None;
     }
-    // Today's occurrence has not arrived yet, so the last one was a period ago.
-    Some(at(today - back - if weekly { 7 } else { 1 }))
+    // Today's occurrence may not have arrived yet: then the last one was a period ago.
+    send_time(s, every, now, 0)
+        .filter(|at| *at <= now)
+        .or_else(|| send_time(s, every, now, 1))
+}
+
+/// The next moment it fires after `now`, or None when it is off.
+pub fn next_due_at(s: &Schedule, every: Every, now: i64) -> Option<i64> {
+    if !s.enabled {
+        return None;
+    }
+    send_time(s, every, now, 0)
+        .filter(|at| *at > now)
+        .or_else(|| send_time(s, every, now, -1))
 }
 
 /// Whether a mail is owed: the schedule passed a send time nothing has been sent since.
-pub fn is_due(s: &Schedule, weekly: bool, last_sent: Option<i64>, now: i64) -> bool {
-    match (last_due_at(s, weekly, now), last_sent) {
+pub fn is_due(s: &Schedule, every: Every, last_sent: Option<i64>, now: i64) -> bool {
+    match (last_due_at(s, every, now), last_sent) {
         (None, _) => false,
         (Some(_), None) => true,
         (Some(due), Some(last)) => last < due,
     }
 }
 
-/// The mail of one subscriber: its subject and plain-text body.
-pub fn compose(
-    name: &str,
-    days: i64,
-    pages: &[(String, Option<Board>)],
-    now: i64,
-    link: &str,
-) -> (String, String) {
-    let to = day_key(now - 1, 0);
-    let from = day_key(now - days * DAY_MS, 0);
-    let subject = format!("Analytics report: the last {days} days");
-    let mut body = format!(
-        "Hello {},\n\nHere is how the last {days} days ({from} to {to}) compare with the {days} days before.\n",
-        if name.is_empty() { "there" } else { name }
-    );
+/// What a mail of the ready dashboards says besides their figures.
+pub struct Cover<'a> {
+    pub title: &'a str,
+    /// Who it greets; nobody by name when empty.
+    pub name: &'a str,
+    pub about: &'a str,
+    pub days: i64,
+    pub areas: &'a [String],
+    /// Two or three sentences by the AI at the top.
+    pub summary: bool,
+    /// The page its button opens.
+    pub open: &'a str,
+    pub why: &'a str,
+}
+
+/// The figures of these dashboards, each under its name.
+fn figures(pages: &[(String, Option<Board>)], currency: &str) -> Vec<Part> {
+    let mut out = Vec::new();
     for (area, board) in pages {
-        body.push_str(&format!("\n{}\n", boards::area_label(area).to_uppercase()));
+        let title = boards::area_label(area).to_owned();
         let Some(board) = board else {
-            body.push_str("This dashboard could not be read this time.\n");
+            let sorry = "This dashboard could not be read this time.";
+            out.push(Part::Text(format!("{title}: {sorry}")));
             continue;
         };
-        for t in &board.tiles {
-            let change = change_pct(t).map_or_else(String::new, |c| {
-                let good = (c >= 0.0) == t.higher_is_better;
-                format!(
-                    " ({}{:.1}%{})",
-                    if c >= 0.0 { "+" } else { "" },
-                    c,
-                    if c == 0.0 {
-                        ""
-                    } else if good {
-                        ", better"
-                    } else {
-                        ", worse"
-                    }
-                )
-            });
-            body.push_str(&format!(
-                "- {}: {}{}\n",
-                t.label,
-                format_value(t.value, t.format),
-                change
-            ));
-        }
+        let rows = board.tiles.iter().map(|t| Row {
+            label: t.label.clone(),
+            value: format_value(t.value, t.format, currency),
+            change: dashboards::change_words(t.value, t.previous),
+            good: change_pct(t)
+                .filter(|c| *c != 0.0)
+                .map(|c| (c > 0.0) == t.higher_is_better),
+        });
+        out.push(Part::Figures(title, rows.collect()));
     }
-    if !link.is_empty() {
-        body.push_str(&format!("\nOpen the dashboards: {link}\n"));
-    }
-    body.push_str("\nYou get this because you are subscribed to analytics mails. An admin can change or stop them in Settings.");
-    (subject, body)
+    out
+}
+
+/// The same figures as the AI reads them.
+fn given(pages: &[(String, Option<Board>)], (from, to): (&str, &str)) -> Value {
+    let tiles = pages.iter().flat_map(|(area, board)| {
+        let tiles = board.iter().flat_map(|b| b.tiles.iter());
+        tiles.map(move |t| {
+            json!({
+                "dashboard": boards::area_label(area), "name": t.label, "unit": t.format, "now": t.value,
+                "before": t.previous, "changePercent": change_pct(t).map(round1), "higherIsBetter": t.higher_is_better,
+            })
+        })
+    });
+    json!({ "period": { "from": from, "to": to }, "figures": tiles.collect::<Vec<_>>() })
+}
+
+/// The organization's name as its people know it; its address when it has none.
+pub async fn org_name(db: &Database, org: &str) -> String {
+    let d = store::coll(db, "_orgs").find_one(doc! { "_id": org }).await;
+    let name = d.ok().flatten().map(|d| store::s(&d, "name"));
+    name.filter(|n| !n.is_empty())
+        .unwrap_or_else(|| org.to_owned())
 }
 
 // ---- Storage ----
@@ -177,15 +215,102 @@ pub async fn save_schedule(db: &Database, org: &str, s: &Schedule) -> ApiResult<
     Ok(())
 }
 
-pub async fn last_sent(db: &Database, org: &str) -> Result<Vec<Document>, mongodb::error::Error> {
-    store::coll(db, MAIL_STATE)
+fn every_of(sub: &RecordView) -> Every {
+    if boards::text(&sub.values, "frequency") == "daily" {
+        Every::Day
+    } else {
+        Every::Week
+    }
+}
+
+async fn live(
+    records: &Records,
+    org: &str,
+    module: &str,
+    filter: Document,
+) -> Result<Vec<Document>, mongodb::error::Error> {
+    let mut f = doc! { "orgId": org, "deletedAt": Bson::Null };
+    f.extend(filter);
+    records.coll(module).find(f).await?.try_collect().await
+}
+
+/// What happened to the newest mail of each subscriber and report: (record id → status, error and when).
+async fn outcomes(
+    records: &Records,
+    org: &str,
+) -> Result<HashMap<String, Value>, mongodb::error::Error> {
+    let rows: Vec<Document> = records
+        .coll("deliveries")
+        .aggregate([
+            doc! { "$match": { "orgId": org, "deletedAt": Bson::Null, "source": { "$regex": "^(mail|report|dashboard):" } } },
+            doc! { "$sort": { "createdAt": -1 } },
+            doc! { "$group": { "_id": "$source", "values": { "$first": "$values" } } },
+        ])
+        .await?
+        .try_collect()
+        .await?;
+    Ok(rows
+        .iter()
+        .filter_map(|d| {
+            let (_, id) = d.get_str("_id").ok()?.split_once(':')?;
+            let v = d.get_document("values").ok()?;
+            Some((
+                id.to_owned(),
+                json!({ "status": v.get_str("status").ok(), "error": v.get_str("error").ok().filter(|e| !e.is_empty()) }),
+            ))
+        })
+        .collect())
+}
+
+/// Every subscriber, report and mailed dashboard: when it last went out and how that ended, and when it goes out next (None while it
+/// is off).
+pub async fn states(records: &Records, org: &str, now: i64) -> ApiResult<Value> {
+    let db = &records.db;
+    let schedule = schedule_of(db, org).await?;
+    let rows: Vec<Document> = store::coll(db, MAIL_STATE)
         .find(doc! { "orgId": org })
         .await?
         .try_collect()
-        .await
+        .await?;
+    let last: HashMap<String, i64> = rows
+        .iter()
+        .filter(|d| d.get_datetime("lastSentAt").is_ok())
+        .map(|d| (store::s(d, "recordId"), store::ms(d, "lastSentAt")))
+        .collect();
+    let ended = outcomes(records, org).await?;
+    let mut out = Map::new();
+    let mut tell = |id: &str, next: Option<i64>| {
+        let mut one = ended
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| json!({ "status": null, "error": null }));
+        one["lastSentAt"] = json!(last.get(id).map(|at| iso(*at)));
+        one["nextAt"] = json!(next.map(iso));
+        out.insert(id.to_owned(), one);
+    };
+    for d in live(records, org, "mail-subscribers", doc! {}).await? {
+        let sub = RecordView::from_doc(&d);
+        let active = sub.values.get("active").and_then(Value::as_bool) == Some(true);
+        let next = next_due_at(&schedule, every_of(&sub), now).filter(|_| active);
+        tell(&sub.id, next);
+    }
+    for d in live(records, org, reports::MODULE, doc! {}).await? {
+        let report = RecordView::from_doc(&d);
+        let ready =
+            !reports::recipients(&report).is_empty() && !pages_of(&report.values).is_empty();
+        let next = reports::every(&report)
+            .filter(|_| ready)
+            .and_then(|every| next_due_at(&schedule, every, now));
+        tell(&report.id, next);
+    }
+    for (_, saved) in dashboards::mailed(db, org).await? {
+        let next = saved.owed().and_then(|e| next_due_at(&schedule, e, now));
+        tell(&saved.id, next);
+    }
+    Ok(Value::Object(out))
 }
 
-fn pages_of(v: &Map<String, Value>) -> Vec<String> {
+pub fn pages_of(v: &Map<String, Value>) -> Vec<String> {
     v.get("pages")
         .and_then(Value::as_array)
         .map(|a| {
@@ -216,46 +341,145 @@ pub async fn send(
         .parse::<i64>()
         .unwrap_or(7)
         .clamp(7, 365);
-    let w = last_days(days, now);
+    let name = boards::text(v, "name");
+    let subject = format!("Analytics report: the last {days} days");
+    let cover = Cover {
+        title: "Analytics report",
+        name: &name,
+        about: "",
+        days,
+        areas: &pages_of(v),
+        summary: boards::flag(v, "aiSummary"),
+        open: link,
+        why: "You get this because you are subscribed to analytics mails. An admin can change or stop them in Settings.",
+    };
+    let body = write(records, org, &cover, now).await?;
+    let source = format!("mail:{}", sub.id);
+    let id = queue(records, org, (&subject, &body), &email, &source).await?;
+    sent(&records.db, org, &sub.id, now).await?;
+    Ok(id)
+}
+
+/// The body of a mail of these dashboards.
+pub async fn write(records: &Records, org: &str, c: &Cover<'_>, now: i64) -> ApiResult<String> {
+    let offset = settings::offset_for(&records.db, org).await?;
+    let w = last_days(c.days, offset, now);
     let mut pages = Vec::new();
-    for area in pages_of(v) {
-        let board = match boards::load(&records.db, org, &area, &w, now).await {
+    for area in c.areas {
+        let board = match boards::load(&records.db, org, area, &w, now).await {
             Ok(b) => b,
             Err(e) => {
                 tracing::error!(error = %e, area = %area, "mail board failed");
                 None
             }
         };
-        pages.push((area, board));
+        pages.push((area.clone(), board));
     }
-    let (subject, body) = compose(&boards::text(v, "name"), days, &pages, now, link);
+    let days = c.days;
+    let (from, to) = (
+        day_key(now - days * DAY_MS, offset),
+        day_key(now - 1, offset),
+    );
+    let mut parts = Vec::new();
+    if c.summary {
+        let written = explain::summary(records, org, &given(&pages, (&from, &to))).await;
+        parts.extend(written.map(Part::Summary));
+    }
+    let hello = if c.name.is_empty() {
+        "Hello,".to_owned()
+    } else {
+        format!("Hello {},", c.name)
+    };
+    parts.push(Part::Text(format!(
+        "{hello}\n{}\nHere is how the last {days} days ({from} to {to}) compare with the {days} days before.",
+        c.about
+    )));
+    parts.extend(figures(&pages, &records.currency(org)));
+    Ok(Letter {
+        from: org_name(&records.db, org).await,
+        title: c.title.to_owned(),
+        parts,
+        open: Some(("Open the dashboards".into(), c.open.to_owned())),
+        why: c.why.to_owned(),
+    }
+    .html())
+}
+
+/// Queues one mail (the Communications portal sends it). Answers the delivery's id.
+pub async fn queue(
+    records: &Records,
+    org: &str,
+    (subject, body): (&str, &str),
+    email: &str,
+    source: &str,
+) -> ApiResult<String> {
     let delivery: Map<String, Value> = json!({ "subject": subject, "recipient": email, "kind": "report", "body": body, "status": "queued" })
         .as_object()
         .cloned()
         .unwrap_or_default();
+    let by = Actor::person(SYSTEM);
     let view = records
-        .create(
-            org,
-            "deliveries",
-            &delivery,
-            Some(format!("mail:{}", sub.id)),
-            &Actor::person(SYSTEM),
-        )
-        .await?;
-    store::coll(&records.db, MAIL_STATE)
-        .update_one(
-            doc! { "orgId": org, "recordId": &sub.id },
-            doc! { "$set": { "lastSentAt": DateTime::from_millis(now) } },
-        )
-        .upsert(true)
+        .create(org, "deliveries", &delivery, Some(source.to_owned()), &by)
         .await?;
     Ok(view.id)
 }
 
-fn created_ms(d: &Document) -> Option<i64> {
-    d.get_datetime("createdAt")
+/// Remembers when a subscriber's or report's mail went.
+pub async fn sent(
+    db: &Database,
+    org: &str,
+    id: &str,
+    now: i64,
+) -> Result<(), mongodb::error::Error> {
+    store::coll(db, MAIL_STATE)
+        .update_one(
+            doc! { "orgId": org, "recordId": id },
+            doc! { "$set": { "lastSentAt": DateTime::from_millis(now) } },
+        )
+        .upsert(true)
+        .await?;
+    Ok(())
+}
+
+/// When a record was last changed: one that never sent anything is not owed what was due before that.
+fn changed_ms(d: &Document) -> Option<i64> {
+    d.get_datetime("updatedAt")
         .ok()
         .map(|t| t.timestamp_millis())
+}
+
+/// Whether this server may send a record's owed mail: it is due, and only the one that moves lastSentAt from what it
+/// read sends it.
+async fn claim(
+    db: &Database,
+    org: &str,
+    d: &Document,
+    (schedule, every): (&Schedule, Every),
+    now: i64,
+) -> bool {
+    let id = store::s(d, "_id");
+    let state = store::coll(db, MAIL_STATE)
+        .find_one(doc! { "orgId": org, "recordId": &id })
+        .await
+        .ok()
+        .flatten();
+    let prior = state
+        .as_ref()
+        .and_then(|s| s.get_datetime("lastSentAt").ok().copied());
+    let since = prior
+        .map(|t| t.timestamp_millis())
+        .or_else(|| changed_ms(d));
+    if !is_due(schedule, every, since, now) {
+        return false;
+    }
+    store::coll(db, MAIL_STATE)
+        .update_one(
+            doc! { "orgId": org, "recordId": &id, "lastSentAt": prior.map_or(Bson::Null, Bson::DateTime) },
+            doc! { "$set": { "lastSentAt": DateTime::from_millis(now) } },
+        )
+        .upsert(true)
+        .await
+        .is_ok_and(|r| r.modified_count + u64::from(r.upserted_id.is_some()) > 0)
 }
 
 /// Sends every mail that is owed now, across organizations. Answers how many went.
@@ -282,50 +506,44 @@ pub async fn run_due(records: &Records, now: i64, link: impl Fn(&str) -> String)
         let Ok(schedule) = schedule_of(db, org).await else {
             continue;
         };
-        let subs: Vec<Document> = match records
-            .coll("mail-subscribers")
-            .find(doc! { "orgId": org, "deletedAt": Bson::Null, "values.active": true })
-            .await
-        {
-            Ok(c) => c.try_collect().await.unwrap_or_default(),
-            Err(_) => continue,
-        };
-        for d in subs {
+        let active = doc! { "values.active": true };
+        let subs = live(records, org, "mail-subscribers", active).await;
+        for d in subs.unwrap_or_default() {
             let sub = RecordView::from_doc(&d);
-            let weekly = boards::text(&sub.values, "frequency") != "daily";
-            let state = store::coll(db, MAIL_STATE)
-                .find_one(doc! { "orgId": org, "recordId": &sub.id })
-                .await
-                .ok()
-                .flatten();
-            let prior = state
-                .as_ref()
-                .and_then(|s| s.get_datetime("lastSentAt").ok().copied());
-            if !is_due(
-                &schedule,
-                weekly,
-                prior
-                    .map(|t| t.timestamp_millis())
-                    .or_else(|| created_ms(&d)),
-                now,
-            ) {
-                continue;
-            }
-            // The claim: only the server that moves lastSentAt from what it read sends the mail.
-            let claimed = store::coll(db, MAIL_STATE)
-                .update_one(
-                    doc! { "orgId": org, "recordId": &sub.id, "lastSentAt": prior.map_or(Bson::Null, Bson::DateTime) },
-                    doc! { "$set": { "lastSentAt": DateTime::from_millis(now) } },
-                )
-                .upsert(true)
-                .await
-                .is_ok_and(|r| r.modified_count + u64::from(r.upserted_id.is_some()) > 0);
-            if !claimed {
+            if !claim(db, org, &d, (&schedule, every_of(&sub)), now).await {
                 continue;
             }
             match send(records, org, &sub, now, &link(org)).await {
                 Ok(_) => sent += 1,
                 Err(e) => tracing::error!(error = %e.message, "analytics mail failed"),
+            }
+        }
+        let scheduled = doc! { "values.schedule": { "$ne": "on-demand" } };
+        let saved = live(records, org, reports::MODULE, scheduled).await;
+        for d in saved.unwrap_or_default() {
+            let report = RecordView::from_doc(&d);
+            // One with nobody to go to, or nothing in it, is not owed: it goes out once it is complete.
+            let Some(every) = reports::every(&report).filter(|_| {
+                !reports::recipients(&report).is_empty() && !pages_of(&report.values).is_empty()
+            }) else {
+                continue;
+            };
+            if !claim(db, org, &d, (&schedule, every), now).await {
+                continue;
+            }
+            match reports::deliver(records, org, &report, now, &link(org)).await {
+                Ok(n) => sent += n,
+                Err(e) => tracing::error!(error = %e.message, "scheduled report failed"),
+            }
+        }
+        for (d, saved) in dashboards::mailed(db, org).await.unwrap_or_default() {
+            let Some(every) = saved.owed() else { continue };
+            if !claim(db, org, &d, (&schedule, every), now).await {
+                continue;
+            }
+            match dashboards::deliver(records, org, &saved, now, &link(org)).await {
+                Ok(n) => sent += n,
+                Err(e) => tracing::error!(error = %e.message, "dashboard mail failed"),
             }
         }
     }
@@ -366,21 +584,21 @@ mod tests {
         // 2026-03-15 is a Sunday.
         let now = t("2026-03-15T12:00:00Z");
         assert_eq!(
-            last_due_at(&at("09:00", 0, 0), false, now),
+            last_due_at(&at("09:00", 0, 0), Every::Day, now),
             Some(t("2026-03-15T09:00:00Z"))
         );
         assert_eq!(
-            last_due_at(&at("13:00", 0, 0), false, now),
+            last_due_at(&at("13:00", 0, 0), Every::Day, now),
             Some(t("2026-03-14T13:00:00Z"))
         );
         // 09:00 at UTC+5:30 is 03:30 UTC.
         assert_eq!(
-            last_due_at(&at("09:00", 0, 330), false, now),
+            last_due_at(&at("09:00", 0, 330), Every::Day, now),
             Some(t("2026-03-15T03:30:00Z"))
         );
         // 23:00 at UTC+5:30 on the 15th has not come yet at 17:30 its time; the 14th's has.
         assert_eq!(
-            last_due_at(&at("23:00", 0, 330), false, now),
+            last_due_at(&at("23:00", 0, 330), Every::Day, now),
             Some(t("2026-03-14T17:30:00Z"))
         );
         assert_eq!(
@@ -389,7 +607,7 @@ mod tests {
                     enabled: false,
                     ..at("09:00", 0, 0)
                 },
-                false,
+                Every::Day,
                 now
             ),
             None
@@ -401,36 +619,77 @@ mod tests {
         let now = t("2026-03-15T12:00:00Z");
         // Monday 09:00: last Monday, the 9th.
         assert_eq!(
-            last_due_at(&at("09:00", 1, 0), true, now),
+            last_due_at(&at("09:00", 1, 0), Every::Week, now),
             Some(t("2026-03-09T09:00:00Z"))
         );
         // Sunday 09:00: this morning.
         assert_eq!(
-            last_due_at(&at("09:00", 0, 0), true, now),
+            last_due_at(&at("09:00", 0, 0), Every::Week, now),
             Some(t("2026-03-15T09:00:00Z"))
         );
         // Sunday 13:00: still to come today, so a week ago.
         assert_eq!(
-            last_due_at(&at("13:00", 0, 0), true, now),
+            last_due_at(&at("13:00", 0, 0), Every::Week, now),
             Some(t("2026-03-08T13:00:00Z"))
         );
+    }
+
+    #[test]
+    fn finds_the_send_times_around_now() {
+        let now = t("2026-03-15T12:00:00Z");
+        let s = at("09:00", 1, 0);
+        assert_eq!(
+            last_due_at(&s, Every::Month, now),
+            Some(t("2026-03-01T09:00:00Z"))
+        );
+        // Before the send time on the first, the last one was a month ago.
+        assert_eq!(
+            last_due_at(&s, Every::Month, t("2026-03-01T08:00:00Z")),
+            Some(t("2026-02-01T09:00:00Z"))
+        );
+        assert_eq!(
+            next_due_at(&s, Every::Month, now),
+            Some(t("2026-04-01T09:00:00Z"))
+        );
+        assert_eq!(
+            next_due_at(&s, Every::Day, now),
+            Some(t("2026-03-16T09:00:00Z"))
+        );
+        assert_eq!(
+            next_due_at(&s, Every::Day, t("2026-03-15T08:00:00Z")),
+            Some(t("2026-03-15T09:00:00Z"))
+        );
+        assert_eq!(
+            next_due_at(&s, Every::Week, now),
+            Some(t("2026-03-16T09:00:00Z"))
+        );
+        let off = Schedule {
+            enabled: false,
+            ..s
+        };
+        assert_eq!(next_due_at(&off, Every::Day, now), None);
     }
 
     #[test]
     fn is_due_once_per_send_time() {
         let s = at("09:00", 0, 0);
         let now = t("2026-03-15T12:00:00Z");
-        assert!(is_due(&s, false, None, now));
-        assert!(is_due(&s, false, Some(t("2026-03-14T09:00:00Z")), now));
-        assert!(!is_due(&s, false, Some(t("2026-03-15T09:00:01Z")), now));
+        assert!(is_due(&s, Every::Day, None, now));
+        assert!(is_due(&s, Every::Day, Some(t("2026-03-14T09:00:00Z")), now));
+        assert!(!is_due(
+            &s,
+            Every::Day,
+            Some(t("2026-03-15T09:00:01Z")),
+            now
+        ));
         // A server down through the send time sends when it is back.
-        assert!(is_due(&s, false, Some(t("2026-03-13T09:00:00Z")), now));
+        assert!(is_due(&s, Every::Day, Some(t("2026-03-13T09:00:00Z")), now));
         assert!(!is_due(
             &Schedule {
                 enabled: false,
                 ..s
             },
-            false,
+            Every::Day,
             None,
             now
         ));
@@ -463,23 +722,24 @@ mod tests {
             breakdowns: vec![],
             table: None,
         };
-        let (subject, body) = compose(
-            "Asha",
-            7,
-            &[("revenue".into(), Some(board)), ("costs".into(), None)],
-            t("2026-03-15T12:00:00Z"),
-            "https://analytics.example.test/",
+        let pages = [("revenue".into(), Some(board)), ("costs".into(), None)];
+        let parts = figures(&pages, "INR");
+        let Part::Figures(title, rows) = &parts[0] else {
+            panic!("figures");
+        };
+        assert_eq!(title, "Revenue");
+        let shown: Vec<_> = rows
+            .iter()
+            .map(|r| (r.value.as_str(), r.change.as_str(), r.good))
+            .collect();
+        assert_eq!(
+            shown,
+            [("₹1,500", "+50%", Some(true)), ("12%", "+20%", Some(false))]
         );
-        assert_eq!(subject, "Analytics report: the last 7 days");
-        assert!(
-            body.starts_with(
-                "Hello Asha,\n\nHere is how the last 7 days (2026-03-08 to 2026-03-15)"
-            )
-        );
-        assert!(body.contains(
-            "REVENUE\n- Collected: ₹1,500 (+50.0%, better)\n- Refund rate: 12% (+20.0%, worse)\n"
-        ));
-        assert!(body.contains("COSTS\nThis dashboard could not be read this time.\n"));
-        assert!(body.contains("Open the dashboards: https://analytics.example.test/"));
+        let sorry = "Costs: This dashboard could not be read this time.";
+        assert_eq!(parts[1], Part::Text(sorry.into()));
+        let v = given(&pages, ("2026-03-08", "2026-03-15"));
+        assert_eq!(v["figures"][0]["changePercent"], 50.0);
+        assert_eq!(v["figures"].as_array().unwrap().len(), 2);
     }
 }

@@ -1,5 +1,5 @@
 /**
- * The lead page's "Logos & Images" tab (Duncit's lead media): two groups, Logos (up to 10) and Images (up to 50),
+ * The lead page's "Logos & Images" tab: two groups, Logos (up to 10) and Images (up to 50),
  * each a grid with upload and progress, preview, rename, move to the other group, replace and delete. PNG, JPEG,
  * WebP and GIF up to 8 MB (the engine refuses SVG, which can carry scripts).
  */

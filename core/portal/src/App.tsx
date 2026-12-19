@@ -1,12 +1,14 @@
 import { Box, CssBaseline, Drawer, LinearProgress, ThemeProvider, Typography, useMediaQuery } from '@mui/material';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Navigate, Route, Routes, useLocation, useSearchParams } from 'react-router-dom';
-import { AuthProvider, safeNext, useAuth, useIsAdmin } from './auth.tsx';
+import { Navigate, Route, Routes, useLocation, useMatch } from 'react-router-dom';
+import { AuthProvider, useAuth, useIsAdmin } from './auth.tsx';
+import { AfterSignIn } from './components/AfterSignIn.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { Sidebar, SIDEBAR_WIDTH, type SidebarMode } from './components/Sidebar.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import { DateProvider } from './dates.tsx';
 import { createPortalTheme, type ThemeMode } from './theme.ts';
+import { ThemeModeContext } from './themeMode.tsx';
 
 const DashboardPage = lazy(() => import('./pages/Dashboard.tsx').then((m) => ({ default: m.DashboardPage })));
 const StandardsPage = lazy(() => import('./pages/Standards.tsx').then((m) => ({ default: m.StandardsPage })));
@@ -21,9 +23,19 @@ const SuperAdminsPage = lazy(() => import('./pages/SuperAdmins.tsx').then((m) =>
 const ProfilePage = lazy(() => import('./pages/Profile.tsx').then((m) => ({ default: m.ProfilePage })));
 const SignInPage = lazy(() => import('./pages/SignIn.tsx').then((m) => ({ default: m.SignInPage })));
 const SignUpPage = lazy(() => import('./pages/SignUp.tsx').then((m) => ({ default: m.SignUpPage })));
+const ForgotPasswordPage = lazy(() => import('./pages/ForgotPassword.tsx').then((m) => ({ default: m.ForgotPasswordPage })));
+const ResetPasswordPage = lazy(() => import('./pages/ResetPassword.tsx').then((m) => ({ default: m.ResetPasswordPage })));
 const OrganizationsPage = lazy(() => import('./pages/Organizations.tsx').then((m) => ({ default: m.OrganizationsPage })));
 const OrganizationDetailPage = lazy(() => import('./pages/OrganizationDetail.tsx').then((m) => ({ default: m.OrganizationDetailPage })));
 const MyOrganizationsPage = lazy(() => import('./pages/MyOrganizations.tsx').then((m) => ({ default: m.MyOrganizationsPage })));
+const LoginPageSetupPage = lazy(() => import('./pages/LoginPageSetup.tsx').then((m) => ({ default: m.LoginPageSetupPage })));
+const StandardLoginPageSetupPage = lazy(() => import('./pages/StandardLoginPageSetup.tsx').then((m) => ({ default: m.StandardLoginPageSetupPage })));
+const OrgLoginPage = lazy(() => import('./pages/OrgLogin.tsx').then((m) => ({ default: m.OrgLoginPage })));
+const OrgEntryPage = lazy(() => import('./pages/OrgLogin.tsx').then((m) => ({ default: m.OrgEntryPage })));
+const AccountRulesPage = lazy(() => import('./pages/AccountRules.tsx').then((m) => ({ default: m.AccountRulesPage })));
+const AccountSetupPage = lazy(() => import('./pages/AccountSetup.tsx').then((m) => ({ default: m.AccountSetupPage })));
+const OrgSecurityPage = lazy(() => import('./pages/OrgSecurity.tsx').then((m) => ({ default: m.OrgSecurityPage })));
+const PortalLooksPage = lazy(() => import('./pages/PortalLooks.tsx').then((m) => ({ default: m.PortalLooksPage })));
 const AppsPage = lazy(() => import('./pages/Apps.tsx').then((m) => ({ default: m.AppsPage })));
 
 const loading = <LinearProgress aria-label="Loading" />;
@@ -33,17 +45,6 @@ export const MEMBER_HOME = '/my-organizations';
 /** Platform-admin pages: members are sent to their organizations instead (the API answers them 403 anyway). */
 function AdminOnly({ children }: Readonly<{ children: ReactNode }>) {
   return useIsAdmin() ? children : <Navigate to={MEMBER_HOME} replace />;
-}
-
-/** /signin or /signup after signing in: continue to `?next=` (a safe same-site path) or the home page. */
-function AfterSignIn() {
-  const [params] = useSearchParams();
-  const target = safeNext(params.get('next'));
-  useEffect(() => {
-    if (target?.kind === 'server') window.location.assign(target.to);
-  }, [target?.kind, target?.to]);
-  if (target?.kind === 'server') return loading;
-  return <Navigate to={target?.to ?? '/'} replace />;
 }
 
 /** Signed out: remember where the person was going. */
@@ -111,27 +112,38 @@ function SignedInLayout({ mode, onToggleMode }: Readonly<{ mode: ThemeMode; onTo
       )}
       <Box sx={{ ml: `${offset}px`, minHeight: '100vh', transition: 'margin 200ms ease', '@media (prefers-reduced-motion: reduce)': { transition: 'none' } }}>
         <TopBar user={state.user} mode={mode} onToggleMode={onToggleMode} sidebarMode={sidebar.mode} onCycleSidebar={sidebar.cycle} />
-        <Box component="main" sx={{ p: { xs: 1.5, md: 2.5 } }}>
+        <Box component="main" sx={{ px: { xs: 2, sm: 3, md: 4 }, pt: { xs: 2.5, md: 4 }, pb: { xs: 5, md: 8 } }}>
           <ErrorBoundary key={location.pathname}>
             <Suspense fallback={loading}>
               <Routes>
                 <Route path="/" element={<AdminOnly><DashboardPage /></AdminOnly>} />
                 <Route path="/organizations" element={<AdminOnly><OrganizationsPage /></AdminOnly>} />
                 <Route path="/organizations/:slug" element={<AdminOnly><OrganizationDetailPage /></AdminOnly>} />
+                <Route path="/organizations/:slug/login-page" element={<AdminOnly><LoginPageSetupPage back="/organizations" /></AdminOnly>} />
+                <Route path="/organizations/:slug/login-page/portals" element={<AdminOnly><PortalLooksPage back="/organizations" /></AdminOnly>} />
+                <Route path="/organizations/:slug/security" element={<AdminOnly><OrgSecurityPage back="/organizations" /></AdminOnly>} />
                 <Route path="/standards" element={<AdminOnly><StandardsPage /></AdminOnly>} />
                 <Route path="/create" element={<AdminOnly><CreateAppPage /></AdminOnly>} />
                 <Route path="/projects" element={<AdminOnly><ProjectsPage /></AdminOnly>} />
                 <Route path="/projects/:id" element={<AdminOnly><ProjectDetailPage /></AdminOnly>} />
                 <Route path="/projects/:id/portal/:portal" element={<AdminOnly><PortalPage /></AdminOnly>} />
                 <Route path="/config" element={<AdminOnly><ConfigurationPage /></AdminOnly>} />
+                <Route path="/config/login-page" element={<AdminOnly><StandardLoginPageSetupPage /></AdminOnly>} />
+                <Route path="/config/accounts" element={<AdminOnly><AccountRulesPage /></AdminOnly>} />
                 <Route path="/integrations" element={<AdminOnly><IntegrationsPage /></AdminOnly>} />
                 <Route path="/integration-requests" element={<AdminOnly><IntegrationRequestsPage /></AdminOnly>} />
                 <Route path={MEMBER_HOME} element={<MyOrganizationsPage />} />
+                <Route path={`${MEMBER_HOME}/:slug`} element={<MyOrganizationsPage />} />
+                <Route path={`${MEMBER_HOME}/:slug/login-page`} element={<LoginPageSetupPage back={MEMBER_HOME} />} />
+                <Route path={`${MEMBER_HOME}/:slug/login-page/portals`} element={<PortalLooksPage back={MEMBER_HOME} />} />
+                <Route path={`${MEMBER_HOME}/:slug/security`} element={<OrgSecurityPage back={MEMBER_HOME} />} />
                 <Route path="/apps" element={<AppsPage />} />
                 <Route path="/super-admins" element={<AdminOnly><SuperAdminsPage /></AdminOnly>} />
                 <Route path="/profile" element={<ProfilePage />} />
                 <Route path="/signin" element={<AfterSignIn />} />
                 <Route path="/signup" element={<AfterSignIn />} />
+                <Route path="/login" element={<AfterSignIn />} />
+                <Route path="/forgot-password" element={<AfterSignIn />} />
                 <Route path="*" element={<Typography>Page not found.</Typography>} />
               </Routes>
             </Suspense>
@@ -144,13 +156,34 @@ function SignedInLayout({ mode, onToggleMode }: Readonly<{ mode: ThemeMode; onTo
 
 function PortalRoutes({ mode, onToggleMode }: Readonly<{ mode: ThemeMode; onToggleMode: () => void }>) {
   const { state } = useAuth();
+  const orgLogin = useMatch('/login/:slug/*');
+  const orgReset = useMatch('/login/:slug/reset');
+  const reset = useMatch('/reset-password');
   if (state.status === 'loading') return loading;
+  // The emailed link works for someone who is signed in too: it signs them out everywhere.
+  if (reset || orgReset) return <SignedOutRoutes />;
+  if (state.status === 'signedIn' && state.setup) return <Suspense fallback={loading}><AccountSetupPage setup={state.setup} /></Suspense>;
+  // An organization's own login page decides where its people go, outside the signed-in layout.
+  if (state.status === 'signedIn' && orgLogin) {
+    return <Suspense fallback={loading}><Routes><Route path="/login/:slug/*" element={<OrgEntryPage />} /></Routes></Suspense>;
+  }
   if (state.status === 'signedIn') return <SignedInLayout mode={mode} onToggleMode={onToggleMode} />;
+  return <SignedOutRoutes />;
+}
+
+function SignedOutRoutes() {
   return (
     <Suspense fallback={loading}>
       <Routes>
         <Route path="/signin" element={<SignInPage />} />
         <Route path="/signup" element={<SignUpPage />} />
+        <Route path="/login" element={<Navigate to="/signin" replace />} />
+        <Route path="/login/:slug" element={<OrgLoginPage />} />
+        <Route path="/login/:slug/signup" element={<OrgLoginPage view="signup" />} />
+        <Route path="/login/:slug/forgot" element={<OrgLoginPage view="forgot" />} />
+        <Route path="/login/:slug/reset" element={<OrgLoginPage view="reset" />} />
+        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+        <Route path="/reset-password" element={<ResetPasswordPage />} />
         <Route path="*" element={<ToSignIn />} />
       </Routes>
     </Suspense>
@@ -161,19 +194,22 @@ export function App() {
   const [mode, setMode] = useState<ThemeMode>(() => stored('portal-theme', ['light', 'dark'], 'light'));
   const theme = useMemo(() => createPortalTheme(mode), [mode]);
 
-  const toggleMode = () => {
+  const toggleMode = useCallback(() => {
     const next = mode === 'dark' ? 'light' : 'dark';
     localStorage.setItem('portal-theme', next);
     setMode(next);
-  };
+  }, [mode]);
+  const themeMode = useMemo(() => ({ mode, toggle: toggleMode }), [mode, toggleMode]);
 
   return (
     <ThemeProvider theme={theme}>
       <CssBaseline />
       <DateProvider>
-        <AuthProvider>
-          <PortalRoutes mode={mode} onToggleMode={toggleMode} />
-        </AuthProvider>
+        <ThemeModeContext value={themeMode}>
+          <AuthProvider>
+            <PortalRoutes mode={mode} onToggleMode={toggleMode} />
+          </AuthProvider>
+        </ThemeModeContext>
       </DateProvider>
     </ThemeProvider>
   );

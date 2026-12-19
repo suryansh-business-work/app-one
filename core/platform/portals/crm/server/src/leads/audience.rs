@@ -1,8 +1,9 @@
-//! The audience (Duncit CRM › User leads, without its WhatsApp Web transport): every lead is a contact a broadcast
+//! The audience: every lead is a contact a broadcast
 //! can reach. The advanced filter (rules in ALL/ANY groups, the same JSON as the UI's `FilterBuilder`), saved lists
 //! (by hand, a saved filter, or suggested by AI), bulk edit / tag / delete over ticked leads or "all matching",
 //! "Clean data", the AI filter from a sentence, AI-suggested lists, an AI insight per contact and the AI tagging job.
 
+use crate::data::lead_types;
 use crate::leads::service::{self, MODULE};
 use crate::rules::{phone_key, text};
 use crate::store;
@@ -163,7 +164,7 @@ impl Tree {
             .chain(self.groups.iter().flat_map(|g| g.rules.iter()))
     }
 
-    /// The limits and each rule's field, operator and values (Duncit `waFilters`): the first problem.
+    /// The limits and each rule's field, operator and values: the first problem.
     pub fn check(&self) -> Result<(), String> {
         let count = self.all_rules().count();
         if count > MAX_RULES {
@@ -567,7 +568,7 @@ pub fn sendable(l: &RecordView, c: &Contact) -> bool {
 /// The stats bar: total, replied, converted (won), asked to stop; plus who can be reached.
 pub async fn stats(records: &Records, org: &str) -> ApiResult<Value> {
     let all = contacts(records, org).await?;
-    let (stage_list, _) = store::stages_of(&records.db, org).await?;
+    let stage_list = store::pipelines_of(&records.db, org).await?.merged();
     let won: HashSet<&str> = stage_list
         .iter()
         .filter(|s| s.outcome == "won")
@@ -589,7 +590,7 @@ pub async fn stats(records: &Records, org: &str) -> ApiResult<Value> {
 /// The fields the filter offers, with the values in use for lists (stages, types, cities, tags, …).
 pub async fn facets(records: &Records, org: &str) -> ApiResult<Value> {
     let all = contacts(records, org).await?;
-    let (stage_list, _) = store::stages_of(&records.db, org).await?;
+    let stage_list = store::pipelines_of(&records.db, org).await?.merged();
     let mut seen: BTreeMap<&str, BTreeMap<String, usize>> = BTreeMap::new();
     for (_, c) in &all {
         for (k, vals) in &c.lists {
@@ -604,7 +605,7 @@ pub async fn facets(records: &Records, org: &str) -> ApiResult<Value> {
         }
     }
     let labelled = |field: &str| -> Option<Vec<Value>> {
-        let opts = service::labelled(records, field);
+        let opts = service::labelled(records, org, field);
         (!opts.is_empty()).then(|| {
             opts.into_iter()
                 .map(|(v, l)| json!({ "value": v, "label": l }))
@@ -673,10 +674,12 @@ pub struct TableQuery {
     pub dir: Option<String>,
 }
 
-/// The audience table: a page of matching leads, newest first by default.
-pub async fn table(records: &Records, org: &str, q: &TableQuery) -> ApiResult<Value> {
+type Ordered = (Vec<(RecordView, Contact)>, HashMap<String, String>);
+
+/// Every matching lead in the table's order (newest first by default), and the stage names.
+async fn ordered(records: &Records, org: &str, q: &TableQuery) -> ApiResult<Ordered> {
     let mut picked = select(records, org, &q.selector).await?;
-    let (stage_list, _) = store::stages_of(&records.db, org).await?;
+    let stage_list = store::pipelines_of(&records.db, org).await?.merged();
     let names: HashMap<String, String> = stage_list
         .iter()
         .map(|s| (s.key.clone(), s.name.clone()))
@@ -694,6 +697,12 @@ pub async fn table(records: &Records, org: &str, q: &TableQuery) -> ApiResult<Va
         let o = key(&a.0).cmp(&key(&b.0)).then_with(|| a.0.id.cmp(&b.0.id));
         if desc { o.reverse() } else { o }
     });
+    Ok((picked, names))
+}
+
+/// The audience table: a page of matching leads, newest first by default.
+pub async fn table(records: &Records, org: &str, q: &TableQuery) -> ApiResult<Value> {
+    let (picked, names) = ordered(records, org, q).await?;
     let size = q
         .page_size
         .filter(|s| [10, 25, 50, 100].contains(s))
@@ -707,6 +716,41 @@ pub async fn table(records: &Records, org: &str, q: &TableQuery) -> ApiResult<Va
         .map(|(l, c)| row(l, c, &names))
         .collect();
     Ok(json!({ "items": items, "total": total, "page": page, "pageSize": size }))
+}
+
+/// The columns of an audience export.
+pub const EXPORT_HEADERS: [&str; 10] = [
+    "Name", "Phone", "WhatsApp", "Email", "City", "Area", "Type", "Stage", "Tags", "Left out",
+];
+
+/// Every matching lead as export rows, in the table's order: the whole selection, not one page of it.
+pub async fn export(records: &Records, org: &str, q: &TableQuery) -> ApiResult<Vec<Vec<Value>>> {
+    let (picked, names) = ordered(records, org, q).await?;
+    let types: HashMap<String, String> = lead_types(records, org).into_iter().collect();
+    Ok(picked
+        .iter()
+        .map(|(l, c)| {
+            let mut r = row(l, c, &names);
+            if let Some(label) = r["leadType"].as_str().and_then(|t| types.get(t)) {
+                r["leadType"] = json!(label);
+            }
+            [
+                "name",
+                "phone",
+                "whatsapp",
+                "email",
+                "city",
+                "area",
+                "leadType",
+                "stageName",
+                "tags",
+                "leftOut",
+            ]
+            .iter()
+            .map(|k| r[*k].take())
+            .collect()
+        })
+        .collect())
 }
 
 // ---- Lists ----

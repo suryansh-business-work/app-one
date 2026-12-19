@@ -1,6 +1,7 @@
 /** Sessions, the Legal definition and sample records for the page tests. */
 import { record, sessionAs } from '@dashapp/platform-ui/testing';
 import type { PortalDefinition, PortalRecord, RecordPage } from '@dashapp/platform-ui';
+import type { Standing } from './api.ts';
 import portal from '../../portal.json';
 
 export const definition = portal as PortalDefinition;
@@ -10,6 +11,9 @@ export const LEGAL = '/api/o/acme/legal';
 export const M = '/api/o/acme/m';
 
 export const page = (items: PortalRecord[]): RecordPage => ({ items, total: items.length, page: 1, pageSize: 25 });
+
+/** Nobody was asked to sign. */
+export const unasked: Standing = { signatories: [], requests: [], signed: false, fingerprint: 'f1', methods: ['draw', 'type', 'upload'], expiryDays: 30 };
 
 export const nda: PortalRecord = record(
   { title: 'Vendor NDA', documentNo: 'DOC-000001', documentType: 'Non-Disclosure Agreement (NDA)', category: 'business', content: 'Both sides keep secrets.', active: true, signingStatus: 'unsigned', versionCount: 1 },

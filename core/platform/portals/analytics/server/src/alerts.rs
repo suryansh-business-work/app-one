@@ -7,11 +7,17 @@
 
 use crate::boards;
 use crate::business::{Board, Tile, change_pct};
+use crate::dashboards;
+use crate::letter::{Letter, Part, Row};
+use crate::mails;
+use crate::metrics::OWN_FIGURE;
 use crate::period::last_days;
+use crate::settings;
 use crate::store::{self, ALERT_STATE};
 use futures::TryStreamExt;
 use mongodb::Database;
 use mongodb::bson::{Bson, DateTime, Document, doc};
+use portal_engine::money::money;
 use portal_engine::records::{Actor, RecordView, Records};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -160,12 +166,12 @@ pub fn owes_notice(
 }
 
 /// A figure as the dashboards write it.
-pub fn format_value(v: Option<f64>, format: &str) -> String {
+pub fn format_value(v: Option<f64>, format: &str, currency: &str) -> String {
     let Some(v) = v else {
         return "—".into();
     };
     match format {
-        "currency" => format!("₹{}", group(v, 2)),
+        "currency" => money(v, currency),
         "percent" => format!("{}%", trim(v, 1)),
         "duration" => {
             if v >= 60_000.0 {
@@ -209,41 +215,65 @@ fn group(v: f64, digits: usize) -> String {
     if v < 0.0 { format!("-{out}") } else { out }
 }
 
-/// What a trip says, in a mail and on the page.
-pub fn notice(
-    name: &str,
-    tile: &Tile,
-    condition: &str,
-    threshold: f64,
-    days: i64,
-    change: Option<f64>,
-) -> (String, String) {
+/// What tripped, where its page is, and whose mail it is.
+pub struct Trip<'a> {
+    pub name: &'a str,
+    pub tile: &'a Tile,
+    pub condition: &'a str,
+    pub threshold: f64,
+    pub days: i64,
+    pub currency: &'a str,
+    pub org: String,
+    pub link: String,
+}
+
+/// What a trip says in its mail.
+pub fn notice(t: &Trip) -> (String, Letter) {
+    let Trip {
+        name,
+        tile,
+        condition,
+        threshold,
+        days,
+        currency,
+        ..
+    } = *t;
     let cond = Condition::parse(condition).unwrap_or(Condition::Above);
     let line = if cond.reads_change() {
         format!("{}%", trim(threshold, 1))
     } else {
-        format_value(Some(threshold), tile.format)
+        format_value(Some(threshold), tile.format, currency)
     };
     let subject = format!("Alert: {name}");
-    let mut body = format!(
-        "{} {} {} over the last {} days.\n\nNow: {}\nThe {} days before: {}\n",
+    let said = format!(
+        "{} {} {line} over the last {days} days.",
         tile.label,
-        cond.words(),
-        line,
-        days,
-        format_value(tile.value, tile.format),
-        days,
-        format_value(tile.previous, tile.format),
+        cond.words()
     );
-    if let Some(c) = change {
-        body.push_str(&format!(
-            "Change: {}{}%\n",
-            if c >= 0.0 { "+" } else { "" },
-            trim(c, 1)
-        ));
-    }
-    body.push_str("\nYou get this because you are on the alert's recipients. It repeats once a day while the alert stays tripped.");
-    (subject, body)
+    let change = change_pct(tile);
+    let rows = vec![
+        Row {
+            label: "Now".into(),
+            value: format_value(tile.value, tile.format, currency),
+            change: dashboards::change_words(tile.value, tile.previous),
+            good: change
+                .filter(|c| *c != 0.0)
+                .map(|c| (c > 0.0) == tile.higher_is_better),
+        },
+        Row {
+            label: format!("The {days} days before"),
+            value: format_value(tile.previous, tile.format, currency),
+            ..Row::default()
+        },
+    ];
+    let letter = Letter {
+        from: t.org.clone(),
+        title: name.to_owned(),
+        parts: vec![Part::Text(said), Part::Figures(String::new(), rows)],
+        open: Some(("Open the figure".into(), t.link.clone())),
+        why: "You get this because you are on the alert's recipients. It repeats once a day while the alert stays tripped.".into(),
+    };
+    (subject, letter)
 }
 
 // ---- Running ----
@@ -308,8 +338,8 @@ pub async fn check(
     records: &Records,
     org: &str,
     alert: &RecordView,
-    now: i64,
-    force: bool,
+    (now, force): (i64, bool),
+    link: &str,
 ) -> CheckResult {
     let db = &records.db;
     let v = &alert.values;
@@ -317,8 +347,17 @@ pub async fn check(
     let condition = boards::text(v, "condition");
     let threshold = boards::num(v, "threshold").unwrap_or(0.0);
     let days = boards::text(v, "days").parse::<i64>().unwrap_or(7);
-    let w = last_days(days, now);
-    let board = match boards::load(db, org, boards::area_of(&tile_key), &w, now).await {
+    let offset = settings::offset_for(db, org).await.unwrap_or(0);
+    let w = last_days(days, offset, now);
+    let own = tile_key == OWN_FIGURE;
+    let figure = boards::text(v, "figure");
+    let made = if own {
+        dashboards::watched(records, org, &figure, &w).await
+    } else {
+        boards::load(db, org, boards::area_of(&tile_key), &w, now).await
+    };
+    let failed_to_load = made.is_err();
+    let board = match made {
         Ok(b) => b,
         Err(e) => {
             tracing::error!(error = %e, alert = %alert.id, "alert board failed");
@@ -327,12 +366,7 @@ pub async fn check(
     };
     let verdict = match &board {
         Some(b) => judge(b, &tile_key, &condition, threshold),
-        None if boards::AREAS
-            .iter()
-            .any(|(a, _)| *a == boards::area_of(&tile_key)) =>
-        {
-            failed(ErrorCode::LoadFailed, None)
-        }
+        None if failed_to_load => failed(ErrorCode::LoadFailed, None),
         None => failed(ErrorCode::TileGone, None),
     };
     let prior = store::coll(db, ALERT_STATE)
@@ -352,14 +386,21 @@ pub async fn check(
     if owes_notice(last_status.as_deref(), last_notified, &verdict, now, force)
         && let Some(tile) = board.as_ref().and_then(|b| b.value(&tile_key))
     {
-        let (subject, body) = notice(
-            &boards::text(v, "name"),
+        let page = match figure.split_once('/') {
+            Some((id, _)) if own => format!("dashboards?id={id}"),
+            _ => boards::area_of(&tile_key).to_owned(),
+        };
+        let (subject, letter) = notice(&Trip {
+            name: &boards::text(v, "name"),
             tile,
-            &condition,
+            condition: &condition,
             threshold,
             days,
-            verdict.change,
-        );
+            currency: &records.currency(org),
+            org: mails::org_name(db, org).await,
+            link: format!("{link}/{page}"),
+        });
+        let body = letter.html();
         for to in recipients(v) {
             let delivery: Map<String, Value> = json!({
                 "subject": subject, "recipient": to, "kind": "alert", "body": body, "status": "queued",
@@ -403,7 +444,7 @@ pub async fn check(
 }
 
 /// Every active alert of every organization not checked in the last hour.
-pub async fn check_due(records: &Records, now: i64) -> usize {
+pub async fn check_due(records: &Records, now: i64, link: impl Fn(&str) -> String) -> usize {
     let rows: Vec<Document> = match records
         .coll("alerts")
         .find(doc! { "deletedAt": Bson::Null, "values.active": true })
@@ -426,7 +467,7 @@ pub async fn check_due(records: &Records, now: i64) -> usize {
         {
             continue;
         }
-        check(records, org, &view, now, false).await;
+        check(records, org, &view, (now, false), &link(org)).await;
         checked += 1;
     }
     checked
@@ -585,27 +626,45 @@ mod tests {
 
     #[test]
     fn writes_figures_as_the_dashboards_do() {
-        assert_eq!(format_value(Some(1_234_567.5), "currency"), "₹1,234,567.5");
-        assert_eq!(format_value(Some(12.26), "percent"), "12.3%");
-        assert_eq!(format_value(Some(850.0), "duration"), "850 ms");
-        assert_eq!(format_value(Some(12_400.0), "duration"), "12.4 sec");
-        assert_eq!(format_value(Some(2_310_000.0), "duration"), "38.5 min");
-        assert_eq!(format_value(Some(-1500.0), "number"), "-1,500");
-        assert_eq!(format_value(None, "number"), "—");
+        assert_eq!(
+            format_value(Some(1_234_567.5), "currency", "INR"),
+            "₹12,34,567.50"
+        );
+        assert_eq!(format_value(Some(12.26), "percent", "INR"), "12.3%");
+        assert_eq!(format_value(Some(850.0), "duration", "INR"), "850 ms");
+        assert_eq!(format_value(Some(12_400.0), "duration", "INR"), "12.4 sec");
+        assert_eq!(
+            format_value(Some(2_310_000.0), "duration", "INR"),
+            "38.5 min"
+        );
+        assert_eq!(format_value(Some(-1500.0), "number", "INR"), "-1,500");
+        assert_eq!(format_value(None, "number", "INR"), "—");
     }
 
     #[test]
     fn words_a_trip() {
-        let (subject, body) = notice(
-            "Refunds up",
-            &cancel_rate(12.0, Some(10.0)),
-            "rises-by",
-            15.0,
-            7,
-            Some(20.0),
-        );
+        let (subject, letter) = notice(&Trip {
+            name: "Refunds up",
+            tile: &cancel_rate(12.0, Some(10.0)),
+            condition: "rises-by",
+            threshold: 15.0,
+            days: 7,
+            currency: "INR",
+            org: "Acme".into(),
+            link: "https://analytics.example.test/o/acme/revenue".into(),
+        });
         assert_eq!(subject, "Alert: Refunds up");
-        assert!(body.starts_with("Refund rate rose by at least 15% over the last 7 days."));
-        assert!(body.contains("Now: 12%\nThe 7 days before: 10%\nChange: +20%"));
+        let said = "Refund rate rose by at least 15% over the last 7 days.";
+        assert_eq!(letter.parts[0], Part::Text(said.into()));
+        let Part::Figures(_, rows) = &letter.parts[1] else {
+            panic!("figures");
+        };
+        assert_eq!(
+            (rows[0].value.as_str(), rows[1].value.as_str()),
+            ("12%", "10%")
+        );
+        assert_eq!(rows[0].change, "+20%");
+        let html = letter.html();
+        assert!(html.contains("href=\"https://analytics.example.test/o/acme/revenue\""));
     }
 }

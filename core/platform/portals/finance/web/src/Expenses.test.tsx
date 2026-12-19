@@ -8,7 +8,9 @@ import { admin, byStatus, definition, FIN, M, member } from './fixtures.ts';
 const submitted = record({ description: 'Client lunch', amount: 1200, category: 'meals', date: '2026-12-01', submittedBy: 'asha@acme.com', status: 'submitted' }, { id: 'e1' });
 const approved = record({ description: 'Train to Pune', amount: 800, category: 'travel', date: '2026-11-20', submittedBy: 'ravi@acme.com', status: 'approved', receipt: 'https://bills.example/1' }, { id: 'e2' });
 const page = (session = admin) => renderPage(<Expenses title="Employee expenses" />, { session, definition });
-const routes = (over: Record<string, unknown> = {}) => ({ [`GET ${M('expenses')}`]: byStatus({ submitted: [submitted], approved: [approved] }), ...over });
+const sum = (count: number, total: number) => ({ count, total });
+const totals = { submitted: sum(1, 1200), approved: sum(2, 1600), paidThisMonth: sum(0, 0), rejected: sum(3, 90) };
+const routes = (over: Record<string, unknown> = {}) => ({ [`GET ${FIN}/expenses/summary`]: totals, [`GET ${M('expenses')}`]: byStatus({ submitted: [submitted], approved: [approved] }), ...over });
 
 describe('Expenses', () => {
   it('shows claims to review with their receipts', async () => {
@@ -18,6 +20,31 @@ describe('Expenses', () => {
     expect(within(review).getByText('Missing')).toBeInTheDocument();
     const toPay = screen.getByRole('table', { name: 'Approved, to pay' });
     expect(within(toPay).getByRole('link', { name: 'Open' })).toHaveAttribute('href', 'https://bills.example/1');
+  });
+
+  it('says what waits and was paid, and opens a claim with everything on it', async () => {
+    const full = { ...approved, values: { ...approved.values, reviewedBy: 'priya@acme.com', reviewedAt: '2026-11-21T10:00:00Z', reviewNote: 'Fine' } };
+    mockApi(routes({ [`GET ${M('expenses')}`]: byStatus({ submitted: [submitted], approved: [full] }) }));
+    page(member);
+    expect(await screen.findByText('₹1,600.00')).toBeInTheDocument();
+    expect(screen.getByText('1 claim')).toBeInTheDocument();
+    expect(screen.getByText('3 claims')).toBeInTheDocument();
+    const details = async (table: string, name: string) => {
+      await userEvent.click(within(await screen.findByRole('table', { name: table })).getByRole('button', { name: 'Details' }));
+      return screen.findByRole('dialog', { name });
+    };
+    const one = await details('To review', 'Client lunch');
+    await userEvent.click(within(one).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    const two = await details('Approved, to pay', 'Train to Pune');
+    expect(within(two).getByRole('link', { name: 'Open the receipt' })).toHaveAttribute('href', 'https://bills.example/1');
+    expect(within(two).getByText('priya@acme.com')).toBeInTheDocument();
+  }, 20_000);
+
+  it('shows when the totals do not load', async () => {
+    mockApi(routes({ [`GET ${FIN}/expenses/summary`]: { status: 500, body: { error: 'Totals are down.' } } }));
+    page();
+    expect(await screen.findByText('Totals are down.')).toBeInTheDocument();
   });
 
   it('rejects only with a note to the employee', async () => {

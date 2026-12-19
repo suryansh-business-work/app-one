@@ -1,5 +1,5 @@
 //! The organization's tech settings, one section at a time: rate limiting as a whole, how long sign-in tokens last,
-//! how long an account deletion waits, and the backup schedule. Each section has defaults, so an organization that
+//! how an account deletion goes, how long sign-ins are kept, and the backup schedule. Each section has defaults, so an organization that
 //! never opened the page still gets sensible answers; a save replaces one section and checks it the way the form does.
 
 use crate::clock::split_list;
@@ -8,12 +8,26 @@ use crate::schedule::{Schedule, parse_offset, parse_time_of_day};
 use portal_engine::values::FieldErrors;
 use serde_json::{Map, Value, json};
 
-pub const SECTIONS: [&str; 4] = ["rate-limits", "authentication", "deletions", "backups"];
+pub const SECTIONS: [&str; 6] = [
+    "rate-limits",
+    "authentication",
+    "deletions",
+    "sign-ins",
+    "backups",
+    "status-page",
+];
+/// The sections about what dashapp runs for everyone: only its platform team sees and changes them.
+pub const PLATFORM: [&str; 3] = ["rate-limits", "authentication", "backups"];
 
 pub const DEFAULT_MESSAGE: &str = "Too many requests. Please slow down and try again shortly.";
 pub const RETENTION_MIN: i64 = 1;
 pub const RETENTION_MAX: i64 = 365;
 pub const RETENTION_DEFAULT: i64 = 30;
+/// How long sign-ins and who looked at them are kept, and how long an approved exception counts.
+pub const KEEP_SIGN_INS: i64 = 180;
+pub const KEEP_LOOKS: i64 = 365;
+pub const EXCEPTION_HOURS: i64 = 24;
+pub const PLACES_MAX: usize = 20;
 pub const KEEP_MIN: i64 = 1;
 pub const KEEP_MAX: i64 = 90;
 
@@ -29,6 +43,11 @@ pub fn defaults() -> Map<String, Value> {
             "allowIps": "",
             "blockIps": "",
             "defaultMessage": DEFAULT_MESSAGE,
+            "headers": true,
+            "logBlocks": true,
+            "logDays": 30,
+            "alertAfter": 10,
+            "portals": false,
         }),
     );
     m.insert(
@@ -37,11 +56,19 @@ pub fn defaults() -> Map<String, Value> {
     );
     m.insert(
         "deletions".into(),
-        json!({ "retentionDays": RETENTION_DEFAULT }),
+        json!({ "retentionDays": RETENTION_DEFAULT, "places": [], "autoComplete": false }),
+    );
+    m.insert(
+        "sign-ins".into(),
+        json!({ "keepDays": KEEP_SIGN_INS, "logDays": KEEP_LOOKS, "exceptionHours": EXCEPTION_HOURS }),
     );
     m.insert(
         "backups".into(),
         json!({ "enabled": false, "frequency": "daily", "timeOfDay": "03:00", "weekday": 0, "keepLast": 7, "utcOffset": "+00:00" }),
+    );
+    m.insert(
+        "status-page".into(),
+        json!({ "title": "Service status", "intro": "", "acceptReports": true }),
     );
     m
 }
@@ -111,6 +138,23 @@ fn string(o: &Map<String, Value>, key: &str) -> String {
         .unwrap_or("")
         .trim()
         .to_owned()
+}
+
+/// The places customers are kept in: each once, short names, in the order typed.
+fn places(o: &Map<String, Value>, errors: &mut FieldErrors) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for name in crate::clock::list(o, "places") {
+        if !out.iter().any(|p| p.eq_ignore_ascii_case(&name)) {
+            out.push(name);
+        }
+    }
+    if out.len() > PLACES_MAX || out.iter().any(|p| p.chars().count() > 60) {
+        errors.insert(
+            "places".into(),
+            format!("Use at most {PLACES_MAX} places, each of at most 60 characters."),
+        );
+    }
+    out
 }
 
 /// An address or CIDR range, loosely: IPv4 dotted quads or IPv6 hex groups, with an optional `/bits`.
@@ -188,6 +232,11 @@ pub fn check(section: &str, input: &Value) -> Result<Value, FieldErrors> {
                 "allowIps": ip_list(o, "allowIps", &mut e),
                 "blockIps": ip_list(o, "blockIps", &mut e),
                 "defaultMessage": message,
+                "headers": boolean(o, "headers", &mut e),
+                "logBlocks": boolean(o, "logBlocks", &mut e),
+                "logDays": whole(o, "logDays", 1, 365, "Use a whole number of days from 1 to 365.", &mut e),
+                "alertAfter": whole(o, "alertAfter", 1, 100_000, "Use a whole number from 1 to 100000.", &mut e),
+                "portals": boolean(o, "portals", &mut e),
             })
         }
         "authentication" => {
@@ -201,8 +250,26 @@ pub fn check(section: &str, input: &Value) -> Result<Value, FieldErrors> {
             }
             json!({ "jwtNoExpiry": never, "jwtExpiresIn": if never { Value::Null } else { json!(expires) } })
         }
-        "deletions" => json!({
-            "retentionDays": whole(o, "retentionDays", RETENTION_MIN, RETENTION_MAX, "Use a whole number of days from 1 to 365.", &mut e),
+        "deletions" => {
+            let places = places(o, &mut e);
+            let auto = boolean(o, "autoComplete", &mut e);
+            if auto && places.is_empty() {
+                e.insert(
+                    "places".into(),
+                    "Name the places customers are kept in first, so nobody is forgotten in one."
+                        .into(),
+                );
+            }
+            json!({
+                "retentionDays": whole(o, "retentionDays", RETENTION_MIN, RETENTION_MAX, "Use a whole number of days from 1 to 365.", &mut e),
+                "places": places,
+                "autoComplete": auto,
+            })
+        }
+        "sign-ins" => json!({
+            "keepDays": whole(o, "keepDays", 7, 730, "Use a whole number of days from 7 to 730.", &mut e),
+            "logDays": whole(o, "logDays", 30, 1825, "Use a whole number of days from 30 to 1825.", &mut e),
+            "exceptionHours": whole(o, "exceptionHours", 1, 720, "Use a whole number of hours from 1 to 720.", &mut e),
         }),
         "backups" => {
             let frequency = string(o, "frequency");
@@ -231,6 +298,16 @@ pub fn check(section: &str, input: &Value) -> Result<Value, FieldErrors> {
                 "keepLast": whole(o, "keepLast", KEEP_MIN, KEEP_MAX, "Keep from 1 to 90 scheduled backups.", &mut e),
                 "utcOffset": offset,
             })
+        }
+        "status-page" => {
+            let (title, intro) = (string(o, "title"), string(o, "intro"));
+            if title.is_empty() || title.chars().count() > 80 {
+                e.insert("title".into(), "Use from 1 to 80 characters.".into());
+            }
+            if intro.chars().count() > 400 {
+                e.insert("intro".into(), "Use at most 400 characters.".into());
+            }
+            json!({ "title": title, "intro": intro, "acceptReports": boolean(o, "acceptReports", &mut e) })
         }
         _ => {
             e.insert(
@@ -279,11 +356,62 @@ pub fn global(all: &Map<String, Value>) -> Global {
     }
 }
 
-pub fn retention_days(all: &Map<String, Value>) -> i64 {
-    section(all, "deletions")
-        .get("retentionDays")
-        .and_then(Value::as_i64)
-        .unwrap_or(RETENTION_DEFAULT)
+fn int(s: &Map<String, Value>, key: &str, or: i64) -> i64 {
+    s.get(key).and_then(Value::as_i64).unwrap_or(or)
+}
+
+/// What the limiter answers and keeps besides its decision.
+pub struct Limits {
+    pub headers: bool,
+    pub log: bool,
+    pub log_days: i64,
+    /// Refusals of one rule in an hour before the team hears of it.
+    pub alert_after: u64,
+    /// The rules count for DashApp's own portals too.
+    pub portals: bool,
+}
+
+pub fn limits(all: &Map<String, Value>) -> Limits {
+    let s = section(all, "rate-limits");
+    Limits {
+        headers: crate::clock::flag(s, "headers"),
+        log: crate::clock::flag(s, "logBlocks"),
+        log_days: int(s, "logDays", 30),
+        alert_after: int(s, "alertAfter", 10).unsigned_abs(),
+        portals: crate::clock::flag(s, "portals"),
+    }
+}
+
+/// How account deletions go: the days a request waits, the places to clear, and whether a due request with every
+/// place ticked closes by itself.
+pub struct Deletions {
+    pub retention_days: i64,
+    pub places: Vec<String>,
+    pub auto_complete: bool,
+}
+
+pub fn deletions(all: &Map<String, Value>) -> Deletions {
+    let s = section(all, "deletions");
+    Deletions {
+        retention_days: int(s, "retentionDays", RETENTION_DEFAULT),
+        places: crate::clock::list(s, "places"),
+        auto_complete: crate::clock::flag(s, "autoComplete"),
+    }
+}
+
+pub struct SignIns {
+    pub keep_days: i64,
+    pub log_days: i64,
+    pub exception_hours: i64,
+}
+
+pub fn sign_ins(all: &Map<String, Value>) -> SignIns {
+    let s = section(all, "sign-ins");
+    SignIns {
+        keep_days: int(s, "keepDays", KEEP_SIGN_INS),
+        log_days: int(s, "logDays", KEEP_LOOKS),
+        exception_hours: int(s, "exceptionHours", EXCEPTION_HOURS),
+    }
 }
 
 /// The backup schedule, and how many scheduled backups to keep.
@@ -332,7 +460,9 @@ mod tests {
             json!({ "retentionDays": 14, "stray": 1 }),
         );
         let all = merged(Some(&stored));
-        assert_eq!(retention_days(&all), 14);
+        assert_eq!(deletions(&all).retention_days, 14);
+        assert!(deletions(&all).places.is_empty() && !deletions(&all).auto_complete);
+        assert_eq!(sign_ins(&all).keep_days, KEEP_SIGN_INS);
         assert!(all["deletions"].get("stray").is_none());
         assert_eq!(all["authentication"]["jwtExpiresIn"], "7d");
         assert!(global(&all).enabled);
@@ -350,6 +480,32 @@ mod tests {
                 "Use a whole number of days from 1 to 365."
             );
         }
+    }
+
+    #[test]
+    fn places_are_named_once_and_needed_to_close_by_itself() {
+        let all = json!({ "retentionDays": 30, "places": ["Shop", "shop", " Mails "], "autoComplete": true });
+        assert_eq!(
+            check("deletions", &all).unwrap()["places"],
+            json!(["Shop", "Mails"])
+        );
+        let none = json!({ "retentionDays": 30, "autoComplete": true });
+        assert!(
+            check("deletions", &none)
+                .unwrap_err()
+                .contains_key("places")
+        );
+        let long = json!({ "retentionDays": 30, "places": ["x".repeat(61)] });
+        assert!(
+            check("deletions", &long)
+                .unwrap_err()
+                .contains_key("places")
+        );
+        let e = check(
+            "sign-ins",
+            &json!({ "keepDays": 1, "logDays": 1, "exceptionHours": 0 }),
+        );
+        assert_eq!(e.unwrap_err().len(), 3);
     }
 
     #[test]
@@ -381,7 +537,7 @@ mod tests {
     fn rate_limit_lists_take_addresses_and_ranges_only() {
         let ok = check(
             "rate-limits",
-            &json!({ "enabled": true, "allowIps": "10.0.0.1\n10.0.0.0/8, ::1", "blockIps": "", "defaultMessage": "Slow down" }),
+            &json!({ "enabled": true, "allowIps": "10.0.0.1\n10.0.0.0/8, ::1", "blockIps": "", "defaultMessage": "Slow down", "headers": true, "logDays": 7, "alertAfter": 3 }),
         )
         .unwrap();
         assert_eq!(ok["allowIps"], "10.0.0.1\n10.0.0.0/8\n::1");

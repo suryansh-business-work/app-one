@@ -45,4 +45,38 @@ describe('Bank changes, more', () => {
     expect(await screen.findByText('Revealing is turned off for this organization')).toBeInTheDocument();
     expect(screen.getByText('••••9999')).toBeInTheDocument();
   });
+
+  it('searches, filters by status and turns pages', async () => {
+    const api = mockApi({ [`GET ${M('bank-requests')}`]: { ...page([older]), total: 51 } });
+    open('/o/acme?status=approved');
+    const last = () => api.to(`GET ${M('bank-requests')}`).at(-1)!.query;
+    await userEvent.click(await screen.findByRole('button', { name: 'Go to next page' }));
+    await vi.waitFor(() => expect([last().get('f.status'), last().get('page')]).toEqual(['approved', '2']));
+    await userEvent.click(screen.getByLabelText('Status'));
+    await userEvent.click(screen.getByRole('option', { name: 'All' }));
+    await vi.waitFor(() => expect([last().get('f.status'), last().get('page')]).toEqual([null, '1']));
+    await userEvent.click(screen.getByLabelText('Status'));
+    await userEvent.click(screen.getByRole('option', { name: 'Declined' }));
+    await vi.waitFor(() => expect(last().get('f.status')).toBe('rejected'));
+    api.set(`GET ${M('bank-requests')}`, page([]));
+    await userEvent.type(screen.getByLabelText('Search by employee'), 'dev');
+    await vi.waitFor(() => expect(last().get('q')).toBe('dev'));
+    expect(await screen.findByText('No bank change matches.')).toBeInTheDocument();
+  });
+
+  it('opens a change from a link when it is not on the first page', async () => {
+    mockApi({ [`GET ${M('bank-requests')}`]: page([]), [`GET ${M('bank-requests')}/b5`]: waiting, [`GET ${M('employees')}`]: page([]) });
+    open('/o/acme?request=b5');
+    expect(await screen.findByRole('heading', { name: 'ravi@acme.com' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'All bank changes' }));
+    expect(await screen.findByText('No salary-account changes have been asked for.')).toBeInTheDocument();
+  });
+
+  it('says when a linked change is gone, and goes back', async () => {
+    mockApi({ [`GET ${M('bank-requests')}`]: page([]), [`GET ${M('bank-requests')}/b9`]: { status: 404, body: { error: 'No such record' } } });
+    open('/o/acme?request=b9');
+    expect(await screen.findByText('No such record')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'All bank changes' }));
+    expect(await screen.findByText('No salary-account changes have been asked for.')).toBeInTheDocument();
+  });
 });

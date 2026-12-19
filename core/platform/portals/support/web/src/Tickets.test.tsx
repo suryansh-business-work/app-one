@@ -2,37 +2,46 @@ import { formatDateTime } from '@dashapp/platform-ui';
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
-import { agent, API, M, page, ticket, ticketAnswer } from './fixtures.ts';
+import { describe, expect, it, vi } from 'vitest';
+import { agent, API, definition, lastQuery, rows, stubEvents, stubSound, stubUploads, T, ticket, ticketAnswer } from './fixtures.ts';
 import { Tickets } from './Tickets.tsx';
 
-const list = () => renderPage(<Tickets title="Tickets" />, { session: agent });
-const detail = () => renderPage(<Tickets title="Tickets" />, { session: agent, path: '/o/acme?ticket=t1' });
+const list = () => renderPage(<Tickets title="Tickets" />, { definition, session: agent });
+const detail = () => renderPage(<Tickets title="Tickets" />, { definition, session: agent, path: '/o/acme?ticket=t1' });
+
+const staff = { items: [{ email: 'agent@acme.com', name: 'Asha Agent', role: 'member' }, { email: 'sam@acme.com', name: 'Sam Rao', role: 'member' }] };
 
 describe('Tickets queue', () => {
   it('lists tickets and filters to the signed-in agent', async () => {
-    const api = mockApi({ [`GET ${M('tickets')}`]: page([ticket]) });
+    const api = mockApi({ [T('tickets')]: rows([ticket]) });
     list();
     expect(await screen.findByText('ST-ABC123')).toBeInTheDocument();
     expect(screen.getByText('Asha')).toBeInTheDocument();
     expect(screen.getByText('Unassigned')).toBeInTheDocument();
+    expect(lastQuery(api, 'tickets')).toEqual({ q: '', page: 1, pageSize: 25, filters: [], urgentFirst: false, sort: 'createdAt', dir: 'desc' });
     await userEvent.click(screen.getByRole('button', { name: 'Assigned to me' }));
-    const last = api.to(`GET ${M('tickets')}`).at(-1);
-    expect(last?.query.get('f.assignee')).toBe('agent@acme.com');
+    await waitFor(() => expect(lastQuery(api, 'tickets').filters).toEqual([{ field: 'assignee', op: 'eq', value: 'agent@acme.com' }]));
+    await userEvent.click(screen.getByLabelText('Urgent and overdue first'));
+    await waitFor(() => expect(lastQuery(api, 'tickets').urgentFirst).toBe(true));
+    await userEvent.click(screen.getByRole('button', { name: 'Assigned to me' })); // already on: nothing changes
+    await userEvent.click(screen.getByRole('button', { name: 'All' }));
+    await userEvent.click(screen.getByLabelText('Status'));
+    await userEvent.click(screen.getByRole('option', { name: 'Waiting on customer' }));
+    await waitFor(() => expect(lastQuery(api, 'tickets').filters).toEqual([{ field: 'status', op: 'eq', value: 'waiting-on-customer' }]));
   });
 
   it('shows a failed load with a retry, and says so when nothing matches', async () => {
-    const api = mockApi({ [`GET ${M('tickets')}`]: { status: 500, body: { error: 'Database down' } } });
+    const api = mockApi({ [T('tickets')]: { status: 500, body: { error: 'Database down' } } });
     list();
     expect(await screen.findByText('Database down')).toBeInTheDocument();
-    api.set(`GET ${M('tickets')}`, page([]));
+    api.set(T('tickets'), rows([]));
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByText('No tickets match.')).toBeInTheDocument();
   });
 
   it('checks a new ticket, sends it and opens it', async () => {
     const api = mockApi({
-      [`GET ${M('tickets')}`]: page([]),
+      [T('tickets')]: rows([]),
       [`POST ${API}/tickets`]: { ticket },
       [`GET ${API}/tickets/t1`]: ticketAnswer(),
     });
@@ -43,7 +52,7 @@ describe('Tickets queue', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Open ticket' }));
     expect(await within(dialog).findByText('Subject is required')).toBeInTheDocument();
     expect(within(dialog).getByText('Message is required')).toBeInTheDocument();
-    expect(within(dialog).getByText('Enter a valid email')).toBeInTheDocument();
+    expect(within(dialog).getByText('Enter a valid email address')).toBeInTheDocument();
     expect(api.to(`POST ${API}/tickets`)).toHaveLength(0);
     await userEvent.type(within(dialog).getByLabelText('Subject'), 'Refund not received');
     await userEvent.clear(within(dialog).getByLabelText('Customer email'));
@@ -53,7 +62,7 @@ describe('Tickets queue', () => {
     expect(await screen.findByText('ST-ABC123 · Refund not received')).toBeInTheDocument();
     expect(api.to(`POST ${API}/tickets`)[0]?.body).toEqual({
       subject: 'Refund not received', customer: '', email: 'asha@example.com', phone: '', channel: 'email', category: 'question', priority: 'medium',
-      description: 'I was charged twice.', assignee: '',
+      description: 'I was charged twice.', assignee: '', attachments: [],
     });
   }, 20000);
 });
@@ -65,7 +74,9 @@ describe('Ticket page', () => {
     expect(await screen.findByText('I was charged twice.')).toBeInTheDocument();
     expect(screen.getByText(/internal note/)).toBeInTheDocument();
     expect(screen.getAllByText('On track')).toHaveLength(2);
-    expect(screen.getByRole('link', { name: 'Transcript' })).toHaveAttribute('href', `${API}/tickets/t1/transcript`);
+    await userEvent.click(screen.getByRole('button', { name: 'Transcript' }));
+    expect(screen.getByRole('menuitem', { name: 'Word file' })).toHaveAttribute('href', `${API}/tickets/t1/transcript?format=docx`);
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
     expect(screen.queryByRole('button', { name: 'Reopen' })).not.toBeInTheDocument();
   });
 
@@ -84,7 +95,7 @@ describe('Ticket page', () => {
     await userEvent.type(screen.getByLabelText('Note'), 'Escalated to billing.');
     await userEvent.click(screen.getByRole('button', { name: 'Add note' }));
     const sent = api.to(`POST ${API}/tickets/t1/replies`).map((c) => c.body);
-    expect(sent).toEqual([{ body: 'We are on it.', role: 'agent' }, { body: 'Escalated to billing.', role: 'note' }]);
+    expect(sent).toEqual([{ body: 'We are on it.', role: 'agent', attachments: [] }, { body: 'Escalated to billing.', role: 'note', attachments: [] }]);
   });
 
   it('assigns to me and shows a refused change', async () => {
@@ -135,29 +146,28 @@ describe('Ticket page', () => {
 });
 
 describe('Tickets queue, more', () => {
-  it('shows bare tickets, searches, and opens a ticket from the row or the subject', async () => {
+  it('shows bare tickets, searches, and opens a ticket from its row', async () => {
     const byEmail = record({ subject: 'By email only', email: 'kiran@example.com', status: 'open', priority: 'low' }, { id: 't1' });
     const nobody = record({ subject: 'Nobody', status: 'open', priority: 'p9', assignee: 'sam@acme.com' }, { id: 't2' });
-    const api = mockApi({ [`GET ${M('tickets')}`]: page([byEmail, nobody]), [`GET ${API}/tickets/t1`]: ticketAnswer() });
+    const api = mockApi({ [T('tickets')]: rows([byEmail, nobody]), [`GET ${API}/tickets/t1`]: ticketAnswer() });
     list();
-    const first = (await screen.findByRole('button', { name: 'By email only' })).closest('tr')!;
+    const first = await screen.findByLabelText('Open By email only');
     expect(within(first).getByText('kiran@example.com')).toBeInTheDocument();
-    expect(within(first).getAllByText('—')).toHaveLength(2);
-    const second = screen.getByRole('button', { name: 'Nobody' }).closest('tr')!;
-    expect(within(second).getAllByText('—')).toHaveLength(3);
+    expect(within(first).getAllByText('—')).toHaveLength(3); // number, channel, last message
+    const second = screen.getByLabelText('Open Nobody');
+    expect(within(second).getAllByText('—')).toHaveLength(4);
     expect(within(second).getByText('sam@acme.com')).toBeInTheDocument();
     expect(within(second).getByText('P9')).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Search'), { target: { value: 'kiran' } });
-    await waitFor(() => expect(api.to(`GET ${M('tickets')}`).at(-1)?.query.get('q')).toBe('kiran'));
-    await userEvent.click(within(screen.getByRole('button', { name: 'By email only' }).closest('tr')!).getByText('kiran@example.com'));
+    fireEvent.change(screen.getByLabelText('Subject, customer or email'), { target: { value: 'kiran' } });
+    await waitFor(() => expect(lastQuery(api, 'tickets').q).toBe('kiran'));
+    await userEvent.click(within(screen.getByLabelText('Open By email only')).getByText('kiran@example.com'));
     expect(await screen.findByText('ST-ABC123 · Refund not received')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: '← All tickets' }));
-    await userEvent.click(await screen.findByRole('button', { name: 'By email only' }));
-    expect(await screen.findByText('ST-ABC123 · Refund not received')).toBeInTheDocument();
+    expect(await screen.findByLabelText('Open By email only')).toBeInTheDocument();
   });
 
   it('closes the new ticket form on Cancel', async () => {
-    mockApi({ [`GET ${M('tickets')}`]: page([]) });
+    mockApi({ [T('tickets')]: rows([]) });
     list();
     await userEvent.click(await screen.findByRole('button', { name: 'New ticket' }));
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
@@ -218,10 +228,12 @@ describe('Ticket page, more', () => {
     const api = mockApi({
       [`GET ${API}/tickets/t1`]: ticketAnswer({}, { assignee: 'agent@acme.com' }),
       [`POST ${API}/tickets/t1/status`]: ticketAnswer({}, { assignee: 'agent@acme.com', status: 'resolved' }),
+      'GET /api/o/acme/staff': staff,
       [`POST ${API}/tickets/t1/triage`]: ({ body }: { body: unknown }) => ticketAnswer({}, { assignee: 'agent@acme.com', ...(body as Record<string, unknown>) }),
     });
     detail();
-    expect(await screen.findByLabelText('Assignee')).toHaveValue('agent@acme.com');
+    const assignee = await screen.findByRole('combobox', { name: 'Assignee' });
+    await waitFor(() => expect(assignee).toHaveValue('Asha Agent'));
     expect(screen.queryByRole('button', { name: 'Assign to me' })).not.toBeInTheDocument();
     await userEvent.click(screen.getByLabelText('Status'));
     await userEvent.click(await screen.findByRole('option', { name: 'Resolved' }));
@@ -232,15 +244,17 @@ describe('Ticket page, more', () => {
     await userEvent.click(screen.getByLabelText('Category'));
     await userEvent.click(await screen.findByRole('option', { name: 'Safety' }));
     await waitFor(() => expect(api.to(`POST ${API}/tickets/t1/triage`)).toHaveLength(2));
-    await userEvent.click(screen.getByRole('button', { name: 'Assign' }));
+    await userEvent.click(assignee);
+    await userEvent.click(await screen.findByRole('option', { name: /Sam Rao/ }));
     await waitFor(() => expect(api.to(`POST ${API}/tickets/t1/triage`)).toHaveLength(3));
-    fireEvent.change(screen.getByLabelText('Assignee'), { target: { value: 'sam@acme.com' } });
-    await userEvent.click(screen.getByRole('button', { name: 'Assign' }));
     expect(await screen.findByRole('button', { name: 'Assign to me' })).toBeInTheDocument();
-    expect(screen.getByLabelText('Assignee')).toHaveValue('sam@acme.com');
+    await waitFor(() => expect(assignee).toHaveValue('Sam Rao'));
+    await userEvent.hover(assignee);
+    await userEvent.click(screen.getByLabelText('Clear'));
+    await waitFor(() => expect(api.to(`POST ${API}/tickets/t1/triage`)).toHaveLength(4));
     expect(api.to(`POST ${API}/tickets/t1/status`)[0]?.body).toEqual({ status: 'resolved' });
     expect(api.to(`POST ${API}/tickets/t1/triage`).map((c) => c.body)).toEqual([
-      { priority: 'urgent' }, { category: 'safety' }, { assignee: 'agent@acme.com' }, { assignee: 'sam@acme.com' },
+      { priority: 'urgent' }, { category: 'safety' }, { assignee: 'sam@acme.com' }, { assignee: '' },
     ]);
   }, 20000);
 
@@ -274,4 +288,209 @@ describe('Ticket page, more', () => {
     expect(await screen.findByText('5/5 · Great')).toBeInTheDocument();
     expect(api.to(`POST ${API}/tickets/t1/feedback`)[0]?.body).toEqual({ rating: 5, comment: 'Great' });
   }, 20000);
+});
+
+describe('Many tickets at once', () => {
+  const two = [ticket, record({ ticketNo: 'ST-2', subject: 'Late order', status: 'open', priority: 'low' }, { id: 't2' })];
+  const BULK = `POST ${API}/tickets/bulk`;
+
+  it('changes the ticked tickets and says which could not be changed', async () => {
+    const api = mockApi({ [T('tickets')]: rows(two), [BULK]: { changed: 1, failed: [{ id: 't2', error: 'Deleted' }] }, 'GET /api/o/acme/staff': staff });
+    list();
+    await userEvent.click(await screen.findByLabelText('Select all rows on this page'));
+    await userEvent.click(screen.getByRole('button', { name: 'Change…' }));
+    const dialog = screen.getByRole('dialog', { name: 'Change 2 tickets' });
+    expect(within(dialog).getByRole('button', { name: 'Change' })).toBeDisabled();
+    await userEvent.click(within(dialog).getByLabelText('Status'));
+    await userEvent.click(screen.getByRole('option', { name: 'Resolved' }));
+    await userEvent.click(within(dialog).getByLabelText('Priority'));
+    await userEvent.click(screen.getByRole('option', { name: 'High' }));
+    await userEvent.click(within(dialog).getByRole('combobox', { name: 'Assign to' }));
+    await userEvent.click(await screen.findByRole('option', { name: /Sam Rao/ }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Change' }));
+    expect(await screen.findByText('1 ticket changed, 1 could not be: Deleted')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(BULK)[0]?.body).toEqual({ selection: { ids: ['t1', 't2'] }, change: { status: 'resolved', priority: 'high', assignee: 'sam@acme.com' } });
+    expect(api.to(T('tickets')).length).toBeGreaterThan(1);
+  }, 20000);
+
+  it('changes only the assignee', async () => {
+    const api = mockApi({ [T('tickets')]: rows(two), [BULK]: { changed: 1, failed: [] }, 'GET /api/o/acme/staff': staff });
+    list();
+    await userEvent.click(await screen.findByLabelText('Select Late order'));
+    await userEvent.click(screen.getByRole('button', { name: 'Change…' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('combobox', { name: 'Assign to' }));
+    await userEvent.click(await screen.findByRole('option', { name: /Sam Rao/ }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Change' }));
+    expect(await screen.findByText('1 ticket changed.')).toBeInTheDocument();
+    expect(api.to(BULK)[0]?.body).toEqual({ selection: { ids: ['t2'] }, change: { assignee: 'sam@acme.com' } });
+  });
+
+  it('clears a chosen assignee, and closes the dialog on Cancel', async () => {
+    const api = mockApi({ [T('tickets')]: rows(two), [BULK]: { changed: 1, failed: [] }, 'GET /api/o/acme/staff': staff });
+    list();
+    await userEvent.click(await screen.findByLabelText('Select Late order'));
+    await userEvent.click(screen.getByRole('button', { name: 'Change…' }));
+    const dialog = screen.getByRole('dialog', { name: 'Change 1 ticket' });
+    await userEvent.click(within(dialog).getByRole('combobox', { name: 'Assign to' }));
+    await userEvent.click(await screen.findByRole('option', { name: /Sam Rao/ }));
+    expect(within(dialog).getByRole('button', { name: 'Change' })).toBeEnabled();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Clear' }));
+    expect(within(dialog).getByRole('button', { name: 'Change' })).toBeDisabled();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    // The ticks stay: the next change takes the same ticket.
+    await userEvent.click(screen.getByRole('button', { name: 'Change…' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByLabelText('Status'));
+    await userEvent.click(screen.getByRole('option', { name: 'Closed' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Change' }));
+    await waitFor(() => expect(api.to(BULK)[0]?.body).toEqual({ selection: { ids: ['t2'] }, change: { status: 'closed' } }));
+  });
+
+  it('takes every matching ticket, or rows by number, with one question', async () => {
+    const api = mockApi({ [T('tickets')]: rows(two, 40), [BULK]: { changed: 40, failed: [] } });
+    list();
+    await userEvent.click(await screen.findByLabelText('Select all rows on this page'));
+    await userEvent.click(screen.getByRole('button', { name: 'Select all 40 matching' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Assign to me' }));
+    const question = await screen.findByRole('dialog');
+    expect(within(question).getByText('Assign 40 tickets to you?')).toBeInTheDocument();
+    await userEvent.click(within(question).getByRole('button', { name: 'Assign to me' }));
+    expect(await screen.findByText('40 tickets changed.')).toBeInTheDocument();
+    const query = { q: '', page: 1, pageSize: 25, filters: [], urgentFirst: false, sort: 'createdAt', dir: 'desc' };
+    expect(api.to(BULK)[0]?.body).toEqual({ selection: { query }, change: { assignee: 'agent@acme.com' } });
+
+    api.set(BULK, { changed: 0, failed: [{ id: 't1', error: 'Closed' }] });
+    await userEvent.click(await screen.findByRole('button', { name: 'Select rows by number…' }));
+    const pick = screen.getByRole('dialog', { name: 'Select rows' });
+    fireEvent.change(within(pick).getByLabelText('From row'), { target: { value: '2' } });
+    fireEvent.change(within(pick).getByLabelText('To row'), { target: { value: '30' } });
+    await userEvent.click(within(pick).getByRole('button', { name: 'Select' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Assign to me' }));
+    await userEvent.click(within(await screen.findByRole('dialog', { name: 'Assign 29 tickets to you?' })).getByRole('button', { name: 'Assign to me' }));
+    expect(await screen.findByText('0 tickets changed, 1 could not be: Closed')).toBeInTheDocument();
+    expect(api.to(BULK)[1]?.body).toEqual({ selection: { query, from: 2, to: 30 }, change: { assignee: 'agent@acme.com' } });
+  }, 20000);
+});
+
+describe('Tickets, live and with files', () => {
+  const photo = { id: 'f1', name: 'crack.png', mime: 'image/png', size: 10 };
+  const add = (box: HTMLElement) => fireEvent.change(within(box).getByLabelText('Upload Files'), { target: { files: [new File(['x'], 'crack.png', { type: 'image/png' })] } });
+
+  it('says and plays it when a ticket is given to you', async () => {
+    const send = stubEvents();
+    const sound = stubSound();
+    mockApi({ [T('tickets')]: rows([]) });
+    list();
+    await screen.findByText('No tickets match.');
+    send('support.assigned', { ticket: 't1', ticketNo: 'ST-ABC123', subject: 'Refund not received', by: 'owner@acme.com' });
+    expect(await screen.findByText('owner@acme.com gave you ticket ST-ABC123: Refund not received')).toBeInTheDocument();
+    expect(sound).toEqual({ count: 1, closed: 1 });
+  });
+
+  it('shows a new ticket in the queue by itself, even one without a subject', async () => {
+    const send = stubEvents();
+    const api = mockApi({ [T('tickets')]: rows([]), [`GET ${API}/tickets/t7`]: ticketAnswer() });
+    list();
+    await screen.findByText('No tickets match.');
+    api.set(T('tickets'), rows([record({ ticketNo: 'ST-7', status: 'open' }, { id: 't7' })]));
+    send('record', { module: 'tickets', id: 't7', action: 'created' });
+    expect(await screen.findByLabelText('Open t7')).toBeInTheDocument();
+  });
+
+  it('shows a new message of the open ticket by itself', async () => {
+    const send = stubEvents();
+    const api = mockApi({ [`GET ${API}/tickets/t1`]: ticketAnswer() });
+    detail();
+    await screen.findByText('I was charged twice.');
+    api.set(`GET ${API}/tickets/t1`, ticketAnswer({ replies: [record({ author: 'Asha', role: 'customer', body: 'Any news?' }, { id: 'r9' })] }));
+    send('record', { module: 'tickets', id: 'other', action: 'updated' });
+    send('record', { module: 'ticket-replies', id: 'r9', action: 'created' });
+    expect(await screen.findByText('Any news?')).toBeInTheDocument();
+    expect(api.to(`GET ${API}/tickets/t1`)).toHaveLength(2);
+  });
+
+  it('sends a reply of only a file, and shows the files of a message', async () => {
+    const sent = stubUploads(photo);
+    const api = mockApi({
+      [`GET ${API}/tickets/t1`]: ticketAnswer(),
+      [`POST ${API}/tickets/t1/replies`]: ticketAnswer({ replies: [record({ author: 'agent@acme.com', role: 'agent', body: '', attachments: [photo] }, { id: 'r3' })] }),
+    });
+    detail();
+    add((await screen.findByRole('button', { name: 'Send reply' })).closest('form') ?? document.body);
+    await screen.findByText('crack.png');
+    expect(sent[0]).toBe('/api/o/acme/files?module=ticket-replies&field=attachments');
+    await userEvent.click(screen.getByRole('button', { name: 'Send reply' }));
+    expect(await screen.findByRole('img', { name: 'crack.png' })).toBeInTheDocument();
+    expect(api.to(`POST ${API}/tickets/t1/replies`)[0]?.body).toEqual({ body: '', role: 'agent', attachments: [photo] });
+  });
+
+  it('opens a ticket with a file and an assignee', async () => {
+    stubUploads(photo);
+    const api = mockApi({ [T('tickets')]: rows([]), [`POST ${API}/tickets`]: { ticket }, [`GET ${API}/tickets/t1`]: ticketAnswer(), 'GET /api/o/acme/staff': staff });
+    list();
+    await userEvent.click(await screen.findByRole('button', { name: 'New ticket' }));
+    const dialog = screen.getByRole('dialog');
+    for (const [label, value] of [['Subject', 'Crack'], ['Customer email', 'asha@example.com'], ['Message', 'See the photo']] as const) fireEvent.change(within(dialog).getByLabelText(label), { target: { value } });
+    add(dialog);
+    await within(dialog).findByText('crack.png');
+    const assign = within(dialog).getByRole('combobox', { name: 'Assign to' });
+    await userEvent.click(assign);
+    await userEvent.click(await screen.findByRole('option', { name: /Sam Rao/ }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Clear' }));
+    await userEvent.click(assign);
+    await userEvent.click(await screen.findByRole('option', { name: /Sam Rao/ }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Open ticket' }));
+    await waitFor(() => expect(api.to(`POST ${API}/tickets`)).toHaveLength(1));
+    expect(api.to(`POST ${API}/tickets`)[0]?.body).toMatchObject({ subject: 'Crack', assignee: 'sam@acme.com', attachments: [photo] });
+  }, 20000);
+
+  it('copies the rating link of a closed ticket, or says why not', async () => {
+    const LINK = `POST ${API}/tickets/t1/rating-link`;
+    const api = mockApi({ [`GET ${API}/tickets/t1`]: ticketAnswer({}, { status: 'closed' }), [LINK]: { url: 'https://support.example.com/s/abc' } });
+    detail();
+    const button = await screen.findByRole('button', { name: 'Copy rating link' });
+    const writeText = vi.fn(async () => undefined);
+    vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText } } }));
+    fireEvent.click(button);
+    expect(await screen.findByText('The rating link is copied. The customer can use it once.')).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledWith('https://support.example.com/s/abc');
+    api.set(LINK, { status: 503, body: { error: 'Links are down' } });
+    fireEvent.click(button);
+    expect(await screen.findByText('Links are down')).toBeInTheDocument();
+  });
+
+  it('shows which replies the customer read', async () => {
+    const at = (id: string, role: string, createdAt: string) => record({ ticket: 't1', author: 'agent@acme.com', role, body: id }, { id, createdAt });
+    mockApi({
+      [`GET ${API}/tickets/t1`]: ticketAnswer({ replies: [at('first', 'agent', '2026-12-10T10:00:00Z'), at('note', 'note', '2026-12-10T10:00:00Z'), at('late', 'agent', '2026-12-12T10:00:00Z')] }, { customerReadAt: '2026-12-11T10:00:00Z' }),
+    });
+    detail();
+    expect(await screen.findByText('first')).toBeInTheDocument();
+    expect(screen.getAllByText(/ · Read$/)).toHaveLength(1);
+  });
+
+  it('follows the payment a ticket is about, and takes it off', async () => {
+    const PAY = `PUT ${API}/tickets/t1/payment`;
+    const api = mockApi({ [`GET ${API}/tickets/t1`]: ticketAnswer(), [PAY]: ticketAnswer({}, { paymentRef: 'RF-7' }) });
+    detail();
+    const field = await screen.findByLabelText('Payment, refund or order');
+    expect(screen.queryByRole('button', { name: 'Follow this payment' })).not.toBeInTheDocument();
+    fireEvent.change(field, { target: { value: ' RF-7 ' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Follow this payment' }));
+    expect(await screen.findByText('Not heard yet')).toBeInTheDocument();
+    expect(screen.getByLabelText('Payment, refund or order')).toHaveValue('RF-7');
+    api.set(PAY, ticketAnswer());
+    fireEvent.change(screen.getByLabelText('Payment, refund or order'), { target: { value: '' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Take it off' }));
+    await waitFor(() => expect(screen.queryByText('Not heard yet')).not.toBeInTheDocument());
+    expect(api.to(PAY).map((c) => c.body)).toEqual([{ reference: 'RF-7' }, { reference: '' }]);
+  });
+
+  it('shows how the payment stands', async () => {
+    mockApi({ [`GET ${API}/tickets/t1`]: ticketAnswer({}, { paymentRef: 'RF-7', paymentStatus: 'refund-processing' }) });
+    detail();
+    expect(await screen.findByText('Refund on its way')).toBeInTheDocument();
+  });
 });

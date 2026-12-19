@@ -14,7 +14,7 @@ pub fn supported(id: &str) -> bool {
     )
 }
 
-async fn call(req: reqwest::RequestBuilder) -> Result<Value, String> {
+async fn call(req: crate::http::Req) -> Result<Value, String> {
     json_or_error(req.send().await.map_err(|e| e.to_string())?).await
 }
 

@@ -1,0 +1,876 @@
+[
+ {
+  "id": "lead-follow-up",
+  "name": "Follow up a new lead",
+  "description": "When an important lead arrives, AI writes a first email, a colleague checks it, it is sent, and a reminder to call is set for two days later.",
+  "goal": "Every important lead hears from us the same day.",
+  "category": "sales",
+  "needs": [
+   "An email connection in Integrations",
+   "An AI connection in Integrations"
+  ],
+  "drawing": {
+   "nodes": [
+    {
+     "id": "start",
+     "kind": "start",
+     "title": "",
+     "config": {}
+    },
+    {
+     "id": "write",
+     "kind": "ai_write",
+     "title": "Write the email",
+     "config": {
+      "prompt": "Write a short, friendly first email to {{event.values.name}} of {{event.values.company | default: their business}}. They are in {{event.values.city | default: an unknown city}}. Thank them for their interest, ask one good question about what they need and offer a short call. At most 120 words. Sign as the team.",
+      "rules": "Plain text. No subject line. Promise nothing."
+     }
+    },
+    {
+     "id": "check",
+     "kind": "approval",
+     "title": "Check the email",
+     "config": {
+      "title": "Send this email to {{event.values.name}}?",
+      "message": "{{steps.write.text}}",
+      "expiresHours": 48
+     }
+    },
+    {
+     "id": "send",
+     "kind": "send_message",
+     "title": "Send it",
+     "config": {
+      "channel": "email",
+      "to": "{{event.values.email}}",
+      "subject": "Thank you for your interest",
+      "body": "{{steps.write.text}}",
+      "retries": 2
+     }
+    },
+    {
+     "id": "remind",
+     "kind": "change_record",
+     "title": "Remind to call",
+     "config": {
+      "portal": "crm",
+      "module": "reminders",
+      "action": "create",
+      "title": "Call {{event.values.name}}",
+      "values": [
+       {
+        "key": "title",
+        "value": "Call {{event.values.name}}"
+       },
+       {
+        "key": "dueAt",
+        "value": "{{now | plus_days: 2}}"
+       },
+       {
+        "key": "status",
+        "value": "pending"
+       },
+       {
+        "key": "notes",
+        "value": "An email went out on {{today}}. Phone: {{event.values.phone | default: not known}}"
+       }
+      ]
+     }
+    }
+   ],
+   "edges": [
+    {
+     "from": "start",
+     "exit": "next",
+     "to": "write"
+    },
+    {
+     "from": "write",
+     "exit": "next",
+     "to": "check"
+    },
+    {
+     "from": "check",
+     "exit": "approved",
+     "to": "send"
+    },
+    {
+     "from": "send",
+     "exit": "next",
+     "to": "remind"
+    }
+   ],
+   "starts": {
+    "events": [
+     {
+      "event": "crm.leads.created",
+      "match": "all",
+      "rules": [
+       {
+        "left": "priority",
+        "op": "equals",
+        "right": "high"
+       },
+       {
+        "left": "email",
+        "op": "not_empty",
+        "right": ""
+       },
+       {
+        "left": "doNotContact",
+        "op": "is_false",
+        "right": ""
+       }
+      ],
+      "once": true
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": "ticket-triage",
+  "name": "Spot urgent tickets",
+  "description": "AI reads every new support ticket and decides whether it is urgent, a fault in the software, or can wait. Urgent ones reach the team at once, faults become a Tech issue.",
+  "goal": "Nothing urgent waits in the queue.",
+  "category": "support",
+  "needs": [
+   "An AI connection in Integrations",
+   "An email connection in Integrations"
+  ],
+  "drawing": {
+   "nodes": [
+    {
+     "id": "start",
+     "kind": "start",
+     "title": "",
+     "config": {}
+    },
+    {
+     "id": "read",
+     "kind": "ai_decide",
+     "title": "How urgent is it?",
+     "config": {
+      "question": "How should we treat this support ticket?",
+      "context": "Subject: {{event.values.subject}}\nCategory: {{event.values.category}}\nMessage: {{event.values.description}}",
+      "options": [
+       {
+        "key": "urgent",
+        "label": "Urgent",
+        "when": "the customer cannot work, loses money or is very angry"
+       },
+       {
+        "key": "fault",
+        "label": "A fault",
+        "when": "something in the software is broken"
+       },
+       {
+        "key": "normal",
+        "label": "Can wait",
+        "when": "anything else"
+       }
+      ],
+      "minConfidence": 60
+     }
+    },
+    {
+     "id": "tell",
+     "kind": "notify",
+     "title": "Tell the team",
+     "config": {
+      "subject": "Urgent ticket: {{event.values.subject}}",
+      "message": "{{event.values.customer}} wrote:\n\n{{event.values.description}}\n\nWhy it is urgent: {{steps.read.reason}}"
+     }
+    },
+    {
+     "id": "issue",
+     "kind": "change_record",
+     "title": "Open a Tech issue",
+     "config": {
+      "portal": "tech",
+      "module": "issues",
+      "action": "create",
+      "title": "{{event.values.subject}}",
+      "values": [
+       {
+        "key": "title",
+        "value": "{{event.values.subject}}"
+       },
+       {
+        "key": "type",
+        "value": "bug"
+       },
+       {
+        "key": "priority",
+        "value": "high"
+       },
+       {
+        "key": "status",
+        "value": "backlog"
+       },
+       {
+        "key": "reportedBy",
+        "value": "Support ticket {{event.values.ticketNo}}"
+       },
+       {
+        "key": "description",
+        "value": "{{event.values.description}}"
+       }
+      ]
+     }
+    }
+   ],
+   "edges": [
+    {
+     "from": "start",
+     "exit": "next",
+     "to": "read"
+    },
+    {
+     "from": "read",
+     "exit": "urgent",
+     "to": "tell"
+    },
+    {
+     "from": "read",
+     "exit": "fault",
+     "to": "issue"
+    }
+   ],
+   "starts": {
+    "events": [
+     {
+      "event": "support.tickets.created",
+      "match": "all",
+      "rules": [],
+      "once": true
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": "invoice-overdue",
+  "name": "Chase an overdue invoice",
+  "description": "When an invoice becomes overdue, a reminder to call the customer is set for tomorrow and the owner of this workflow is told.",
+  "goal": "Overdue money is asked for within a day.",
+  "category": "finance",
+  "needs": [
+   "An email connection in Integrations"
+  ],
+  "drawing": {
+   "nodes": [
+    {
+     "id": "start",
+     "kind": "start",
+     "title": "",
+     "config": {}
+    },
+    {
+     "id": "remind",
+     "kind": "change_record",
+     "title": "Remind to call",
+     "config": {
+      "portal": "crm",
+      "module": "reminders",
+      "action": "create",
+      "title": "Invoice {{event.values.number}}",
+      "values": [
+       {
+        "key": "title",
+        "value": "Ask {{event.values.customer}} about invoice {{event.values.number}}"
+       },
+       {
+        "key": "dueAt",
+        "value": "{{now | plus_days: 1}}"
+       },
+       {
+        "key": "status",
+        "value": "pending"
+       },
+       {
+        "key": "notes",
+        "value": "Amount {{event.values.amount}}, due {{event.values.dueDate}}."
+       }
+      ]
+     }
+    },
+    {
+     "id": "tell",
+     "kind": "notify",
+     "title": "Tell the owner",
+     "config": {
+      "subject": "Overdue: {{event.values.customer}}",
+      "message": "Invoice {{event.values.number}} of {{event.values.amount}} was due on {{event.values.dueDate}}. A reminder to call is set for tomorrow."
+     }
+    }
+   ],
+   "edges": [
+    {
+     "from": "start",
+     "exit": "next",
+     "to": "remind"
+    },
+    {
+     "from": "remind",
+     "exit": "next",
+     "to": "tell"
+    }
+   ],
+   "starts": {
+    "events": [
+     {
+      "event": "finance.invoices.updated",
+      "match": "all",
+      "rules": [
+       {
+        "left": "status",
+        "op": "changed",
+        "right": ""
+       },
+       {
+        "left": "status",
+        "op": "equals",
+        "right": "overdue"
+       }
+      ],
+      "once": false
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": "expense-approval",
+  "name": "Approve expense claims",
+  "description": "Small claims are approved by themselves; for larger ones a person is asked. Set the limit in the condition.",
+  "goal": "Small expenses never wait; large ones are always looked at.",
+  "category": "finance",
+  "needs": [
+   "Set the amount your team may spend without asking"
+  ],
+  "drawing": {
+   "nodes": [
+    {
+     "id": "start",
+     "kind": "start",
+     "title": "",
+     "config": {}
+    },
+    {
+     "id": "size",
+     "kind": "condition",
+     "title": "Small enough?",
+     "config": {
+      "match": "all",
+      "rules": [
+       {
+        "left": "{{event.values.amount}}",
+        "op": "lte",
+        "right": "1000"
+       }
+      ]
+     }
+    },
+    {
+     "id": "ask",
+     "kind": "approval",
+     "title": "Ask a person",
+     "config": {
+      "title": "Approve {{event.values.amount}} for {{event.values.employee}}?",
+      "message": "{{event.values.description}}\nCategory: {{event.values.category}}\nDate: {{event.values.date}}\nReceipt: {{event.values.receipt | default: none}}"
+     }
+    },
+    {
+     "id": "yes",
+     "kind": "merge",
+     "title": "Approved",
+     "config": {
+      "wait": "any"
+     }
+    },
+    {
+     "id": "approve",
+     "kind": "change_record",
+     "title": "Approve the claim",
+     "config": {
+      "portal": "employee",
+      "module": "expense-claims",
+      "action": "update",
+      "record": "{{event.id}}",
+      "values": [
+       {
+        "key": "status",
+        "value": "approved"
+       }
+      ]
+     }
+    },
+    {
+     "id": "reject",
+     "kind": "change_record",
+     "title": "Reject the claim",
+     "config": {
+      "portal": "employee",
+      "module": "expense-claims",
+      "action": "update",
+      "record": "{{event.id}}",
+      "values": [
+       {
+        "key": "status",
+        "value": "rejected"
+       },
+       {
+        "key": "notes",
+        "value": "{{steps.ask.comment}}"
+       }
+      ]
+     }
+    }
+   ],
+   "edges": [
+    {
+     "from": "start",
+     "exit": "next",
+     "to": "size"
+    },
+    {
+     "from": "size",
+     "exit": "yes",
+     "to": "yes"
+    },
+    {
+     "from": "size",
+     "exit": "no",
+     "to": "ask"
+    },
+    {
+     "from": "ask",
+     "exit": "approved",
+     "to": "yes"
+    },
+    {
+     "from": "yes",
+     "exit": "next",
+     "to": "approve"
+    },
+    {
+     "from": "ask",
+     "exit": "rejected",
+     "to": "reject"
+    }
+   ],
+   "starts": {
+    "events": [
+     {
+      "event": "employee.expense-claims.created",
+      "match": "all",
+      "rules": [
+       {
+        "left": "status",
+        "op": "equals",
+        "right": "submitted"
+       }
+      ],
+      "once": true
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": "job-application",
+  "name": "Sort job applications",
+  "description": "AI compares every application with what you look for. Good ones are shortlisted, and every applicant gets a thank-you.",
+  "goal": "Every applicant hears from us, and good ones are found fast.",
+  "category": "people",
+  "needs": [
+   "Write what you look for in the AI step",
+   "An AI and an email connection in Integrations"
+  ],
+  "drawing": {
+   "nodes": [
+    {
+     "id": "start",
+     "kind": "start",
+     "title": "",
+     "config": {}
+    },
+    {
+     "id": "thank",
+     "kind": "send_message",
+     "title": "Thank them",
+     "config": {
+      "channel": "email",
+      "to": "{{event.values.email}}",
+      "subject": "We received your application",
+      "body": "Hello {{event.values.name}},\n\nThank you for applying as {{event.values.role}}. We read every application and will come back to you.",
+      "onError": "continue"
+     }
+    },
+    {
+     "id": "fit",
+     "kind": "ai_decide",
+     "title": "Is it a fit?",
+     "config": {
+      "question": "Should we talk to this applicant for the role {{event.values.role}}? We look for people who write clearly and have done similar work.",
+      "context": "{{event.values.coverNote}}\nPortfolio: {{event.values.portfolioUrl}}",
+      "options": [
+       {
+        "key": "shortlist",
+        "label": "Shortlist",
+        "when": "the note shows similar work or clear skill"
+       },
+       {
+        "key": "look",
+        "label": "A person should look",
+        "when": "it is not clear"
+       }
+      ],
+      "minConfidence": 70
+     }
+    },
+    {
+     "id": "mark",
+     "kind": "change_record",
+     "title": "Shortlist",
+     "config": {
+      "portal": "website",
+      "module": "applications",
+      "action": "update",
+      "record": "{{event.id}}",
+      "values": [
+       {
+        "key": "status",
+        "value": "shortlisted"
+       }
+      ]
+     }
+    },
+    {
+     "id": "tell",
+     "kind": "notify",
+     "title": "Ask the team to look",
+     "config": {
+      "subject": "Application to read: {{event.values.name}}",
+      "message": "{{event.values.name}} applied as {{event.values.role}}.\n\n{{event.values.coverNote}}\n\nAI said: {{steps.fit.reason}}"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "from": "start",
+     "exit": "next",
+     "to": "thank"
+    },
+    {
+     "from": "thank",
+     "exit": "next",
+     "to": "fit"
+    },
+    {
+     "from": "fit",
+     "exit": "shortlist",
+     "to": "mark"
+    },
+    {
+     "from": "fit",
+     "exit": "look",
+     "to": "tell"
+    }
+   ],
+   "starts": {
+    "events": [
+     {
+      "event": "website.applications.created",
+      "match": "all",
+      "rules": [],
+      "once": true
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": "website-message",
+  "name": "Answer website messages",
+  "description": "AI sorts every message from the website: junk is put away, sales questions become a reminder to call, and for the rest AI drafts an answer that a person checks.",
+  "goal": "Every website message gets an answer within a day.",
+  "category": "marketing",
+  "needs": [
+   "An AI and an email connection in Integrations"
+  ],
+  "drawing": {
+   "nodes": [
+    {
+     "id": "start",
+     "kind": "start",
+     "title": "",
+     "config": {}
+    },
+    {
+     "id": "sort",
+     "kind": "ai_decide",
+     "title": "What is it?",
+     "config": {
+      "question": "What kind of message is this?",
+      "context": "From: {{event.values.name}} ({{event.values.company}})\nSubject: {{event.values.subject}}\nMessage: {{event.values.message}}",
+      "options": [
+       {
+        "key": "sales",
+        "label": "Wants to buy",
+        "when": "they ask for a price, a demo or an offer"
+       },
+       {
+        "key": "question",
+        "label": "A question",
+        "when": "they need an answer"
+       },
+       {
+        "key": "junk",
+        "label": "Junk",
+        "when": "advertising or nonsense"
+       }
+      ]
+     }
+    },
+    {
+     "id": "junk",
+     "kind": "change_record",
+     "title": "Put it away",
+     "config": {
+      "portal": "website",
+      "module": "submissions",
+      "action": "update",
+      "record": "{{event.id}}",
+      "values": [
+       {
+        "key": "status",
+        "value": "spam"
+       }
+      ]
+     }
+    },
+    {
+     "id": "call",
+     "kind": "change_record",
+     "title": "Remind to call",
+     "config": {
+      "portal": "crm",
+      "module": "reminders",
+      "action": "create",
+      "title": "Call {{event.values.name}}",
+      "values": [
+       {
+        "key": "title",
+        "value": "Call {{event.values.name}} ({{event.values.email}})"
+       },
+       {
+        "key": "dueAt",
+        "value": "{{now}}"
+       },
+       {
+        "key": "status",
+        "value": "pending"
+       },
+       {
+        "key": "notes",
+        "value": "{{event.values.message}}"
+       }
+      ]
+     }
+    },
+    {
+     "id": "draft",
+     "kind": "ai_write",
+     "title": "Draft an answer",
+     "config": {
+      "prompt": "Write a short, friendly answer to this message. Where you do not know something, say that a colleague will come back to them.\n\n{{event.values.message}}",
+      "rules": "Plain text. Invent no facts about us."
+     }
+    },
+    {
+     "id": "check",
+     "kind": "approval",
+     "title": "Check the answer",
+     "config": {
+      "title": "Send this answer to {{event.values.name}}?",
+      "message": "They wrote: {{event.values.message}}\n\nAnswer: {{steps.draft.text}}"
+     }
+    },
+    {
+     "id": "send",
+     "kind": "send_message",
+     "title": "Send it",
+     "config": {
+      "channel": "email",
+      "to": "{{event.values.email}}",
+      "subject": "Re: {{event.values.subject | default: your message}}",
+      "body": "{{steps.draft.text}}",
+      "retries": 2
+     }
+    },
+    {
+     "id": "done",
+     "kind": "change_record",
+     "title": "Mark it answered",
+     "config": {
+      "portal": "website",
+      "module": "submissions",
+      "action": "update",
+      "record": "{{event.id}}",
+      "values": [
+       {
+        "key": "status",
+        "value": "resolved"
+       }
+      ]
+     }
+    }
+   ],
+   "edges": [
+    {
+     "from": "start",
+     "exit": "next",
+     "to": "sort"
+    },
+    {
+     "from": "sort",
+     "exit": "junk",
+     "to": "junk"
+    },
+    {
+     "from": "sort",
+     "exit": "sales",
+     "to": "call"
+    },
+    {
+     "from": "sort",
+     "exit": "question",
+     "to": "draft"
+    },
+    {
+     "from": "draft",
+     "exit": "next",
+     "to": "check"
+    },
+    {
+     "from": "check",
+     "exit": "approved",
+     "to": "send"
+    },
+    {
+     "from": "send",
+     "exit": "next",
+     "to": "done"
+    }
+   ],
+   "starts": {
+    "events": [
+     {
+      "event": "website.submissions.created",
+      "match": "all",
+      "rules": [
+       {
+        "left": "formType",
+        "op": "one_of",
+        "right": "contact, demo, quote, other"
+       }
+      ],
+      "once": true
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": "team-question",
+  "name": "Ask the team",
+  "description": "Sends the same question to everyone on a list, one email each. Give it a schedule for a Monday check-in or a month-end reminder.",
+  "goal": "Nobody has to remember to ask.",
+  "category": "operations",
+  "needs": [
+   "An email connection in Integrations",
+   "A schedule, when it should go out by itself"
+  ],
+  "drawing": {
+   "nodes": [
+    {
+     "id": "start",
+     "kind": "start",
+     "title": "",
+     "config": {}
+    },
+    {
+     "id": "each",
+     "kind": "loop",
+     "title": "For each colleague",
+     "config": {
+      "items": "{{input.people}}",
+      "maxItems": 100,
+      "keepGoing": true
+     }
+    },
+    {
+     "id": "ask",
+     "kind": "notify",
+     "title": "Ask",
+     "config": {
+      "to": [
+       "{{item}}"
+      ],
+      "subject": "{{input.subject}}",
+      "message": "{{input.question}}"
+     }
+    },
+    {
+     "id": "end",
+     "kind": "finish",
+     "title": "Finish",
+     "config": {
+      "status": "succeeded",
+      "message": "{{steps.each.count}} asked, {{steps.each.failed}} could not be reached"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "from": "start",
+     "exit": "next",
+     "to": "each"
+    },
+    {
+     "from": "each",
+     "exit": "each",
+     "to": "ask"
+    },
+    {
+     "from": "each",
+     "exit": "done",
+     "to": "end"
+    }
+   ],
+   "inputs": [
+    {
+     "key": "people",
+     "label": "Who",
+     "kind": "longtext",
+     "required": true,
+     "help": "One email address of a colleague per line."
+    },
+    {
+     "key": "subject",
+     "label": "Subject",
+     "kind": "text",
+     "required": true
+    },
+    {
+     "key": "question",
+     "label": "Question",
+     "kind": "longtext",
+     "required": true
+    }
+   ]
+  }
+ }
+]

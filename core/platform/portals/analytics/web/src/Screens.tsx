@@ -1,18 +1,44 @@
-import { Card, SectionHeader, TrendChart, usePortal, useApi } from '@dashapp/platform-ui';
+import { Card, DataTable, SectionHeader, StatusChip, TrendChart, usePortal, useApi, type DataColumn } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
-import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
-import Table from '@mui/material/Table';
-import TableBody from '@mui/material/TableBody';
-import TableCell from '@mui/material/TableCell';
-import TableHead from '@mui/material/TableHead';
-import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
-import { analyticsApi, type ElementsAnswer, type ScreensAnswer } from './api.ts';
-import { formatDuration, formatFigure } from './format.ts';
+import { analyticsApi, type ElementRow, type ElementsAnswer, type ScreenRow, type ScreensAnswer } from './api.ts';
+import { ExportButton } from './Exports.tsx';
+import { formatDuration, formatFigure, personLabel } from './format.ts';
 import { PeriodBar, usePeriod } from './Period.tsx';
 import { CountList, halves, Loaded, Truncated } from './Shared.tsx';
+
+/** How well a screen works, 0 to 100, in words too. */
+export function Score({ value }: Readonly<{ value: number | null }>) {
+  if (value === null) return <>—</>;
+  if (value >= 80) return <StatusChip label={`${Math.round(value)} Good`} tone="good" />;
+  if (value >= 50) return <StatusChip label={`${Math.round(value)} Fair`} tone="warn" />;
+  return <StatusChip label={`${Math.round(value)} Poor`} tone="bad" />;
+}
+
+const SCREENS: Array<DataColumn<ScreenRow>> = [
+  { field: 'screenName', header: 'Screen', hideable: false },
+  { field: 'score', header: 'Experience', type: 'number', render: (s) => <Score value={s.score} /> },
+  { field: 'views', header: 'Views', type: 'number' },
+  { field: 'uniqueUsers', header: 'People', type: 'number' },
+  { field: 'avgTimeMs', header: 'Average time', type: 'number', filterable: false, render: (s) => formatDuration(s.avgTimeMs) },
+  { field: 'totalTimeMs', header: 'Total time', type: 'number', filterable: false, render: (s) => formatDuration(s.totalTimeMs) },
+  { field: 'entries', header: 'Visits began here', type: 'number' },
+  { field: 'exits', header: 'Visits ended here', type: 'number' },
+  { field: 'exitRate', header: 'Exit rate', type: 'number', render: (s) => formatFigure(s.exitRate, 'percent') },
+  { field: 'bounceRate', header: 'Bounce rate', type: 'number', render: (s) => formatFigure(s.bounceRate, 'percent') },
+];
+
+const ELEMENTS: Array<DataColumn<ElementRow>> = [
+  { field: 'elementName', header: 'Element', hideable: false, value: (e) => [e.elementName || e.elementId, e.elementType].filter(Boolean).join(' · ') },
+  { field: 'screenName', header: 'Screen', value: (e) => e.screenName || '—' },
+  { field: 'clicks', header: 'Clicks', type: 'number' },
+  { field: 'uniqueUsers', header: 'People', type: 'number' },
+  { field: 'repeatClicks', header: 'Repeat clicks', type: 'number' },
+  { field: 'ctr', header: 'CTR', type: 'number', render: (e) => formatFigure(e.ctr, 'percent') },
+];
+const idOf = (e: ElementRow) => `${e.screenName}|${e.key}`;
 
 /** Screens: how often each is opened, how long people stay, and where they leave. */
 export function Screens({ title }: Readonly<{ title: string }>) {
@@ -23,7 +49,7 @@ export function Screens({ title }: Readonly<{ title: string }>) {
   const state = useApi<ScreensAnswer>(`${analyticsApi(org.slug, 'screens')}?${query}${name}`);
   return (
     <Stack spacing={2}>
-      <SectionHeader title={title} description="Screens and pages: views, time on screen, entries, exits and bounces." actions={<PeriodBar value={period} onChange={setPeriod} platforms />} />
+      <SectionHeader title={title} description="Screens and pages. Experience, from 0 to 100, falls with bounces, exits, errors and frustration; it needs 20 views." actions={<><PeriodBar value={period} onChange={setPeriod} platforms /><ExportButton what="screens" query={query} /></>} />
       <Loaded state={state}>
         {(d) => (
           <Stack spacing={2}>
@@ -32,28 +58,18 @@ export function Screens({ title }: Readonly<{ title: string }>) {
               {d.screens.length === 0 ? (
                 <Typography variant="body2" color="text.secondary">No screen views in this period. Send a screen_view event with a screenName when a screen opens.</Typography>
               ) : (
-                <Box sx={{ overflowX: 'auto' }}>
-                  <Table size="small">
-                    <TableHead>
-                      <TableRow>
-                        <TableCell>Screen</TableCell><TableCell align="right">Views</TableCell><TableCell align="right">People</TableCell>
-                        <TableCell align="right">Average time</TableCell><TableCell align="right">Exit rate</TableCell><TableCell align="right">Bounce rate</TableCell>
-                      </TableRow>
-                    </TableHead>
-                    <TableBody>
-                      {d.screens.map((s) => (
-                        <TableRow key={s.screenName} selected={s.screenName === selected}>
-                          <TableCell><Button size="small" color="inherit" sx={{ textTransform: 'none' }} onClick={() => setSelected(s.screenName)}>{s.screenName}</Button></TableCell>
-                          <TableCell align="right">{s.views.toLocaleString()}</TableCell>
-                          <TableCell align="right">{s.uniqueUsers.toLocaleString()}</TableCell>
-                          <TableCell align="right">{formatDuration(s.avgTimeMs)}</TableCell>
-                          <TableCell align="right">{formatFigure(s.exitRate, 'percent')}</TableCell>
-                          <TableCell align="right">{formatFigure(s.bounceRate, 'percent')}</TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </Box>
+                <DataTable<ScreenRow>
+                  tableId="analytics-screens"
+                  ariaLabel="Screens"
+                  columns={SCREENS}
+                  rows={d.screens}
+                  getRowId={(r) => r.screenName}
+                  onRowClick={(r) => setSelected(r.screenName)}
+                  defaultSort={{ field: 'views', dir: 'desc' }}
+                  searchPlaceholder="Find a screen"
+                  savedViews={false}
+                  exportFormats={[]}
+                />
               )}
             </Card>
             {d.detail && (
@@ -83,10 +99,12 @@ export function Screens({ title }: Readonly<{ title: string }>) {
 export function Clickstream({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
   const { period, setPeriod, query } = usePeriod();
-  const state = useApi<ElementsAnswer>(`${analyticsApi(org.slug, 'elements')}?${query}`);
+  const [selected, setSelected] = useState<ElementRow | null>(null);
+  const one = selected ? `&${new URLSearchParams({ element: selected.key, screen: selected.screenName }).toString()}` : '';
+  const state = useApi<ElementsAnswer>(`${analyticsApi(org.slug, 'elements')}?${query}${one}`);
   return (
     <Stack spacing={2}>
-      <SectionHeader title={title} description="Buttons and links people click. CTR is clicks per view of the screen the element is on." actions={<PeriodBar value={period} onChange={setPeriod} platforms />} />
+      <SectionHeader title={title} description="Buttons and links people click. CTR is clicks per view of the screen the element is on. Open an element for its trend and who clicks it." actions={<><PeriodBar value={period} onChange={setPeriod} platforms /><ExportButton what="clicks" query={query} /></>} />
       <Loaded state={state}>
         {(d) => (
           <Stack spacing={2}>
@@ -96,30 +114,37 @@ export function Clickstream({ title }: Readonly<{ title: string }>) {
               {d.elements.length === 0 ? (
                 <Typography variant="body2" color="text.secondary">No clicks in this period. Send an element_click event with an elementId or elementName.</Typography>
               ) : (
-                <Box sx={{ overflowX: 'auto' }}>
-                  <Table size="small">
-                    <TableHead>
-                      <TableRow>
-                        <TableCell>Element</TableCell><TableCell>Screen</TableCell><TableCell align="right">Clicks</TableCell>
-                        <TableCell align="right">People</TableCell><TableCell align="right">Repeat clicks</TableCell><TableCell align="right">CTR</TableCell>
-                      </TableRow>
-                    </TableHead>
-                    <TableBody>
-                      {d.elements.map((e) => (
-                        <TableRow key={`${e.screenName}|${e.key}`}>
-                          <TableCell>{e.elementName || e.elementId}{e.elementType && <Typography variant="caption" color="text.secondary"> · {e.elementType}</Typography>}</TableCell>
-                          <TableCell>{e.screenName || '—'}</TableCell>
-                          <TableCell align="right">{e.clicks.toLocaleString()}</TableCell>
-                          <TableCell align="right">{e.uniqueUsers.toLocaleString()}</TableCell>
-                          <TableCell align="right">{e.repeatClicks.toLocaleString()}</TableCell>
-                          <TableCell align="right">{formatFigure(e.ctr, 'percent')}</TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </Box>
+                <DataTable<ElementRow>
+                  tableId="analytics-elements"
+                  ariaLabel="Elements"
+                  columns={ELEMENTS}
+                  rows={d.elements}
+                  getRowId={idOf}
+                  rowLabel={(r) => r.elementName || r.elementId}
+                  onRowClick={setSelected}
+                  defaultSort={{ field: 'clicks', dir: 'desc' }}
+                  searchPlaceholder="Find an element"
+                  savedViews={false}
+                  exportFormats={[]}
+                />
               )}
             </Card>
+            {d.detail && selected && (
+              <>
+                <TrendChart
+                  title={`Clicks on ${selected.elementName || selected.elementId}`}
+                  description={`${d.detail.clicks.toLocaleString()} clicks by ${d.detail.uniqueUsers.toLocaleString()} people on ${selected.screenName || 'a screen with no name'}`}
+                  labels={d.detail.series.buckets}
+                  series={[{ key: 'clicks', label: 'Clicks', data: d.detail.series.counts }, { key: 'people', label: 'People', data: d.detail.series.people }]}
+                />
+                <Box sx={halves}>
+                  <CountList title="Who clicked most" counts={d.detail.people} label={personLabel} />
+                  <CountList title="Clicked on these screens" counts={d.detail.screens} />
+                  <CountList title="Platforms" counts={d.detail.platforms} />
+                  <CountList title="App versions" counts={d.detail.versions} empty="No versions sent yet." />
+                </Box>
+              </>
+            )}
           </Stack>
         )}
       </Loaded>

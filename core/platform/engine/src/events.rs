@@ -3,6 +3,7 @@
 
 use crate::def::Store;
 use crate::records::Records;
+use crate::values::stamp;
 use crate::{reactions, tenancy};
 use futures::{StreamExt, TryStreamExt};
 use lapin::options::{
@@ -53,7 +54,7 @@ impl Envelope {
             kind: kind.into(),
             source: source.into(),
             org_id: org.into(),
-            occurred_at: DateTime::now().try_to_rfc3339_string().unwrap_or_default(),
+            occurred_at: stamp(DateTime::now()),
             actor: actor.into(),
             hops,
             data,
@@ -100,6 +101,19 @@ pub fn bindings(records: &Records) -> Vec<String> {
         keys.extend(ext.bindings());
     }
     keys.extend(crate::ai::bindings(records));
+    keys.extend(crate::lookups::bindings(records));
+    keys.extend(crate::record_actions::bindings(records));
+    keys.extend(crate::file_events::bindings(records));
+    keys.extend(crate::mcp_access::bindings(records));
+    keys.extend(crate::i18n::bindings(records));
+    keys.push(crate::tours::SEEN.to_owned());
+    keys.extend(crate::definitions::bindings(records));
+    keys.push(crate::limits::RULES.to_owned());
+    // What an organization made its own (`setup`): its currency, and the lists this portal shares with others.
+    keys.push("admin.app-settings.*".to_owned());
+    if !records.def.option_lists.is_empty() {
+        keys.push("*.option-lists.updated".to_owned());
+    }
     keys.sort();
     keys.dedup();
     keys
@@ -306,7 +320,7 @@ async fn session(records: &Records, url: &str, status: &EventStatus) -> Result<(
         .await
         .map_err(|e| e.to_string())?;
     let snapshot = Envelope::new(
-        "platform.snapshot.requested",
+        crate::setup::SNAPSHOT_REQUEST,
         &records.def.id,
         "",
         "",
@@ -345,6 +359,7 @@ async fn session(records: &Records, url: &str, status: &EventStatus) -> Result<(
                     Ok(()) => delivery.acker.ack(BasicAckOptions::default()).await.map_err(|e| e.to_string())?,
                     Err(e) => {
                         tracing::error!(error = %e, key = %delivery.routing_key, "event failed; sent to the dead-letter queue");
+                        crate::screen_errors::event(records, delivery.routing_key.as_str(), &e).await;
                         delivery.acker.nack(BasicNackOptions { requeue: false, ..Default::default() }).await.map_err(|e| e.to_string())?
                     }
                 };
@@ -390,7 +405,55 @@ pub fn check_sender(ev: &Envelope, routing_key: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The portals a message with a code passes through: the one that writes it and the one that sends it.
+const CARRIERS: [&str; 2] = ["communications", "integrations"];
+/// What every other portal may know of such a message: to whom it went, what kind it is and what became of it.
+const TOLD: [&str; 13] = [
+    "secret",
+    "status",
+    "channel",
+    "category",
+    "kind",
+    "purpose",
+    "email",
+    "recipient",
+    "phone",
+    "sendAt",
+    "sentAt",
+    "error",
+    "origin",
+];
+
+/// The event without the text of a message that its sender marked `secret: true` (a sign-in code, a gift card code),
+/// for everyone who does not carry it: no log, audit or automation gets to read a code.
+fn without_secrets(ev: &Envelope) -> Option<Envelope> {
+    let values = ev.data.get("values")?.as_object()?;
+    if values.get("secret") != Some(&json!(true)) {
+        return None;
+    }
+    let mut ev = ev.clone();
+    for (key, v) in ev.data.get_mut("values")?.as_object_mut()? {
+        if v.is_string() && !TOLD.contains(&key.as_str()) || v.is_object() || v.is_array() {
+            *v = json!("(hidden)");
+        }
+    }
+    if ev.data.get("title").is_some_and(Value::is_string) {
+        ev.data["title"] = json!("(hidden)");
+    }
+    Some(ev)
+}
+
 pub async fn handle(records: &Records, ev: &Envelope) -> Result<(), String> {
+    let me = records.def.id.as_str();
+    let hidden = (ev.source != me && !CARRIERS.contains(&me))
+        .then(|| without_secrets(ev))
+        .flatten();
+    let mut ev = hidden.unwrap_or_else(|| ev.clone());
+    // Portals compare these texts to know which event is newer, whoever wrote them.
+    if let Ok(at) = DateTime::parse_rfc3339_str(&ev.occurred_at) {
+        ev.occurred_at = stamp(at);
+    }
+    let ev = &ev;
     let db = &records.db;
     match ev.kind.as_str() {
         "superadmin.org.upserted" => tenancy::apply_org(db, &ev.data).await?,
@@ -420,14 +483,33 @@ pub async fn handle(records: &Records, ev: &Envelope) -> Result<(), String> {
                 .await
                 .map_err(|e| e.to_string())?;
         }
+        k if k.starts_with("admin.app-settings.") => {
+            crate::setup::apply_settings(records, ev).await?
+        }
+        k if k.ends_with(".option-lists.updated") && ev.source != records.def.id => {
+            crate::setup::apply_list(records, ev).await?;
+        }
         _ => {}
     }
     if ev.source != records.def.id {
         reactions::react(records, ev).await?;
     }
     crate::ai::on_event(records, ev).await?;
+    crate::lookups::on_event(records, ev).await?;
+    crate::record_actions::on_event(records, ev).await?;
+    crate::file_events::on_event(records, ev).await?;
+    crate::mcp_access::on_event(records, ev).await?;
+    crate::i18n::on_event(records, ev).await?;
+    crate::tours::on_event(records, ev).await?;
+    crate::definitions::on_event(records, ev).await?;
+    crate::limits::on_event(records, ev).await?;
     if let Some(ext) = &records.ext {
         ext.on_event(records, ev).await?;
+    }
+    // An answer to a portal that just started: nothing happened in the organization. AI apps' calls (reads too) have
+    // their own log in the MCP portal.
+    if ev.kind.ends_with(".snapshot") || ev.kind.ends_with(".mcp-calls.created") {
+        return Ok(());
     }
     match records.def.store {
         Some(Store::Audit) => store_audit(db, ev).await.map_err(|e| e.to_string())?,
@@ -453,6 +535,64 @@ pub fn title(ev: &Envelope) -> String {
     }
 }
 
+/// Fields that hold a bank account number: the audit log keeps only their last four digits, whatever was sent.
+const ACCOUNT_FIELDS: [&str; 2] = ["accountNumber", "bankAccountNumber"];
+
+/// Masks full account numbers in an event's values; true when something changed.
+fn mask_accounts(data: &mut Value) -> bool {
+    let mut changed = false;
+    for key in ACCOUNT_FIELDS {
+        if let Some(v) = data.pointer_mut(&format!("/values/{key}"))
+            && let Some(plain) = v.as_str().filter(|n| crate::seal::is_plain_number(n))
+        {
+            *v = json!(crate::seal::mask(plain));
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// The pictures of a question to the AI (`ai.rs`) are not for a log: it keeps that there were some.
+fn leave_out_pictures(data: &mut Value) {
+    let images = data
+        .pointer_mut("/values/ask/images")
+        .and_then(Value::as_array_mut);
+    for image in images.into_iter().flatten() {
+        image["data"] = json!("(image)");
+    }
+}
+
+/// Masks account numbers that the audit log kept in full before portals sealed them. Answers how many it changed.
+pub async fn mask_audit(db: &Database) -> Result<usize, mongodb::error::Error> {
+    let digits = doc! { "$regex": "^[0-9]+$" };
+    let coll = db.collection::<Document>(AUDIT);
+    let mut masked = 0;
+    for key in ACCOUNT_FIELDS {
+        let field = format!("data.values.{key}");
+        let rows: Vec<Document> = coll
+            .find(doc! { &field: digits.clone() })
+            .projection(doc! { &field: 1 })
+            .await?
+            .try_collect()
+            .await?;
+        for row in &rows {
+            let plain = row
+                .get_document("data")
+                .and_then(|d| d.get_document("values"))
+                .and_then(|v| v.get_str(key))
+                .unwrap_or_default();
+            let Some(id) = row.get("_id") else { continue };
+            coll.update_one(
+                doc! { "_id": id },
+                doc! { "$set": { &field: crate::seal::mask(plain) } },
+            )
+            .await?;
+            masked += 1;
+        }
+    }
+    Ok(masked)
+}
+
 async fn store_audit(db: &Database, ev: &Envelope) -> Result<(), mongodb::error::Error> {
     if ev.org_id.is_empty() {
         return Ok(());
@@ -461,6 +601,9 @@ async fn store_audit(db: &Database, ev: &Envelope) -> Result<(), mongodb::error:
     if let Some(logo) = data.get_mut("logo").filter(|l| !l.is_null()) {
         *logo = json!({ "mime": logo.get("mime"), "data": "(image)" });
     }
+    mask_accounts(&mut data);
+    leave_out_pictures(&mut data);
+    crate::links::hide_links(&mut data);
     let at = DateTime::parse_rfc3339_str(&ev.occurred_at).unwrap_or_else(|_| DateTime::now());
     let row = doc! {
         "_id": &ev.id, "orgId": &ev.org_id, "type": &ev.kind, "source": &ev.source, "actor": &ev.actor,
@@ -490,6 +633,52 @@ async fn store_stats(db: &Database, ev: &Envelope) -> Result<(), mongodb::error:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_audit_log_keeps_only_the_tail_of_an_account_number() {
+        let mut data = json!({ "id": "w1", "values": { "accountNumber": "123456789012", "bankAccountNumber": "•••• 5544", "payee": "Asha" } });
+        assert!(mask_accounts(&mut data));
+        assert_eq!(data["values"]["accountNumber"], "•••• 9012");
+        assert_eq!(data["values"]["bankAccountNumber"], "•••• 5544");
+        assert_eq!(data["values"]["payee"], "Asha");
+        assert!(!mask_accounts(&mut data));
+        assert!(!mask_accounts(&mut json!({ "name": "Acme" })));
+    }
+
+    #[test]
+    fn a_code_is_for_those_who_carry_it() {
+        let data = json!({ "id": "n1", "title": "Your code is 4812", "values": { "secret": true, "email": "a@b.co", "kind": "code",
+            "subject": "Your code is 4812", "body": "<p>4812</p>", "variables": { "code": "4812" }, "status": "queued", "tries": 1 } });
+        let ev = Envelope::new("ecomm.notices.created", "ecomm", "acme", "shop", 0, data);
+        let told = without_secrets(&ev).unwrap();
+        assert!(!told.data.to_string().contains("4812"));
+        assert_eq!(
+            told.data["values"],
+            json!({ "secret": true, "email": "a@b.co", "kind": "code", "subject": "(hidden)", "body": "(hidden)",
+                "variables": "(hidden)", "status": "queued", "tries": 1 })
+        );
+        for open in [
+            json!({ "values": { "secret": false, "body": "Hi" } }),
+            json!({ "values": { "body": "Hi" } }),
+            json!({}),
+        ] {
+            let ev = Envelope::new("x.y.created", "x", "acme", "a", 0, open);
+            assert!(without_secrets(&ev).is_none());
+        }
+    }
+
+    #[test]
+    fn the_audit_log_leaves_out_the_pictures_of_a_question() {
+        let mut data = json!({ "values": { "ask": { "images": [{ "mime": "image/png", "data": "iVBORw0KGgo=" }] } } });
+        leave_out_pictures(&mut data);
+        assert_eq!(
+            data["values"]["ask"]["images"],
+            json!([{ "mime": "image/png", "data": "(image)" }])
+        );
+        let mut other = json!({ "name": "Acme" });
+        leave_out_pictures(&mut other);
+        assert_eq!(other, json!({ "name": "Acme" }));
+    }
 
     #[test]
     fn envelopes_round_trip() {

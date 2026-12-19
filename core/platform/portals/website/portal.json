@@ -2,6 +2,61 @@
   "id": "website",
   "name": "Website",
   "description": "Sites with pages, components and collections, the blog, newsroom and solutions, careers, and everything visitors send through the forms.",
+  "optionLists": [
+    {
+      "id": "post-categories", "name": "Blog categories",
+      "description": "How the blog posts are grouped.",
+      "options": [
+        { "value": "news", "label": "News" },
+        { "value": "guides", "label": "Guides" },
+        { "value": "product", "label": "Product" },
+        { "value": "customer-stories", "label": "Customer stories" },
+        { "value": "company", "label": "Company" }
+      ]
+    },
+    {
+      "id": "solution-audiences", "name": "Solution audiences",
+      "description": "Who your solutions are for.",
+      "options": [
+        { "value": "businesses", "label": "Businesses" },
+        { "value": "teams", "label": "Teams" },
+        { "value": "partners", "label": "Partners" },
+        { "value": "creators", "label": "Creators" },
+        { "value": "communities", "label": "Communities" }
+      ]
+    },
+    {
+      "id": "image-folders", "name": "Image folders",
+      "description": "How the pictures of the website are sorted.",
+      "options": [
+        { "value": "general", "label": "General" },
+        { "value": "blog", "label": "Blog" },
+        { "value": "products", "label": "Products" },
+        { "value": "people", "label": "People" },
+        { "value": "logos", "label": "Logos" }
+      ]
+    },
+    {
+      "id": "product-categories", "name": "Product categories",
+      "description": "How your products are grouped.",
+      "options": [
+        { "value": "products", "label": "Products" },
+        { "value": "services", "label": "Services" },
+        { "value": "plans", "label": "Plans" },
+        { "value": "apps", "label": "Apps" }
+      ]
+    },
+    {
+      "id": "video-topics", "name": "Video topics",
+      "description": "What your videos are about.",
+      "options": [
+        { "value": "getting-started", "label": "Getting started" },
+        { "value": "how-to", "label": "How to" },
+        { "value": "customer-stories", "label": "Customer stories" },
+        { "value": "behind-the-scenes", "label": "Behind the scenes" }
+      ]
+    }
+  ],
   "modules": [
     {
       "id": "sites",
@@ -16,12 +71,13 @@
         { "key": "key", "label": "Key", "type": "text", "required": true, "list": true, "search": true, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$", "patternMessage": "Use lowercase words joined by hyphens.", "help": "A short name for the site, like main or partners." },
         { "key": "domains", "label": "Domains", "type": "tags", "list": true, "help": "Hostnames the site answers on, like example.com." },
         { "key": "active", "label": "Active", "type": "boolean", "defaultValue": true, "list": true, "filter": true },
-        { "key": "collections", "label": "Collections", "type": "multiselect", "filter": true, "options": [{ "value": "blog", "label": "Blog" }, { "value": "careers", "label": "Careers" }, { "value": "newsletter", "label": "Newsletter" }, { "value": "case-studies", "label": "Case studies" }, { "value": "newsroom", "label": "Newsroom" }] },
+        { "key": "collections", "label": "Collections", "type": "multiselect", "filter": true, "options": [{ "value": "blog", "label": "Blog" }, { "value": "careers", "label": "Careers" }, { "value": "newsletter", "label": "Newsletter" }, { "value": "case-studies", "label": "Case studies" }, { "value": "newsroom", "label": "Newsroom" }, { "value": "products", "label": "Products" }] },
         { "key": "blogPath", "label": "Blog path", "type": "text", "pattern": "^/(?:[a-z0-9]+(?:[-/][a-z0-9]+)*)?$", "patternMessage": "A path looks like /blog: lowercase, no trailing slash." },
         { "key": "careersPath", "label": "Careers path", "type": "text", "pattern": "^/(?:[a-z0-9]+(?:[-/][a-z0-9]+)*)?$", "patternMessage": "A path looks like /careers: lowercase, no trailing slash." },
         { "key": "newsletterPath", "label": "Newsletter path", "type": "text", "pattern": "^/(?:[a-z0-9]+(?:[-/][a-z0-9]+)*)?$", "patternMessage": "A path looks like /newsletter: lowercase, no trailing slash." },
         { "key": "caseStudiesPath", "label": "Case studies path", "type": "text", "pattern": "^/(?:[a-z0-9]+(?:[-/][a-z0-9]+)*)?$", "patternMessage": "A path looks like /case-studies: lowercase, no trailing slash." },
         { "key": "newsroomPath", "label": "Newsroom path", "type": "text", "pattern": "^/(?:[a-z0-9]+(?:[-/][a-z0-9]+)*)?$", "patternMessage": "A path looks like /newsroom: lowercase, no trailing slash." },
+        { "key": "productsPath", "label": "Products path", "type": "text", "pattern": "^/(?:[a-z0-9]+(?:[-/][a-z0-9]+)*)?$", "patternMessage": "A path looks like /products: lowercase, no trailing slash." },
         { "key": "headerFragment", "label": "Header", "type": "ref", "module": "fragments", "help": "The component every page is wrapped in at the top." },
         { "key": "footerFragment", "label": "Footer", "type": "ref", "module": "fragments", "help": "The component every page ends with." },
         { "key": "faviconUrl", "label": "Favicon", "type": "url" },
@@ -32,7 +88,9 @@
         { "key": "ogDescription", "label": "Share text", "type": "longtext" },
         { "key": "twitterCard", "label": "Share card", "type": "select", "options": [{ "value": "summary", "label": "Small card" }, { "value": "summary-large-image", "label": "Large image card" }] },
         { "key": "keywords", "label": "Keywords", "type": "text" },
-        { "key": "jsonLd", "label": "Structured data (JSON)", "type": "longtext" }
+        { "key": "jsonLd", "label": "Structured data (JSON)", "type": "longtext" },
+        { "key": "hideFromSearch", "label": "Hide the whole site from search engines", "type": "boolean", "defaultValue": false, "filter": true, "help": "For a site that is not ready yet: robots.txt asks every search engine to stay away." },
+        { "key": "blockedPaths", "label": "Addresses search engines skip", "type": "tags", "help": "Paths like /thank-you, added to robots.txt." }
       ]
     },
     {
@@ -49,7 +107,7 @@
         { "key": "site", "label": "Site", "type": "ref", "module": "sites", "list": true, "filter": true },
         { "key": "path", "label": "Path", "type": "text", "required": true, "list": true, "search": true, "pattern": "^/(?:[a-z0-9]+(?:[-/][a-z0-9]+)*)?$", "patternMessage": "A path looks like /about or /safety/tools: lowercase, no trailing slash." },
         { "key": "kind", "label": "Kind", "type": "select", "required": true, "defaultValue": "page", "list": true, "filter": true, "options": [{ "value": "page", "label": "Page" }, { "value": "collection-list", "label": "Collection list" }, { "value": "collection-detail", "label": "Collection entry" }] },
-        { "key": "collection", "label": "Collection", "type": "select", "filter": true, "help": "The collection a list or entry template draws.", "options": [{ "value": "blog", "label": "Blog" }, { "value": "careers", "label": "Careers" }, { "value": "newsletter", "label": "Newsletter" }, { "value": "case-studies", "label": "Case studies" }, { "value": "newsroom", "label": "Newsroom" }] },
+        { "key": "collection", "label": "Collection", "type": "select", "filter": true, "help": "The collection a list or entry template draws.", "options": [{ "value": "blog", "label": "Blog" }, { "value": "careers", "label": "Careers" }, { "value": "newsletter", "label": "Newsletter" }, { "value": "case-studies", "label": "Case studies" }, { "value": "newsroom", "label": "Newsroom" }, { "value": "products", "label": "Products" }] },
         { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "published", "label": "Published" }, { "value": "archived", "label": "Archived" }] },
         { "key": "seoTitle", "label": "SEO title", "type": "text" },
         { "key": "metaDescription", "label": "Meta description", "type": "longtext", "help": "Shown by search engines; keep it under 160 characters." },
@@ -105,10 +163,11 @@
         { "key": "site", "label": "Site", "type": "ref", "module": "sites", "list": true, "filter": true },
         { "key": "collection", "label": "Collection", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "blog", "label": "Blog" }, { "value": "careers", "label": "Careers" }, { "value": "newsletter", "label": "Newsletter" }, { "value": "case-studies", "label": "Case studies" }, { "value": "newsroom", "label": "Newsroom" }] },
         { "key": "slug", "label": "Slug", "type": "text", "required": true, "search": true, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$", "patternMessage": "Use lowercase words joined by hyphens." },
-        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "published", "label": "Published" }] },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "scheduled", "label": "Scheduled" }, { "value": "published", "label": "Published" }] },
         { "key": "publishDate", "label": "Publish date", "type": "date", "list": true },
+        { "key": "publishAt", "label": "Go live at", "type": "datetime", "help": "A scheduled item is published by itself at this time." },
         { "key": "summary", "label": "Summary", "type": "longtext", "search": true },
-        { "key": "body", "label": "Body", "type": "longtext" },
+        { "key": "body", "label": "Body", "type": "longtext", "maxLength": 100000 },
         { "key": "coverImageUrl", "label": "Cover image", "type": "url" },
         { "key": "category", "label": "Category", "type": "text", "list": true, "search": true },
         { "key": "tags", "label": "Tags", "type": "tags" },
@@ -135,16 +194,19 @@
         { "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true },
         { "key": "slug", "label": "Slug", "type": "text", "required": true, "search": true, "pattern": "^[a-z0-9-]+$", "patternMessage": "Lowercase letters, digits and hyphens." },
         { "key": "author", "label": "Author", "type": "text", "list": true, "search": true },
-        { "key": "category", "label": "Category", "type": "select", "list": true, "filter": true, "options": [{ "value": "news", "label": "News" }, { "value": "guides", "label": "Guides" }, { "value": "product", "label": "Product" }, { "value": "customer-stories", "label": "Customer stories" }, { "value": "company", "label": "Company" }] },
+        { "key": "category", "label": "Category", "type": "select", "list": true, "filter": true, "optionList": "post-categories" },
         { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "in-review", "label": "In review" }, { "value": "scheduled", "label": "Scheduled" }, { "value": "published", "label": "Published" }] },
         { "key": "publishDate", "label": "Publish date", "type": "date", "list": true },
+        { "key": "publishAt", "label": "Go live at", "type": "datetime", "help": "A scheduled item is published by itself at this time." },
         { "key": "tags", "label": "Tags", "type": "tags" },
         { "key": "excerpt", "label": "Excerpt", "type": "longtext", "search": true },
-        { "key": "body", "label": "Body", "type": "longtext" },
+        { "key": "body", "label": "Body", "type": "longtext", "maxLength": 100000 },
         { "key": "imageUrl", "label": "Image", "type": "url" },
         { "key": "ctaLabel", "label": "Button label", "type": "text" },
         { "key": "ctaUrl", "label": "Button link", "type": "url" },
-        { "key": "sortOrder", "label": "Sort order", "type": "number" }
+        { "key": "sortOrder", "label": "Sort order", "type": "number" },
+        { "key": "seoTitle", "label": "SEO title", "type": "text" },
+        { "key": "seoDescription", "label": "SEO description", "type": "longtext" }
       ]
     },
     {
@@ -160,16 +222,19 @@
         { "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true },
         { "key": "slug", "label": "Slug", "type": "text", "required": true, "search": true, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$", "patternMessage": "Use lowercase words joined by hyphens." },
         { "key": "kind", "label": "Kind", "type": "select", "required": true, "defaultValue": "press-release", "list": true, "filter": true, "options": [{ "value": "press-release", "label": "Press release" }, { "value": "coverage", "label": "In the news" }, { "value": "announcement", "label": "Announcement" }] },
-        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "published", "label": "Published" }] },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "scheduled", "label": "Scheduled" }, { "value": "published", "label": "Published" }] },
         { "key": "publishDate", "label": "Publish date", "type": "date", "list": true },
+        { "key": "publishAt", "label": "Go live at", "type": "datetime", "help": "A scheduled item is published by itself at this time." },
         { "key": "outlet", "label": "Outlet", "type": "text", "list": true, "search": true, "help": "Where the story ran, for coverage." },
         { "key": "summary", "label": "Summary", "type": "longtext", "search": true },
-        { "key": "body", "label": "Body", "type": "longtext" },
+        { "key": "body", "label": "Body", "type": "longtext", "maxLength": 100000 },
         { "key": "imageUrl", "label": "Image", "type": "url" },
         { "key": "ctaLabel", "label": "Button label", "type": "text" },
         { "key": "ctaUrl", "label": "Button link", "type": "url" },
         { "key": "mediaContact", "label": "Media contact", "type": "email" },
-        { "key": "sortOrder", "label": "Sort order", "type": "number" }
+        { "key": "sortOrder", "label": "Sort order", "type": "number" },
+        { "key": "seoTitle", "label": "SEO title", "type": "text" },
+        { "key": "seoDescription", "label": "SEO description", "type": "longtext" }
       ]
     },
     {
@@ -184,16 +249,104 @@
       "fields": [
         { "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true },
         { "key": "slug", "label": "Slug", "type": "text", "required": true, "search": true, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$", "patternMessage": "Use lowercase words joined by hyphens." },
-        { "key": "audience", "label": "For", "type": "select", "required": true, "list": true, "filter": true, "help": "Who this solution is for: the section it is listed under.", "options": [{ "value": "businesses", "label": "Businesses" }, { "value": "teams", "label": "Teams" }, { "value": "partners", "label": "Partners" }, { "value": "creators", "label": "Creators" }, { "value": "communities", "label": "Communities" }] },
+        { "key": "audience", "label": "For", "type": "select", "required": true, "list": true, "filter": true, "help": "Who this solution is for: the section it is listed under.", "optionList": "solution-audiences" },
         { "key": "category", "label": "Category", "type": "text", "required": true, "list": true, "search": true, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$", "patternMessage": "Use lowercase words joined by hyphens: it is part of the address.", "help": "The address is /solutions/<category>/<slug>." },
         { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "published", "label": "Published" }] },
         { "key": "comingSoon", "label": "Coming soon", "type": "boolean", "defaultValue": false, "list": true, "filter": true, "help": "Announced, not on sale yet: the listing marks it." },
         { "key": "summary", "label": "Summary", "type": "longtext", "search": true },
-        { "key": "body", "label": "Body", "type": "longtext" },
+        { "key": "body", "label": "Body", "type": "longtext", "maxLength": 100000 },
         { "key": "imageUrl", "label": "Image", "type": "url" },
         { "key": "ctaLabel", "label": "Button label", "type": "text" },
         { "key": "ctaUrl", "label": "Button link", "type": "url" },
+        { "key": "sortOrder", "label": "Sort order", "type": "number" },
+        { "key": "seoTitle", "label": "SEO title", "type": "text" },
+        { "key": "seoDescription", "label": "SEO description", "type": "longtext" }
+      ]
+    },
+    {
+      "id": "products",
+      "name": "Products",
+      "singular": "Product",
+      "description": "What the organization sells, each with its own page: what it does, its price and where to get it.",
+      "titleField": "title",
+      "boardField": "status",
+      "unique": [["slug"]],
+      "defaultSort": { "field": "sortOrder", "dir": "asc" },
+      "fields": [
+        { "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "slug", "label": "Slug", "type": "text", "required": true, "search": true, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$", "patternMessage": "Use lowercase words joined by hyphens." },
+        { "key": "category", "label": "Category", "type": "select", "list": true, "filter": true, "optionList": "product-categories" },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "published", "label": "Published" }] },
+        { "key": "comingSoon", "label": "Coming soon", "type": "boolean", "defaultValue": false, "filter": true, "help": "Announced, not on sale yet: the page marks it." },
+        { "key": "price", "label": "Price", "type": "currency", "currency": "INR", "list": true, "help": "Nothing is shown when it is blank." },
+        { "key": "priceNote", "label": "Beside the price", "type": "text", "help": "Like per month, or from." },
+        { "key": "summary", "label": "Summary", "type": "longtext", "search": true },
+        { "key": "features", "label": "Features", "type": "longtext", "help": "One per line; shown as a list." },
+        { "key": "body", "label": "Body", "type": "longtext", "maxLength": 100000 },
+        { "key": "imageUrl", "label": "Image", "type": "url" },
+        { "key": "ctaLabel", "label": "Button label", "type": "text" },
+        { "key": "ctaUrl", "label": "Button link", "type": "url", "help": "Where to buy, book or download it." },
+        { "key": "secondLabel", "label": "Second button label", "type": "text" },
+        { "key": "secondUrl", "label": "Second button link", "type": "url", "help": "Like the download for another system." },
+        { "key": "tags", "label": "Tags", "type": "tags" },
+        { "key": "sortOrder", "label": "Sort order", "type": "number" },
+        { "key": "seoTitle", "label": "SEO title", "type": "text" },
+        { "key": "seoDescription", "label": "SEO description", "type": "longtext" },
+        { "key": "ogImageUrl", "label": "Share image", "type": "url" }
+      ]
+    },
+    {
+      "id": "offers",
+      "name": "Offers",
+      "singular": "Offer",
+      "description": "Offers and announcements for the website. An Offers block on a page shows those that run now, and drops one when it ends.",
+      "titleField": "title",
+      "defaultSort": { "field": "sortOrder", "dir": "asc" },
+      "fields": [
+        { "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "active", "label": "On", "type": "boolean", "defaultValue": true, "list": true, "filter": true },
+        { "key": "site", "label": "Site", "type": "ref", "module": "sites", "list": true, "filter": true, "help": "Blank shows it on every site." },
+        { "key": "badge", "label": "Label", "type": "text", "help": "A few words above the title, like New or 20% off." },
+        { "key": "text", "label": "Text", "type": "longtext", "search": true },
+        { "key": "imageUrl", "label": "Image", "type": "url" },
+        { "key": "code", "label": "Code", "type": "text", "list": true, "help": "What people type at checkout." },
+        { "key": "buttonLabel", "label": "Button label", "type": "text" },
+        { "key": "buttonUrl", "label": "Button link", "type": "text", "help": "A page of the site like /pricing, or a full web address." },
+        { "key": "startsAt", "label": "Starts", "type": "datetime", "list": true, "help": "Blank: at once." },
+        { "key": "endsAt", "label": "Ends", "type": "datetime", "list": true, "help": "Blank: until it is turned off." },
         { "key": "sortOrder", "label": "Sort order", "type": "number" }
+      ]
+    },
+    {
+      "id": "videos",
+      "name": "Videos",
+      "singular": "Video",
+      "description": "Videos that explain what you do, and short upright ones. A Videos block on a page shows them.",
+      "titleField": "title",
+      "defaultSort": { "field": "sortOrder", "dir": "asc" },
+      "fields": [
+        { "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "kind", "label": "Kind", "type": "select", "required": true, "defaultValue": "video", "list": true, "filter": true, "options": [{ "value": "video", "label": "Video" }, { "value": "reel", "label": "Short upright video" }] },
+        { "key": "topic", "label": "Topic", "type": "select", "list": true, "filter": true, "optionList": "video-topics" },
+        { "key": "url", "label": "Video link", "type": "url", "required": true, "help": "A YouTube or Vimeo address, or an https link to an MP4 or WebM file." },
+        { "key": "posterUrl", "label": "Picture before it plays", "type": "url" },
+        { "key": "summary", "label": "Summary", "type": "longtext", "search": true },
+        { "key": "site", "label": "Site", "type": "ref", "module": "sites", "filter": true, "help": "Blank shows it on every site." },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "published", "label": "Published" }] },
+        { "key": "sortOrder", "label": "Sort order", "type": "number" }
+      ]
+    },
+    {
+      "id": "images",
+      "name": "Images",
+      "singular": "Image",
+      "description": "Pictures for the website. Each one gets a public address, so pages, posts and menus can show it.",
+      "titleField": "name",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [
+        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true, "help": "Say what the picture shows: it is also what screen readers read out." },
+        { "key": "folder", "label": "Folder", "type": "select", "list": true, "filter": true, "optionList": "image-folders" },
+        { "key": "file", "label": "Image", "type": "file", "required": true, "list": true, "accept": ["image/*"], "maxSizeMb": 5 }
       ]
     },
     {
@@ -278,7 +431,47 @@
         { "key": "showApplicantCount", "label": "Show how many people applied", "type": "boolean", "defaultValue": false },
         { "key": "requirePhone", "label": "Phone number required", "type": "boolean", "defaultValue": false },
         { "key": "requireResume", "label": "Resume required", "type": "boolean", "defaultValue": false },
-        { "key": "notifyHr", "label": "Email HR about new applications", "type": "boolean", "defaultValue": true }
+        { "key": "notifyHr", "label": "Email HR about new applications", "type": "boolean", "defaultValue": true },
+        { "key": "confirmApplicants", "label": "Email applicants that their application arrived", "type": "boolean", "defaultValue": true }
+      ]
+    },
+    {
+      "id": "form-settings",
+      "name": "Form settings",
+      "singular": "Form settings",
+      "description": "What the website's forms take and which emails they send.",
+      "titleField": "name", "writes": "extension",
+      "defaultSort": { "field": "createdAt", "dir": "asc" },
+      "fields": [
+        { "key": "name", "label": "Name", "type": "text", "required": true, "defaultValue": "default", "list": true },
+        { "key": "alertEmails", "label": "Emails told about a new message", "type": "tags", "list": true },
+        { "key": "autoReply", "label": "Answer every message by email", "type": "boolean", "defaultValue": false, "list": true },
+        { "key": "replySubject", "label": "Subject of the answer", "type": "text" },
+        { "key": "replyText", "label": "Text of the answer", "type": "longtext", "help": "{name} becomes the visitor's name." },
+        { "key": "welcome", "label": "Welcome new newsletter subscribers by email", "type": "boolean", "defaultValue": true, "list": true },
+        { "key": "welcomeSubject", "label": "Subject of the welcome email", "type": "text" },
+        { "key": "welcomeText", "label": "Text of the welcome email", "type": "longtext", "help": "{name} becomes the subscriber's name. The unsubscribe link is always added." },
+        { "key": "allowFiles", "label": "Visitors can attach files", "type": "boolean", "defaultValue": true },
+        { "key": "askQuestion", "label": "Ask a small sum before a form is sent", "type": "boolean", "defaultValue": false, "help": "Stops simple robots. The hidden trap field and the limits per visitor are always on." }
+      ]
+    },
+    {
+      "id": "notices",
+      "name": "Emails sent",
+      "singular": "Email",
+      "description": "Every email the website's forms and careers pages sent: to applicants, HR, visitors and subscribers.",
+      "titleField": "subject", "writes": "extension",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [
+        { "key": "subject", "label": "Subject", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "email", "label": "Sent to", "type": "email", "required": true, "list": true, "search": true },
+        { "key": "name", "label": "Name", "type": "text", "search": true },
+        { "key": "kind", "label": "Why", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "applicant", "label": "Application received" }, { "value": "application-status", "label": "Application news" }, { "value": "hr-alert", "label": "Tell HR" }, { "value": "auto-reply", "label": "Answer to a visitor" }, { "value": "form-alert", "label": "New message" }, { "value": "welcome", "label": "Newsletter welcome" }] },
+        { "key": "category", "label": "Type of email", "type": "select", "required": true, "defaultValue": "transactional", "options": [{ "value": "transactional", "label": "Transactional" }, { "value": "marketing", "label": "Marketing" }, { "value": "internal", "label": "Internal" }] },
+        { "key": "message", "label": "Text", "type": "longtext", "maxLength": 100000, "private": true, "help": "Cleared once the email is sent: it can hold a personal link." },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "queued", "list": true, "filter": true, "options": [{ "value": "queued", "label": "On its way" }, { "value": "sent", "label": "Sent" }, { "value": "failed", "label": "Not sent" }] },
+        { "key": "sentAt", "label": "Sent at", "type": "datetime", "list": true },
+        { "key": "error", "label": "What went wrong", "type": "text" }
       ]
     },
     {
@@ -297,9 +490,11 @@
         { "key": "subject", "label": "Subject", "type": "text", "list": true, "search": true },
         { "key": "formType", "label": "Form", "type": "select", "required": true, "defaultValue": "contact", "list": true, "filter": true, "help": "Contact, demo and quote requests also become CRM leads.", "options": [{ "value": "contact", "label": "Contact" }, { "value": "demo", "label": "Demo" }, { "value": "quote", "label": "Quote" }, { "value": "careers", "label": "Careers" }, { "value": "newsletter", "label": "Newsletter" }, { "value": "other", "label": "Other" }] },
         { "key": "message", "label": "Message", "type": "longtext", "search": true },
-        { "key": "attachments", "label": "Attachments", "type": "file", "multiple": true, "accept": ["image/*", "application/pdf"], "maxSizeMb": 10 },
+        { "key": "attachments", "label": "Attachments", "type": "file", "multiple": true, "accept": ["image/*", "application/pdf", "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.ms-excel", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.ms-powerpoint", "application/vnd.openxmlformats-officedocument.presentationml.presentation"], "maxSizeMb": 10 },
         { "key": "pageUrl", "label": "Sent from", "type": "url" },
-        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "new", "list": true, "filter": true, "options": [{ "value": "new", "label": "New" }, { "value": "in-progress", "label": "In progress" }, { "value": "resolved", "label": "Resolved" }, { "value": "archived", "label": "Archived" }, { "value": "spam", "label": "Spam" }] }
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "new", "list": true, "filter": true, "options": [{ "value": "new", "label": "New" }, { "value": "in-progress", "label": "In progress" }, { "value": "resolved", "label": "Resolved" }, { "value": "archived", "label": "Archived" }, { "value": "spam", "label": "Spam" }] },
+        { "key": "assignee", "label": "Assigned to", "type": "email", "list": true, "search": true, "help": "The colleague who answers it." },
+        { "key": "note", "label": "Internal note", "type": "longtext", "help": "Only your team sees this." }
       ]
     },
     {
@@ -346,6 +541,7 @@
     { "id": "active-subscribers", "label": "Newsletter subscribers", "module": "subscribers", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "subscribed" }], "format": "number", "hint": "People still subscribed", "featured": true },
     { "id": "published-pages", "label": "Live pages", "module": "pages", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "published" }], "format": "number", "hint": "Published pages across every site" },
     { "id": "published-posts", "label": "Published posts", "module": "posts", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "published" }], "format": "number", "hint": "Blog posts that are live" },
+    { "id": "posts-scheduled", "label": "Scheduled posts", "module": "posts", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "scheduled" }], "format": "number", "hint": "Posts that go live by themselves" },
     { "id": "posts-due", "label": "Posts due", "module": "posts", "kind": "count", "where": [{ "field": "status", "op": "in", "value": ["draft", "in-review", "scheduled"] }, { "field": "publishDate", "op": "lte", "value": "$today" }], "format": "number", "hint": "Unpublished posts due today or earlier" },
     { "id": "hire-rate", "label": "Hire rate", "module": "applications", "kind": "ratio", "where": [{ "field": "status", "op": "eq", "value": "hired" }], "of": [], "format": "percent", "hint": "Share of applications that ended in a hire" },
     { "id": "spam-rate", "label": "Spam rate", "module": "submissions", "kind": "ratio", "where": [{ "field": "status", "op": "eq", "value": "spam" }], "of": [], "format": "percent", "hint": "Share of submissions marked spam" }
@@ -366,16 +562,39 @@
     { "id": "sites", "label": "Sites", "kind": "custom", "module": "sites", "group": "Sites" },
     { "id": "pages", "label": "Pages", "kind": "module", "module": "pages", "group": "Sites" },
     { "id": "components", "label": "Components", "kind": "module", "module": "fragments", "group": "Sites" },
-    { "id": "entries", "label": "Collection entries", "kind": "module", "module": "entries", "group": "Sites" },
+    { "id": "entries", "label": "Collection entries", "kind": "custom", "module": "entries", "group": "Sites" },
     { "id": "error-pages", "label": "Error pages", "kind": "custom", "module": "pages", "group": "Sites" },
     { "id": "navigation", "label": "Navigation", "kind": "custom", "module": "nav-items", "group": "Sites" },
-    { "id": "blog", "label": "Blog", "kind": "module", "module": "posts", "group": "Content" },
-    { "id": "newsroom", "label": "Newsroom", "kind": "module", "module": "press-releases", "group": "Content" },
-    { "id": "solutions", "label": "Solutions", "kind": "module", "module": "solutions", "group": "Content" },
+    { "id": "blog", "label": "Blog", "kind": "custom", "module": "posts", "group": "Content" },
+    { "id": "newsroom", "label": "Newsroom", "kind": "custom", "module": "press-releases", "group": "Content" },
+    { "id": "solutions", "label": "Solutions", "kind": "custom", "module": "solutions", "group": "Content" },
+    { "id": "products", "label": "Products", "kind": "custom", "module": "products", "group": "Content" },
+    { "id": "offers", "label": "Offers", "kind": "module", "module": "offers", "group": "Content" },
+    { "id": "videos", "label": "Videos", "kind": "module", "module": "videos", "group": "Content" },
+    { "id": "images", "label": "Images", "kind": "custom", "module": "images", "group": "Content" },
     { "id": "careers", "label": "Job posts", "kind": "custom", "module": "jobs", "group": "Careers" },
     { "id": "applications", "label": "Applications", "kind": "custom", "module": "applications", "group": "Careers" },
     { "id": "career-settings", "label": "Settings", "kind": "custom", "module": "career-settings", "group": "Careers" },
     { "id": "submissions", "label": "Contact submissions", "kind": "custom", "module": "submissions", "group": "Audience" },
-    { "id": "newsletter", "label": "Newsletter", "kind": "custom", "module": "subscribers", "group": "Audience" }
+    { "id": "newsletter", "label": "Newsletter", "kind": "custom", "module": "subscribers", "group": "Audience" },
+    { "id": "form-settings", "label": "Form settings", "kind": "custom", "module": "form-settings", "group": "Audience" },
+    { "id": "emails", "label": "Emails sent", "kind": "module", "module": "notices", "group": "Audience" },
+    { "id": "lists", "label": "Lists", "kind": "lists", "group": "Settings" }
+  ],
+  "reactions": [
+    {
+      "on": "communications.messages.updated",
+      "when": [{ "field": "status", "op": "eq", "value": "sent" }],
+      "action": "update",
+      "module": "notices",
+      "set": { "status": "$values.status", "sentAt": "$values.sentAt", "error": "$values.error", "message": "Sent. The text is not kept here: it can hold a personal link." }
+    },
+    {
+      "on": "communications.messages.updated",
+      "when": [{ "field": "status", "op": "in", "value": ["failed", "skipped"] }],
+      "action": "update",
+      "module": "notices",
+      "set": { "status": "failed", "error": "$values.error" }
+    }
   ]
 }

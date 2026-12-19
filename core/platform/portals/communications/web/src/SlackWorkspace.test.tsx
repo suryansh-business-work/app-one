@@ -12,7 +12,7 @@ const refused = record({ title: 'Hello', channel: '#support', text: 'Hello', sta
 const summary = { total: 2, sent: 1, failed: 1, waiting: 0, by_origin: [{ key: 'support', count: 2 }] };
 const routes = (channels: unknown[] = [support, ops]) => ({
   [`GET ${M}/slack-channels`]: page(channels),
-  [`GET ${M}/slack-messages`]: page([refused, posted]),
+  [`GET ${API}/logs/slack-messages`]: page([refused, posted]),
   [`GET ${API}/slack/summary`]: summary,
 });
 const open = () => renderPage(<SlackWorkspace title="Slack workspace" />, { definition, session: member });
@@ -26,10 +26,10 @@ describe('Slack workspace', () => {
     expect(items[0]).toHaveTextContent('Ticket 42 is waiting');
     expect(items[1]).toHaveTextContent('invite it with /invite first');
     expect(within(messages).getByRole('link', { name: 'Open in Slack' })).toHaveAttribute('href', 'https://acme.slack.com/archives/C1/p1');
-    expect(api.to(`GET ${M}/slack-messages`)[0]?.query.get('f.channel')).toBe('#support');
+    expect(api.to(`GET ${API}/logs/slack-messages`)[0]?.query.get('eq.channel')).toBe('#support');
     expect(screen.getByText('Posted')).toBeInTheDocument();
     await userEvent.click(within(screen.getByRole('list', { name: 'Channels' })).getByText('#ops'));
-    await waitFor(() => expect(api.to(`GET ${M}/slack-messages`).at(-1)?.query.get('f.channel')).toBe('C0OPS'));
+    await waitFor(() => expect(api.to(`GET ${API}/logs/slack-messages`).at(-1)?.query.get('eq.channel')).toBe('C0OPS'));
   });
 
   it('queues a message for Integrations to post', async () => {
@@ -89,7 +89,7 @@ describe('Slack workspace', () => {
     const old = record({ name: 'old', active: false }, { id: 'c4' });
     mockApi({
       ...routes([old]),
-      [`GET ${M}/slack-messages`]: page([]),
+      [`GET ${API}/logs/slack-messages`]: page([]),
       [`GET ${API}/slack/summary`]: { ...summary, failed: 0 },
       [`POST ${M}/slack-messages`]: { status: 403, body: { error: 'Only members can post.' } },
     });
@@ -104,7 +104,7 @@ describe('Slack workspace', () => {
   });
 
   it('shows failed channels and a failed conversation', async () => {
-    const api = mockApi({ ...routes(), [`GET ${M}/slack-messages`]: { status: 500, body: { error: 'The messages could not be read.' } } });
+    const api = mockApi({ ...routes(), [`GET ${API}/logs/slack-messages`]: { status: 500, body: { error: 'The messages could not be read.' } } });
     const view = open();
     expect(await screen.findByText('The messages could not be read.')).toBeInTheDocument();
     view.unmount();

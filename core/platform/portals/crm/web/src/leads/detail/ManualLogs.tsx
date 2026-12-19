@@ -4,8 +4,8 @@
  * placeholder; each log's history. Also the user details dialog that author links open.
  */
 import {
-  Card, Empty, errorMessage, FormDialog, formatDateTime, Loading, mentionsOf, notifyError, notifySuccess, plainTextOf, Problem,
-  RichTextEditor, RichTextView, searchStaff, staffByEmails, StatusChip, useApi, useConfirm, usePortal, type MentionItem, type StaffMember,
+  Card, Empty, errorMessage, formatDateTime, FormDialog, FormField, FormText, Loading, type MentionItem, notifyError, notifySuccess, plainTextOf, Problem, RichTextEditor,
+  RichTextView, searchStaff, staffByEmails, type StaffMember, StatusChip, useApi, useConfirm, usePortal, useSchemaForm,
 } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
@@ -18,9 +18,9 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useEffect, useMemo, useState } from 'react';
+import { logSchema, SUMMARY_MAX } from '../../schemas.ts';
 import { addNote, byDay, changeNote, deleteNote, inRange, notesPath, type ActivityEntry, type Note, type Notes, type Range } from './api.ts';
 
-export const SUMMARY_MAX = 200;
 export const BODY_MAX = 100_000;
 
 const RANGES: Array<[Range, string]> = [['all', 'All time'], ['today', 'Today'], ['7d', 'Last 7 days'], ['30d', 'Last 30 days']];
@@ -60,57 +60,36 @@ export function UserDetailsDialog({ email, onClose }: Readonly<{ email: string; 
 
 function Composer({ leadId, note, onClose, onSaved }: Readonly<{ leadId: string; note: Note | null; onClose: () => void; onSaved: () => void }>) {
   const { org } = usePortal();
-  const [summary, setSummary] = useState(note?.summary ?? '');
-  const [body, setBody] = useState(note?.bodyHtml ?? '');
-  const [errors, setErrors] = useState<Record<string, string>>({});
   const mentions = useMemo(() => staffMentions(org.slug), [org.slug]);
-  const submit = async () => {
-    const text = plainTextOf(body).trim();
-    if (!text && mentionsOf(body).length === 0) {
-      setErrors({ bodyHtml: 'Write something in the log before saving.' });
-      return;
-    }
-    if (summary.length > SUMMARY_MAX) {
-      setErrors({ summary: `At most ${SUMMARY_MAX} characters.` });
-      return;
-    }
-    const input = { summary: summary.trim(), bodyHtml: body, bodyText: text };
-    if (note) await changeNote(org.slug, leadId, note.id, input);
-    else await addNote(org.slug, leadId, input);
-    notifySuccess(note ? 'Log updated.' : 'Log saved.');
-    onSaved();
-    onClose();
-  };
+  const form = useSchemaForm(logSchema, {
+    defaultValues: { summary: note?.summary ?? '', bodyHtml: note?.bodyHtml ?? '' },
+    onSubmit: async (log) => {
+      const input = { ...log, bodyText: plainTextOf(log.bodyHtml).trim() };
+      if (note) await changeNote(org.slug, leadId, note.id, input);
+      else await addNote(org.slug, leadId, input);
+      notifySuccess(note ? 'Log updated.' : 'Log saved.');
+      onSaved();
+      onClose();
+    },
+  });
   return (
-    <FormDialog
-      title={note ? 'Edit manual log' : 'New manual log'}
-      submitLabel={note ? 'Save changes' : 'Save log'}
-      busyLabel="Saving…"
-      maxWidth="md"
-      onSubmit={submit}
-      onFieldErrors={setErrors}
-      onClose={onClose}
-    >
-      <TextField
-        label="Title (optional)"
-        value={summary}
-        onChange={(e) => setSummary(e.target.value)}
-        size="small"
-        error={Boolean(errors.summary)}
-        helperText={errors.summary ?? `${summary.length}/${SUMMARY_MAX}`}
-        slotProps={{ htmlInput: { maxLength: SUMMARY_MAX } }}
-      />
-      <RichTextEditor
-        label="Log"
-        value={body}
-        onChange={setBody}
-        placeholder="Write what happened, what was agreed, what comes next…"
-        mentions={mentions}
-        maxLength={BODY_MAX}
-        minHeight={180}
-        error={Boolean(errors.bodyHtml)}
-        helperText={errors.bodyHtml ?? 'Type @ and pick a teammate to tag them. They get an email when you save.'}
-      />
+    <FormDialog title={note ? 'Edit manual log' : 'New manual log'} submitLabel={note ? 'Save changes' : 'Save log'} maxWidth="md" form={form} onClose={onClose}>
+      <FormText name="summary" label="Title (optional)" hint={`${form.watch('summary').length}/${SUMMARY_MAX}`} />
+      <FormField<string> name="bodyHtml">
+        {({ value, onChange, error }) => (
+          <RichTextEditor
+            label="Log"
+            value={value}
+            onChange={onChange}
+            placeholder="Write what happened, what was agreed, what comes next…"
+            mentions={mentions}
+            maxLength={BODY_MAX}
+            minHeight={180}
+            error={Boolean(error)}
+            helperText={error ?? 'Type @ and pick a teammate to tag them. They get an email when you save.'}
+          />
+        )}
+      </FormField>
     </FormDialog>
   );
 }

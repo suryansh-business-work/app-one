@@ -1,39 +1,72 @@
 //! The Marketing portal (marketing.dashapp.cloud). Most of it is its definition, `../portal.json`; this crate adds
 //! what records alone cannot do: short-link redirects and click statistics, audience lists, outreach sequences,
-//! coupons, the publishing calendar and approvals, the social inbox, mail preferences, app pop-ups, analytics and the
+//! coupons, sending campaigns, the publishing calendar and approvals, the social inbox, mail preferences, app pop-ups, analytics and the
 //! scheduled jobs behind them.
 
+mod ai_studio;
+mod alerts;
 mod analytics;
 mod api_audiences;
+mod api_campaigns;
 mod api_coupons;
 mod api_insights;
 mod api_links;
 mod api_outreach;
+mod api_planner;
 mod api_preferences;
 mod api_public;
 mod api_social;
 mod audiences;
+mod campaign_engine;
+mod campaigns;
 mod common;
+mod competitors;
+mod contacts;
+mod conversions;
 mod coupons;
+mod drafts;
+mod engagement;
+mod followups;
 mod jobs;
+mod journeys;
 mod links;
+mod mcp;
+mod mcp_planner;
+mod planner;
+mod push;
 mod rules;
 mod sequences;
+mod series;
+mod store;
+mod takedown;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_campaigns;
+#[cfg(test)]
+mod tests_engagement;
+#[cfg(test)]
+mod tests_planner;
 mod util;
+mod website;
+mod whatsapp;
 
 use common::{
     CLICKS, MEMBERS, POPUP_SEEN, PREFERENCE_EVENTS, REDEMPTIONS, RUNS, SNAPSHOTS, STAGE_MOVES,
 };
 use mongodb::IndexModel;
 use mongodb::bson::{Document, doc};
+use portal_engine::ai::PromptDef;
+use portal_engine::error::ApiResult;
 use portal_engine::events::Envelope;
-use portal_engine::extension::{BoxFuture, Extension};
+use portal_engine::extension::{BoxFuture, Draft, Extension};
+use portal_engine::mcp::McpTool;
 use portal_engine::records::Records;
+use portal_engine::schedule::Schedule;
 use serde_json::Value;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 pub struct Marketing {
     /// Where the portal is served, for links in emails. None in tests: the jobs do not start.
@@ -42,7 +75,7 @@ pub struct Marketing {
 
 pub async fn ensure_indexes(db: &mongodb::Database) -> Result<(), mongodb::error::Error> {
     let index = |keys: Document| IndexModel::builder().keys(keys).build();
-    let plan: [(&str, Vec<Document>); 9] = [
+    let plan: [(&str, Vec<Document>); 30] = [
         (
             CLICKS,
             vec![
@@ -67,12 +100,119 @@ pub async fn ensure_indexes(db: &mongodb::Database) -> Result<(), mongodb::error
         (MEMBERS, vec![doc! { "orgId": 1 }]),
         (SNAPSHOTS, vec![doc! { "orgId": 1, "account": 1, "day": 1 }]),
         (POPUP_SEEN, vec![doc! { "orgId": 1, "visitor": 1 }]),
+        (
+            campaign_engine::EVENTS,
+            vec![
+                doc! { "orgId": 1, "campaign": 1, "at": 1 },
+                doc! { "orgId": 1, "recipient": 1, "at": 1 },
+                doc! { "orgId": 1, "at": 1 },
+            ],
+        ),
+        (
+            campaign_engine::RECIPIENTS,
+            vec![
+                doc! { "orgId": 1, "values.campaign": 1, "values.status": 1, "createdAt": 1 },
+                doc! { "orgId": 1, "values.queuedAt": 1 },
+                doc! { "orgId": 1, "values.email": 1 },
+                doc! { "orgId": 1, "values.phone": 1 },
+            ],
+        ),
+        (
+            conversions::CONVERSIONS,
+            vec![
+                doc! { "orgId": 1, "campaign": 1, "at": -1 },
+                doc! { "orgId": 1, "recipient": 1 },
+            ],
+        ),
+        (
+            followups::FOLLOWUPS,
+            vec![
+                doc! { "orgId": 1, "status": 1 },
+                doc! { "orgId": 1, "campaign": 1 },
+            ],
+        ),
+        (
+            competitors::FIGURES,
+            vec![doc! { "orgId": 1, "competitor": 1, "day": 1 }],
+        ),
+        (
+            competitors::PAGES,
+            vec![doc! { "orgId": 1, "competitor": 1, "first": -1 }],
+        ),
+        (
+            competitors::ANALYSES,
+            vec![doc! { "orgId": 1, "data.competitor": 1, "at": -1 }],
+        ),
+        (
+            competitors::SUGGESTIONS,
+            vec![doc! { "orgId": 1, "data.status": 1, "at": -1 }],
+        ),
+        (
+            competitors::CANDIDATES,
+            vec![doc! { "orgId": 1, "data.status": 1, "at": -1 }],
+        ),
+        (
+            competitors::COMPETITORS,
+            vec![doc! { "orgId": 1, "at": -1 }],
+        ),
+        (ai_studio::CHECKS, vec![doc! { "orgId": 1, "post": 1 }]),
+        (ai_studio::ANALYSES, vec![doc! { "orgId": 1, "post": 1 }]),
+        (
+            engagement::DEVICES,
+            vec![doc! { "orgId": 1, "values.key": 1 }],
+        ),
+        (
+            engagement::INBOX,
+            vec![doc! { "orgId": 1, "values.person": 1, "createdAt": -1 }],
+        ),
+        (
+            journeys::JOURNEYS,
+            vec![
+                doc! { "orgId": 1, "link": 1, "at": -1 },
+                doc! { "orgId": 1, "click": 1 },
+            ],
+        ),
+        (
+            series::SERIES,
+            vec![
+                doc! { "orgId": 1, "data.campaign": 1 },
+                doc! { "orgId": 1, "data.next": 1 },
+            ],
+        ),
+        (whatsapp::MIRROR, vec![doc! { "orgId": 1, "kind": 1 }]),
+        (website::CAMPAIGNS, vec![doc! { "orgId": 1, "at": -1 }]),
+        (
+            website::VERSIONS,
+            vec![doc! { "orgId": 1, "data.campaign": 1, "at": -1 }],
+        ),
+        (
+            website::STATS,
+            vec![doc! { "orgId": 1, "campaign": 1, "day": 1 }],
+        ),
+        (
+            website::LEADS,
+            vec![
+                doc! { "orgId": 1, "data.campaign": 1, "data.email": 1 },
+                doc! { "orgId": 1, "at": -1 },
+            ],
+        ),
     ];
     for (coll, keys) in plan {
         db.collection::<Document>(coll)
             .create_indexes(keys.into_iter().map(index))
             .await?;
     }
+    // Who saw a website campaign is forgotten at the day written in the document.
+    let ttl = mongodb::options::IndexOptions::builder()
+        .expire_after(Duration::ZERO)
+        .build();
+    let gone = IndexModel::builder()
+        .keys(doc! { "expireAt": 1 })
+        .options(ttl)
+        .build();
+    db.collection::<Document>(website::PEOPLE)
+        .create_index(gone)
+        .await?;
     Ok(())
 }
 
@@ -139,7 +279,97 @@ impl Extension for Marketing {
     }
 
     fn bindings(&self) -> Vec<String> {
-        vec!["marketing.contacts.#".into()]
+        let mut bindings = vec![
+            "marketing.contacts.#".into(),
+            "communications.messages.created".into(),
+            "communications.messages.updated".into(),
+            push::EXPIRED.into(),
+            push::SNAPSHOT.into(),
+            takedown::ANSWER.into(),
+        ];
+        bindings.extend(whatsapp::bindings());
+        bindings.extend(conversions::bindings());
+        bindings
+    }
+
+    fn before_write<'a>(
+        &'a self,
+        records: &'a Records,
+        draft: &'a mut Draft,
+    ) -> BoxFuture<'a, ApiResult<()>> {
+        Box::pin(async move {
+            campaign_engine::guard(draft)?;
+            contacts::once(records, draft).await?;
+            api_planner::check_write(records, draft).await
+        })
+    }
+
+    /// Competitors are looked up with the organization's own searches.
+    fn lookups(&self) -> bool {
+        true
+    }
+
+    fn ai_prompts(&self) -> Vec<PromptDef> {
+        let mut prompts = ai_studio::prompts();
+        prompts.extend(competitors::prompts());
+        prompts.extend(drafts::prompts());
+        prompts
+    }
+
+    fn mcp_tools(self: Arc<Self>) -> Vec<McpTool> {
+        let mut tools = mcp::tools();
+        tools.extend(mcp_planner::tools());
+        tools.extend(competitors::tools());
+        tools.extend(website::tools());
+        tools.extend(journeys::tools());
+        tools.extend(alerts::tools());
+        tools.extend(whatsapp::tools());
+        tools.extend(drafts::tools());
+        tools.extend(series::tools());
+        tools
+    }
+
+    /// Campaigns move every half minute (their rate is per minute), push notifications every minute.
+    fn schedules(self: Arc<Self>) -> Vec<Schedule> {
+        let origin = self
+            .origin
+            .clone()
+            .unwrap_or_else(|| "https://marketing.example.com".into());
+        vec![
+            Schedule::every(
+                "marketing.campaigns",
+                Duration::from_secs(30),
+                move |records: Records| {
+                    let origin = origin.clone();
+                    async move {
+                        campaign_engine::tick(&records, &origin, util::now_ms())
+                            .await
+                            .map_err(|e| e.message)
+                    }
+                },
+            ),
+            Schedule::every(
+                "marketing.competitors",
+                Duration::from_secs(3600),
+                |records: Records| async move {
+                    for org in jobs::orgs(&records).await.map_err(|e| e.message)? {
+                        if let Err(e) = competitors::run(&records, &org, util::now_ms()).await {
+                            tracing::warn!(org = %org, error = %e.message, "refreshing competitors failed");
+                        }
+                    }
+                    Ok(())
+                },
+            ),
+            Schedule::every(
+                "marketing.engagement",
+                Duration::from_secs(60),
+                |records: Records| async move {
+                    engagement::tick(&records, util::now_ms())
+                        .await
+                        .map_err(|e| e.message)
+                },
+            ),
+        ]
     }
 
     fn on_event<'a>(
@@ -148,6 +378,29 @@ impl Extension for Marketing {
         ev: &'a Envelope,
     ) -> BoxFuture<'a, Result<(), String>> {
         Box::pin(async move {
+            if ev.kind == push::EXPIRED {
+                return push::on_expired(records, ev).await.map_err(|e| e.message);
+            }
+            if ev.kind == push::SNAPSHOT {
+                return push::on_snapshot(records, ev).await.map_err(|e| e.message);
+            }
+            if ev.kind == takedown::ANSWER {
+                return takedown::on_answer(records, ev)
+                    .await
+                    .map_err(|e| e.message);
+            }
+            contacts::link(records, ev).await.map_err(|e| e.message)?;
+            if ev.kind.starts_with("integrations.") {
+                return whatsapp::on_event(records, ev).await.map_err(|e| e.message);
+            }
+            conversions::on_event(records, ev)
+                .await
+                .map_err(|e| e.message)?;
+            if ev.kind.starts_with("communications.messages.") {
+                campaign_engine::on_message(records, ev)
+                    .await
+                    .map_err(|e| e.message)?;
+            }
             if ev.kind.starts_with("marketing.contacts.")
                 && ev.data.get("values").is_some_and(Value::is_object)
             {
@@ -161,6 +414,19 @@ impl Extension for Marketing {
         axum::Router::new()
             .merge(api_links::router())
             .merge(api_audiences::router())
+            .merge(api_campaigns::router())
+            .merge(engagement::router())
+            .merge(push::router())
+            .merge(followups::router())
+            .merge(competitors::router())
+            .merge(website::router())
+            .merge(journeys::router())
+            .merge(alerts::router())
+            .merge(whatsapp::router())
+            .merge(drafts::router())
+            .merge(series::router())
+            .merge(api_planner::router())
+            .merge(ai_studio::router())
             .merge(api_outreach::router())
             .merge(api_coupons::router())
             .merge(api_social::router())
@@ -171,6 +437,9 @@ impl Extension for Marketing {
 
     fn public_routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
         api_public::public_router()
+            .merge(engagement::public_router())
+            .merge(website::public_router())
+            .merge(journeys::public_router())
     }
 }
 

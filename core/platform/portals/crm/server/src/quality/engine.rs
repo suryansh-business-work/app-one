@@ -192,6 +192,8 @@ pub struct Record {
     pub findings: Vec<Value>,
     pub intel_checked_at: Option<String>,
     pub config_version: Option<i64>,
+    /// The key of the scoring model the score was worked out with.
+    pub model: String,
     pub scored_at: Option<String>,
 }
 
@@ -229,6 +231,7 @@ impl Record {
             findings: list(d, "findings"),
             intel_checked_at: opt_text(d, "intelCheckedAt"),
             config_version: d.get_i64("configVersion").ok(),
+            model: opt_text(d, "model").unwrap_or_else(|| model::ONE.into()),
             scored_at: opt_text(d, "scoredAt"),
         }
     }
@@ -271,6 +274,7 @@ async fn write(
         "findings": store::to_bson(&Value::Array(rec.findings.clone()))?,
         "intelCheckedAt": rec.intel_checked_at.clone(),
         "configVersion": rec.config_version,
+        "model": &rec.model,
         "scoredAt": rec.scored_at.clone(),
         "engineVersion": ENGINE_VERSION,
         "updatedAt": bson::DateTime::now(),
@@ -1027,6 +1031,11 @@ async fn put_on_lead(
     ))
 }
 
+/// The lead's type, which picks the scoring model.
+pub fn lead_type(lead: &RecordView) -> String {
+    text(&lead.values, "leadType").unwrap_or_default()
+}
+
 /// Scores one lead: decisions applied, checks run and merged, the record written (retried 3 times when someone else
 /// scored it at the same moment), the lead's summary fields updated, and the events appended.
 pub async fn score(
@@ -1036,7 +1045,11 @@ pub async fn score(
     run: Run<'_>,
 ) -> ApiResult<Scored> {
     let db = &records.db;
-    let (cfg, version) = model::current(db, org).await?;
+    let model::Model {
+        config: cfg,
+        version,
+        key,
+    } = model::current(db, org, &lead_type(lead)).await?;
     let facts = facts(records, org, lead).await?;
     let checked = run_checks(&cfg, &lead.values, &facts, run.outside, run.deep).await;
     for _ in 0..3 {
@@ -1073,6 +1086,7 @@ pub async fn score(
         }
         rec.result = serde_json::to_value(&score).map_err(|e| ApiError::internal(&e))?;
         rec.config_version = Some(version);
+        rec.model.clone_from(&key);
         rec.scored_at = Some(now.clone());
         let summary = summary_of(&score, version, &now);
         if !write(db, org, &lead.id, &rec, &summary).await? {
@@ -1182,7 +1196,11 @@ pub fn split_diagnostics(all: &[Value]) -> Value {
 /// provenance, staleness, completeness, diagnostics and findings.
 pub async fn details(records: &Records, org: &str, lead: &RecordView) -> ApiResult<Value> {
     let db = &records.db;
-    let (cfg, published) = model::current(db, org).await?;
+    let model::Model {
+        config: cfg,
+        version: published,
+        key,
+    } = model::current(db, org, &lead_type(lead)).await?;
     let rec = load(db, org, &lead.id).await?;
     let now_score = quality::score_lead(&cfg, &statuses_of(&rec.items)).map_err(refuse)?;
     let scored = rec.scored();
@@ -1191,7 +1209,7 @@ pub async fn details(records: &Records, org: &str, lead: &RecordView) -> ApiResu
     } else {
         serde_json::to_value(&now_score).unwrap_or(Value::Null)
     };
-    let stale = scored && rec.config_version.is_some_and(|v| v != published);
+    let stale = scored && (rec.model != key || rec.config_version.is_some_and(|v| v != published));
     Ok(json!({
         "leadId": lead.id,
         "leadName": text(&lead.values, "name").unwrap_or_default(),
@@ -1203,6 +1221,7 @@ pub async fn details(records: &Records, org: &str, lead: &RecordView) -> ApiResu
         "evidence": rec.items,
         "scoredVersion": rec.config_version,
         "publishedVersion": published,
+        "ownModel": key != model::ONE,
         "stale": stale,
         "scoredAt": rec.scored_at,
         "origin": rec.origin,
@@ -1264,7 +1283,10 @@ pub async fn auto(
     by: &str,
     trigger: Trigger,
 ) -> ApiResult<Scored> {
-    let outside = crm.map(Outside::of);
+    let outside = match crm {
+        Some(crm) => Some(Outside::of(crm, records, org).await),
+        None => None,
+    };
     let mut run = Run::new(trigger, Via::System, by);
     run.outside = outside.as_ref();
     score(records, org, lead, run).await

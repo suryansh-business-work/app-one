@@ -3,6 +3,7 @@
 //! needs `confirm: true`, because it reaches a real person.
 
 use crate::leads::calls::{self, StartCall};
+use crate::leads::campaigns;
 use crate::leads::comms::{self, Filter};
 use crate::leads::detail::{self, SendEmail};
 use crate::leads::notes::{self, Author, NoteInput};
@@ -145,10 +146,10 @@ pub fn tools() -> Vec<McpTool> {
         ),
         McpTool::read(
             "crm_lead_campaigns",
-            "The broadcasts a lead was part of (one page, newest first, optionally on one channel), with each message's event (queued, sent, delivered, opened, failed), the lead's reply or opt-out, and a summary (campaigns, sent, opened, replied, unsubscribed, conversions, revenue, last campaign, count per channel). clicked is null: clicks are not tracked for broadcasts.",
+            "The campaigns a lead was part of, the CRM's broadcasts (source crm) and the Marketing portal's (source marketing), one page, newest first, optionally on one channel, with each message's event (queued, sent, delivered, opened, clicked, failed), the lead's reply or opt-out, and a summary (campaigns, sent, opened, clicked, replied, unsubscribed, conversions, revenue, last campaign, count per channel). clicked is null when there are broadcasts only: they do not track clicks.",
             |call: ToolCall, a: CampaignArgs| async move {
-                let q = detail::CampaignQuery { channel: a.channel, page: a.page.unwrap_or(1), page_size: a.page_size.unwrap_or(10) };
-                detail::campaigns(&call.state.records, &call.org, &a.id, &q).await
+                let q = campaigns::CampaignQuery { channel: a.channel, page: a.page.unwrap_or(1), page_size: a.page_size.unwrap_or(10) };
+                campaigns::of_lead(&call.state.records, &call.org, &a.id, &q).await
             },
         ),
         McpTool::read(

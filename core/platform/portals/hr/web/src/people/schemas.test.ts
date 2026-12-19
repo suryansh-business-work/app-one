@@ -1,29 +1,33 @@
-import { check } from '@dashapp/platform-ui';
+import { checkForm } from '@dashapp/platform-ui/testing';
 import { describe, expect, it } from 'vitest';
 import {
-  EMPTY_BANK, EMPTY_PERSONAL, MSG, bankChangeSchema, bankSchema, codeSchema, emptyJob, emptyPay, exitSchema, hirePayErrors, hireSchema,
-  jobChangeSchema, jobSchema, paySchema, payTotals, personalSchema, rehireSchema, yearsBetween, type HireValues, type PayValues,
+  bankChangeSchema, EMPTY_BANK, EMPTY_PERSONAL, emptyPay, exitSchema, hireBody, hireSchema, jobChangeSchema, MSG, paySchema, payTotals, personalBody, personalSchema,
+  rehireSchema, yearsBetween, type HireValues, type PayValues,
 } from './schemas.ts';
 
 const TODAY = '2026-12-12';
 const pay = (lines: PayValues['lines'], extra: Partial<PayValues> = {}): PayValues => ({ ...emptyPay('2026-12-01'), lines, ...extra });
 const earning = (amount: string, label = 'Basic', targetLinked = false) => ({ label, kind: 'earning' as const, amount, targetLinked });
+const job = { jobTitle: 'Engineer', department: '', location: '', managerId: '', employmentType: 'full-time', probationEndDate: '', noticePeriodDays: '30' };
 
 describe('personal details', () => {
-  it('needs a name and trims the optional fields away when empty', () => {
-    expect(check(personalSchema(TODAY), EMPTY_PERSONAL).errors).toEqual({ name: MSG.required });
-    expect(check(personalSchema(TODAY), { ...EMPTY_PERSONAL, name: '  Asha Rao ', personalEmail: ' Asha@Mail.COM ' }).value)
-      .toEqual({ name: 'Asha Rao', phone: undefined, personalEmail: 'asha@mail.com', dateOfBirth: undefined, address: undefined, emergencyContact: undefined });
+  const check = (over: object) => checkForm(personalSchema(TODAY), { ...EMPTY_PERSONAL, name: 'A', ...over });
+
+  it('needs a name and leaves out what is empty', () => {
+    expect(check({ name: ' ' }).errors).toEqual({ name: MSG.required });
+    const { value } = check({ name: '  Asha Rao ', personalEmail: ' Asha@Mail.COM ' });
+    expect(value).toEqual({ name: 'Asha Rao', personalEmail: 'asha@mail.com' });
+    expect(personalBody({ ...value!, contactName: 'Ravi', contactPhone: '98765 43210' })).toEqual({ ...value, emergencyContact: 'Ravi, 98765 43210' });
   });
 
   it('checks the phone and the personal email', () => {
-    const errors = check(personalSchema(TODAY), { ...EMPTY_PERSONAL, name: 'A', phone: '12', personalEmail: 'nope' }).errors;
-    expect(errors).toEqual({ phone: MSG.phoneInvalid, personalEmail: MSG.emailInvalid });
-    expect(check(personalSchema(TODAY), { ...EMPTY_PERSONAL, name: 'A', phone: '+91 98765-43210' }).ok).toBe(true);
+    expect(check({ phone: '12', personalEmail: 'nope' }).errors).toEqual({ phone: MSG.phoneInvalid, personalEmail: MSG.emailInvalid });
+    expect(check({ phone: '+91 98765-43210' }).errors).toEqual({});
+    expect(check({ address: 'x'.repeat(501) }).errors).toEqual({ address: 'Must be at most 500 characters' });
   });
 
   it('needs someone at least 14 years old', () => {
-    const at = (dateOfBirth: string) => check(personalSchema(TODAY), { ...EMPTY_PERSONAL, name: 'A', dateOfBirth }).errors.dateOfBirth;
+    const at = (dateOfBirth: string) => check({ dateOfBirth }).errors.dateOfBirth;
     expect(at('2012-12-13')).toBe('Must be at least 14 years old.');
     expect(at('2012-12-12')).toBeUndefined();
     expect(at('2027-01-01')).toBe('Must be at least 14 years old.');
@@ -36,61 +40,46 @@ describe('personal details', () => {
   });
 });
 
-describe('job', () => {
-  const job = { ...emptyJob(), email: 'asha@acme.com', jobTitle: 'Engineer', joinDate: '2026-12-01' };
-
-  it('needs a title, a joining date and (on a hire) a work email', () => {
-    expect(check(jobSchema(true), emptyJob()).errors).toEqual({ email: MSG.emailInvalid, jobTitle: MSG.required, joinDate: MSG.dateInvalid });
-    expect(check(jobSchema(false), { ...emptyJob(), jobTitle: 'X', joinDate: '2026-01-01' }).ok).toBe(true);
-  });
+describe('a job change', () => {
+  const check = (over: object) => checkForm(jobChangeSchema('2026-12-01', TODAY), { ...job, reason: 'transfer', effectiveDate: TODAY, note: '', ...over });
 
   it('ends probation on or after joining and keeps the notice in whole days up to 365', () => {
-    expect(check(jobSchema(true), { ...job, probationEndDate: '2026-11-30' }).errors).toEqual({ probationEndDate: MSG.probationBeforeJoining });
-    expect(check(jobSchema(true), { ...job, noticePeriodDays: '366' }).errors).toEqual({ noticePeriodDays: 'Enter whole days from 0 to 365' });
-    expect(check(jobSchema(true), { ...job, noticePeriodDays: '1.5' }).errors).toEqual({ noticePeriodDays: 'Enter whole days from 0 to 365' });
+    expect(check({ probationEndDate: '2026-11-30' }).errors).toEqual({ probationEndDate: MSG.probationBeforeJoining });
+    for (const noticePeriodDays of ['366', '1.5', '']) expect(check({ noticePeriodDays }).errors).toEqual({ noticePeriodDays: 'Enter whole days from 0 to 365' });
   });
 
-  it('sends numbers as numbers and leaves out what is empty', () => {
-    expect(check(jobSchema(true), { ...job, email: 'Asha@Acme.com' }).value).toEqual({
-      email: 'asha@acme.com', jobTitle: 'Engineer', department: undefined, location: undefined, managerId: undefined,
-      employmentType: 'full-time', joinDate: '2026-12-01', probationEndDate: undefined, noticePeriodDays: 30,
-    });
-  });
-
-  it('dates a job change today or earlier', () => {
-    const input = { job: { ...job, department: 'Sales' }, reason: 'transfer', effectiveDate: '2026-12-13' };
-    expect(check(jobChangeSchema(TODAY), input).errors).toEqual({ effectiveDate: MSG.futureNotAllowed });
-    expect(check(jobChangeSchema(TODAY), { ...input, effectiveDate: TODAY }).value).toEqual({
+  it('is dated today or earlier, and sends only what is filled in', () => {
+    expect(check({ effectiveDate: '2026-12-13' }).errors).toEqual({ effectiveDate: MSG.futureNotAllowed });
+    expect(check({ department: 'Sales' }).value).toEqual({
       jobTitle: 'Engineer', department: 'Sales', employmentType: 'full-time', noticePeriodDays: 30, effectiveDate: TODAY, reason: 'transfer',
     });
   });
 });
 
 describe('pay', () => {
+  const check = (values: PayValues) => checkForm(paySchema(), values);
+
   it('needs at least one earning above zero', () => {
-    expect(check(paySchema(), pay([earning('0')])).errors).toEqual({ lines: MSG.earningRequired });
-    expect(check(paySchema(), pay([{ label: 'PF', kind: 'deduction', amount: '1800', targetLinked: false }])).errors).toEqual({ lines: MSG.earningRequired });
+    expect(check(pay([earning('0')])).errors).toEqual({ lines: MSG.earningRequired });
+    expect(check(pay([{ label: 'PF', kind: 'deduction', amount: '1800', targetLinked: false }])).errors).toEqual({ lines: MSG.earningRequired });
   });
 
   it('names every line, keeps amounts in range and links only earnings to targets', () => {
-    const errors = check(paySchema(), pay([earning('50000'), { label: '', kind: 'deduction', amount: '-1', targetLinked: true }])).errors;
-    expect(errors).toEqual({ 'lines.1.label': MSG.payLabelRequired, 'lines.1.amount': MSG.amountInvalid, 'lines.1.targetLinked': MSG.targetOnlyEarning });
+    expect(check(pay([earning('50000'), { label: '', kind: 'deduction', amount: '-1', targetLinked: true }])).errors)
+      .toEqual({ 'lines.1.label': MSG.payLabelRequired, 'lines.1.amount': MSG.amountInvalid, 'lines.1.targetLinked': MSG.targetOnlyEarning });
   });
 
   it('allows at most 20 lines and a 3-letter currency', () => {
-    expect(check(paySchema(), pay(Array.from({ length: 21 }, () => earning('1')))).errors).toEqual({ lines: MSG.payLinesMax });
-    expect(check(paySchema(), pay([earning('1')], { currency: 'RUPEE' })).errors).toEqual({ currency: MSG.currencyInvalid });
+    expect(check(pay(Array.from({ length: 21 }, () => earning('1')))).errors).toEqual({ lines: MSG.payLinesMax });
+    expect(check(pay([earning('1')], { currency: 'RUPEE' })).errors).toEqual({ currency: MSG.currencyInvalid });
   });
 
   it('sends the lines with numbers and the note only when written', () => {
-    expect(check(paySchema(), pay([earning('50000'), earning('5000', 'Incentive', true)], { currency: 'inr', note: '' })).value).toEqual({
+    expect(check(pay([earning('50000'), earning('5000', 'Incentive', true)], { currency: 'inr', note: '' })).value).toEqual({
       effectiveFrom: '2026-12-01', reason: 'revision', currency: 'INR',
       lines: [{ label: 'Basic', kind: 'earning', amount: 50000 }, { label: 'Incentive', kind: 'earning', amount: 5000, targetLinked: true }],
     });
-  });
-
-  it('keeps a written note, trimmed', () => {
-    expect(check(paySchema(), pay([earning('100')], { note: ' Annual review ' })).value).toMatchObject({ note: 'Annual review' });
+    expect(check(pay([earning('100')], { note: ' Annual review ' })).value).toMatchObject({ note: 'Annual review' });
   });
 
   it('adds up fixed, variable, deductions, employer, net and the yearly cost', () => {
@@ -99,88 +88,81 @@ describe('pay', () => {
       { kind: 'deduction', amount: '1800' }, { kind: 'employer', amount: '1800' }, { kind: 'earning', amount: 'x' },
     ])).toEqual({ fixed: 50000, variable: 5000, deductions: 1800, employer: 1800, gross: 55000, net: 53200, annualCtc: 681600 });
   });
-
-  it('never starts hire pay before joining', () => {
-    expect(hirePayErrors(pay([earning('100')], { effectiveFrom: '2026-11-30' }), '2026-12-01')).toEqual({ effectiveFrom: MSG.payBeforeJoining });
-    expect(hirePayErrors(pay([earning('100')]), '2026-12-01')).toEqual({});
-  });
 });
 
 describe('bank and IDs', () => {
-  it('is optional in a hire but complete once started', () => {
-    expect(check(bankSchema(false), EMPTY_BANK)).toEqual({ ok: true, value: null, errors: {} });
-    expect(check(bankSchema(false), { ...EMPTY_BANK, ifsc: 'HDFC0001234' }).errors).toEqual({ accountName: MSG.holderRequired, accountNumber: MSG.accountNumberInvalid });
-    expect(check(bankSchema(true), EMPTY_BANK).errors).toEqual({ accountName: 'Enter the name on the account', accountNumber: MSG.accountNumberInvalid, ifsc: MSG.ifscInvalid });
+  const check = (over: object) => checkForm(bankChangeSchema(), { ...EMPTY_BANK, reason: 'New salary account', ...over });
+  const account = { accountName: 'Asha Rao', accountNumber: '123456789012', ifsc: 'hdfc0001234' };
+
+  it('needs the account and why it changes', () => {
+    expect(check({ reason: 'x' }).errors)
+      .toEqual({ accountName: 'Enter the name on the account', accountNumber: MSG.accountNumberInvalid, ifsc: MSG.ifscInvalid, reason: MSG.reasonRequired });
   });
 
   it('checks the account number, IFSC, PAN and UAN', () => {
-    const errors = check(bankSchema(true), { accountName: 'A', accountNumber: '12345', ifsc: 'HDFC1001234', bankName: '', pan: 'ABCDE12345', uan: '123' }).errors;
-    expect(errors).toEqual({ accountNumber: MSG.accountNumberInvalid, ifsc: MSG.ifscInvalid, pan: MSG.panInvalid, uan: MSG.uanInvalid });
+    expect(check({ accountName: 'A', accountNumber: '12345', ifsc: 'HDFC1001234', pan: 'ABCDE12345', uan: '123' }).errors)
+      .toEqual({ accountNumber: MSG.accountNumberInvalid, ifsc: MSG.ifscInvalid, pan: MSG.panInvalid, uan: MSG.uanInvalid });
   });
 
-  it('keeps the bank name and UAN when given', () => {
-    const bank = { accountName: 'Asha Rao', accountNumber: '123456789012', ifsc: 'HDFC0001234', bankName: ' HDFC Bank ', pan: '', uan: '123456789012' };
-    expect(check(bankSchema(true), bank).value).toEqual({ accountName: 'Asha Rao', accountNumber: '123456789012', ifsc: 'HDFC0001234', bankName: 'HDFC Bank', uan: '123456789012' });
-  });
-
-  it('upper-cases the IFSC and PAN and needs a reason for a change', () => {
-    const bank = { accountName: 'Asha Rao', accountNumber: '123456789012', ifsc: 'hdfc0001234', bankName: '', pan: 'abcde1234f', uan: '' };
-    expect(check(bankChangeSchema(), { bank, reason: 'x' }).errors).toEqual({ reason: MSG.reasonRequired });
-    expect(check(bankChangeSchema(), { bank, reason: 'New salary account' }).value).toEqual({
-      accountName: 'Asha Rao', accountNumber: '123456789012', ifsc: 'HDFC0001234', pan: 'ABCDE1234F', reason: 'New salary account',
-    });
+  it('sends the codes in capitals and the rest when given', () => {
+    expect(check({ ...account, bankName: ' HDFC Bank ', pan: 'abcde1234f', uan: '123456789012' }).value)
+      .toEqual({ ...account, ifsc: 'HDFC0001234', bankName: 'HDFC Bank', pan: 'ABCDE1234F', uan: '123456789012', reason: 'New salary account' });
   });
 });
 
 describe('hire', () => {
-  const hire = (patch: Partial<HireValues> = {}): HireValues => ({
-    employeeCode: '',
-    personal: { ...EMPTY_PERSONAL, name: 'Asha Rao' },
-    job: { ...emptyJob(30), email: 'asha@acme.com', jobTitle: 'Engineer', joinDate: '2026-12-01' },
-    includePay: false,
-    pay: emptyPay('2026-12-01', 'hire'),
-    bank: EMPTY_BANK,
-    ...patch,
+  const hire = (over: Partial<HireValues> = {}): HireValues => ({
+    ...EMPTY_PERSONAL, ...job, candidateId: '', employeeCode: '', name: 'Asha Rao', email: 'Asha@Acme.com', joinDate: '2026-12-01',
+    includePay: false, compensation: emptyPay('2026-12-01', 'hire'), bank: EMPTY_BANK, ...over,
+  });
+  const check = (over: Partial<HireValues>) => checkForm(hireSchema(TODAY), hire(over));
+  const body = (over: Partial<HireValues>) => JSON.parse(JSON.stringify(hireBody(check(over).value!)));
+
+  it('needs a name, a work email, a title and a joining date', () => {
+    expect(check({ name: '', email: '', jobTitle: '', joinDate: '', employmentType: '' }).errors)
+      .toEqual({ name: MSG.required, email: MSG.emailInvalid, jobTitle: MSG.required, joinDate: MSG.dateInvalid, employmentType: 'Choose an employment type' });
+    expect(check({ employeeCode: 'EMP 01', probationEndDate: '2026-11-30' }).errors).toEqual({ employeeCode: MSG.codeInvalid, probationEndDate: MSG.probationBeforeJoining });
   });
 
-  it('accepts letters, digits and dashes in the code', () => {
-    expect(check(codeSchema, 'EMP 01').errors).toEqual({ _: MSG.codeInvalid });
-    expect(check(codeSchema, 'emp-0001').ok).toBe(true);
-  });
-
-  it('builds the hire body: personal, job, code and no pay or bank unless given', () => {
-    expect(check(hireSchema(TODAY), hire({ employeeCode: 'emp-0007' })).value).toEqual({
+  it('sends the personal details, the job and the code, and no pay or bank unless given', () => {
+    expect(body({ employeeCode: 'emp-0007' })).toEqual({
       name: 'Asha Rao', email: 'asha@acme.com', jobTitle: 'Engineer', employmentType: 'full-time', joinDate: '2026-12-01', noticePeriodDays: 30, employeeCode: 'EMP-0007',
     });
   });
 
-  it('sends the bank account when one is given', () => {
-    const bank = { ...EMPTY_BANK, accountName: 'Asha Rao', accountNumber: '123456789012', ifsc: 'hdfc0001234' };
-    expect(check(hireSchema(TODAY), hire({ bank })).value).toMatchObject({ bank: { accountName: 'Asha Rao', accountNumber: '123456789012', ifsc: 'HDFC0001234' } });
+  it('takes no half account, but a tax number on its own', () => {
+    expect(check({ bank: { ...EMPTY_BANK, ifsc: 'HDFC0001234' } }).errors).toEqual({ 'bank.accountName': MSG.holderRequired, 'bank.accountNumber': MSG.accountNumberInvalid });
+    expect(body({ bank: { ...EMPTY_BANK, pan: 'abcde1234f' } }).bank).toEqual({ pan: 'ABCDE1234F' });
   });
 
   it('sends the pay as a hire and checks it against the joining date', () => {
-    const withPay = hire({ includePay: true, pay: { ...emptyPay('2026-12-01', 'hire'), lines: [earning('60000')] } });
-    expect(check(hireSchema(TODAY), withPay).value).toMatchObject({
-      compensation: { effectiveFrom: '2026-12-01', reason: 'hire', currency: 'INR', lines: [{ label: 'Basic', kind: 'earning', amount: 60000 }] },
+    const compensation = { ...emptyPay('2026-12-01', 'hire'), lines: [earning('60000')] };
+    expect(body({ includePay: true, compensation }).compensation).toEqual({
+      effectiveFrom: '2026-12-01', reason: 'hire', currency: 'INR', lines: [{ label: 'Basic', kind: 'earning', amount: 60000 }],
     });
-    expect(check(hireSchema(TODAY), { ...withPay, pay: { ...withPay.pay, effectiveFrom: '2026-11-01' } }).errors).toEqual({ 'pay.effectiveFrom': MSG.payBeforeJoining });
+    expect(check({ includePay: true, compensation: { ...compensation, effectiveFrom: '2026-11-01' } }).errors).toEqual({ 'compensation.effectiveFrom': MSG.payBeforeJoining });
   });
 });
 
 describe('exit and rehire', () => {
-  const exit = { exitType: 'resignation', resignationDate: '2026-11-01', exitDate: '2026-12-31', reason: '', eligibleForRehire: true };
+  const exit = (joined: string, reports: boolean, over: object = {}) =>
+    checkForm(exitSchema(joined, reports), { exitType: 'resignation', resignationDate: '2026-11-01', exitDate: '2026-12-31', reason: '', eligibleForRehire: true, handOverTo: '', ...over });
 
   it('keeps the last working day after the resignation and the joining date', () => {
-    expect(check(exitSchema('2026-01-01'), { ...exit, exitDate: '2026-10-31' }).errors).toEqual({ exitDate: MSG.lastDayBeforeResignation });
-    expect(check(exitSchema('2026-12-01'), { ...exit, resignationDate: '', exitDate: '2026-11-30' }).errors).toEqual({ exitDate: MSG.lastDayBeforeJoining });
-    expect(check(exitSchema('2026-01-01'), exit).value).toEqual({ exitType: 'resignation', resignationDate: '2026-11-01', exitDate: '2026-12-31', eligibleForRehire: true });
+    expect(exit('2026-01-01', false, { exitDate: '2026-10-31' }).errors).toEqual({ exitDate: MSG.lastDayBeforeResignation });
+    expect(exit('2026-12-01', false, { resignationDate: '', exitDate: '2026-11-30' }).errors).toEqual({ exitDate: MSG.lastDayBeforeJoining });
+    expect(exit('2026-01-01', false).value).toEqual({ exitType: 'resignation', resignationDate: '2026-11-01', exitDate: '2026-12-31', eligibleForRehire: true });
+  });
+
+  it('needs someone to take over a manager’s reports', () => {
+    expect(exit('2026-01-01', true).errors).toEqual({ handOverTo: MSG.handOverRequired });
+    expect(exit('2026-01-01', true, { handOverTo: 'e2' }).value).toMatchObject({ handOverTo: 'e2' });
   });
 
   it('rehires only after the last working day, with a reason', () => {
-    const rehire = { joinDate: '2026-12-31', jobTitle: '', department: '', employmentType: '', reason: 'Coming back' };
-    expect(check(rehireSchema('2026-12-31'), rehire).errors).toEqual({ joinDate: MSG.rejoinAfterExit });
-    expect(check(rehireSchema('2026-06-30'), { ...rehire, reason: 'no' }).errors).toEqual({ reason: MSG.reasonRequired });
-    expect(check(rehireSchema('2026-06-30'), rehire).value).toEqual({ joinDate: '2026-12-31', reason: 'Coming back' });
+    const rehire = (last: string, reason = 'Coming back') => checkForm(rehireSchema(last), { ...job, joinDate: '2026-12-31', reason });
+    expect(rehire('2026-12-31').errors).toEqual({ joinDate: MSG.rejoinAfterExit });
+    expect(rehire('2026-06-30', 'no').errors).toEqual({ reason: MSG.reasonRequired });
+    expect(rehire('').value).toEqual({ joinDate: '2026-12-31', jobTitle: 'Engineer', employmentType: 'full-time', noticePeriodDays: 30, reason: 'Coming back' });
   });
 });

@@ -5,6 +5,7 @@ import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import Typography from '@mui/material/Typography';
 import { createContext, useCallback, useContext, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { t } from '../i18n/texts.ts';
 
 export type ConfirmOptions = {
   title: string;
@@ -58,9 +59,9 @@ export function ConfirmProvider({ children }: Readonly<{ children: ReactNode }>)
           </DialogContent>
         )}
         <DialogActions>
-          <Button color="inherit" onClick={() => settle(false)}>{options?.cancelLabel ?? 'Cancel'}</Button>
+          <Button color="inherit" onClick={() => settle(false)}>{options?.cancelLabel ?? t('Cancel')}</Button>
           <Button variant="contained" color={options?.destructive ? 'error' : 'inherit'} onClick={() => settle(true)} autoFocus>
-            {options?.confirmLabel ?? (options?.destructive ? 'Delete' : 'Confirm')}
+            {options?.confirmLabel ?? (options?.destructive ? t('Delete') : t('Confirm'))}
           </Button>
         </DialogActions>
       </Dialog>

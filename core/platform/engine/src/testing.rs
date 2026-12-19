@@ -3,6 +3,7 @@
 //! (`TEST_MONGODB_URI`, default the local replica set), each harness in its own database, dropped by [`Harness::drop`].
 //! Events go through `events::handle`, without RabbitMQ. [`Harness::mcp`] is an MCP client of the portal's tools.
 
+use crate::cache::{Cache, Memory, Store};
 use crate::config::Config;
 use crate::def::PortalDef;
 use crate::events::{self, Envelope, EventStatus};
@@ -12,8 +13,10 @@ use crate::records::Records;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
+use futures::TryStreamExt;
 use http_body_util::BodyExt;
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
+use mongodb::bson::{Document, doc};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use tokio::io::{
@@ -83,6 +86,24 @@ pub fn member_event(
     )
 }
 
+/// The definitions of this repository's portals, as the portals themselves would tell them
+/// (`<portal>.definition.snapshot`). Read from disk when a test asks.
+pub fn definition_events() -> Vec<Envelope> {
+    let apps = &crate::catalog::catalog().apps;
+    apps.iter().map(|a| definition_event(&a.id)).collect()
+}
+
+/// [`definition_events`] of one portal.
+pub fn definition_event(portal: &str) -> Envelope {
+    let path = format!(
+        "{}/../portals/{portal}/portal.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let json = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let def = PortalDef::parse(&json).unwrap_or_else(|e| panic!("{portal}: {e}"));
+    crate::definitions::snapshot(&def, mongodb::bson::DateTime::now().timestamp_millis())
+}
+
 pub struct Harness {
     pub app: Router,
     pub records: Records,
@@ -103,6 +124,30 @@ impl Harness {
         events_on: bool,
         ext: Option<Arc<dyn Extension>>,
     ) -> Self {
+        // `TEST_CACHE=1` runs any portal's tests with the response cache on: nothing may change.
+        let store = std::env::var("TEST_CACHE").is_ok_and(|v| v == "1");
+        let store = store.then(|| Arc::new(Memory::default()) as Arc<dyn Store>);
+        Self::build(def, sso, events_on, ext, store).await
+    }
+
+    /// [`Harness::with_ext`] with the response cache on, its answers in `store`.
+    pub async fn cached(
+        def: &str,
+        sso: bool,
+        events_on: bool,
+        ext: Option<Arc<dyn Extension>>,
+        store: Arc<dyn Store>,
+    ) -> Self {
+        Self::build(def, sso, events_on, ext, Some(store)).await
+    }
+
+    async fn build(
+        def: &str,
+        sso: bool,
+        events_on: bool,
+        ext: Option<Arc<dyn Extension>>,
+        store: Option<Arc<dyn Store>>,
+    ) -> Self {
         let def = PortalDef::parse(def).expect("definition");
         let db = format!("it_{}_{}", def.id, uuid::Uuid::new_v4().simple());
         let mut cfg = Config::for_tests(&def.id, &mongodb_uri(), &db);
@@ -113,10 +158,17 @@ impl Harness {
         if events_on {
             cfg.amqp_url = Some("amqp://unused".into());
         }
-        let (records, auth) = crate::connect(def, &cfg, ext, std::future::pending::<()>())
+        let cache = store.map_or_else(Cache::default, |s| Cache::with_store(s, &db, &def));
+        let forever = std::future::pending::<()>();
+        let (records, auth) = crate::connect_with(def, &cfg, ext, forever, cache)
             .await
             .expect("connect");
         let records = records.expect("records");
+        // Nobody answers as Integrations here unless a test does, so do not wait long for it.
+        records
+            .lookup_state
+            .status_wait_ms
+            .store(20, std::sync::atomic::Ordering::Relaxed);
         let state = AppState {
             records: records.clone(),
             cfg: Arc::new(cfg),
@@ -132,10 +184,39 @@ impl Harness {
         }
     }
 
-    /// An MCP client of this portal's tools (the engine's and the extension's), as `/mcp` serves them, over an
-    /// in-memory connection: initialized, without HTTP or the bearer token.
+    /// An MCP client of this portal's tools (the engine's and the extension's) as the operator, over an in-memory
+    /// connection: initialized, without HTTP or the bearer token.
     pub async fn mcp(&self) -> McpClient {
-        let mcp = crate::mcp::PortalMcp::new(self.state.clone()).expect("MCP tools");
+        self.mcp_for(crate::mcp_access::Caller::Operator).await
+    }
+
+    /// [`Harness::mcp`] as the AI app of `email` in `org`, allowed to change data when `write`. The person must be a
+    /// member there (`member_event`) and the organization's MCP settings must let them.
+    pub async fn mcp_as(&self, org: &str, email: &str, write: bool) -> McpClient {
+        let grant = crate::mcp_access::Grant {
+            id: "harness".into(),
+            org: org.into(),
+            email: email.into(),
+            name: "Tester".into(),
+            client: "Harness".into(),
+            portals: vec![self.records.def.id.clone()],
+            write,
+            hash: None,
+            expires_at: i64::MAX,
+            revoked: false,
+            version: 1,
+        };
+        let person = crate::mcp_access::person(&self.state, &grant)
+            .await
+            .expect("this person may use MCP here");
+        self.mcp_for(crate::mcp_access::Caller::Person(Arc::new(person)))
+            .await
+    }
+
+    async fn mcp_for(&self, caller: crate::mcp_access::Caller) -> McpClient {
+        let mcp = crate::mcp::PortalMcp::new(self.state.clone())
+            .expect("MCP tools")
+            .for_caller(caller);
         let (client, server) = tokio::io::duplex(1 << 20);
         tokio::spawn(async move {
             if let Ok(running) = rmcp::serve_server(mcp, server).await {
@@ -217,9 +298,41 @@ impl Harness {
         self.call(Method::PUT, path, Some(body), None).await
     }
 
+    /// The values of every event of `kind` this portal queued, oldest first.
+    pub async fn told(&self, kind: &str) -> Vec<Value> {
+        let outbox = self.records.db.collection::<Document>(events::OUTBOX);
+        let found = outbox
+            .find(doc! { "routingKey": kind })
+            .sort(doc! { "createdAt": 1 });
+        let rows: Vec<Document> = found
+            .await
+            .expect("the outbox")
+            .try_collect()
+            .await
+            .expect("the outbox");
+        let bodies = rows.iter().map(|d| d.get_str("body").unwrap_or_default());
+        bodies
+            .map(|b| serde_json::from_str::<Value>(b).expect("an event"))
+            .map(|e| e["data"]["values"].clone())
+            .collect()
+    }
+
     /// Delivers an event as the queue would.
     pub async fn send(&self, ev: Envelope) {
         events::handle(&self.records, &ev).await.expect("event");
+    }
+
+    /// Every other portal of this repository said what it is made of some time ago: `records.definitions()` knows it,
+    /// and the extension hears nothing.
+    pub async fn hear_definitions(&self) {
+        for ev in definition_events() {
+            if ev.source != self.records.def.id {
+                let kept = crate::definitions::keep(&self.records, &ev).await;
+                kept.expect("a definition");
+            }
+        }
+        let loaded = crate::definitions::load(&self.records).await;
+        loaded.expect("reading the definitions");
     }
 
     /// One request with a raw body and its whole response (status, headers, body bytes): uploads, downloads.
@@ -291,12 +404,11 @@ impl Harness {
     }
 
     /// Answers the newest waiting AI request of `org` as Integrations would: `Ok(text)` with
-    /// `tokens` used, or `Err(why)` as a failed delivery. Waits up to five seconds for the request; its id.
+    /// `tokens` used, or `Err(why)` as a failure. Waits up to two minutes for the request (a busy machine is slow); its id.
     pub async fn ai_reply(&self, org: &str, answer: Result<&str, &str>, tokens: u64) -> String {
-        use mongodb::bson::{Document, doc};
         let coll = self.records.db.collection::<Document>(crate::ai::REQUESTS);
         let mut row = None;
-        for _ in 0..100 {
+        for _ in 0..2400 {
             row = coll
                 .find_one(doc! { "orgId": org, "status": "queued" })
                 .sort(doc! { "createdAt": -1 })
@@ -320,16 +432,80 @@ impl Harness {
             Err(why) => json!({ "channel": "ai", "status": "failed", "error": why }),
         };
         let ev = Envelope::new(
-            "integrations.deliveries.created",
+            "integrations.ai-answers.created",
             "integrations",
             org,
-            "integrations@dashapp.cloud",
+            "integrations@events",
             1,
             json!({ "id": uuid::Uuid::new_v4().simple().to_string(), "title": "AI", "values": values, "changed": [],
                 "source": format!("{}.ai-requests:{id}", self.records.def.id) }),
         );
         self.send(ev).await;
         id
+    }
+
+    /// The lookups `org` has connected from now on (for a minute), as Integrations would answer.
+    pub fn connect_lookups(&self, org: &str, kinds: &[&str]) {
+        self.records
+            .lookup_state
+            .remember(org, kinds.iter().map(|k| (*k).to_owned()).collect());
+    }
+
+    /// Answers the newest waiting lookup of `org` as Integrations would: `Ok(data)`, or `Err((http status, why))`.
+    /// Waits up to five seconds for one; its values as Integrations saw them.
+    pub async fn lookup_reply(&self, org: &str, answer: Result<Value, (u16, &str)>) -> Value {
+        let coll = self
+            .records
+            .db
+            .collection::<Document>(crate::lookups::REQUESTS);
+        let mut row = None;
+        for _ in 0..250 {
+            row = coll
+                .find_one(doc! { "orgId": org, "status": "queued", "kind": { "$ne": crate::lookups::STATUS } })
+                .sort(doc! { "createdAt": -1 })
+                .await
+                .expect("reading lookups");
+            if row.is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let row = row.expect("no lookup is waiting");
+        let id = row.get_str("_id").expect("id").to_owned();
+        // The question is stored just before its event.
+        let mut sent = None;
+        for _ in 0..250 {
+            sent = self
+                .records
+                .db
+                .collection::<Document>(crate::events::OUTBOX)
+                .find_one(doc! { "routingKey": format!("{}.lookup-requests.created", self.records.def.id), "body": { "$regex": &id } })
+                .await
+                .expect("reading the outbox");
+            if sent.is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let values = match answer {
+            Ok(data) => json!({ "channel": "lookup", "status": "completed", "data": data }),
+            Err((http, why)) => {
+                json!({ "channel": "lookup", "status": "failed", "error": why, "http": http })
+            }
+        };
+        let ev = Envelope::new(
+            "integrations.lookup-answers.created",
+            "integrations",
+            org,
+            "integrations@events",
+            1,
+            json!({ "id": uuid::Uuid::new_v4().simple().to_string(), "title": "Lookup", "values": values, "changed": [],
+                "source": format!("{}.lookup-requests:{id}", self.records.def.id) }),
+        );
+        self.send(ev).await;
+        sent.and_then(|d| d.get_str("body").ok().map(str::to_owned))
+            .and_then(|p| serde_json::from_str::<Value>(&p).ok())
+            .map_or(Value::Null, |e| e["data"]["values"].clone())
     }
 
     pub async fn drop(self) {

@@ -2,7 +2,7 @@ import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { CRM, definition, member, stages } from '../fixtures.ts';
+import { CRM, definition, member, stages, everyGroup } from '../fixtures.ts';
 import type { FormMeta, LeadValues } from './api.ts';
 import { LeadsPage } from './LeadsPage.tsx';
 
@@ -11,7 +11,8 @@ vi.setConfig({ testTimeout: 30_000 });
 const meta = (over: Partial<FormMeta> = {}): FormMeta => ({
   lead: null,
   stages: stages.map((s) => ({ ...s, allowed: true })),
-  fields: [],
+  stagesByType: {},
+  groups: everyGroup, fields: [],
   options: {
     leadTypes: [{ value: 'business', label: 'Business' }], priorities: [{ value: 'medium', label: 'Medium' }],
     sources: [], platforms: [], lostReasons: [], collaborationTypes: [], communityTypes: [], meetupFrequencies: [],

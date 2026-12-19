@@ -43,7 +43,7 @@ export function DeleteOrgCard({ org, onDeleted }: Readonly<{ org: Org; onDeleted
       <Dialog open={open} onClose={close} fullWidth maxWidth="xs" aria-labelledby="delete-org-title">
         <DialogTitle id="delete-org-title">Delete “{org.name}”?</DialogTitle>
         <DialogContent>
-          <Stack spacing={1.5}>
+          <Stack spacing={2.5}>
             <DialogContentText variant="body2">Its {org.memberCount} member{org.memberCount === 1 ? '' : 's'} lose access to every portal of this organization.</DialogContentText>
             <TextField
               label={`Type ${org.name} to confirm`} value={confirmName} onChange={(event) => setConfirmName(event.target.value)} autoFocus

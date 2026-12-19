@@ -22,12 +22,14 @@ import TextField from '@mui/material/TextField';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type MutableRefObject, type ReactNode } from 'react';
+import { msg, t } from '../i18n/texts.ts';
 import { errorMessage } from '../api.ts';
 import { asError } from '../engine/org.ts';
 import { useTableViews } from '../engine/views.ts';
 import { useConfirmOrNative } from '../feedback/confirm.tsx';
 import { notify } from '../feedback/notify.tsx';
 import { useDebounced } from '../hooks.ts';
+import { ScrollBox } from '../kit/ScrollBox.tsx';
 import { tokens } from '../theme.ts';
 import type { Sort } from '../types.ts';
 import { ColumnFilterPopover } from './ColumnFilterPopover.tsx';
@@ -120,8 +122,8 @@ const stopRowClick = (target: EventTarget | null) => target instanceof Element &
 export function DataTable<T>(props: DataTableProps<T>) {
   const {
     tableId, ariaLabel, columns, rows, fetchRows, getRowId, rowLabel, onRowClick, rowTone, toolbarActions, bulkActions = [],
-    onSelectionChange, emptyText = 'Nothing to show.', defaultSort, defaultPageSize = 25, searchable = true,
-    searchPlaceholder = 'Search', externalFilters, refetchRef, onQueryChange, savedViews = true,
+    onSelectionChange, emptyText = t('Nothing to show.'), defaultSort, defaultPageSize = 25, searchable = true,
+    searchPlaceholder = t('Search'), externalFilters, refetchRef, onQueryChange, savedViews = true,
     exportFormats = ['csv', 'xlsx'], exportName, maxExportRows = 10_000,
   } = props;
   const selectable = props.selectable || bulkActions.length > 0;
@@ -283,11 +285,11 @@ export function DataTable<T>(props: DataTableProps<T>) {
     if (first) { setActiveId(first.id); applyState(first.state); }
   }, [stored.loading]);
   const storedView = (id: string) => stored.views.find((v) => v.id === id)!;
-  const changeView = async (what: string, work: () => Promise<unknown>) => {
+  const changeView = async (problem: string, work: () => Promise<unknown>) => {
     try {
       await work();
     } catch (err) {
-      notify(`Could not ${what} the view: ${errorMessage(err)}`, 'error');
+      notify(t(problem, { message: errorMessage(err) }), 'error');
     }
   };
 
@@ -307,14 +309,14 @@ export function DataTable<T>(props: DataTableProps<T>) {
       if (scope === 'all') {
         const result = await readAll();
         out = result.rows;
-        if (result.truncated) notify(`Only the first ${maxExportRows} rows were exported.`, 'warning');
+        if (result.truncated) notify(t('Only the first {{max}} rows were exported.', { max: maxExportRows }), 'warning');
       }
       const cols = visible.filter(isExportableColumn);
       const base = exportName ?? ariaLabel;
       if (format === 'csv') downloadBlob(new Blob([toCsv(out, cols)], { type: 'text/csv;charset=utf-8' }), exportFileName(base, 'csv'));
       else downloadBlob(await toXlsx(out, cols, base), exportFileName(base, 'xlsx'));
     } catch (err) {
-      notify(`The export failed: ${errorMessage(err)}`, 'error');
+      notify(t('The export failed: {{message}}', { message: errorMessage(err) }), 'error');
     } finally {
       setExporting(false);
     }
@@ -347,7 +349,7 @@ export function DataTable<T>(props: DataTableProps<T>) {
 
   return (
     <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 1, bgcolor: 'background.paper', minWidth: 0 }}>
-      <Stack spacing={1} sx={{ p: 1, borderBottom: 1, borderColor: 'divider' }}>
+      <Stack spacing={1} sx={{ p: 1.5, borderBottom: 1, borderColor: 'divider' }}>
         <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap', alignItems: 'center' }}>
           {searchable && (
             <TextField
@@ -355,7 +357,7 @@ export function DataTable<T>(props: DataTableProps<T>) {
               onChange={(e) => { setSearch(e.target.value); }}
               placeholder={searchPlaceholder}
               slotProps={{ htmlInput: { 'aria-label': searchPlaceholder, type: 'search' }, input: { startAdornment: <InputAdornment position="start"><Search fontSize="small" /></InputAdornment> } }}
-              sx={{ flex: '1 1 220px', maxWidth: 360 }}
+              sx={{ flex: '8 1 220px', maxWidth: 360 }}
             />
           )}
           <Box sx={{ flexGrow: 1 }} />
@@ -369,11 +371,11 @@ export function DataTable<T>(props: DataTableProps<T>) {
                 const view = await stored.create({ name: viewName, state: current });
                 setActiveId(view.id);
               }}
-              onUpdate={() => changeView('update', () => stored.update(storedView(active!.id), { state: current }))}
-              onDefault={() => changeView('update', () => stored.update(storedView(active!.id), { isDefault: !active!.isDefault }))}
+              onUpdate={() => changeView(msg('Could not update the view: {{message}}'), () => stored.update(storedView(active!.id), { state: current }))}
+              onDefault={() => changeView(msg('Could not update the view: {{message}}'), () => stored.update(storedView(active!.id), { isDefault: !active!.isDefault }))}
               onDelete={async () => {
-                if (!(await confirm({ title: `Delete the view “${active!.name}”?`, destructive: true }))) return;
-                await changeView('delete', async () => {
+                if (!(await confirm({ title: t('Delete the view “{{view}}”?', { view: active!.name }), destructive: true }))) return;
+                await changeView(msg('Could not delete the view: {{message}}'), async () => {
                   await stored.remove(storedView(active!.id));
                   setActiveId(null);
                 });
@@ -392,45 +394,47 @@ export function DataTable<T>(props: DataTableProps<T>) {
           {exportFormats.length > 0 && (
             <ExportMenu total={data.total} pageCount={data.rows.length} selectedCount={selection?.kind === 'rows' ? selection.count : 0} formats={exportFormats} busy={exporting} onExport={(scope, format) => void runExport(scope, format)} />
           )}
-          <Tooltip title="Reload"><IconButton aria-label="Reload" onClick={reload}><Refresh fontSize="small" /></IconButton></Tooltip>
+          <Tooltip title={t('Reload')}><IconButton aria-label={t('Reload')} onClick={reload}><Refresh fontSize="small" /></IconButton></Tooltip>
           {toolbarActions}
         </Stack>
         {filters.length > 0 && (
-          <Stack direction="row" sx={{ gap: 0.75, flexWrap: 'wrap', alignItems: 'center' }} aria-label="Applied filters">
+          <Stack direction="row" sx={{ gap: 0.75, flexWrap: 'wrap', alignItems: 'center' }} aria-label={t('Applied filters')}>
             {filters.map((f) => (
               <Chip key={f.field} label={describeFilter(f, columns)} onDelete={() => setFilter(f.field, null)} onClick={(e) => setFilterFor({ column: columns.find((c) => c.field === f.field)!, anchor: e.currentTarget })} />
             ))}
-            <Button size="small" color="inherit" onClick={() => { setFilters([]); setPage(1); }}>Clear filters</Button>
+            <Button size="small" color="inherit" onClick={() => { setFilters([]); setPage(1); }}>{t('Clear filters')}</Button>
           </Stack>
         )}
         {selectable && selection && (
-          <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap', alignItems: 'center', px: 1, py: 0.5, borderRadius: 1, bgcolor: tokens.accentSoft }} role="region" aria-label="Selection">
+          <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap', alignItems: 'center', px: 1, py: 0.5, borderRadius: 1, bgcolor: tokens.accentSoft }} role="region" aria-label={t('Selection')}>
             <Typography variant="body2" sx={{ fontWeight: 600 }} aria-live="polite">
-              {selection.kind === 'all' ? `All ${selection.count} matching selected` : selection.kind === 'range' ? `Rows ${selection.from}–${selection.to} selected (${selection.count})` : `${selection.count} selected`}
+              {selection.kind === 'all' ? t('All {{count}} matching selected', { count: selection.count })
+                : selection.kind === 'range' ? t('Rows {{from}}–{{to}} selected ({{count}})', { from: selection.from, to: selection.to, count: selection.count })
+                  : t('{{count}} selected', { count: selection.count })}
             </Typography>
             {actionsFor.map((action) => (
               <Button key={action.id} size="small" variant="outlined" color={action.destructive ? 'error' : 'inherit'} startIcon={action.icon} disabled={running !== null} onClick={() => void runAction(action, selection)}>
                 {running === action.id ? `${action.label}…` : action.label}
               </Button>
             ))}
-            <Button size="small" color="inherit" onClick={clearSelection}>Clear selection</Button>
+            <Button size="small" color="inherit" onClick={clearSelection}>{t('Clear selection')}</Button>
           </Stack>
         )}
         {selectable && !selection && data.total > data.rows.length && (
-          <Box><Link component="button" type="button" variant="body2" onClick={() => setPickingRows(true)}>Select rows by number…</Link></Box>
+          <Box><Link component="button" type="button" variant="body2" onClick={() => setPickingRows(true)}>{t('Select rows by number…')}</Link></Box>
         )}
         {selectable && allOnPage && !allMatching && data.total > data.rows.length && (
           <Typography variant="body2">
-            All {data.rows.length} on this page are selected.{' '}
-            <Link component="button" type="button" onClick={() => { setRange(null); setAllMatching(true); }}>Select all {data.total} matching</Link>
+            {t('All {{count}} on this page are selected.', { count: data.rows.length })}{' '}
+            <Link component="button" type="button" onClick={() => { setRange(null); setAllMatching(true); }}>{t('Select all {{count}} matching', { count: data.total })}</Link>
           </Typography>
         )}
         {actionError && <Alert severity="error" onClose={() => setActionError(null)}>{actionError}</Alert>}
       </Stack>
 
-      <Box sx={{ overflowX: 'auto', position: 'relative' }}>
-        {loading && <LinearProgress aria-label="Loading rows" sx={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 1 }} />}
-        <Table aria-label={ariaLabel} size={compact ? 'small' : 'medium'} sx={compact ? undefined : { '& td, & th': { py: 1 } }} aria-busy={loading}>
+      <ScrollBox label={ariaLabel} sx={{ position: 'relative' }}>
+        {loading && <LinearProgress aria-label={t('Loading rows')} sx={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 1 }} />}
+        <Table aria-label={ariaLabel} sx={compact ? { '& td, & th': { py: 0.5, height: 'auto' } } : undefined} aria-busy={loading}>
           <TableHead>
             <TableRow>
               {selectable && (
@@ -440,28 +444,28 @@ export function DataTable<T>(props: DataTableProps<T>) {
                     indeterminate={!allMatching && pageTicked > 0 && !allOnPage}
                     onChange={togglePage}
                     disabled={data.rows.length === 0}
-                    slotProps={{ input: { 'aria-label': 'Select all rows on this page' } }}
+                    slotProps={{ input: { 'aria-label': t('Select all rows on this page') } }}
                   />
                 </TableCell>
               )}
-              {visible.map((column) => {
+              {visible.map((column, i) => {
                 const sortable = isSortableColumn(column);
                 const filterable = isFilterableColumn(column);
                 const sorted = sort?.field === column.field;
                 const filtered = Boolean(filterOf(column.field));
                 return (
-                  <TableCell key={column.field} align={column.align ?? (columnType(column) === 'number' ? 'right' : 'left')} sortDirection={sorted ? sort!.dir : false} sx={{ width: column.width, minWidth: column.minWidth }}>
+                  <TableCell key={column.field} align={column.align ?? (columnType(column) === 'number' ? 'right' : 'left')} sortDirection={sorted ? sort!.dir : false} sx={{ width: column.width, minWidth: column.minWidth ?? (i === 0 && !column.width ? 160 : undefined) }}>
                     <Stack direction="row" sx={{ alignItems: 'center', gap: 0.25, justifyContent: column.align === 'right' || columnType(column) === 'number' ? 'flex-end' : 'flex-start' }}>
                       {sortable
                         ? <TableSortLabel active={sorted} direction={sorted ? sort!.dir : 'asc'} onClick={() => onSort(column.field)}>{column.header}</TableSortLabel>
                         : column.header}
                       {filterable && (
                         <IconButton
-                          aria-label={`Filter by ${column.header.toLowerCase()}${filtered ? ' (filtered)' : ''}`}
+                          size="small" aria-label={t(filtered ? msg('Filter by {{column}} (filtered)') : msg('Filter by {{column}}'), { column: column.header.toLowerCase() })}
                           onClick={(e) => setFilterFor({ column, anchor: e.currentTarget })}
-                          sx={{ p: 0.25, color: filtered ? 'primary.main' : 'text.disabled', '&:hover, &:focus-visible': { color: 'text.primary' } }}
+                          sx={{ color: filtered ? 'primary.main' : 'text.disabled', '&:hover, &:focus-visible': { color: 'text.primary' } }}
                         >
-                          <FilterList sx={{ fontSize: 16 }} />
+                          <FilterList sx={{ fontSize: 18 }} />
                         </IconButton>
                       )}
                     </Stack>
@@ -472,12 +476,12 @@ export function DataTable<T>(props: DataTableProps<T>) {
           </TableHead>
           <TableBody>
             {error && (
-              <TableRow><TableCell colSpan={span}><Alert severity="error" action={<Button color="inherit" size="small" onClick={reload}>Try again</Button>}>{error.message}</Alert></TableCell></TableRow>
+              <TableRow><TableCell colSpan={span}><Alert severity="error" action={<Button color="inherit" size="small" onClick={reload}>{t('Try again')}</Button>}>{error.message}</Alert></TableCell></TableRow>
             )}
             {!error && data.rows.length === 0 && (
               <TableRow>
                 <TableCell colSpan={span}>
-                  <Typography variant="body2" color="text.secondary" sx={{ py: 3, textAlign: 'center' }}>{loading ? 'Loading…' : (filters.length || debounced ? 'No rows match the search and filters.' : emptyText)}</Typography>
+                  <Typography variant="body2" color="text.secondary" sx={{ py: 3, textAlign: 'center' }}>{loading ? t('Loading…') : (filters.length || debounced ? t('No rows match the search and filters.') : emptyText)}</Typography>
                 </TableCell>
               </TableRow>
             )}
@@ -494,7 +498,7 @@ export function DataTable<T>(props: DataTableProps<T>) {
                   tabIndex={onRowClick ? 0 : undefined}
                   onClick={onRowClick ? (e) => onRow(e, row) : undefined}
                   onKeyDown={onRowClick ? (e) => onRowKey(e, row) : undefined}
-                  aria-label={onRowClick ? `Open ${name(row)}` : undefined}
+                  aria-label={onRowClick ? t('Open {{name}}', { name: name(row) }) : undefined}
                   sx={{ cursor: onRowClick ? 'pointer' : 'default', bgcolor: tone ? ROW_TONE[tone] : undefined, '&:focus-visible': { outline: `2px solid ${tokens.focus}`, outlineOffset: -2 } }}
                 >
                   {selectable && (
@@ -502,7 +506,7 @@ export function DataTable<T>(props: DataTableProps<T>) {
                       <Checkbox
                         checked={checked}
                         onClick={(e) => { e.stopPropagation(); toggleRow(row, index, e.shiftKey); }}
-                        slotProps={{ input: { 'aria-label': `Select ${name(row)}` } }}
+                        slotProps={{ input: { 'aria-label': t('Select {{name}}', { name: name(row) }) } }}
                       />
                     </TableCell>
                   )}
@@ -516,7 +520,7 @@ export function DataTable<T>(props: DataTableProps<T>) {
             })}
           </TableBody>
         </Table>
-      </Box>
+      </ScrollBox>
       <TablePagination
         component="div"
         count={data.total}

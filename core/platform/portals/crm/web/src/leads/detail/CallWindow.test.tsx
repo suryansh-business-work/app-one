@@ -123,6 +123,7 @@ describe('a live call', () => {
     expect(await screen.findByText('DIALING')).toBeInTheDocument();
     expect(screen.getByText('+91 98765 43210')).toBeInTheDocument();
     expect(screen.getByText('Mute and hold are not available on calls placed through Integrations.')).toBeInTheDocument();
+    expect(screen.getByText('Since the call was started')).toBeInTheDocument();
     const duration = screen.getByLabelText('Duration');
     const first = duration.textContent;
     await waitFor(() => expect(duration.textContent).not.toBe(first), { timeout: 3000 });
@@ -199,9 +200,12 @@ describe('a live call', () => {
     const first = renderPage(<CallProvider><Opener /></CallProvider>, { session: member, definition });
     expect(await screen.findByText('The transcript shows here as the call goes on.')).toBeInTheDocument();
     first.unmount();
-    mockApi({ [`GET ${CRM}/calls/active`]: { call: log({ transcriptSegments: undefined, live: false, status: 'COMPLETED', updatedAt: new Date().toISOString() }) } });
+    mockApi({ [`GET ${CRM}/calls/active`]: { call: log({ transcriptSegments: undefined, live: false, status: 'COMPLETED', talkSeconds: 95, updatedAt: new Date().toISOString() }) } });
     renderPage(<CallProvider><Opener /></CallProvider>, { session: member, definition });
     expect(await screen.findByRole('button', { name: 'Call again' })).toBeInTheDocument();
+    // The carrier said how long they talked.
+    expect(screen.getByLabelText('Duration')).toHaveTextContent('1:35');
+    expect(screen.getByText('Talk time')).toBeInTheDocument();
     expect(screen.queryByRole('log', { name: 'Live transcript' })).not.toBeInTheDocument();
   });
 

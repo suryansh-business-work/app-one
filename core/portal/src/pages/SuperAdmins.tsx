@@ -2,6 +2,7 @@ import Add from '@mui/icons-material/Add';
 import DeleteOutline from '@mui/icons-material/DeleteOutlineOutlined';
 import MailOutline from '@mui/icons-material/MailOutlined';
 import LockReset from '@mui/icons-material/LockReset';
+import PhonelinkErase from '@mui/icons-material/PhonelinkEraseOutlined';
 import {
   Alert, Box, Button, Card, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, FormControlLabel, IconButton,
   InputAdornment, Skeleton, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Tooltip, Typography,
@@ -11,6 +12,8 @@ import { useMemo, useState, type FormEvent } from 'react';
 import type { SuperAdminAccess, SuperAdminList, SuperAdminView } from '../../server/platform/superAdmins.ts';
 import { api, ApiError, useApi } from '../api.ts';
 import { useAuth } from '../auth.tsx';
+import { ResetTwoFactorDialog } from '../components/account/ResetTwoFactorDialog.tsx';
+import { Page } from '../components/Page.tsx';
 import { formatDate, formatRelative } from '../dates.tsx';
 
 const message = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
@@ -47,7 +50,7 @@ function AddDialog({ mailConfigured, onClose, onDone }: Readonly<{ mailConfigure
       <form onSubmit={(event) => void submit(event)}>
         <DialogTitle id="add-super-admin-title">Add a super-admin</DialogTitle>
         <DialogContent dividers>
-          <Stack spacing={2}>
+          <Stack spacing={2.5}>
             <Typography variant="body2" color="text.secondary">
               They get the same access as you: every organization, app, integration and request. Without an account they get one with a temporary password.
             </Typography>
@@ -76,7 +79,7 @@ function ResultDialog({ result, onClose }: Readonly<{ result: SuperAdminAccess; 
     <Dialog open onClose={onClose} fullWidth maxWidth="sm" aria-labelledby="super-admin-result-title">
       <DialogTitle id="super-admin-result-title">{result.admin.name || result.admin.email}</DialogTitle>
       <DialogContent dividers>
-        <Stack spacing={2}>
+        <Stack spacing={2.5}>
           <DialogContentText>{result.admin.email} is a super-admin. {accountText}</DialogContentText>
           {result.emailed && <Alert severity="success">The login details were emailed to {result.admin.email}.</Alert>}
           {result.emailError && <Alert severity="warning">{result.emailError}</Alert>}
@@ -149,6 +152,7 @@ export function SuperAdminsPage() {
   const [result, setResult] = useState<SuperAdminAccess | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [query, setQuery] = useState('');
+  const [secondStep, setSecondStep] = useState<{ email: string; done: boolean } | null>(null);
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -166,29 +170,22 @@ export function SuperAdminsPage() {
   };
 
   return (
-    <Stack spacing={2} sx={{ maxWidth: 1100 }}>
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ alignItems: { sm: 'flex-end' } }}>
-        <Box sx={{ flexGrow: 1 }}>
-          <Typography variant="h4" component="h2">Super-admins</Typography>
-          <Typography color="text.secondary">
-            One role, one set of data: every super-admin sees and manages the same organizations, apps, integrations and requests.
-          </Typography>
-        </Box>
-        <Button variant="contained" startIcon={<Add />} onClick={() => setAdding(true)}>Add super-admin</Button>
-      </Stack>
-
+    <Page
+      title="Super-admins" description="One role, one set of data: every super-admin sees and manages the same organizations, apps, integrations and requests."
+      actions={<Button variant="contained" startIcon={<Add />} onClick={() => setAdding(true)}>Add super-admin</Button>}
+    >
       {!data.enforced && (
         <Alert severity="info">This portal runs locally, so everyone on this machine is a super-admin. The list applies when it is served publicly.</Alert>
       )}
 
       <Card>
         <Box sx={{ p: 2, display: 'flex', gap: 2, alignItems: 'center', flexWrap: 'wrap' }}>
-          <TextField size="small" placeholder="Search name or email" value={query} onChange={(event) => setQuery(event.target.value)}
+          <TextField placeholder="Search name or email" value={query} onChange={(event) => setQuery(event.target.value)}
             slotProps={{ input: { startAdornment: <InputAdornment position="start"><Search fontSize="small" /></InputAdornment> } }} sx={{ minWidth: 260 }} />
           <Typography variant="body2" color="text.secondary">{data.admins.length} super-admin{data.admins.length === 1 ? '' : 's'}</Typography>
         </Box>
         <TableContainer>
-          <Table size="small" aria-label="Super-admins">
+          <Table aria-label="Super-admins">
             <TableHead>
               <TableRow>
                 <TableCell>Name</TableCell>
@@ -231,6 +228,11 @@ export function SuperAdminsPage() {
                           <IconButton size="small" aria-label={`Reset the password of ${admin.email}`} disabled={self || !admin.hasAccount} onClick={() => setConfirm({ kind: 'reset', admin })}><LockReset fontSize="small" /></IconButton>
                         </span>
                       </Tooltip>
+                      <Tooltip title={self ? 'Change your own under Profile, Security' : 'Reset two-step sign-in'}>
+                        <span>
+                          <IconButton size="small" aria-label={`Reset two-step sign-in of ${admin.email}`} disabled={self || !admin.hasAccount} onClick={() => setSecondStep({ email: admin.email, done: false })}><PhonelinkErase fontSize="small" /></IconButton>
+                        </span>
+                      </Tooltip>
                       <Tooltip title={fixed ? 'Set in the server configuration' : self ? 'You cannot remove yourself' : 'Remove super-admin'}>
                         <span>
                           <IconButton size="small" color="error" aria-label={`Remove ${admin.email}`} disabled={fixed || self} onClick={() => setConfirm({ kind: 'remove', admin })}><DeleteOutline fontSize="small" /></IconButton>
@@ -245,9 +247,11 @@ export function SuperAdminsPage() {
         </TableContainer>
       </Card>
 
+      {secondStep?.done && <Alert severity="success" role="status" onClose={() => setSecondStep(null)}>Two-step sign-in of {secondStep.email} was reset.</Alert>}
+      {secondStep && !secondStep.done && <ResetTwoFactorDialog email={secondStep.email} path="/platform/accounts/reset-two-factor" onClose={() => setSecondStep(null)} onDone={() => setSecondStep({ ...secondStep, done: true })} />}
       {adding && <AddDialog mailConfigured={data.mailConfigured} onClose={() => setAdding(false)} onDone={done} />}
       {confirm && <ConfirmDialog confirm={confirm} onClose={() => setConfirm(null)} onDone={done} />}
       {result && <ResultDialog result={result} onClose={() => setResult(null)} />}
-    </Stack>
+    </Page>
   );
 }

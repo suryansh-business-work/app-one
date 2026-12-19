@@ -2,6 +2,7 @@
 //! list of logs in the same shape, back into telemetry records. Logs keep the id they were stored under (`logId`),
 //! so loading the same file twice adds nothing the second time. A file with one unreadable log is refused whole.
 
+use crate::settings::LEVELS;
 use serde_json::{Map, Value, json};
 
 /// The export format this build writes and reads.
@@ -9,7 +10,6 @@ pub const EXPORT_VERSION: i64 = 1;
 /// The most logs one import call takes (the page sends bigger files in parts).
 pub const MAX_PER_CALL: usize = 500;
 
-const LEVELS: &[&str] = &["error", "warn", "info", "debug"];
 const ENVIRONMENTS: &[&str] = &["production", "staging", "development"];
 const PLATFORMS: &[&str] = &["web", "android", "ios", "desktop", "server", "other"];
 /// Plain text fields carried as they are (when they are text and not blank).
@@ -79,7 +79,9 @@ pub fn parse(file: &Value) -> Result<Vec<Map<String, Value>>, String> {
         {
             return Err(missing());
         }
-        out.push(to_values(raw)?);
+        let mut raw = raw.clone();
+        crate::mask::log(&mut raw);
+        out.push(to_values(&raw)?);
     }
     Ok(out)
 }
@@ -223,6 +225,14 @@ mod tests {
         assert!(!v.contains_key("url"), "only web links are kept");
         assert!(!v.contains_key("stack"), "blank is not present");
         assert!(!v.contains_key("host"), "only text is carried");
+    }
+
+    #[test]
+    fn a_file_loses_its_secrets_too() {
+        let file = json!({ "logs": [entry(json!({ "message": "password=open", "data": { "token": "x" } }))] });
+        let v = &parse(&file).unwrap()[0];
+        assert_eq!(v["message"], "password=[hidden]");
+        assert_eq!(v["data"], "{\"token\":\"[hidden]\"}");
     }
 
     #[test]

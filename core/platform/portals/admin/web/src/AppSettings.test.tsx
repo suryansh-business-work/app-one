@@ -2,7 +2,7 @@ import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { AppSettings, sample } from './AppSettings.tsx';
+import { AppSettings, sample, TIME_ZONES } from './AppSettings.tsx';
 import { ADMIN, member, owner } from './fixtures.ts';
 
 const PATH = `${ADMIN}/settings/app`;
@@ -65,10 +65,25 @@ describe('App settings', () => {
     expect(api.to(`PUT ${PATH}`)[0]?.body).toEqual({
       values: {
         name: 'App settings', dateFormat: 'dd/MM/yyyy', timeFormat: 'HH:mm', timeZone: 'Asia/Kolkata', currency: 'USD', weekStart: 'monday',
-        minSignupAge: 16, chatPortals: ['crm', 'hr'], appsPortals: ['crm', 'hr'],
+        minSignupAge: 16, chatPortals: ['crm', 'hr'], appsPortals: ['crm', 'hr'], targetMembers: null, targetActive: null,
       },
       version: 7,
     });
+  });
+
+  it('keeps the targets of the members dashboard', async () => {
+    const api = mockApi({ [`GET ${PATH}`]: { record: { ...stored, values: { ...stored.values, targetMembers: 50, targetActive: 80 } } }, [`PUT ${PATH}`]: { record: stored } });
+    page();
+    const active = await screen.findByLabelText('Active members, in percent');
+    expect(active).toHaveValue('80');
+    await userEvent.type(active, '0');
+    await userEvent.clear(screen.getByLabelText('Members to reach'));
+    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Enter a whole number from 1 to 100')).toBeInTheDocument();
+    await userEvent.type(active, '{Backspace}');
+    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    expect(api.to(`PUT ${PATH}`)[0]?.body).toMatchObject({ values: { targetMembers: null, targetActive: 80 } });
   });
 
   it('shows a failed load and a read-only view', async () => {
@@ -110,6 +125,20 @@ describe('App settings, more cases', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
     expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
     expect((api.to(`PUT ${PATH}`)[0]?.body as { values: { chatPortals: string[] } }).values.chatPortals).toEqual([]);
+  });
+
+  it('finds any time zone by its city', async () => {
+    expect(TIME_ZONES.length).toBeGreaterThan(200);
+    const api = mockApi({ [`GET ${PATH}`]: { record: stored }, [`PUT ${PATH}`]: { record: stored } });
+    page();
+    const zone = await screen.findByLabelText('Time zone');
+    expect(zone).toHaveValue('Asia/Kolkata');
+    await userEvent.clear(zone);
+    await userEvent.type(zone, 'nairobi');
+    await userEvent.click(await screen.findByRole('option', { name: 'Africa/Nairobi' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    expect(api.to(`PUT ${PATH}`)[0]?.body).toMatchObject({ values: { timeZone: 'Africa/Nairobi' } });
   });
 
   it('shows a refused save with the field errors', async () => {

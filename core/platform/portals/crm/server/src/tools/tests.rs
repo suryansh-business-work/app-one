@@ -522,3 +522,70 @@ async fn moves_leads_with_the_picker_and_mcp() {
         .unwrap();
     assert_eq!(b["count"], 1);
 }
+
+/// The organization's own email checking provider (Integrations) is asked before the server's verifier.
+#[tokio::test]
+async fn the_organizations_provider_checks_the_mailbox() {
+    let ext = Crm::new("http://127.0.0.1:1/dns").with_providers(Providers::default());
+    let h = Harness::with_ext(DEFINITION, true, true, Some(Arc::new(ext))).await;
+    h.send(org_event(ORG, 1, "Acme")).await;
+    h.send(member_event(ORG, "sam@acme.com", "member", &["crm"], 1))
+        .await;
+    let w = World {
+        h,
+        owner: String::new(),
+        member: sso("sam@acme.com", false),
+    };
+    w.h.connect_lookups(ORG, &["email"]);
+    let verify = || {
+        w.call(
+            &w.member,
+            Method::POST,
+            "/tools/email/verify",
+            Some(json!({ "email": "Asha@Shop.in" })),
+        )
+    };
+    let ((s, r), sent) = tokio::join!(
+        verify(),
+        w.h.lookup_reply(
+            ORG,
+            Ok(
+                json!({ "status": "risky", "validFormat": true, "hasMailServer": true, "deliverable": null,
+                "catchAll": true, "disposable": false, "suggestion": "asha@shop.com" })
+            )
+        )
+    );
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(
+        (&sent["kind"], &sent["query"], &sent["person"]),
+        (
+            &json!("email"),
+            &json!("asha@shop.in"),
+            &json!("sam@acme.com")
+        )
+    );
+    assert_eq!(r["check"]["status"], "risky");
+    let c = &r["result"];
+    assert_eq!(
+        (
+            &c["method"],
+            &c["catchAll"],
+            &c["deliverable"],
+            &c["suggestion"]
+        ),
+        (
+            &json!("provider"),
+            &json!(true),
+            &Value::Null,
+            &json!("asha@shop.com")
+        )
+    );
+    // Its refusal is said, not turned into a verdict about the address.
+    let ((s, r), _) = tokio::join!(
+        verify(),
+        w.h.lookup_reply(ORG, Err((401, "ZeroBounce answered: Invalid API key")))
+    );
+    assert_eq!(s, StatusCode::BAD_GATEWAY);
+    assert_eq!(r["error"], "ZeroBounce answered: Invalid API key");
+    w.h.drop().await;
+}

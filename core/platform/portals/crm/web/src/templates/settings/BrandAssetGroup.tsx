@@ -1,8 +1,7 @@
 /**
  * One shelf of the brand library (Logos, Banners or Images): a title, a hint, an upload button that takes several PNG,
  * JPG or GIF files, and a grid of tiles (image, name, a meta line "PNG · 300×80 · 1.2 KB", the "Email logo" badge on
- * the chosen logo and an actions menu), or a dashed empty box. Duncit's `BrandAssetGroup`, `ImageTile`, `ImageGrid`
- * and `ImageUploadButton`.
+ * the chosen logo and an actions menu), or a dashed empty box.
  */
 import { fileSize, tokens } from '@dashapp/platform-ui';
 import DeleteIcon from '@mui/icons-material/DeleteOutlined';

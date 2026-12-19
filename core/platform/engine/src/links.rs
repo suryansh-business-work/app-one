@@ -33,7 +33,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 pub const LINKS: &str = "_links";
@@ -563,9 +563,50 @@ async fn revoke(
     Ok(Json(s.records.links().revoke(&org, &id).await?))
 }
 
+/// The address `create` makes: whoever has it is let in, so a text that is kept shows `/s/…` instead.
+static PERSONAL: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"/s/[A-Za-z0-9_-]{32,}").expect("valid pattern"));
+
+/// Takes the tokens of personal links out of every text in `value`; true when something changed. For what is kept and
+/// read by others: the audit log, the text of a message that was sent.
+pub fn hide_links(value: &mut Value) -> bool {
+    match value {
+        Value::String(s) => {
+            let hidden = PERSONAL.replace_all(s, "/s/…").into_owned();
+            let changed = hidden != *s;
+            *s = hidden;
+            changed
+        }
+        // Every one of them, so nothing that stops at the first change.
+        Value::Array(items) => items.iter_mut().map(hide_links).filter(|c| *c).count() > 0,
+        Value::Object(map) => map.values_mut().map(hide_links).filter(|c| *c).count() > 0,
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_kept_text_shows_no_personal_link() {
+        let token = crate::seal::token(32);
+        let mut data = json!({
+            "subject": "Hi", "count": 2,
+            "values": { "body": format!("Sign: https://legal.dashapp.cloud/s/{token}, or https://x.y/s/{token}.") },
+            "list": [format!("<a href=\"https://x.y/s/{token}\">Open</a>"), "https://x.y/s/about-us"],
+        });
+        assert!(hide_links(&mut data));
+        assert_eq!(
+            data,
+            json!({
+                "subject": "Hi", "count": 2,
+                "values": { "body": "Sign: https://legal.dashapp.cloud/s/…, or https://x.y/s/…." },
+                "list": ["<a href=\"https://x.y/s/…\">Open</a>", "https://x.y/s/about-us"],
+            })
+        );
+        assert!(!hide_links(&mut data));
+    }
 
     #[test]
     fn statuses() {

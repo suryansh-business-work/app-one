@@ -1,12 +1,14 @@
 import Add from '@mui/icons-material/Add';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import ButtonBase from '@mui/material/ButtonBase';
 import Chip from '@mui/material/Chip';
 import IconButton from '@mui/material/IconButton';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import { useState, type DragEvent, type ReactNode } from 'react';
+import { useState, type DragEvent, type MouseEvent, type ReactNode } from 'react';
+import { t } from '../i18n/texts.ts';
 import { tokens } from '../theme.ts';
 
 export type TreeNode = {
@@ -16,7 +18,7 @@ export type TreeNode = {
   subtitle?: string;
   /** A short label on the card (a status). */
   badge?: string;
-  /** Shown faded (a vacant seat). */
+  /** Shown quieter, with a dashed frame (a vacant seat). */
   muted?: boolean;
   /** Siblings sort by this, then by title. */
   order?: number;
@@ -51,6 +53,8 @@ function roots(nodes: readonly TreeNode[]): TreeNode[] {
 
 const sorted = (list: TreeNode[]) => [...list].sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.title.localeCompare(b.title));
 
+const NAME = { display: 'block', fontWeight: 600, minHeight: 24, textAlign: 'left' } as const;
+
 type Props = Readonly<{
   nodes: readonly TreeNode[];
   selected?: string | null;
@@ -65,10 +69,10 @@ type Props = Readonly<{
 }>;
 
 /**
- * An org chart you can edit: nested cards, each with its children below it. Click a card to select it, the + to add
- * a child, or drag a card onto another to move it (never into its own branch).
+ * An org chart you can edit: nested cards, each with its children below it. Click a card (its name is the button for
+ * the keyboard) to select it, the + to add a child, or drag a card onto another to move it (never into its own branch).
  */
-export function TreeEditor({ nodes, selected, onSelect, onAdd, onMove, extra, empty = 'Nothing here yet.' }: Props) {
+export function TreeEditor({ nodes, selected, onSelect, onAdd, onMove, extra, empty = t('Nothing here yet.') }: Props) {
   const [dragging, setDragging] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
 
@@ -97,33 +101,38 @@ export function TreeEditor({ nodes, selected, onSelect, onAdd, onMove, extra, em
     return (
       <Box key={node.id} component="li" sx={{ listStyle: 'none', position: 'relative', pl: depth ? 2.5 : 0, '&::before': depth ? { content: '""', position: 'absolute', left: 8, top: 0, bottom: 0, borderLeft: 1, borderColor: 'divider' } : undefined }}>
         <Paper
-          variant="outlined" role="treeitem" aria-selected={isSelected} aria-label={node.title} tabIndex={0}
+          variant="outlined"
           draggable={!!onMove}
           onDragStart={(event) => { event.dataTransfer.setData('text/plain', node.id); setDragging(node.id); }}
           onDragEnd={() => { setDragging(null); setOver(null); }}
-          onClick={() => onSelect?.(node)}
-          onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect?.(node); } }}
+          onClick={onSelect && (() => onSelect(node))}
           {...target(node.id, node.id)}
           sx={{
             my: 0.5, px: 1.25, py: 0.75, display: 'flex', alignItems: 'center', gap: 1, cursor: onSelect ? 'pointer' : 'default', maxWidth: 520,
-            opacity: node.muted ? 0.7 : 1, borderStyle: node.muted ? 'dashed' : 'solid',
+            borderStyle: node.muted ? 'dashed' : 'solid',
             borderColor: isSelected ? tokens.accent : over === node.id ? tokens.violet : 'divider',
             bgcolor: over === node.id ? tokens.violetSoft : 'background.paper',
           }}
         >
           <Box sx={{ flexGrow: 1, minWidth: 0 }}>
-            <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>{node.title}</Typography>
+            {/* The button's click reaches the card, which selects. */}
+            <Typography
+              variant="body2" noWrap color={node.muted ? 'text.secondary' : 'text.primary'}
+              {...(onSelect ? { component: ButtonBase, 'aria-pressed': isSelected, sx: { ...NAME, maxWidth: '100%' } } : { component: 'div', sx: NAME })}
+            >
+              {node.title}
+            </Typography>
             {node.subtitle && <Typography variant="caption" color="text.secondary" noWrap component="div">{node.subtitle}</Typography>}
             {extra?.(node)}
           </Box>
           {node.badge && <Chip size="small" label={node.badge} />}
           {onAdd && (
-            <IconButton size="small" aria-label={`Add under ${node.title}`} onClick={(event) => { event.stopPropagation(); onAdd(node.id); }}>
+            <IconButton size="small" aria-label={t('Add under {{node}}', { node: node.title })} onClick={(event: MouseEvent) => { event.stopPropagation(); onAdd(node.id); }}>
               <Add fontSize="small" />
             </IconButton>
           )}
         </Paper>
-        {children.length > 0 && <Box component="ul" role="group" sx={{ m: 0, p: 0 }}>{children.map((c) => branch(c, depth + 1))}</Box>}
+        {children.length > 0 && <Box component="ul" sx={{ m: 0, p: 0 }}>{children.map((c) => branch(c, depth + 1))}</Box>}
       </Box>
     );
   };
@@ -136,12 +145,12 @@ export function TreeEditor({ nodes, selected, onSelect, onAdd, onMove, extra, em
           {...target('__top', null)}
           sx={{ display: 'flex', alignItems: 'center', gap: 1, p: 0.75, border: 1, borderStyle: 'dashed', borderRadius: 1, borderColor: over === '__top' ? tokens.violet : 'divider', bgcolor: over === '__top' ? tokens.violetSoft : 'transparent' }}
         >
-          <Typography variant="caption" color="text.secondary" sx={{ flexGrow: 1 }}>{onMove ? 'Drop a card here to move it to the top.' : ''}</Typography>
-          {onAdd && <Button size="small" color="inherit" startIcon={<Add />} onClick={() => onAdd(null)}>Add at top</Button>}
+          <Typography variant="caption" color="text.secondary" sx={{ flexGrow: 1 }}>{onMove ? t('Drop a card here to move it to the top.') : ''}</Typography>
+          {onAdd && <Button size="small" color="inherit" startIcon={<Add />} onClick={() => onAdd(null)}>{t('Add at top')}</Button>}
         </Box>
       )}
       {top.length === 0 ? <Typography variant="body2" color="text.secondary">{empty}</Typography> : (
-        <Box component="ul" role="tree" sx={{ m: 0, p: 0 }}>{top.map((n) => branch(n, 0))}</Box>
+        <Box component="ul" sx={{ m: 0, p: 0 }}>{top.map((n) => branch(n, 0))}</Box>
       )}
     </Stack>
   );

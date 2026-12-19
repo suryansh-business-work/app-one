@@ -54,7 +54,7 @@ export function EnvForm({ def, target, state, env, onChange }: Props) {
 
   return (
     <form onSubmit={(event) => void save(event)} noValidate>
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 1.5, alignItems: 'start' }}>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2, alignItems: 'start' }}>
         <DynamicFields fields={fields} control={control} errors={errors} saved={saved} inherited={inherited} />
       </Box>
       {status && <Alert severity={status.ok ? 'success' : 'error'} sx={{ mt: 1.5 }}>{status.message}</Alert>}

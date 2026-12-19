@@ -1,16 +1,12 @@
-import type { PortalDefinition } from '@dashapp/platform-ui';
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import portal from '../../portal.json';
-import { ApiDocs } from './ApiDocs.tsx';
-import { ApiKeys } from './ApiKeys.tsx';
 import { custom } from './custom.tsx';
+import { definition } from './fixtures.ts';
 import { IntegrationLogs, logTone } from './IntegrationLogs.tsx';
 import { outcomeTone, RequestLogs } from './RequestLogs.tsx';
 
-const definition = portal as PortalDefinition;
 const STATS = '/api/o/acme/requests/stats';
 const stats = {
   from: '2026-12-06', to: '2026-12-12', total: 4, failed: 1, errorRate: 0.25, avgMs: 12.5, p95Ms: 40,
@@ -25,7 +21,7 @@ describe('Request logs', () => {
     expect(await screen.findByText('12.5 ms')).toBeInTheDocument();
     expect(screen.getByText('40 ms')).toBeInTheDocument();
     expect(screen.getByText('25% of requests')).toBeInTheDocument();
-    expect(screen.getByRole('img', { name: 'Requests per day' })).toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Requests per day' })).toBeInTheDocument();
     expect(await screen.findByText('GET /api/v1/whoami 429')).toBeInTheDocument();
     expect(screen.getByText('CI key')).toBeInTheDocument();
     expect(api.to(`GET ${STATS}`)[0]?.query.get('days')).toBe('7');
@@ -57,7 +53,9 @@ describe('Request logs', () => {
   });
 
   it('gives each custom section its page', () => {
-    expect(custom).toEqual({ 'api-keys': ApiKeys, 'api-requests': RequestLogs, 'api-docs': ApiDocs, 'integration-logs': IntegrationLogs });
+    const own = definition.sections.filter((s) => s.kind === 'custom' || s.kind === 'overview').map((s) => s.id);
+    expect(Object.keys(custom).sort()).toEqual(own.sort());
+    expect(custom['api-requests']).toBe(RequestLogs);
   });
 });
 

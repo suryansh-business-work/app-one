@@ -4,7 +4,7 @@ import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Profile as ProfileData, Rec } from '../api.ts';
-import { HR, M, admin, asha, page, ravi, settings } from '../fixtures.ts';
+import { HR, M, admin, asha, details, page, ravi, settings } from '../fixtures.ts';
 import { People } from './People.tsx';
 
 const PROFILE = `${HR}/employees/e1/profile`;
@@ -15,7 +15,7 @@ const current = record({ employee: 'e1', effectiveFrom: '2025-01-06', reason: 'h
 const profile = (employee: Rec = asha, patch: Partial<ProfileData> = {}): ProfileData => ({
   employee, history: [], compensation: [revision, current], current: { fixed: 60000, variable: 0, deductions: 0, employer: 0, gross: 60000, net: 60000, annualCtc: 720000 },
   balances: { year: 2026, from: '2026-01-01', to: '2026-12-31', balances: [] }, adjustments: [], leave: [], targets: [], lines: [],
-  manager: { id: 'e2', name: 'Ravi Kumar' }, reports: [], ...patch,
+  manager: { id: 'e2', name: 'Ravi Kumar' }, reports: [], seats: [], details, ...patch,
 });
 const routes = (p = profile()) => ({ [`GET ${PROFILE}`]: p, [`GET ${HR}/settings`]: { settings }, [`GET ${M('employees')}`]: page([asha, ravi]) });
 const open = () => renderPage(<People title="People" />, { ...admin, path: '/o/acme?employee=e1' });
@@ -88,8 +88,8 @@ describe('Employee profile', () => {
     });
   });
 
-  it('revises pay from the salary template', async () => {
-    const api = mockApi({ ...routes(), [`POST ${HR}/employees/e1/compensation`]: { compensation: current } });
+  it('revises pay from the salary template when no pay is in force', async () => {
+    const api = mockApi({ ...routes(profile(asha, { compensation: [revision] })), [`POST ${HR}/employees/e1/compensation`]: { compensation: current } });
     open();
     await action('Revise pay');
     await save();
@@ -101,7 +101,7 @@ describe('Employee profile', () => {
     expect(within(dialog()).getByText('Add at least one earning above zero')).toBeInTheDocument();
     await userEvent.clear(amounts[0]!);
     await userEvent.type(amounts[0]!, '70000');
-    await userEvent.click(within(dialog()).getByRole('button', { name: 'Remove pay line 2' }));
+    await userEvent.click(within(dialog()).getByRole('button', { name: 'Remove Pay line 2' }));
     await save();
     await vi.waitFor(() => expect(api.to(`POST ${HR}/employees/e1/compensation`)).toHaveLength(1));
     expect(api.to(`POST ${HR}/employees/e1/compensation`)[0]!.body).toEqual({
@@ -166,7 +166,9 @@ describe('Employee profile', () => {
     setDate(within(dialog()).getByLabelText(/Date of joining/), '2026-12-01');
     await save('Rehire');
     await vi.waitFor(() => expect(api.to(`POST ${HR}/employees/e1/rehire`)).toHaveLength(1));
-    expect(api.to(`POST ${HR}/employees/e1/rehire`)[0]!.body).toEqual({ joinDate: '2026-12-01', jobTitle: 'Engineer', department: 'Tech', employmentType: 'full-time', reason: 'Coming back' });
+    expect(api.to(`POST ${HR}/employees/e1/rehire`)[0]!.body).toEqual({
+      joinDate: '2026-12-01', jobTitle: 'Engineer', department: 'Tech', location: '', managerId: '', employmentType: 'full-time', noticePeriodDays: 30, reason: 'Coming back',
+    });
   });
 
   it('adjusts leave for this employee', async () => {
@@ -201,5 +203,39 @@ describe('Employee profile', () => {
     mockApi({ [`GET ${PROFILE}`]: { status: 404, body: { error: 'No such employee' } } });
     open();
     expect(await screen.findByText('No such employee')).toBeInTheDocument();
+  });
+
+  it('revises pay from the lines in force, in their currency', async () => {
+    const usd = record({ ...current.values, currency: 'USD' }, { id: 'c1' });
+    const api = mockApi({ ...routes(profile(asha, { compensation: [revision, usd] })), [`POST ${HR}/employees/e1/compensation`]: { compensation: current } });
+    open();
+    await action('Revise pay');
+    const amount = within(dialog()).getByLabelText('Monthly amount');
+    expect(amount).toHaveValue(60000);
+    await userEvent.clear(amount);
+    await userEvent.type(amount, '65000');
+    await save();
+    await vi.waitFor(() => expect(api.to(`POST ${HR}/employees/e1/compensation`)).toHaveLength(1));
+    expect(api.to(`POST ${HR}/employees/e1/compensation`)[0]!.body).toMatchObject({ currency: 'USD', lines: [{ label: 'Basic', kind: 'earning', amount: 65000 }] });
+  });
+
+  it('keeps the organization’s currency for pay without one', async () => {
+    const old = record({ ...current.values, currency: null }, { id: 'c1' });
+    const api = mockApi({ ...routes(profile(asha, { compensation: [old] })), [`POST ${HR}/employees/e1/compensation`]: { compensation: current } });
+    open();
+    await action('Revise pay');
+    await save();
+    await vi.waitFor(() => expect(api.to(`POST ${HR}/employees/e1/compensation`)).toHaveLength(1));
+    expect(api.to(`POST ${HR}/employees/e1/compensation`)[0]!.body).toMatchObject({ currency: 'INR' });
+  });
+
+  it('names the reason of a change and shows its note', async () => {
+    const moved = record({ kind: 'job-changed', summary: 'Job changed', reason: 'role-change', note: 'After the review' }, { id: 'h1' });
+    mockApi(routes(profile(asha, { history: [moved] })));
+    open();
+    await userEvent.click(await screen.findByRole('tab', { name: 'History' }));
+    const list = screen.getByRole('list', { name: 'History' });
+    expect(list).toHaveTextContent('Role change');
+    expect(list).toHaveTextContent('After the review');
   });
 });

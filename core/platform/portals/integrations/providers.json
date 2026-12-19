@@ -6,7 +6,8 @@
       "name": "Storage",
       "summary": "Where uploaded files, images and videos are kept.",
       "slots": [
-        "storage"
+        "storage",
+        "drive"
       ]
     },
     {
@@ -22,22 +23,25 @@
     {
       "id": "code",
       "name": "Code",
-      "summary": "Repositories, issues and releases.",
+      "summary": "Repositories, issues and releases, and what watches them.",
       "slots": [
-        "code"
+        "code",
+        "monitoring"
       ]
     },
     {
       "id": "communications",
       "name": "Communications",
-      "summary": "Team chat, email, SMS, sign-in codes, WhatsApp and calls.",
+      "summary": "Team chat, email, SMS, sign-in codes, WhatsApp, calls and push.",
       "slots": [
         "chat",
         "email",
         "sms",
         "otp",
         "whatsapp",
-        "voice"
+        "voice",
+        "push",
+        "web-push"
       ]
     },
     {
@@ -84,6 +88,53 @@
       "slots": [
         "ai"
       ]
+    },
+    {
+      "id": "lookups",
+      "name": "Search and checks",
+      "summary": "Where portals look up a business and check an email address.",
+      "slots": [
+        "search",
+        "verify"
+      ]
+    },
+    {
+      "id": "payments",
+      "name": "Payments",
+      "summary": "Money customers pay, refunds, and payouts to bank accounts.",
+      "slots": [
+        "payments",
+        "payouts"
+      ]
+    },
+    {
+      "id": "shipping",
+      "name": "Shipping",
+      "summary": "Couriers that take parcels to customers.",
+      "slots": [
+        "shipping"
+      ]
+    },
+    {
+      "id": "identity",
+      "name": "Sign-in and identity",
+      "summary": "How visitors sign in with an account they have, and checks of tax numbers.",
+      "slots": [
+        "login-google",
+        "login-apple",
+        "login-facebook",
+        "kyc"
+      ]
+    },
+    {
+      "id": "media",
+      "name": "Speech and stock media",
+      "summary": "Recordings to text, and photos, videos and music free to use.",
+      "slots": [
+        "speech",
+        "stock-media",
+        "stock-music"
+      ]
     }
   ],
   "slots": [
@@ -91,6 +142,11 @@
       "id": "storage",
       "name": "File storage",
       "summary": "Uploads go to the default storage."
+    },
+    {
+      "id": "drive",
+      "name": "Google Drive",
+      "summary": "Files that stay private, for people with access to the Drive."
     },
     {
       "id": "app-store",
@@ -111,6 +167,11 @@
       "id": "code",
       "name": "Code hosting",
       "summary": "Git repositories, issues and releases."
+    },
+    {
+      "id": "monitoring",
+      "name": "Quality and monitoring",
+      "summary": "What watches the code and the servers."
     },
     {
       "id": "chat",
@@ -141,6 +202,16 @@
       "id": "voice",
       "name": "Calls",
       "summary": "Click-to-call: ring your agent, then the customer."
+    },
+    {
+      "id": "push",
+      "name": "App push",
+      "summary": "Notifications to the phones and browsers your app registered."
+    },
+    {
+      "id": "web-push",
+      "name": "Browser push",
+      "summary": "Notifications to browsers that subscribed on your site."
     },
     {
       "id": "maps",
@@ -191,6 +262,66 @@
       "id": "ai",
       "name": "AI models",
       "summary": "The model portals ask for text."
+    },
+    {
+      "id": "search",
+      "name": "Web search",
+      "summary": "Web and places search portals look facts up with."
+    },
+    {
+      "id": "verify",
+      "name": "Email checks",
+      "summary": "Checks whether an email address can receive mail."
+    },
+    {
+      "id": "payments",
+      "name": "Payment gateway",
+      "summary": "Tells Finance what customers paid, refunds them and reports what reached your bank."
+    },
+    {
+      "id": "payouts",
+      "name": "Bank payouts",
+      "summary": "Pays suppliers, partners and salaries from your account, and checks bank accounts."
+    },
+    {
+      "id": "shipping",
+      "name": "Courier",
+      "summary": "Asked for rates; books, labels and follows parcels."
+    },
+    {
+      "id": "login-google",
+      "name": "Sign-in with Google",
+      "summary": "Visitors sign in with their Google account."
+    },
+    {
+      "id": "login-apple",
+      "name": "Sign-in with Apple",
+      "summary": "Visitors sign in with their Apple account."
+    },
+    {
+      "id": "login-facebook",
+      "name": "Sign-in with Facebook",
+      "summary": "Visitors sign in with their Facebook account."
+    },
+    {
+      "id": "kyc",
+      "name": "Tax number checks",
+      "summary": "Checks a PAN or GSTIN and whose it is."
+    },
+    {
+      "id": "speech",
+      "name": "Speech",
+      "summary": "Writes down what is said in a recording."
+    },
+    {
+      "id": "stock-media",
+      "name": "Stock photos and videos",
+      "summary": "Pictures and clips free to use."
+    },
+    {
+      "id": "stock-music",
+      "name": "Stock music",
+      "summary": "Songs under a Creative Commons licence."
     }
   ],
   "providers": [
@@ -365,6 +496,63 @@
       ]
     },
     {
+      "id": "google-drive",
+      "name": "Google Drive",
+      "category": "storage",
+      "slot": "drive",
+      "color": "#1FA463",
+      "icon": "googledrive",
+      "auth": "oauth",
+      "summary": "Put files into a Google Drive. They stay private there.",
+      "docs": "https://developers.google.com/workspace/drive/api/guides/about-files",
+      "oauth": {
+        "authorize": "https://accounts.google.com/o/oauth2/v2/auth",
+        "token": "https://oauth2.googleapis.com/token",
+        "scopes": [
+          "openid",
+          "email",
+          "https://www.googleapis.com/auth/drive.file"
+        ],
+        "params": {
+          "access_type": "offline",
+          "prompt": "consent",
+          "include_granted_scopes": "true"
+        },
+        "pkce": false,
+        "tokenAuth": "post",
+        "scopeSeparator": " "
+      },
+      "fields": [
+        {
+          "key": "client_id",
+          "label": "OAuth client ID",
+          "secret": false,
+          "required": true,
+          "help": "Google Cloud Console → APIs & Services → Credentials → Create OAuth client ID (Web application). Enable the Google Drive API in the same project."
+        },
+        {
+          "key": "client_secret",
+          "label": "OAuth client secret",
+          "secret": true,
+          "required": true,
+          "help": "Shown with the client ID."
+        },
+        {
+          "key": "folder",
+          "label": "Folder",
+          "secret": false,
+          "required": false,
+          "help": "Files go into this folder at the top of the Drive. It is made when it is not there.",
+          "default": "DashApp"
+        }
+      ],
+      "setup": [
+        "Create a Web application OAuth client and add the redirect URI below.",
+        "Enable the Google Drive API.",
+        "The permission drive.file covers only files and folders made through this connection: nothing else in the Drive can be read."
+      ]
+    },
+    {
       "id": "app-store-connect",
       "name": "App Store Connect",
       "category": "store",
@@ -416,7 +604,8 @@
           "label": "Service account key (JSON)",
           "secret": true,
           "required": true,
-          "help": "Google Cloud → IAM → Service accounts → Keys → Add key → JSON. Paste the whole file."
+          "help": "Google Cloud → IAM → Service accounts → Keys → Add key → JSON. Paste the whole file.",
+          "type": "json"
         },
         {
           "key": "package_name",
@@ -550,6 +739,73 @@
       "setup": []
     },
     {
+      "id": "sonarqube",
+      "name": "SonarQube",
+      "category": "code",
+      "slot": "monitoring",
+      "color": "#126ED3",
+      "icon": null,
+      "monogram": "SQ",
+      "auth": "key",
+      "summary": "Code quality on SonarQube Cloud or your own server.",
+      "docs": "https://docs.sonarsource.com/sonarqube-server/latest/extension-guide/web-api/",
+      "fields": [
+        {
+          "key": "base_url",
+          "label": "Server",
+          "secret": false,
+          "required": true,
+          "type": "url",
+          "default": "https://sonarcloud.io"
+        },
+        {
+          "key": "token",
+          "label": "User token",
+          "secret": true,
+          "required": true,
+          "help": "My Account → Security → Generate token."
+        },
+        {
+          "key": "organization",
+          "label": "Organization key",
+          "secret": false,
+          "required": false,
+          "help": "Only for SonarQube Cloud."
+        }
+      ],
+      "setup": []
+    },
+    {
+      "id": "signoz",
+      "name": "SigNoz",
+      "category": "code",
+      "slot": "monitoring",
+      "color": "#E75030",
+      "icon": null,
+      "monogram": "SZ",
+      "auth": "key",
+      "summary": "Traces, metrics and logs of your servers.",
+      "docs": "https://signoz.io/docs/",
+      "fields": [
+        {
+          "key": "base_url",
+          "label": "SigNoz URL",
+          "secret": false,
+          "required": true,
+          "type": "url",
+          "help": "Like https://your-team.signoz.cloud."
+        },
+        {
+          "key": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true,
+          "help": "Settings → API keys; the Viewer role is enough."
+        }
+      ],
+      "setup": []
+    },
+    {
       "id": "slack",
       "name": "Slack",
       "category": "chat",
@@ -578,8 +834,8 @@
         }
       ],
       "setup": [
-        "Give the app the chat:write bot scope, install it to the workspace and copy the bot token.",
-        "Invite the bot to each channel it posts in (/invite @your-app)."
+        "Give the app the bot scopes chat:write, channels:read and channels:join (and groups:read for private channels), install it to the workspace and copy the bot token.",
+        "Public channels are joined under More → Channels and permissions; invite the bot to a private channel with /invite @your-app."
       ]
     },
     {
@@ -677,12 +933,34 @@
           "label": "From name",
           "secret": false,
           "required": false
+        },
+        {
+          "key": "reply_to",
+          "label": "Reply to",
+          "secret": false,
+          "required": false,
+          "type": "email",
+          "help": "Where answers go when the message names no other address."
+        },
+        {
+          "key": "read_mail",
+          "label": "Read incoming email",
+          "secret": false,
+          "required": false,
+          "type": "select",
+          "options": [
+            "no",
+            "yes"
+          ],
+          "default": "no",
+          "help": "New mail in the inbox is told to the portals that answer it. Press Authorize again after switching it on."
         }
       ],
       "setup": [
         "Create a Web application OAuth client and add the redirect URI below.",
         "Enable the Gmail API.",
-        "gmail.send is a sensitive scope: while the consent screen is in Testing, refresh tokens expire after 7 days; publish and verify it for production."
+        "gmail.send is a sensitive scope: while the consent screen is in Testing, refresh tokens expire after 7 days; publish and verify it for production.",
+        "To read incoming email, add the scope gmail.readonly to the consent screen. It is a restricted scope: Google checks apps that people outside your Workspace use."
       ]
     },
     {
@@ -735,11 +1013,33 @@
           "secret": true,
           "required": true,
           "help": "Certificates & secrets → New client secret; copy the Value (shown once)."
+        },
+        {
+          "key": "reply_to",
+          "label": "Reply to",
+          "secret": false,
+          "required": false,
+          "type": "email",
+          "help": "Where answers go when the message names no other address."
+        },
+        {
+          "key": "read_mail",
+          "label": "Read incoming email",
+          "secret": false,
+          "required": false,
+          "type": "select",
+          "options": [
+            "no",
+            "yes"
+          ],
+          "default": "no",
+          "help": "New mail in the inbox is told to the portals that answer it. Press Authorize again after switching it on."
         }
       ],
       "setup": [
         "Register an app, platform \"Web\", with the redirect URI below.",
-        "API permissions: Microsoft Graph delegated Mail.Send, User.Read, offline_access."
+        "API permissions: Microsoft Graph delegated Mail.Send, User.Read, offline_access.",
+        "To read incoming email, add the delegated permission Mail.Read."
       ]
     },
     {
@@ -758,7 +1058,8 @@
           "label": "SMTP host",
           "secret": false,
           "required": true,
-          "placeholder": "smtp.example.com"
+          "placeholder": "smtp.example.com",
+          "type": "host"
         },
         {
           "key": "port",
@@ -797,13 +1098,22 @@
           "key": "from_email",
           "label": "From address",
           "secret": false,
-          "required": true
+          "required": true,
+          "type": "email"
         },
         {
           "key": "from_name",
           "label": "From name",
           "secret": false,
           "required": false
+        },
+        {
+          "key": "reply_to",
+          "label": "Reply to",
+          "secret": false,
+          "required": false,
+          "type": "email",
+          "help": "Where answers go when the message names no other address."
         }
       ],
       "setup": [
@@ -847,7 +1157,8 @@
           "key": "from_email",
           "label": "From address",
           "secret": false,
-          "required": true
+          "required": true,
+          "type": "email"
         }
       ],
       "setup": [
@@ -889,16 +1200,34 @@
           "label": "From address",
           "secret": false,
           "required": true,
-          "help": "A verified sender or an address on an authenticated domain."
+          "help": "A verified sender or an address on an authenticated domain.",
+          "type": "email"
         },
         {
           "key": "from_name",
           "label": "From name",
           "secret": false,
           "required": false
+        },
+        {
+          "key": "reply_to",
+          "label": "Reply to",
+          "secret": false,
+          "required": false,
+          "type": "email",
+          "help": "Where answers go when the message names no other address."
+        },
+        {
+          "key": "webhook_key",
+          "label": "Event webhook verification key",
+          "secret": false,
+          "required": false,
+          "help": "Settings → Mail settings → Event webhooks → your webhook → Signed event webhook. With it, delivery reports are checked to really come from SendGrid."
         }
       ],
-      "setup": []
+      "setup": [
+        "Delivery reports: add the address of \"Receive reports\" as a webhook for processed, delivered, opened, bounced and dropped events."
+      ]
     },
     {
       "id": "resend",
@@ -922,10 +1251,28 @@
           "label": "From",
           "secret": false,
           "required": true,
-          "help": "An address on a verified domain, e.g. Acme <hi@acme.com>."
+          "help": "An address on a verified domain, e.g. Acme <hi@acme.com>.",
+          "type": "email"
+        },
+        {
+          "key": "reply_to",
+          "label": "Reply to",
+          "secret": false,
+          "required": false,
+          "type": "email",
+          "help": "Where answers go when the message names no other address."
+        },
+        {
+          "key": "webhook_secret",
+          "label": "Webhook signing secret",
+          "secret": true,
+          "required": false,
+          "help": "Resend → Webhooks → your webhook → Signing secret (whsec_…). With it, delivery reports are checked to really come from Resend."
         }
       ],
-      "setup": []
+      "setup": [
+        "Delivery reports: add the address of \"Receive reports\" as a webhook for email.delivered, email.opened, email.bounced and email.failed."
+      ]
     },
     {
       "id": "postal",
@@ -957,16 +1304,34 @@
           "key": "from_email",
           "label": "From address",
           "secret": false,
-          "required": true
+          "required": true,
+          "type": "email"
         },
         {
           "key": "from_name",
           "label": "From name",
           "secret": false,
           "required": false
+        },
+        {
+          "key": "reply_to",
+          "label": "Reply to",
+          "secret": false,
+          "required": false,
+          "type": "email",
+          "help": "Where answers go when the message names no other address."
+        },
+        {
+          "key": "webhook_key",
+          "label": "Webhook public key",
+          "secret": false,
+          "required": false,
+          "help": "What \"postal default-dkim-record\" shows after p=. With it, delivery reports are checked to really come from your server."
         }
       ],
-      "setup": []
+      "setup": [
+        "Delivery reports: add the address of \"Receive reports\" as a webhook for every event of the mail server."
+      ]
     },
     {
       "id": "mailgun",
@@ -990,7 +1355,8 @@
           "label": "Sending domain",
           "secret": false,
           "required": true,
-          "placeholder": "mg.example.com"
+          "placeholder": "mg.example.com",
+          "type": "host"
         },
         {
           "key": "region",
@@ -1008,16 +1374,34 @@
           "key": "from_email",
           "label": "From address",
           "secret": false,
-          "required": true
+          "required": true,
+          "type": "email"
         },
         {
           "key": "from_name",
           "label": "From name",
           "secret": false,
           "required": false
+        },
+        {
+          "key": "reply_to",
+          "label": "Reply to",
+          "secret": false,
+          "required": false,
+          "type": "email",
+          "help": "Where answers go when the message names no other address."
+        },
+        {
+          "key": "webhook_signing_key",
+          "label": "HTTP webhook signing key",
+          "secret": true,
+          "required": false,
+          "help": "Account → API Security → HTTP webhook signing key. With it, delivery reports are checked to really come from Mailgun."
         }
       ],
-      "setup": []
+      "setup": [
+        "Delivery reports: add the address of \"Receive reports\" as a webhook for delivered, opened and permanent failure."
+      ]
     },
     {
       "id": "brevo",
@@ -1041,17 +1425,27 @@
           "label": "From address",
           "secret": false,
           "required": true,
-          "help": "A sender or domain verified in Brevo."
+          "help": "A sender or domain verified in Brevo.",
+          "type": "email"
         },
         {
           "key": "from_name",
           "label": "From name",
           "secret": false,
           "required": false
+        },
+        {
+          "key": "reply_to",
+          "label": "Reply to",
+          "secret": false,
+          "required": false,
+          "type": "email",
+          "help": "Where answers go when the message names no other address."
         }
       ],
       "setup": [
-        "Brevo refuses API calls from unknown IP addresses: add this server's address under Security → Authorized IPs."
+        "Brevo refuses API calls from unknown IP addresses: add this server's address under Security → Authorized IPs.",
+        "Delivery reports: add the address of \"Receive reports\" as a webhook for delivered, opened, hard bounce, blocked and invalid email (Transactional → Settings → Webhook)."
       ]
     },
     {
@@ -1084,16 +1478,27 @@
           "label": "From address",
           "secret": false,
           "required": true,
-          "help": "A confirmed sender signature or an address on a verified domain."
+          "help": "A confirmed sender signature or an address on a verified domain.",
+          "type": "email"
         },
         {
           "key": "from_name",
           "label": "From name",
           "secret": false,
           "required": false
+        },
+        {
+          "key": "reply_to",
+          "label": "Reply to",
+          "secret": false,
+          "required": false,
+          "type": "email",
+          "help": "Where answers go when the message names no other address."
         }
       ],
-      "setup": []
+      "setup": [
+        "Delivery reports: add the address of \"Receive reports\" as a webhook for delivery, bounce and open (your server → the message stream → Webhooks)."
+      ]
     },
     {
       "id": "twilio-sms",
@@ -1126,6 +1531,14 @@
           "secret": false,
           "required": true,
           "help": "E.164 number you own, or MG… SID."
+        },
+        {
+          "key": "low_balance",
+          "label": "Warn when the credit is below",
+          "secret": false,
+          "required": false,
+          "type": "number",
+          "help": "In the currency of the account. Checked once a day."
         }
       ],
       "setup": [
@@ -1158,7 +1571,8 @@
         }
       ],
       "setup": [
-        "Each line of the message fills VAR1, VAR2 …; write name=value to fill a named variable."
+        "Each line of the message fills VAR1, VAR2 …; write name=value to fill a named variable.",
+        "Delivery reports: add the address of \"Receive reports\" in MSG91 → SMS → Webhook."
       ]
     },
     {
@@ -1191,6 +1605,14 @@
           "secret": false,
           "required": true,
           "help": "The approved Message ID from DLT Manager."
+        },
+        {
+          "key": "low_balance",
+          "label": "Warn when the credit is below",
+          "secret": false,
+          "required": false,
+          "type": "number",
+          "help": "In the currency of the account. Checked once a day."
         }
       ],
       "setup": [
@@ -1225,6 +1647,21 @@
           "label": "From (number or sender ID)",
           "secret": false,
           "required": true
+        },
+        {
+          "key": "signature_secret",
+          "label": "Signature secret",
+          "secret": true,
+          "required": false,
+          "help": "Vonage dashboard → API settings, method SHA-256 HMAC. With it, delivery reports are checked to really come from Vonage."
+        },
+        {
+          "key": "low_balance",
+          "label": "Warn when the credit is below",
+          "secret": false,
+          "required": false,
+          "type": "number",
+          "help": "In the currency of the account. Checked once a day."
         }
       ],
       "setup": []
@@ -1259,6 +1696,14 @@
           "label": "Sender number or ID",
           "secret": false,
           "required": true
+        },
+        {
+          "key": "low_balance",
+          "label": "Warn when the credit is below",
+          "secret": false,
+          "required": false,
+          "type": "number",
+          "help": "In the currency of the account. Checked once a day."
         }
       ],
       "setup": []
@@ -1320,6 +1765,13 @@
           "help": "App Dashboard → WhatsApp → API Setup."
         },
         {
+          "key": "app_secret",
+          "label": "App secret",
+          "secret": true,
+          "required": false,
+          "help": "App Dashboard → App settings → Basic. With it, incoming messages are checked to really come from Meta."
+        },
+        {
           "key": "language",
           "label": "Template language",
           "secret": false,
@@ -1332,10 +1784,18 @@
           "secret": false,
           "required": false,
           "default": "v27.0"
+        },
+        {
+          "key": "business_account_id",
+          "label": "WhatsApp Business account ID",
+          "secret": false,
+          "required": false,
+          "help": "WhatsApp Manager → Account tools, or Business settings → WhatsApp accounts. With it, your approved templates are read from Meta. The token needs whatsapp_business_management."
         }
       ],
       "setup": [
-        "Free text works only within 24 hours of the customer's last message; otherwise send an approved template (Message → Template = its name; each line of the message fills {{1}}, {{2}} …)."
+        "Free text works only within 24 hours of the customer's last message; otherwise send an approved template (Message → Template = its name; each line of the message fills {{1}}, {{2}} …).",
+        "Delivery reports and incoming messages: in the app's WhatsApp → Configuration, set the address of \"Receive messages and reports\" and subscribe to messages and message_template_status_update."
       ]
     },
     {
@@ -1362,11 +1822,40 @@
           "secret": false,
           "required": true,
           "help": "A Live API campaign; each one is tied to one approved template."
+        },
+        {
+          "key": "project_id",
+          "label": "Project ID",
+          "secret": false,
+          "required": false,
+          "help": "AiSensy → Developer. Together with the project API password, your approved templates, credit and the number's limit are read."
+        },
+        {
+          "key": "project_key",
+          "label": "Project API password",
+          "secret": true,
+          "required": false,
+          "help": "AiSensy → Developer → Project API."
+        },
+        {
+          "key": "low_balance",
+          "label": "Warn when the credit is below",
+          "secret": false,
+          "required": false,
+          "type": "number",
+          "help": "In the currency of the account. Checked once a day."
+        },
+        {
+          "key": "webhook_secret",
+          "label": "Webhook secret",
+          "secret": true,
+          "required": false,
+          "help": "Shown when you add the webhook in AiSensy. With it, every post is checked to really come from AiSensy."
         }
       ],
       "setup": [
         "Every message goes through a Live API campaign; a message's Template overrides the default campaign name.",
-        "AiSensy has no test call: send a test message."
+        "With the project ID and its API password the test asks AiSensy; without them, send a test message."
       ]
     },
     {
@@ -1440,7 +1929,16 @@
           "label": "WhatsApp number",
           "secret": false,
           "required": true,
-          "help": "With country code, e.g. 917834811114."
+          "help": "With country code, e.g. 917834811114.",
+          "type": "phone"
+        },
+        {
+          "key": "low_balance",
+          "label": "Warn when the credit is below",
+          "secret": false,
+          "required": false,
+          "type": "number",
+          "help": "In the currency of the account. Checked once a day."
         }
       ],
       "setup": [
@@ -1471,6 +1969,13 @@
           "secret": false,
           "required": false,
           "default": "en"
+        },
+        {
+          "key": "webhook_secret",
+          "label": "Webhook secret",
+          "secret": true,
+          "required": false,
+          "help": "Interakt → Developer settings → Webhook → Secret key. With it, every post is checked to really come from Interakt."
         }
       ],
       "setup": [
@@ -1504,6 +2009,13 @@
           "help": "App Dashboard → WhatsApp → API Setup."
         },
         {
+          "key": "app_secret",
+          "label": "App secret",
+          "secret": true,
+          "required": false,
+          "help": "App Dashboard → App settings → Basic. With it, incoming messages are checked to really come from Meta."
+        },
+        {
           "key": "language",
           "label": "Template language",
           "secret": false,
@@ -1516,11 +2028,19 @@
           "secret": false,
           "required": false,
           "default": "v27.0"
+        },
+        {
+          "key": "business_account_id",
+          "label": "WhatsApp Business account ID",
+          "secret": false,
+          "required": false,
+          "help": "WhatsApp Manager → Account tools, or Business settings → WhatsApp accounts. With it, your approved templates are read from Meta. The token needs whatsapp_business_management."
         }
       ],
       "setup": [
         "Wapi puts your number on Meta's WhatsApp Cloud API. Connect the same WhatsApp Business account here: a permanent system-user token and the phone number ID from Meta's WhatsApp Manager.",
-        "Free text works only within 24 hours of the customer's last message; otherwise send an approved template (Message → Template = its name; each line of the message fills {{1}}, {{2}} …)."
+        "Free text works only within 24 hours of the customer's last message; otherwise send an approved template (Message → Template = its name; each line of the message fills {{1}}, {{2}} …).",
+        "Delivery reports and incoming messages: in the app's WhatsApp → Configuration, set the address of \"Receive messages and reports\" and subscribe to messages and message_template_status_update."
       ]
     },
     {
@@ -1553,7 +2073,29 @@
           "label": "Caller ID",
           "secret": false,
           "required": true,
-          "help": "A Twilio voice number or a verified caller ID (E.164)."
+          "help": "A Twilio voice number or a verified caller ID (E.164).",
+          "type": "phone"
+        },
+        {
+          "key": "record_calls",
+          "label": "Record calls",
+          "secret": false,
+          "required": false,
+          "type": "select",
+          "options": [
+            "no",
+            "yes"
+          ],
+          "default": "no",
+          "help": "The carrier keeps the recording and may charge for it. Tell people that they are recorded where the law asks for it."
+        },
+        {
+          "key": "low_balance",
+          "label": "Warn when the credit is below",
+          "secret": false,
+          "required": false,
+          "type": "number",
+          "help": "In the currency of the account. Checked once a day."
         }
       ],
       "setup": []
@@ -1587,7 +2129,29 @@
           "label": "Caller ID",
           "secret": false,
           "required": true,
-          "help": "A Vobiz number, e.g. 91XXXXXXXXXX."
+          "help": "A Vobiz number, e.g. 91XXXXXXXXXX.",
+          "type": "phone"
+        },
+        {
+          "key": "record_calls",
+          "label": "Record calls",
+          "secret": false,
+          "required": false,
+          "type": "select",
+          "options": [
+            "no",
+            "yes"
+          ],
+          "default": "no",
+          "help": "The carrier keeps the recording and may charge for it. Tell people that they are recorded where the law asks for it."
+        },
+        {
+          "key": "low_balance",
+          "label": "Warn when the credit is below",
+          "secret": false,
+          "required": false,
+          "type": "number",
+          "help": "In the currency of the account. Checked once a day."
         }
       ],
       "setup": [
@@ -1641,7 +2205,21 @@
           "key": "caller_id",
           "label": "ExoPhone (caller ID)",
           "secret": false,
-          "required": true
+          "required": true,
+          "type": "phone"
+        },
+        {
+          "key": "record_calls",
+          "label": "Record calls",
+          "secret": false,
+          "required": false,
+          "type": "select",
+          "options": [
+            "no",
+            "yes"
+          ],
+          "default": "no",
+          "help": "The carrier keeps the recording and may charge for it. Tell people that they are recorded where the law asks for it."
         }
       ],
       "setup": []
@@ -1676,7 +2254,29 @@
           "label": "Caller ID",
           "secret": false,
           "required": true,
-          "help": "A Plivo voice number."
+          "help": "A Plivo voice number.",
+          "type": "phone"
+        },
+        {
+          "key": "record_calls",
+          "label": "Record calls",
+          "secret": false,
+          "required": false,
+          "type": "select",
+          "options": [
+            "no",
+            "yes"
+          ],
+          "default": "no",
+          "help": "The carrier keeps the recording and may charge for it. Tell people that they are recorded where the law asks for it."
+        },
+        {
+          "key": "low_balance",
+          "label": "Warn when the credit is below",
+          "secret": false,
+          "required": false,
+          "type": "number",
+          "help": "In the currency of the account. Checked once a day."
         }
       ],
       "setup": [
@@ -1883,7 +2483,7 @@
       "color": "#0866FF",
       "icon": "facebook",
       "auth": "oauth",
-      "summary": "Publish posts to a Facebook Page.",
+      "summary": "Publish posts, pictures, videos, carousels, reels and stories to a Facebook Page.",
       "docs": "https://developers.facebook.com/docs/pages-api/posts",
       "oauth": {
         "authorize": "https://www.facebook.com/v27.0/dialog/oauth",
@@ -1919,6 +2519,19 @@
           "secret": false,
           "required": false,
           "help": "Leave empty to use the first Page you can post to."
+        },
+        {
+          "key": "manage_posts",
+          "label": "Comment on posts",
+          "secret": false,
+          "required": false,
+          "type": "select",
+          "options": [
+            "no",
+            "yes"
+          ],
+          "default": "no",
+          "help": "For first comments under posts. Asks for pages_manage_engagement. Press Authorize again after switching it on."
         }
       ],
       "setup": [
@@ -1934,7 +2547,7 @@
       "color": "#E4405F",
       "icon": "instagram",
       "auth": "oauth",
-      "summary": "Publish image posts to an Instagram professional account.",
+      "summary": "Publish pictures, carousels, reels and stories to an Instagram professional account.",
       "docs": "https://developers.facebook.com/docs/instagram-platform/content-publishing",
       "oauth": {
         "authorize": "https://www.instagram.com/oauth/authorize",
@@ -1962,6 +2575,19 @@
           "secret": true,
           "required": true,
           "help": "Same screen."
+        },
+        {
+          "key": "manage_posts",
+          "label": "Comment on posts",
+          "secret": false,
+          "required": false,
+          "type": "select",
+          "options": [
+            "no",
+            "yes"
+          ],
+          "default": "no",
+          "help": "For first comments under posts. Asks for instagram_business_manage_comments. Press Authorize again after switching it on."
         }
       ],
       "setup": [
@@ -1978,7 +2604,7 @@
       "color": "#000000",
       "icon": "threads",
       "auth": "oauth",
-      "summary": "Publish text and image posts to Threads.",
+      "summary": "Publish texts, pictures, videos and carousels to Threads.",
       "docs": "https://developers.facebook.com/docs/threads/posts",
       "oauth": {
         "authorize": "https://threads.com/oauth/authorize",
@@ -2006,6 +2632,19 @@
           "secret": true,
           "required": true,
           "help": "The Threads app secret."
+        },
+        {
+          "key": "manage_posts",
+          "label": "Comment on and delete posts",
+          "secret": false,
+          "required": false,
+          "type": "select",
+          "options": [
+            "no",
+            "yes"
+          ],
+          "default": "no",
+          "help": "For first comments and for deleting posts. Asks for threads_manage_replies and threads_delete. Press Authorize again after switching it on."
         }
       ],
       "setup": [
@@ -2022,7 +2661,7 @@
       "icon": null,
       "monogram": "in",
       "auth": "oauth",
-      "summary": "Share posts as a LinkedIn member.",
+      "summary": "Share texts and pictures as a LinkedIn member.",
       "docs": "https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api",
       "oauth": {
         "authorize": "https://www.linkedin.com/oauth/v2/authorization",
@@ -2104,6 +2743,19 @@
           "secret": true,
           "required": true,
           "help": "Same OAuth client."
+        },
+        {
+          "key": "manage_posts",
+          "label": "Delete videos",
+          "secret": false,
+          "required": false,
+          "type": "select",
+          "options": [
+            "no",
+            "yes"
+          ],
+          "default": "no",
+          "help": "For deleting videos. Asks for youtube.force-ssl. Press Authorize again after switching it on."
         }
       ],
       "setup": [
@@ -2795,6 +3447,686 @@
       ],
       "setup": [
         "Perplexity has no free key check: each test runs one small paid request."
+      ]
+    },
+    {
+      "id": "serper",
+      "name": "Serper",
+      "category": "search",
+      "color": "#4A6CF7",
+      "icon": null,
+      "monogram": "SE",
+      "auth": "key",
+      "summary": "Google web and places search with a simple key.",
+      "docs": "https://serper.dev/playground",
+      "fields": [
+        {
+          "key": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true,
+          "help": "serper.dev → Dashboard → API Keys. New accounts get free searches."
+        }
+      ],
+      "setup": [
+        "Portals use it to look up a business: its maps listing, website and public profiles."
+      ]
+    },
+    {
+      "id": "serpapi",
+      "name": "SerpApi",
+      "category": "search",
+      "color": "#1A56DB",
+      "icon": null,
+      "monogram": "SA",
+      "auth": "key",
+      "summary": "Google search and Google Maps results as data.",
+      "docs": "https://serpapi.com/search-api",
+      "fields": [
+        {
+          "key": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true,
+          "help": "serpapi.com → Your account → Api Key."
+        }
+      ],
+      "setup": [
+        "Portals use it to look up a business: its maps listing, website and public profiles."
+      ]
+    },
+    {
+      "id": "reacher",
+      "name": "Reacher",
+      "category": "verify",
+      "color": "#6979F8",
+      "icon": null,
+      "monogram": "RE",
+      "auth": "key",
+      "summary": "Checks a mailbox without sending an email.",
+      "docs": "https://docs.reacher.email/getting-started/quickstart",
+      "fields": [
+        {
+          "key": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true,
+          "help": "app.reacher.email → Dashboard → API key."
+        }
+      ],
+      "setup": [
+        "Reacher has no free key check: each test checks one address."
+      ]
+    },
+    {
+      "id": "zerobounce",
+      "name": "ZeroBounce",
+      "category": "verify",
+      "color": "#F7B500",
+      "icon": null,
+      "monogram": "ZB",
+      "auth": "key",
+      "summary": "Email checks with catch-all, disposable and role address detection.",
+      "docs": "https://www.zerobounce.net/docs/email-validation-api-quickstart/",
+      "fields": [
+        {
+          "key": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true,
+          "help": "zerobounce.net → API → API Keys & Info. Every check takes one credit."
+        }
+      ],
+      "setup": []
+    },
+    {
+      "id": "fcm",
+      "name": "Firebase Cloud Messaging",
+      "category": "push",
+      "slot": "push",
+      "color": "#DD2C00",
+      "icon": null,
+      "monogram": "FC",
+      "auth": "key",
+      "summary": "Notifications to your Android, iOS and web apps through Google's FCM.",
+      "docs": "https://firebase.google.com/docs/cloud-messaging/send/v1-api",
+      "fields": [
+        {
+          "key": "service_account_json",
+          "label": "Service account key (JSON)",
+          "secret": true,
+          "required": true,
+          "help": "Firebase console → Project settings → Service accounts → Generate new private key. Paste the whole file.",
+          "type": "json"
+        }
+      ],
+      "setup": [
+        "Turn on the Firebase Cloud Messaging API (V1) in the same Google Cloud project.",
+        "For iPhones, add your APNs key in Project settings → Cloud Messaging.",
+        "Devices are kept by the Marketing portal when your app registers them; a customer's notification there goes to each of their devices."
+      ]
+    },
+    {
+      "id": "web-push",
+      "name": "Web push",
+      "category": "push",
+      "slot": "web-push",
+      "color": "#5B5BD6",
+      "icon": null,
+      "monogram": "WP",
+      "auth": "key",
+      "summary": "Notifications to browsers with your own VAPID keys, without another company's account.",
+      "docs": "https://datatracker.ietf.org/doc/html/rfc8292",
+      "fields": [
+        {
+          "key": "public_key",
+          "label": "VAPID public key",
+          "secret": false,
+          "required": true,
+          "help": "The key your site subscribes with: npx web-push generate-vapid-keys."
+        },
+        {
+          "key": "private_key",
+          "label": "VAPID private key",
+          "secret": true,
+          "required": true
+        },
+        {
+          "key": "contact",
+          "label": "Contact",
+          "secret": false,
+          "required": true,
+          "placeholder": "mailto:team@example.com",
+          "help": "A mailto: or https:// address the browser companies can reach you at."
+        }
+      ],
+      "setup": [
+        "The browser gets a push without content: your service worker then shows the newest notification of the customer from the Marketing portal."
+      ]
+    },
+    {
+      "id": "shiprocket",
+      "name": "Shiprocket",
+      "category": "shipping",
+      "color": "#735AE5",
+      "icon": null,
+      "monogram": "SR",
+      "auth": "key",
+      "summary": "Many carriers in India through one account.",
+      "docs": "https://apidocs.shiprocket.in/",
+      "fields": [
+        {
+          "key": "email",
+          "label": "API user email",
+          "secret": false,
+          "required": true,
+          "type": "email",
+          "help": "Shiprocket → Settings → API → Configure → Create an API user. It is not your own login."
+        },
+        {
+          "key": "password",
+          "label": "API user password",
+          "secret": true,
+          "required": true
+        },
+        {
+          "key": "pickup_location",
+          "label": "Pickup address name",
+          "secret": false,
+          "required": false,
+          "help": "The name of the address parcels are fetched from, as written at Shiprocket. Blank for the first one."
+        },
+        {
+          "key": "environment",
+          "label": "Environment",
+          "secret": false,
+          "required": true,
+          "type": "select",
+          "options": [
+            "live",
+            "sandbox"
+          ],
+          "default": "live"
+        }
+      ],
+      "setup": [
+        "Add and verify a pickup address at Shiprocket, and fill its wallet: every booking is paid from it.",
+        "Prices are in Indian rupees.",
+        "After a few wrong passwords Shiprocket blocks the API user. A refused sign-in is not tried again here until a test passes."
+      ]
+    },
+    {
+      "id": "google-login",
+      "name": "Google sign-in",
+      "category": "login",
+      "slot": "login-google",
+      "color": "#4285F4",
+      "icon": "google",
+      "auth": "key",
+      "summary": "Visitors sign in with their Google account.",
+      "docs": "https://developers.google.com/identity/openid-connect/openid-connect",
+      "fields": [
+        {
+          "key": "client_id",
+          "label": "OAuth client ID",
+          "secret": false,
+          "required": true,
+          "help": "Google Cloud Console → APIs & Services → Credentials → Create OAuth client ID (Web application)."
+        },
+        {
+          "key": "client_secret",
+          "label": "OAuth client secret",
+          "secret": true,
+          "required": true,
+          "help": "Shown with the client ID."
+        }
+      ],
+      "setup": [
+        "The portal that shows the button tells which address visitors come back to: add it at the provider.",
+        "Publish the consent screen: while it is in Testing only test users can sign in."
+      ]
+    },
+    {
+      "id": "apple-login",
+      "name": "Apple sign-in",
+      "category": "login",
+      "slot": "login-apple",
+      "color": "#000000",
+      "icon": "apple",
+      "auth": "key",
+      "summary": "Visitors sign in with their Apple account.",
+      "docs": "https://developer.apple.com/documentation/signinwithapplerestapi",
+      "fields": [
+        {
+          "key": "client_id",
+          "label": "Services ID",
+          "secret": false,
+          "required": true,
+          "help": "Certificates, Identifiers & Profiles → Identifiers → Services IDs, with Sign in with Apple switched on."
+        },
+        {
+          "key": "team_id",
+          "label": "Team ID",
+          "secret": false,
+          "required": true,
+          "help": "Ten letters and digits, top right in the developer account."
+        },
+        {
+          "key": "key_id",
+          "label": "Key ID",
+          "secret": false,
+          "required": true,
+          "help": "Keys → a key with Sign in with Apple."
+        },
+        {
+          "key": "private_key",
+          "label": "Private key (.p8)",
+          "secret": true,
+          "required": true,
+          "help": "Open the .p8 file and paste all of it. Apple lets you download it only once."
+        }
+      ],
+      "setup": [
+        "The portal that shows the button tells which address visitors come back to: add it at the provider.",
+        "Apple tells the name only at the first sign-in, to the page itself."
+      ]
+    },
+    {
+      "id": "facebook-login",
+      "name": "Facebook sign-in",
+      "category": "login",
+      "slot": "login-facebook",
+      "color": "#0866FF",
+      "icon": "facebook",
+      "auth": "key",
+      "summary": "Visitors sign in with their Facebook account.",
+      "docs": "https://developers.facebook.com/docs/facebook-login/guides/advanced/manual-flow",
+      "fields": [
+        {
+          "key": "client_id",
+          "label": "Meta App ID",
+          "secret": false,
+          "required": true,
+          "help": "developers.facebook.com → your app → App settings → Basic."
+        },
+        {
+          "key": "client_secret",
+          "label": "Meta App Secret",
+          "secret": true,
+          "required": true,
+          "help": "App settings → Basic → App Secret."
+        }
+      ],
+      "setup": [
+        "The portal that shows the button tells which address visitors come back to: add it at the provider.",
+        "The permission email needs Advanced Access before everybody can sign in."
+      ]
+    },
+    {
+      "id": "surepass",
+      "name": "Surepass",
+      "category": "kyc",
+      "color": "#2F5BEA",
+      "icon": null,
+      "monogram": "SP",
+      "auth": "key",
+      "summary": "Checks an Indian PAN or GSTIN.",
+      "docs": "https://surepass.io/",
+      "fields": [
+        {
+          "key": "api_token",
+          "label": "API token",
+          "secret": true,
+          "required": true,
+          "help": "From your Surepass account. Live and sandbox tokens differ."
+        },
+        {
+          "key": "mode",
+          "label": "Mode",
+          "secret": false,
+          "required": false,
+          "help": "Test uses the sandbox, with its own token.",
+          "type": "select",
+          "options": [
+            "live",
+            "test"
+          ],
+          "default": "live"
+        }
+      ],
+      "setup": [
+        "Each check costs money and needs the consent of the person or business."
+      ]
+    },
+    {
+      "id": "cashfree",
+      "name": "Cashfree Secure ID",
+      "category": "kyc",
+      "color": "#6933D3",
+      "icon": null,
+      "monogram": "CF",
+      "auth": "key",
+      "summary": "Checks an Indian PAN or GSTIN.",
+      "docs": "https://www.cashfree.com/docs/secure-id",
+      "fields": [
+        {
+          "key": "client_id",
+          "label": "Client ID",
+          "secret": false,
+          "required": true,
+          "help": "Cashfree dashboard → Secure ID → Developers → API keys."
+        },
+        {
+          "key": "client_secret",
+          "label": "Client secret",
+          "secret": true,
+          "required": true,
+          "help": "Shown with the client ID."
+        },
+        {
+          "key": "mode",
+          "label": "Mode",
+          "secret": false,
+          "required": false,
+          "help": "Test uses the sandbox, with its own keys.",
+          "type": "select",
+          "options": [
+            "live",
+            "test"
+          ],
+          "default": "live"
+        }
+      ],
+      "setup": [
+        "Add the address of this server to the IP whitelist there.",
+        "Each check costs money and needs the consent of the person or business."
+      ]
+    },
+    {
+      "id": "deepgram",
+      "name": "Deepgram",
+      "category": "speech",
+      "color": "#101014",
+      "icon": "deepgram",
+      "auth": "key",
+      "summary": "Writes down recordings, in many languages.",
+      "docs": "https://developers.deepgram.com/docs/pre-recorded-audio",
+      "fields": [
+        {
+          "key": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true,
+          "help": "console.deepgram.com → API Keys."
+        },
+        {
+          "key": "model",
+          "label": "Model",
+          "secret": false,
+          "required": false,
+          "help": "The model that listens.",
+          "default": "nova-3"
+        },
+        {
+          "key": "language",
+          "label": "Language",
+          "secret": false,
+          "required": false,
+          "help": "Like en or hi. Leave empty to find out by itself."
+        }
+      ],
+      "setup": [
+        "The provider fetches a recording from its address: give one it can open without signing in."
+      ]
+    },
+    {
+      "id": "elevenlabs",
+      "name": "ElevenLabs",
+      "category": "speech",
+      "color": "#000000",
+      "icon": "elevenlabs",
+      "auth": "key",
+      "summary": "Writes down recordings with Scribe.",
+      "docs": "https://elevenlabs.io/docs/api-reference/speech-to-text/convert",
+      "fields": [
+        {
+          "key": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true,
+          "help": "elevenlabs.io → Developers → API Keys, with access to Speech to Text and Models."
+        },
+        {
+          "key": "model",
+          "label": "Model",
+          "secret": false,
+          "required": false,
+          "help": "The model that listens.",
+          "default": "scribe_v1"
+        },
+        {
+          "key": "language",
+          "label": "Language",
+          "secret": false,
+          "required": false,
+          "help": "Like en or hi. Leave empty to find out by itself."
+        }
+      ],
+      "setup": [
+        "The provider fetches a recording from its address: give one it can open without signing in."
+      ]
+    },
+    {
+      "id": "pexels",
+      "name": "Pexels",
+      "category": "stock",
+      "slot": "stock-media",
+      "color": "#05A081",
+      "icon": "pexels",
+      "auth": "key",
+      "summary": "Free photos and videos.",
+      "docs": "https://www.pexels.com/api/documentation/",
+      "fields": [
+        {
+          "key": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true,
+          "help": "pexels.com/api → Your API key. It is free."
+        }
+      ],
+      "setup": [
+        "Show a link to Pexels and the name of the photographer."
+      ]
+    },
+    {
+      "id": "unsplash",
+      "name": "Unsplash",
+      "category": "stock",
+      "slot": "stock-media",
+      "color": "#000000",
+      "icon": "unsplash",
+      "auth": "key",
+      "summary": "Free photos.",
+      "docs": "https://unsplash.com/documentation",
+      "fields": [
+        {
+          "key": "api_key",
+          "label": "Access key",
+          "secret": true,
+          "required": true,
+          "help": "unsplash.com/oauth/applications → your app → Access Key."
+        }
+      ],
+      "setup": [
+        "Photos only. Show a link to Unsplash and the name of the photographer."
+      ]
+    },
+    {
+      "id": "pixabay",
+      "name": "Pixabay",
+      "category": "stock",
+      "slot": "stock-media",
+      "color": "#191B26",
+      "icon": "pixabay",
+      "auth": "key",
+      "summary": "Free photos and videos.",
+      "docs": "https://pixabay.com/api/docs/",
+      "fields": [
+        {
+          "key": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true,
+          "help": "Shown in pixabay.com/api/docs when signed in. It is free."
+        }
+      ],
+      "setup": [
+        "Save a picture to your own storage before you use it: its address ends after a day."
+      ]
+    },
+    {
+      "id": "jamendo",
+      "name": "Jamendo",
+      "category": "stock",
+      "slot": "stock-music",
+      "color": "#E60A4D",
+      "icon": null,
+      "monogram": "JA",
+      "auth": "key",
+      "summary": "Music under Creative Commons licences.",
+      "docs": "https://developer.jamendo.com/v3.0/tracks",
+      "fields": [
+        {
+          "key": "client_id",
+          "label": "Client ID",
+          "secret": false,
+          "required": true,
+          "help": "devportal.jamendo.com → your app."
+        }
+      ],
+      "setup": [
+        "Read the licence of each song: some may not be used in advertising."
+      ]
+    },
+    {
+      "id": "razorpay",
+      "name": "Razorpay",
+      "category": "payments",
+      "color": "#0C2451",
+      "icon": null,
+      "monogram": "RZ",
+      "auth": "key",
+      "summary": "Cards, UPI, netbanking and wallets in India.",
+      "docs": "https://razorpay.com/docs/api/",
+      "fields": [
+        {
+          "key": "key_id",
+          "label": "Key id",
+          "secret": false,
+          "required": true,
+          "help": "Razorpay → Account & settings → API keys. A key that starts with rzp_test_ moves no real money.",
+          "placeholder": "rzp_live_…"
+        },
+        {
+          "key": "key_secret",
+          "label": "Key secret",
+          "secret": true,
+          "required": true
+        },
+        {
+          "key": "webhook_secret",
+          "label": "Webhook secret",
+          "secret": true,
+          "required": false,
+          "help": "Any long password you make up: enter the same one here and at Razorpay. Without it no payment news is taken in."
+        }
+      ],
+      "setup": [
+        "Save the connection, then open More → Receive payment news and copy its address.",
+        "In Razorpay open Account & settings → Webhooks, paste the address and the webhook secret, and choose payment.authorized, payment.captured, payment.failed, refund.created, refund.processed, refund.failed and settlement.processed.",
+        "Put your own order or invoice number into the notes of an order as “reference”: Finance then knows what was paid."
+      ]
+    },
+    {
+      "id": "stripe",
+      "name": "Stripe",
+      "category": "payments",
+      "color": "#635BFF",
+      "icon": null,
+      "monogram": "St",
+      "auth": "key",
+      "summary": "Cards and wallets worldwide. Payouts to others need another provider.",
+      "docs": "https://docs.stripe.com/api",
+      "fields": [
+        {
+          "key": "secret_key",
+          "label": "Secret or restricted key",
+          "secret": true,
+          "required": true,
+          "help": "Stripe → Developers → API keys. A restricted key needs: payment intents, charges, balance and payouts (read), refunds (write)."
+        },
+        {
+          "key": "webhook_secret",
+          "label": "Webhook secret",
+          "secret": true,
+          "required": false,
+          "help": "Stripe shows it after the webhook is made: it starts with whsec_. Without it no payment news is taken in."
+        }
+      ],
+      "setup": [
+        "Save the connection, then open More → Receive payment news and copy its address.",
+        "In Stripe open Developers → Webhooks, add the address and choose payment_intent.succeeded, payment_intent.amount_capturable_updated, payment_intent.payment_failed, payment_intent.canceled, refund.created, refund.updated, refund.failed and payout.paid.",
+        "Copy the signing secret into this connection (Edit).",
+        "Put your own order or invoice number into the metadata as “reference”: Finance then knows what was paid."
+      ]
+    },
+    {
+      "id": "razorpayx",
+      "name": "RazorpayX",
+      "category": "payments",
+      "slot": "payouts",
+      "color": "#3395FF",
+      "icon": null,
+      "monogram": "RX",
+      "auth": "key",
+      "summary": "Payouts to Indian bank accounts and UPI ids, and account checks.",
+      "docs": "https://razorpay.com/docs/api/x/",
+      "fields": [
+        {
+          "key": "key_id",
+          "label": "Key id",
+          "secret": false,
+          "required": true,
+          "help": "RazorpayX → Settings → Developer controls → API keys.",
+          "placeholder": "rzp_live_…"
+        },
+        {
+          "key": "key_secret",
+          "label": "Key secret",
+          "secret": true,
+          "required": true
+        },
+        {
+          "key": "account_number",
+          "label": "RazorpayX account number",
+          "secret": true,
+          "required": true,
+          "help": "The account money is paid from: RazorpayX → Banking. It is not your own bank’s number."
+        },
+        {
+          "key": "webhook_secret",
+          "label": "Webhook secret",
+          "secret": true,
+          "required": false,
+          "help": "Any long password you make up: enter the same one here and at RazorpayX. Without it no payout news is taken in."
+        }
+      ],
+      "setup": [
+        "In RazorpayX open Settings → Developer controls → Webhooks, paste the address from More → Receive payment news and the webhook secret, and choose every payout event and fund_account.validation.completed and .failed.",
+        "Allow the address of your DashApp server under IP allowlist: RazorpayX refuses payouts from others.",
+        "Each check of a bank account sends a small amount and costs a fee.",
+        "Switch payouts on in Finance → Settings → Gateway. Until then money moves by hand."
       ]
     }
   ]

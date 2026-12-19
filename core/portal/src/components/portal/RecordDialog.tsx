@@ -42,7 +42,7 @@ export function RecordDialog({ module, basePath, record, onSaved, onClose }: Pro
       <form onSubmit={(event) => void save(event)} noValidate>
         <DialogTitle id="record-title">{record ? `Edit ${module.singular.toLowerCase()}` : `New ${module.singular.toLowerCase()}`}</DialogTitle>
         <DialogContent dividers>
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 1.5, alignItems: 'start' }}>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2, alignItems: 'start' }}>
             {module.fields.map((field) => (
               <Box key={field.key} sx={{ gridColumn: field.type === 'longtext' ? '1 / -1' : undefined }}>
                 <Controller

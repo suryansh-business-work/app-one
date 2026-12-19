@@ -1,15 +1,20 @@
 //! The HR desk's API (under /api, behind the engine's write guard). Every route is for the organization's HR
 //! people: owners and admins; members get 403 (their own record lives on the Employee portal).
 
-mod desk;
-mod leave;
-mod payroll;
-mod people;
+pub mod analytics;
+pub mod care;
+pub mod desk;
+pub mod directory;
+pub mod leave;
+pub mod org;
+pub mod payroll;
+pub mod people;
+pub mod shares;
 
-use crate::Hr;
+use crate::{Hr, attendance, checklists, details, exits, notify, papers, setup};
 use axum::Router;
 use axum::http::HeaderMap;
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::http::{AppState, limited};
 use portal_engine::records::Actor;
@@ -22,8 +27,60 @@ pub fn router(ext: Arc<Hr>) -> Router<AppState> {
             "/o/{org}/hr/settings",
             get(desk::get_settings).put(desk::put_settings),
         )
+        .route("/o/{org}/hr/analytics", get(analytics::analytics))
+        .route(
+            "/o/{org}/hr/attendance",
+            get(attendance::month).post(attendance::mark_people),
+        )
+        .route(
+            "/o/{org}/hr/checklists",
+            get(checklists::list).post(checklists::start),
+        )
+        .route(
+            "/o/{org}/hr/checklists/{id}",
+            get(checklists::read).delete(checklists::remove),
+        )
+        .route(
+            "/o/{org}/hr/checklists/{id}/steps/{key}",
+            put(checklists::put_step),
+        )
+        .route(
+            "/o/{org}/hr/checklist-templates",
+            post(checklists::add_template),
+        )
+        .route(
+            "/o/{org}/hr/checklist-templates/{id}",
+            put(checklists::put_template).delete(checklists::remove_template),
+        )
+        // Without a session: the grant of the Employee portal says who may open which file.
+        .route("/papers/{grant}", get(papers::open))
+        .route("/o/{org}/hr/setup", get(setup::list))
+        .route("/o/{org}/hr/setup/{kind}", post(setup::add))
+        .route(
+            "/o/{org}/hr/setup/{kind}/{id}",
+            put(setup::change).delete(setup::remove),
+        )
+        .route("/o/{org}/hr/exits", get(exits::list).post(exits::start))
+        .route("/o/{org}/hr/exits/{id}", put(exits::change))
+        .route("/o/{org}/hr/exits/{id}/stage", post(exits::step))
+        .route("/o/{org}/hr/notices", get(notify::list).post(notify::send))
+        .route("/o/{org}/hr/reporting", get(directory::reporting))
+        .route("/o/{org}/hr/org/teams", get(org::teams))
+        .route("/o/{org}/hr/org/teams/{id}", delete(org::remove_team))
+        .route(
+            "/o/{org}/hr/org/teams/{id}/shares",
+            get(shares::list).post(shares::create),
+        )
+        .route("/o/{org}/hr/org/shares/{id}", delete(shares::revoke))
+        .route("/o/{org}/hr/org/seats/{id}/remove", post(org::remove_seat))
         .route("/o/{org}/hr/hire", post(people::hire))
+        .route("/o/{org}/hr/employees", get(directory::list))
         .route("/o/{org}/hr/employees/{id}/profile", get(people::profile))
+        .route(
+            "/o/{org}/hr/employees/{id}/details",
+            get(details::read).put(details::save),
+        )
+        .route("/o/{org}/hr/employees/{id}/photo", get(details::photo))
         .route("/o/{org}/hr/employees/{id}/job", post(people::job))
         .route(
             "/o/{org}/hr/employees/{id}/personal",
@@ -37,6 +94,10 @@ pub fn router(ext: Arc<Hr>) -> Router<AppState> {
         .route(
             "/o/{org}/hr/bank-requests/{id}/reveal",
             post(crate::bank::reveal_request),
+        )
+        .route(
+            "/o/{org}/hr/bank-requests/{id}/proof",
+            post(crate::bank::show_proof),
         )
         .route("/o/{org}/hr/employees/{id}/exit", post(people::exit))
         .route(
@@ -55,10 +116,12 @@ pub fn router(ext: Arc<Hr>) -> Router<AppState> {
         .route("/o/{org}/hr/leave/balances", get(leave::balances))
         .route("/o/{org}/hr/leave/adjustments", post(leave::adjust))
         .route("/o/{org}/hr/leave/{id}/decision", post(leave::decide))
+        .route("/o/{org}/hr/leave/{id}/cancel", post(leave::cancel))
         .route(
             "/o/{org}/hr/bank-requests/{id}/decision",
             post(leave::bank_decision),
         )
+        .route("/o/{org}/hr/payroll/plan", get(payroll::plan))
         .route(
             "/o/{org}/hr/payroll/runs",
             get(payroll::runs).post(payroll::create_run),
@@ -91,6 +154,10 @@ pub fn router(ext: Arc<Hr>) -> Router<AppState> {
             "/o/{org}/hr/payroll/lines/{id}/adjustments/{index}",
             delete(payroll::remove_adjustment),
         )
+        .route(
+            "/o/{org}/hr/payroll/lines/{id}/payslip",
+            get(payroll::payslip_pdf),
+        )
         .route("/o/{org}/hr/payroll/lines/{id}/hold", post(payroll::hold))
         .route(
             "/o/{org}/hr/payroll/lines/{id}/unhold",
@@ -98,6 +165,19 @@ pub fn router(ext: Arc<Hr>) -> Router<AppState> {
         )
         // The sealer for bank account numbers, for the handlers that seal or reveal them.
         .layer(axum::Extension(ext.sealer.clone()))
+        .layer(axum::Extension(ext))
+}
+
+/// Refuses what `actor` would decide about themselves (`employee` is the work email it is about), unless no other
+/// owner or admin could do it. `what` finishes "You cannot …".
+pub async fn not_own(
+    state: &AppState,
+    org: &str,
+    actor: &Actor,
+    employee: &str,
+    what: &str,
+) -> ApiResult<()> {
+    portal_engine::tenancy::not_your_own(&state.records.db, org, &actor.email, employee, what).await
 }
 
 /// The signed-in HR person (owner or admin of the organization), as the actor of what they change.

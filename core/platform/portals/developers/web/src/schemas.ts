@@ -1,21 +1,33 @@
-/** The new-key form's rules: the same as the server's (name required, at most 80 characters; known scopes; expiry from today). */
-import { z } from '@dashapp/platform-ui';
+/** The forms' rules: the same as the server's, which checks everything again (scopes and events against its own lists). */
+import { rules, y } from '@dashapp/platform-ui';
 
 export const MAX_NAME_LENGTH = 80;
-export const SCOPES = ['read', 'write', 'delete', 'files', 'events', 'webhooks', 'admin'] as const;
+export const MAX_PER_MINUTE = 6000;
 
-export const keySchema = (today: string) =>
-  z.object({
-    name: z.string().trim().min(1, 'Key name is required').max(MAX_NAME_LENGTH, `Key name must be ${MAX_NAME_LENGTH} characters or less`),
-    client: z.string().trim().transform((v) => v || null),
-    scopes: z.array(z.enum(SCOPES)),
-    expiresOn: z
-      .string()
-      .trim()
-      .refine((v) => v === '' || /^\d{4}-\d{2}-\d{2}$/.test(v), 'Use a date like 2026-12-31.')
-      .refine((v) => v === '' || v >= today, 'Pick today or a later day.')
-      .transform((v) => v || null),
-    notes: z.string().trim().max(10_000, 'Notes are at most 10,000 characters'),
+const name = (what: string) => y.string().trim().required(`${what} is required`).max(MAX_NAME_LENGTH, `${what} must be ${MAX_NAME_LENGTH} characters or less`);
+const scopes = y.array(y.string().defined()).defined();
+const notes = rules.text(10_000);
+/** A day from today on, or nothing. */
+const lastDay = (today: string) => rules.textOrNull().test('from-today', 'Pick today or a later day.', (day) => !day || day >= today);
+
+export const keySchema = (today: string) => y.object({ name: name('Key name'), client: rules.textOrNull(), scopes, expiresOn: lastDay(today), notes });
+
+export const clientSchema = (today: string) =>
+  y.object({
+    name: name('Client name'),
+    owner: rules.text(200),
+    contactEmail: rules.email(),
+    environment: y.string().oneOf(['sandbox', 'production'] as const).required(),
+    scopes,
+    rateLimit: rules.whole(1, MAX_PER_MINUTE, `Use a whole number from 1 to ${MAX_PER_MINUTE}.`),
+    notes,
+    expiresOn: lastDay(today),
   });
 
-export type KeyDraft = { name: string; client: string; scopes: string[]; expiresOn: string; notes: string };
+const isHttps = (v: string) => URL.canParse(v) && new URL(v).protocol === 'https:';
+
+export const webhookSchema = y.object({
+  name: name('Webhook name'),
+  url: y.string().trim().required('The address is required').test('https', 'Use a full https address, such as https://api.example.com/hooks.', (v) => !v || isHttps(v)),
+  events: y.array(y.string().defined()).defined().min(1, 'Choose at least one event.').max(30, 'Choose at most 30 events, or all events of a module.'),
+});

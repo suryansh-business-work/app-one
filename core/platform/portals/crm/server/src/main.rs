@@ -4,7 +4,6 @@
 //! funnel and quality analytics, lead research, moving and importing leads, the email verifier, email-template
 //! rendering and broadcasts.
 
-mod analytics;
 mod checks;
 mod data;
 mod leads;
@@ -106,6 +105,11 @@ impl Extension for Crm {
         kinds
     }
 
+    /// Places and web searches, and email checks, through the organization's connections in Integrations.
+    fn lookups(&self) -> bool {
+        true
+    }
+
     fn ai_prompts(&self) -> Vec<portal_engine::ai::PromptDef> {
         let mut prompts = Vec::new();
         prompts.extend(leads::ai_prompts());
@@ -126,11 +130,16 @@ impl Extension for Crm {
         Some(leads::mail_outbox())
     }
 
-    /// Marketing's social inbox and Website's form submissions, mirrored for a lead's Social chats and Form responses.
+    /// Marketing's social inbox and the forms of Website and Marketing, mirrored for a lead's Social chats and Form
+    /// responses; emails to the connected inboxes, for the communication log.
     fn bindings(&self) -> Vec<String> {
         vec![
             leads::social::INBOX_EVENTS.to_owned(),
             leads::social::FORM_EVENTS.to_owned(),
+            leads::campaigns::EVENTS.to_owned(),
+            leads::comms::CALL_EVENTS.to_owned(),
+            leads::inbound::MAIL_EVENT.to_owned(),
+            leads::inbound::FORM_EVENTS.to_owned(),
         ]
     }
 
@@ -139,7 +148,12 @@ impl Extension for Crm {
         records: &'a Records,
         ev: &'a portal_engine::events::Envelope,
     ) -> BoxFuture<'a, Result<(), String>> {
-        Box::pin(leads::social::on_event(records, ev))
+        Box::pin(async move {
+            leads::social::on_event(records, ev).await?;
+            leads::campaigns::on_event(records, ev).await?;
+            leads::comms::on_event(records, ev).await?;
+            leads::inbound::on_event(records, ev).await
+        })
     }
 
     fn csp(&self) -> Option<&'static str> {

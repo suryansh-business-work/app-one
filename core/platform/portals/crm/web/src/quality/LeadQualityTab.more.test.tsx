@@ -1,10 +1,11 @@
 import { ApiError } from '@dashapp/platform-ui';
-import { mockApi, renderPage, type ApiCall } from '@dashapp/platform-ui/testing';
+import { type ApiCall, checkForm, mockApi, renderPage } from '@dashapp/platform-ui/testing';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { config, CRM, definition, owner, score } from '../fixtures.ts';
 import { issuesOf, problemsOf, type ItemRow, type LeadPreview, type LeadQuality, type Provenance, type QualityEvent } from './api.ts';
-import { checkEvidence, EvidenceDialog } from './EvidenceDialog.tsx';
+import { evidenceSchema } from '../schemas.ts';
+import { EvidenceDialog } from './EvidenceDialog.tsx';
 import { checkLabel, signed, statusOf } from './labels.ts';
 import { EvidencePanel, LeadQualityTab } from './LeadQualityTab.tsx';
 import { PreviewDialog } from './PreviewDialog.tsx';
@@ -47,7 +48,7 @@ describe('Quality labels and errors', () => {
     expect(issuesOf(new Error('x'))).toEqual([]);
     expect(problemsOf(new ApiError(422, 'No', {}, { problems: ['Too short'] }))).toEqual(['Too short']);
     expect(problemsOf(new ApiError(422, 'No', {}, null))).toEqual([]);
-    expect(checkEvidence({ status: 'verified', evidence: 'x'.repeat(1001), source: '', notes: '' }).evidence).toBe('Keep it to 1000 characters.');
+    expect(checkForm(evidenceSchema, { status: 'verified', evidence: 'x'.repeat(1001), source: '', notes: '' }).errors.evidence).toBe('Keep it to 1000 characters.');
   });
 });
 

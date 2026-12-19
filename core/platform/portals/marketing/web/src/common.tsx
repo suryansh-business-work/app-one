@@ -1,11 +1,14 @@
 /** Pieces every Marketing page shares: loading and error states, empty text, labels and status chips. */
-import { StatusChip, usePortal, type Module, type Tone } from '@dashapp/platform-ui';
+import { errorMessage, FormField, formatValue, listQuery, moduleApi, notifyError, notifySuccess, StatusChip, useApi, usePortal, withQuery, type FormOption, type Module, type Tone } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import CircularProgress from '@mui/material/CircularProgress';
+import MenuItem from '@mui/material/MenuItem';
+import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
+import type { Page } from './api.ts';
 
 export function Loading() {
   return (
@@ -49,6 +52,8 @@ const STATUS: Record<string, { label: string; tone: Tone }> = {
   queued: { label: 'Publishing', tone: 'info' },
   published: { label: 'Published', tone: 'good' },
   failed: { label: 'Failed', tone: 'bad' },
+  removing: { label: 'Being deleted', tone: 'info' },
+  removed: { label: 'Deleted at the network', tone: 'neutral' },
   approved: { label: 'Approved', tone: 'good' },
   'changes-requested': { label: 'Changes requested', tone: 'warn' },
   rejected: { label: 'Rejected', tone: 'bad' },
@@ -62,11 +67,16 @@ const STATUS: Record<string, { label: string; tone: Tone }> = {
   completed: { label: 'Completed', tone: 'good' },
   partial: { label: 'Partly done', tone: 'warn' },
   running: { label: 'Running', tone: 'info' },
+  waiting: { label: 'Waiting', tone: 'info' },
+  sent: { label: 'Sent', tone: 'good' },
+  idea: { label: 'Idea', tone: 'neutral' },
   live: { label: 'Live', tone: 'good' },
   ended: { label: 'Ended', tone: 'neutral' },
   ready: { label: 'Ready', tone: 'good' },
   posted: { label: 'Posted', tone: 'info' },
   retired: { label: 'Retired', tone: 'neutral' },
+  planned: { label: 'Draft', tone: 'neutral' },
+  cancelled: { label: 'Cancelled', tone: 'neutral' },
 };
 
 export function Status({ value }: Readonly<{ value: unknown }>) {
@@ -75,7 +85,11 @@ export function Status({ value }: Readonly<{ value: unknown }>) {
 }
 
 /** "3 people", "1 person". */
-export const plural = (n: number, one: string, many: string): string => `${n.toLocaleString('en-IN')} ${n === 1 ? one : many}`;
+export const plural = (n: number, one: string, many: string): string => `${formatValue(n, 'number')} ${n === 1 ? one : many}`;
+
+/** Choices for a select, from names by value. */
+export const choices = (all: Record<string, string> | ReadonlyArray<readonly [string, string]>): FormOption[] =>
+  (Array.isArray(all) ? all as ReadonlyArray<readonly [string, string]> : Object.entries(all)).map(([value, label]) => ({ value, label }));
 
 /** Today as YYYY-MM-DD on the viewer's clock. */
 export function today(now = new Date()): string {
@@ -87,4 +101,61 @@ export function addDays(day: string, n: number): string {
   const d = new Date(`${day}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
+}
+
+/** An instant as the `datetime-local` input wants it, on the viewer's clock; '' when there is none. */
+export function localInput(iso: string): string {
+  const at = new Date(iso).getTime();
+  return Number.isNaN(at) ? '' : new Date(at - new Date(at).getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
+
+/** What a `datetime-local` input holds, as an instant; '' stays ''. */
+export const instant = (local: string): string => (local ? new Date(local).toISOString() : '');
+
+/** A pick list of a module's records: a campaign, an audience, a sequence. */
+export function RecordSelect({ module, value, onChange, label, none, error, helperText }: Readonly<{
+  module: string;
+  value: string;
+  onChange: (id: string) => void;
+  label: string;
+  /** The choice that stands for nothing ("No campaign"); without it something has to be picked. */
+  none?: string;
+  error?: string;
+  helperText?: string;
+}>) {
+  const { org } = usePortal();
+  const { titleField } = useModule(module);
+  const all = useApi<Page>(withQuery(moduleApi(org.slug, module), listQuery({ pageSize: 100 })));
+  const items = all.data?.items ?? [];
+  const problem = error ?? all.error?.message;
+  return (
+    <TextField select label={label} value={items.some((i) => i.id === value) ? value : ''} onChange={(e) => onChange(e.target.value)} error={Boolean(problem)} helperText={problem ?? helperText} fullWidth>
+      {none && <MenuItem value="">{none}</MenuItem>}
+      {items.map((i) => <MenuItem key={i.id} value={i.id}>{String(i.values[titleField])}</MenuItem>)}
+    </TextField>
+  );
+}
+
+/** `RecordSelect` as a field of the form around it. */
+export function FormRecord({ name, hint, ...props }: Readonly<{ name: string; hint?: string; module: string; label: string; none?: string }>) {
+  return <FormField<string> name={name}>{({ value, onChange, error }) => <RecordSelect {...props} value={value} onChange={onChange} error={error} helperText={hint} />}</FormField>;
+}
+
+/** Runs one piece of work at a time: says it worked, or why not, and answers whether it did. */
+export function useRun(): [boolean, (work: () => Promise<unknown>, done?: string) => Promise<boolean>] {
+  const [busy, setBusy] = useState(false);
+  const run = async (work: () => Promise<unknown>, done?: string) => {
+    setBusy(true);
+    try {
+      await work();
+      if (done) notifySuccess(done);
+      return true;
+    } catch (e) {
+      notifyError(errorMessage(e));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  return [busy, run];
 }

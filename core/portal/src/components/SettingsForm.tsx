@@ -1,4 +1,4 @@
-import { Alert, Button, FormControl, FormControlLabel, FormHelperText, FormLabel, MenuItem, Paper, Radio, RadioGroup, Skeleton, Stack, Switch, TextField } from '@mui/material';
+import { Alert, Button, Card, CardContent, FormControl, FormControlLabel, FormHelperText, FormLabel, MenuItem, Radio, RadioGroup, Skeleton, Stack, Switch, TextField, Typography } from '@mui/material';
 import { useEffect, useState, type SyntheticEvent } from 'react';
 import { api, useApi, type Settings } from '../api.ts';
 
@@ -38,9 +38,10 @@ export function SettingsForm() {
   };
 
   return (
-    <Paper variant="outlined" sx={{ p: 2, maxWidth: 640 }}>
-      <form onSubmit={(event) => void submit(event)}>
-        <Stack spacing={2}>
+    <Card>
+      <CardContent component="form" onSubmit={(event: SyntheticEvent) => void submit(event)}>
+        <Typography variant="h6" component="h3" sx={{ mb: 2.5 }}>Create-app skill</Typography>
+        <Stack spacing={2.5}>
           <FormControl>
             <FormLabel>Default agent</FormLabel>
             <RadioGroup row value={form.defaultAgent} onChange={(event) => update('defaultAgent', event.target.value as Settings['defaultAgent'])}>
@@ -70,7 +71,7 @@ export function SettingsForm() {
             <Button type="submit" variant="contained" disabled={busy}>{busy ? 'Saving…' : 'Save settings'}</Button>
           </Stack>
         </Stack>
-      </form>
-    </Paper>
+      </CardContent>
+    </Card>
   );
 }

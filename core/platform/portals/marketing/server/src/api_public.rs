@@ -80,7 +80,7 @@ pub fn page(status: StatusCode, title: &str, body: &str) -> Response {
     (status, Html(html)).into_response()
 }
 
-fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+pub fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers
         .get(name)
         .and_then(|v| v.to_str().ok())
@@ -90,7 +90,7 @@ fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
 
 /// The visitor's address, from the proxy in front of the portal (`X-Real-IP`, which nginx sets, before the
 /// client-supplied `X-Forwarded-For`).
-fn client_ip(headers: &HeaderMap) -> Option<String> {
+pub fn client_ip(headers: &HeaderMap) -> Option<String> {
     portal_engine::ratelimit::client_ip(headers)
 }
 
@@ -258,7 +258,7 @@ struct PopupQuery {
     visitor: Option<String>,
 }
 
-fn visitor_key(v: Option<&str>) -> Option<String> {
+pub fn visitor_key(v: Option<&str>) -> Option<String> {
     v.map(str::trim)
         .filter(|v| {
             (1..=100).contains(&v.len())
@@ -402,21 +402,32 @@ async fn popup_image(
     if kind == "push" {
         return Err(missing());
     }
-    let file_id = n
-        .values
-        .get("image")
+    serve_file(&state.records.db, &org, n.values.get("image"))
+        .await?
+        .ok_or_else(missing)
+}
+
+/// The bytes of a record's picture, when it is stored here.
+pub async fn serve_file(
+    db: &Database,
+    org: &str,
+    file: Option<&Value>,
+) -> ApiResult<Option<Response>> {
+    let Some(file_id) = file
         .and_then(|i| i.get("id"))
         .and_then(Value::as_str)
-        .ok_or_else(missing)?
-        .to_owned();
-    let meta = files::lookup(&state.records.db, &org, std::slice::from_ref(&file_id))
+        .map(str::to_owned)
+    else {
+        return Ok(None);
+    };
+    let Some(meta) = files::lookup(db, org, std::slice::from_ref(&file_id))
         .await?
         .remove(&file_id)
-        .ok_or_else(missing)?;
-    if !meta.mime.starts_with("image/") {
-        return Err(missing());
-    }
-    let mut reader = files::bucket(&state.records.db)
+        .filter(|m| m.mime.starts_with("image/"))
+    else {
+        return Ok(None);
+    };
+    let mut reader = files::bucket(db)
         .open_download_stream(Bson::String(file_id))
         .await?;
     let mut bytes = Vec::new();
@@ -435,7 +446,7 @@ async fn popup_image(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
-    Ok(res)
+    Ok(Some(res))
 }
 
 #[cfg(test)]

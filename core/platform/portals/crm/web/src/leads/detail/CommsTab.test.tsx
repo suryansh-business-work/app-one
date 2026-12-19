@@ -48,11 +48,11 @@ describe('cost line', () => {
 describe('a call in the log', () => {
   it('shows its numbers, recording, cost and end, with a pending transcript', () => {
     row(log({
-      providerName: '', callProvider: 'PLIVO', fromNumber: '+91 80000 00000', costAmount: 0.5, costCurrency: 'USD', billedSeconds: 60, hangupCause: 'NORMAL',
+      providerName: '', callProvider: 'PLIVO', fromNumber: '+91 80000 00000', costAmount: 0.5, costCurrency: 'USD', billedSeconds: 60, talkSeconds: 62, hangupCause: 'NORMAL',
       recordingUrl: 'https://rec/1.mp3', transcriptStatus: 'PENDING', status: 'FAILED', errorMessage: 'Line dropped', createdBy: 'sam@acme.com',
     }));
     expect(screen.getByText('PLIVO')).toBeInTheDocument();
-    expect(screen.getByText(/From \+91 80000 00000 · Cost: 0.5 USD · Billed 60s · Ended: NORMAL/)).toBeInTheDocument();
+    expect(screen.getByText(/From \+91 80000 00000 · Cost: 0.5 USD · Talked 1:02 · Billed 60s · Ended: NORMAL/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Open recording' })).toHaveAttribute('href', 'https://rec/1.mp3');
     expect(screen.getByText('Transcript pending')).toBeInTheDocument();
     expect(screen.queryByText('· No recording yet')).not.toBeInTheDocument();
@@ -67,6 +67,25 @@ describe('a call in the log', () => {
     expect(screen.getByText('(no subject)')).toBeInTheDocument();
     expect(screen.getByText('BOUNCED')).toBeInTheDocument();
     expect(screen.getByLabelText('Email')).toBeInTheDocument();
+  });
+
+  it('shows an email they sent, to read when asked for', async () => {
+    row(log({ type: 'EMAIL', direction: 'INBOUND', status: 'RECEIVED', contactName: 'Asha', contactValue: 'asha@blue.in', subject: 'Lunch', body: 'Can you do 40 lunches?', attachments: ['menu.pdf', 'map.png'], createdBy: 'incoming-mail' }));
+    expect(screen.getByText('Received')).toBeInTheDocument();
+    expect(screen.getByText(/^From Asha · asha@blue.in/)).toBeInTheDocument();
+    expect(screen.queryByText(/incoming-mail/)).not.toBeInTheDocument();
+    expect(screen.getByText('Attached, in the mailbox: menu.pdf, map.png')).toBeInTheDocument();
+    expect(screen.queryByText('Can you do 40 lunches?')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Read the email' }));
+    expect(screen.getByText('Can you do 40 lunches?')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Hide the email' }));
+    expect(screen.queryByText('Can you do 40 lunches?')).not.toBeInTheDocument();
+  });
+
+  it('shows an email they sent without text', () => {
+    row(log({ type: 'EMAIL', direction: 'INBOUND', status: 'RECEIVED' }));
+    expect(screen.queryByRole('button', { name: 'Read the email' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Attached/)).not.toBeInTheDocument();
   });
 
   it('reports a transcript that could not be asked for, and closes the paste dialog', async () => {

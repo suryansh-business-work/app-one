@@ -56,7 +56,7 @@ fn names(v: &Value, key: &str) -> Vec<String> {
 }
 
 #[test]
-fn slugs_like_duncit() {
+fn slugs_keep_letters_and_digits() {
     assert_eq!(slugify("Sound & Lighting!"), "sound-lighting");
     assert_eq!(slugify("  --DJ  Night-- "), "dj-night");
     assert_eq!(slugify("!!!"), "");
@@ -92,7 +92,7 @@ fn the_catalogue_offers_every_lead_type() {
 }
 
 #[test]
-fn call_prompt_patterns_hold_duncits_lengths() {
+fn call_prompt_patterns_hold_the_lengths() {
     let def: Value = serde_json::from_str(DEFINITION).unwrap();
     let fields = def["modules"]
         .as_array()
@@ -260,7 +260,7 @@ async fn call_prompts_keep_their_lengths_and_list_active_first() {
 #[tokio::test]
 async fn services_are_added_in_bulk_deduplicated_and_edited() {
     let w = world().await;
-    // Validation, in Duncit's words.
+    // Validation, in plain words.
     let (s, e) = w
         .call(
             Method::POST,
@@ -688,7 +688,17 @@ async fn option_lists_keep_order_names_and_other_last() {
     assert_eq!(s, StatusCode::NOT_FOUND, "an entry of another list");
 
     let (_, lists) = w.call(Method::GET, "/crm/option-lists", None).await;
-    assert_eq!(names(&lists["items"], "name"), ["Amenities", "Event types"]);
+    assert_eq!(
+        names(&lists["items"], "name"),
+        [
+            "Amenities",
+            "Collaboration types",
+            "Community types",
+            "Event types",
+            "Lead categories",
+            "Meetup frequencies"
+        ]
+    );
     assert_eq!(lists["items"][0]["count"], 5);
     assert_eq!(lists["items"][0]["activeCount"], 4);
 
@@ -709,7 +719,7 @@ async fn option_lists_keep_order_names_and_other_last() {
         .call("list_option_lists", json!({ "org": ORG }))
         .await
         .unwrap();
-    assert_eq!(ls["items"].as_array().unwrap().len(), 2);
+    assert_eq!(ls["items"].as_array().unwrap().len(), 6);
     let saved = mcp
         .call(
             "save_option_list_value",

@@ -776,3 +776,69 @@ async fn mcp_tools() {
         .unwrap();
     assert_eq!(again["retryOf"], job);
 }
+
+/// With a search provider connected in Integrations, discovery needs no key on the server.
+#[tokio::test]
+async fn discovery_searches_through_the_organizations_provider() {
+    let ext = Crm::new("http://127.0.0.1:1/dns").with_providers(Providers::default());
+    let h = Harness::with_ext(DEFINITION, true, true, Some(Arc::new(ext))).await;
+    h.send(org_event(ORG, 1, "Acme")).await;
+    h.send(member_event(ORG, "sam@acme.com", "member", &["crm"], 1))
+        .await;
+    let w = World {
+        h,
+        owner: String::new(),
+        member: sso("sam@acme.com", false),
+    };
+    w.h.connect_lookups(ORG, &["places", "web"]);
+    let (_, l) = w
+        .call(&w.member, Method::GET, "/research/discoveries", None)
+        .await;
+    assert_eq!(l["configured"], true);
+    let start = || {
+        w.call(
+            &w.member,
+            Method::POST,
+            "/research/discoveries",
+            Some(json!({ "city": "Pune", "category": "Cafe", "sources": ["maps"], "aiEvidence": false })),
+        )
+    };
+    let ((s, r), _) = tokio::join!(
+        start(),
+        w.h.ai_reply(ORG, Ok("{ \"queries\": [\"Cafe Pune\"] }"), 5)
+    );
+    assert_eq!(s, StatusCode::OK, "{r}");
+    let job = r["job"]["id"].as_str().unwrap().to_owned();
+    // The search itself, then whatever the checks of what it found ask.
+    let mut asked = Vec::new();
+    let mut run = Box::pin(async {
+        for _ in 0..3 {
+            w.h.run_jobs().await;
+        }
+    });
+    loop {
+        tokio::select! {
+            biased;
+            () = &mut run => break,
+            sent = w.h.lookup_reply(ORG, Ok(json!({ "items": [
+                { "title": "Blue Cafe Pune", "address": "FC Road", "phoneNumber": "+91 90000 11111", "ratingCount": 120, "url": "https://maps.example/7" },
+            ] }))) => asked.push(sent),
+        }
+    }
+    drop(run);
+    assert_eq!(
+        (&asked[0]["kind"], &asked[0]["query"], &asked[0]["limit"]),
+        (&json!("places"), &json!("Cafe Pune"), &json!(8))
+    );
+    let (_, d) = w
+        .call(
+            &w.member,
+            Method::GET,
+            &format!("/research/discoveries/{job}"),
+            None,
+        )
+        .await;
+    assert_eq!(d["job"]["status"], "completed", "{d}");
+    assert_eq!(d["job"]["stats"]["found"], 1, "{d}");
+    w.h.drop().await;
+}

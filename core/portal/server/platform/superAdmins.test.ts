@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import test from 'node:test';
+import { connectTestDb, testDbUri } from '../testing.ts';
 
 // A public super-admin with one super-admin in the server configuration; the rest are added on the Super-admins page.
 process.env.PORTAL_PUBLIC_ORIGIN = 'https://app.example.com';
 process.env.PORTAL_ALLOWED_EMAILS = 'root@dashapp.cloud';
-process.env.PORTAL_MONGODB_URI ??= `mongodb://127.0.0.1:27017/portal_test_${randomUUID().slice(0, 8)}?replicaSet=rs0&directConnection=true`;
+process.env.PORTAL_MONGODB_URI = testDbUri('admins');
 
-const { connectDb, dbStatus, getDb, getClient } = await import('../db.ts');
 const { addSuperAdmin, listSuperAdmins, removeSuperAdmin, resendSuperAdmin, refreshSuperAdmins, superAdmins } = await import('./superAdmins.ts');
 const { isPlatformAdmin, createOrg, listOrgs, myOrgs } = await import('./tenants.ts');
 const { setAddedAdmins, isAddedAdmin } = await import('./adminSet.ts');
@@ -34,27 +33,10 @@ test('the access email can say super-admin instead of an organization role', asy
   assert.ok(mail.html.includes('a super-admin of DashApp'));
 });
 
-async function database(): Promise<boolean> {
-  const { MongoClient } = await import('mongodb');
-  const probe = new MongoClient(process.env.PORTAL_MONGODB_URI ?? '', { serverSelectionTimeoutMS: 1500 });
-  try {
-    await probe.db().command({ ping: 1 });
-  } catch {
-    return false;
-  } finally {
-    await probe.close().catch(() => undefined);
-  }
-  connectDb();
-  for (let i = 0; i < 50 && !dbStatus().connected; i++) await new Promise((r) => setTimeout(r, 100));
-  return dbStatus().connected;
-}
-
 test('super-admins add, list, email and remove each other, and all see the same data', async (t) => {
-  if (!(await database())) return t.skip('MongoDB is not running (npm run db:start)');
+  if (!(await connectTestDb(t))) return;
   t.after(async () => {
     setAddedAdmins([]);
-    await getDb().dropDatabase();
-    await getClient().close();
   });
   const sent: Array<{ to: string; subject: string; html: string; text: string }> = [];
   const send = async (m: (typeof sent)[number]) => { sent.push(m); };

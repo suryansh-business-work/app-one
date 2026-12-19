@@ -1,0 +1,29 @@
+{
+  "screen": [],
+  "message": [
+    "No bank account number is on file.",
+    "No proof was attached.",
+    "No such adjustment.",
+    "No such checklist.",
+    "No such employee.",
+    "No such exit.",
+    "No such list.",
+    "No such step.",
+    "No such template.",
+    "Only HR (the organization's owners and admins) can change this. Use the Employee portal for your part.",
+    "Only HR (the organization's owners and admins) can use the HR desk.",
+    "Only the organization's owners and admins can see full bank account numbers.",
+    "Other seats report to this one. Remove it on the org chart, which says what happens to them.",
+    "Pay ranges are set on the Company setup page.",
+    "Photo, bio and links are changed on the Employee portal.",
+    "Some salaries have issues that stop payment. Fix them or hold those salaries first.",
+    "That record no longer exists.",
+    "The period is 30, 90, 180 or 365 days.",
+    "There is no photo.",
+    "These details could not be read.",
+    "This link does not exist.",
+    "This pay revision has been paid in a released run, so it stays. Add a correction instead.",
+    "This team has 20 working links. Revoke one that is no longer needed.",
+    "This team still has seats. Remove it on the org chart, with its seats."
+  ]
+}

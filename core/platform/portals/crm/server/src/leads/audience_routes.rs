@@ -21,6 +21,7 @@ pub fn router() -> Router<AppState> {
         .route("/o/{org}/crm/audience/facets", get(facets))
         .route("/o/{org}/crm/audience/table", post(table))
         .route("/o/{org}/crm/audience/count", post(count))
+        .route("/o/{org}/crm/audience/export", post(export))
         .route("/o/{org}/crm/audience/lists", get(lists).post(create_list))
         .route(
             "/o/{org}/crm/audience/lists/{id}",
@@ -94,6 +95,21 @@ async fn table(
 ) -> Res {
     who(&s, &h, &org).await?;
     Ok(Json(audience::table(&s.records, &org, &q).await?))
+}
+
+/// The whole selection as a CSV file's text, for the Export button.
+async fn export(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path(org): Path<String>,
+    Json(q): Json<TableQuery>,
+) -> Res {
+    who(&s, &h, &org).await?;
+    let rows = audience::export(&s.records, &org, &q).await?;
+    let bytes = portal_engine::sheets::write_csv(&audience::EXPORT_HEADERS, &rows)
+        .map_err(|e| ApiError::internal(&e))?;
+    let csv = String::from_utf8(bytes).map_err(|e| ApiError::internal(&e.to_string()))?;
+    Ok(Json(json!({ "csv": csv, "total": rows.len() })))
 }
 
 async fn count(

@@ -1,3 +1,4 @@
+import AccountTree from '@mui/icons-material/AccountTreeOutlined';
 import AdminPanelSettings from '@mui/icons-material/AdminPanelSettingsOutlined';
 import AccountBalance from '@mui/icons-material/AccountBalanceOutlined';
 import AutoAwesome from '@mui/icons-material/AutoAwesomeOutlined';
@@ -5,15 +6,24 @@ import Badge from '@mui/icons-material/BadgeOutlined';
 import BarChart from '@mui/icons-material/BarChartOutlined';
 import Campaign from '@mui/icons-material/CampaignOutlined';
 import ChatBubble from '@mui/icons-material/ChatBubbleOutlineOutlined';
+import CloudUpload from '@mui/icons-material/CloudUploadOutlined';
 import Code from '@mui/icons-material/CodeOutlined';
 import Description from '@mui/icons-material/DescriptionOutlined';
+import EventAvailable from '@mui/icons-material/EventAvailableOutlined';
+import FactCheck from '@mui/icons-material/FactCheckOutlined';
 import Gavel from '@mui/icons-material/GavelOutlined';
 import Groups from '@mui/icons-material/GroupsOutlined';
 import HeadsetMic from '@mui/icons-material/HeadsetMicOutlined';
 import Handshake from '@mui/icons-material/HandshakeOutlined';
+import Hub from '@mui/icons-material/HubOutlined';
+import Insights from '@mui/icons-material/InsightsOutlined';
 import Link from '@mui/icons-material/LinkOutlined';
 import Person from '@mui/icons-material/PersonOutlineOutlined';
 import Shield from '@mui/icons-material/ShieldOutlined';
+import SmartToy from '@mui/icons-material/SmartToyOutlined';
+import Storefront from '@mui/icons-material/StorefrontOutlined';
+import Timer from '@mui/icons-material/TimerOutlined';
+import Translate from '@mui/icons-material/TranslateOutlined';
 import ViewInAr from '@mui/icons-material/ViewInArOutlined';
 import Web from '@mui/icons-material/WebOutlined';
 import Widgets from '@mui/icons-material/WidgetsOutlined';
@@ -25,6 +35,8 @@ const ICONS: Record<string, SvgIconComponent> = {
   superadmin: AdminPanelSettings, admin: Shield, analytics: BarChart, logs: Description, ai: AutoAwesome, integrations: Link,
   crm: Groups, marketing: Campaign, website: Web, communications: ChatBubble, finance: AccountBalance, legal: Gavel,
   support: HeadsetMic, tech: ViewInAr, developers: Code, hr: Badge, employee: Person, client: Handshake,
+  ecomm: Storefront, uploads: CloudUpload, workflows: AccountTree, agents: SmartToy, intel: Insights,
+  localization: Translate, mcp: Hub, tests: FactCheck, tracker: Timer, bookings: EventAvailable,
 };
 
 export function appIconFor(icon: string): SvgIconComponent {

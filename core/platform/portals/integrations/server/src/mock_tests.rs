@@ -15,20 +15,43 @@ use std::sync::{Arc, Mutex};
 
 /// One request the mock received.
 #[derive(Debug, Clone)]
-struct Seen {
-    method: String,
-    path: String,
-    query: String,
-    auth: String,
-    body: String,
+pub struct Seen {
+    pub method: String,
+    pub path: String,
+    pub query: String,
+    pub auth: String,
+    pub headers: HeaderMap,
+    pub body: String,
 }
 
-type Reply = (u16, Value, Vec<(&'static str, &'static str)>);
+impl Seen {
+    pub fn json(&self) -> Value {
+        serde_json::from_str(&self.body).unwrap_or(Value::Null)
+    }
+
+    pub fn header(&self, name: &str) -> &str {
+        self.headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+    }
+}
+
+pub type Reply = (u16, Value, Vec<(&'static str, &'static str)>);
+/// What the mock answers, by path; a test may change it as it goes.
+pub type Replies = Arc<Mutex<Vec<(&'static str, Reply)>>>;
+
+/// Puts another answer in place of the one at `path`.
+pub fn answer(replies: &Replies, path: &'static str, reply: Reply) {
+    let mut all = replies.lock().unwrap();
+    all.retain(|(p, _)| *p != path);
+    all.push((path, reply));
+}
 
 #[derive(Clone, Default)]
 struct Mock {
     seen: Arc<Mutex<Vec<Seen>>>,
-    replies: Arc<Vec<(&'static str, Reply)>>,
+    replies: Replies,
 }
 
 async fn record(
@@ -48,17 +71,27 @@ async fn record(
             .and_then(|v| v.to_str().ok())
             .unwrap_or_default()
             .to_owned(),
+        headers,
         body: String::from_utf8_lossy(&body).into_owned(),
     });
-    match m.replies.iter().find(|(p, _)| *p == path) {
+    let reply = m
+        .replies
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(p, _)| *p == path)
+        .cloned();
+    match reply {
         Some((_, (status, body, headers))) => {
-            let mut res = (
-                StatusCode::from_u16(*status).unwrap(),
-                axum::Json(body.clone()),
-            )
-                .into_response();
+            let status = StatusCode::from_u16(status).unwrap();
+            // With a content type of its own, a text goes out as it is instead of as JSON.
+            let raw = headers.iter().any(|(k, _)| *k == "content-type");
+            let mut res = match body {
+                Value::String(text) if raw => (status, text).into_response(),
+                body => (status, axum::Json(body)).into_response(),
+            };
             for (k, v) in headers {
-                res.headers_mut().insert(*k, v.parse().unwrap());
+                res.headers_mut().insert(k, v.parse().unwrap());
             }
             res
         }
@@ -71,22 +104,30 @@ async fn record(
 }
 
 /// Starts a mock that answers `replies` by path; returns the context and what it saw.
-async fn mock(replies: Vec<(&'static str, Reply)>) -> (Ctx, Arc<Mutex<Vec<Seen>>>) {
+pub async fn mock(replies: Vec<(&'static str, Reply)>) -> (Ctx, Arc<Mutex<Vec<Seen>>>) {
+    let (ctx, seen, _) = mock_live(replies).await;
+    (ctx, seen)
+}
+
+/// The same, with answers that can be changed while the test runs.
+pub async fn mock_live(
+    replies: Vec<(&'static str, Reply)>,
+) -> (Ctx, Arc<Mutex<Vec<Seen>>>, Replies) {
     let m = Mock {
         seen: Arc::default(),
-        replies: Arc::new(replies),
+        replies: Arc::new(Mutex::new(replies)),
     };
-    let seen = m.seen.clone();
+    let (seen, live) = (m.seen.clone(), m.replies.clone());
     let app = Router::new().fallback(record).with_state(m);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let mut ctx = Ctx::new();
+    let mut ctx = Ctx::local();
     ctx.base = Some(format!("http://{addr}"));
-    (ctx, seen)
+    (ctx, seen, live)
 }
 
-fn conn(provider: &str, config: Value, secrets: Value) -> Conn {
+pub fn conn(provider: &str, config: Value, secrets: Value) -> Conn {
     let obj = |v: Value| -> Map<String, Value> { v.as_object().cloned().unwrap_or_default() };
     Conn {
         id: "c1".into(),
@@ -96,21 +137,66 @@ fn conn(provider: &str, config: Value, secrets: Value) -> Conn {
         config: obj(config),
         secrets: obj(secrets),
         account: Map::new(),
+        report_to: String::new(),
+        key: String::new(),
     }
 }
 
-fn message(to: &str, template: Option<&str>, params: &[&str]) -> Outbound {
+pub fn message(to: &str, template: Option<&str>, params: &[&str]) -> Outbound {
     Outbound::Message {
         to: to.into(),
         subject: "Hello".into(),
         body: "Hi there".into(),
         template: template.map(str::to_owned),
         params: params.iter().map(|p| (*p).to_owned()).collect(),
+        options: Box::default(),
     }
 }
 
-fn ok(body: Value) -> Reply {
+pub fn ok(body: Value) -> Reply {
     (200, body, vec![])
+}
+
+/// An answer that is not JSON.
+pub fn text(status: u16, body: &str, kind: &'static str) -> Reply {
+    (status, json!(body), vec![("content-type", kind)])
+}
+
+/// The Authorization header of a name and a password.
+pub fn basic(user: &str, password: &str) -> String {
+    use base64::Engine;
+    let both = format!("{user}:{password}");
+    format!(
+        "Basic {}",
+        base64::engine::general_purpose::STANDARD.encode(both)
+    )
+}
+
+/// Tests a connection against a provider that answers like this: what the person reads, what was asked and the
+/// connection after it.
+pub async fn tested(
+    provider: &str,
+    config: Value,
+    secrets: Value,
+    replies: Vec<(&'static str, Reply)>,
+) -> (Result<String, String>, Vec<Seen>, Conn) {
+    let (ctx, seen) = mock(replies).await;
+    let mut c = conn(provider, config, secrets);
+    let said = adapters::test(&ctx, &mut c).await;
+    let seen = seen.lock().unwrap().clone();
+    (said, seen, c)
+}
+
+/// Sends through a connection whose provider answers like this: what became of it and what was asked.
+pub async fn sent_through(
+    c: &mut Conn,
+    out: &Outbound,
+    replies: Vec<(&'static str, Reply)>,
+) -> (Result<adapters::Sent, String>, Vec<Seen>) {
+    let (ctx, seen) = mock(replies).await;
+    let sent = adapters::send(&ctx, c, out).await;
+    let seen = seen.lock().unwrap().clone();
+    (sent, seen)
 }
 
 #[tokio::test]
@@ -342,7 +428,7 @@ async fn slack_posts_to_the_channel_and_links_to_the_message() {
     let s = seen.lock().unwrap().clone();
     assert_eq!(s[0].auth, "Bearer xoxb-1");
     assert!(
-        s[0].body.contains("channel=%23support") && s[0].body.contains("text=Hi+there"),
+        s[0].body.contains("channel=%23support") && s[0].body.contains("text=Hello%0AHi+there"),
         "{}",
         s[0].body
     );
@@ -466,6 +552,7 @@ async fn an_html_body_is_sent_as_html() {
         body: "<p>Hi Asha</p>".into(),
         template: None,
         params: vec![],
+        options: Box::default(),
     };
     adapters::send(&ctx, &mut c, &html).await.unwrap();
     adapters::send(&ctx, &mut c, &message("asha@example.com", None, &[]))

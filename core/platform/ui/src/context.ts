@@ -1,11 +1,11 @@
 import { createContext, useContext } from 'react';
 import type { PortalDefinition, Session, SessionOrg } from './types.ts';
 
-export type PortalContextValue = { definition: PortalDefinition; session: Session; org: SessionOrg };
+export type PortalContextValue = { definition: PortalDefinition; session: Session; org: SessionOrg; reload?: () => void };
 
 export const PortalContext = createContext<PortalContextValue | null>(null);
 
-/** The portal definition, the signed-in session and the open organization. */
+/** The portal definition (as the organization uses it), the signed-in session, the open organization, and `reload` to read the session again. */
 export function usePortal(): PortalContextValue {
   const value = useContext(PortalContext);
   if (!value) throw new Error('usePortal must be used inside an organization page');

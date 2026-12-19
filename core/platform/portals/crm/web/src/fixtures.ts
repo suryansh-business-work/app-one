@@ -1,10 +1,10 @@
 /** Sample answers of the CRM API for the page tests. */
-import type { PortalDefinition, PortalRecord } from '@dashapp/platform-ui';
-import { record, sessionAs } from '@dashapp/platform-ui/testing';
+import type { PortalDefinition } from '@dashapp/platform-ui';
+import { sessionAs } from '@dashapp/platform-ui/testing';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import portal from '../../portal.json';
-import type { LeadDetail, QualityConfig, Score, Stage } from './api.ts';
+import type { GroupId, QualityConfig, Score, Shown, Stage, StagesAnswer } from './api.ts';
 
 export const definition = portal as PortalDefinition;
 export const owner = sessionAs('crm', 'owner', 'owner@acme.com');
@@ -31,11 +31,20 @@ export const stages: Stage[] = [
   stage('lost', 'Lost', 'lost'),
 ];
 
-export const lead: PortalRecord = record({
-  name: 'Blue Cafe', company: 'Blue Cafe Pvt', leadType: 'business', category: 'Cafe', email: 'hello@bluecafe.in', phone: '+91 98765 43210', city: 'Pune',
-  pipelineStage: 'new', stage: 'new', priority: 'medium', score: 40, classification: 'Warm', qualification: 'pending-verification',
-  customFields: JSON.stringify({ seats: 40 }),
-}, { id: 'l1', version: 3 });
+/** Every group of the lead form's built-in details on every lead type; and where they show until an admin changes it. */
+const every: Shown = { every: true, leadTypes: [] };
+export const everyGroup: Record<GroupId, Shown> = { online: every, creator: every, community: every, services: every };
+export const usualGroups: Record<GroupId, Shown> = {
+  online: { every: false, leadTypes: ['creator', 'community'] }, creator: { every: false, leadTypes: ['creator'] },
+  community: { every: false, leadTypes: ['community'] }, services: every,
+};
+
+/** The shared pipeline as the stages settings answer it. */
+export const stagesAnswer = (over: Partial<StagesAnswer> = {}): StagesAnswer => ({
+  leadType: null, own: true, stages, revision: 4, counts: {}, canManage: true,
+  leadTypes: [{ value: 'business', label: 'Business', own: false }, { value: 'partner', label: 'Partner', own: false }],
+  ...over,
+});
 
 export const score: Score = {
   score: 40, maxScore: 100, classification: 'warm', classificationLabel: 'Warm', tone: 'warning', qualification: 'pending-verification',
@@ -52,19 +61,6 @@ export const score: Score = {
     ] },
   ],
 };
-
-export function detail(over: Partial<LeadDetail> = {}): LeadDetail {
-  return {
-    lead, stages,
-    fields: [{ key: 'seats', label: 'Seats', kind: 'number', options: [], multi: false, placeholder: '', defaultValue: '', hint: '', leadTypes: [], required: false, active: true }],
-    quality: { score, evidence: { 'contact.phone': { status: 'verified', note: 'On the website', source: '', by: 'automatic check', at: '2026-12-01T10:00:00Z', auto: true } }, version: 1 },
-    history: [{ from: '', to: 'new', at: '2026-12-01T10:00:00Z', by: 'owner@acme.com' }],
-    reminders: [], calls: [], scripts: [record({ name: 'First call', script: 'Hello, this is Sam.' }, { id: 's1' })],
-    templates: [record({ name: 'Intro', subject: 'Hi {{first_name}}', body: 'Hello from us' }, { id: 't1' })],
-    duplicates: [], emailStatus: 'valid',
-    ...over,
-  };
-}
 
 export const config: QualityConfig = {
   minQualificationScore: 60,

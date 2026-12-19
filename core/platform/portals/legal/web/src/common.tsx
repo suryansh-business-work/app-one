@@ -1,9 +1,11 @@
 /** Pieces every Legal page shares: loading and error states, the module of a page, labels, tones and confirmations. */
-import { canManage, FormDialog, usePortal, type Module, type Tone } from '@dashapp/platform-ui';
-import MenuItem from '@mui/material/MenuItem';
-import TextField, { type TextFieldProps } from '@mui/material/TextField';
+import { canManage, FormDialog, FormSelect, recordApi, useApi, usePortal, type Module, type PortalRecord, type Tone } from '@dashapp/platform-ui';
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
+import { useSearchParams } from 'react-router-dom';
 
 // Loading, error and empty states are the shared kit's; re-exported so the pages keep importing them from here.
 import { Empty, Loading, Problem } from '@dashapp/platform-ui';
@@ -45,26 +47,58 @@ const TONES: Record<string, Tone> = {
   received: 'warn', resolved: 'good', rejected: 'bad',
   // Appeals
   pending: 'warn', accepted: 'good', denied: 'bad',
+  // Reported content
+  'taken-down': 'bad', dismissed: 'good',
   // Notices
   queued: 'info', sent: 'good', failed: 'bad',
+  // Signature requests
+  opened: 'info', declined: 'bad', cancelled: 'neutral',
+  // Requests to legal
+  new: 'warn', 'in-progress': 'info', waiting: 'warn', done: 'good',
+  low: 'neutral', normal: 'neutral', high: 'warn', urgent: 'bad',
 };
 
 export const toneOf = (_field: string, value: string): Tone | undefined => TONES[value];
 
-/** A select over a module field's options. */
-export function OptionField({ module, field, value, onChange, error, label, ...rest }: Readonly<
-  { module: string; field: string; value: string; onChange: (v: string) => void; error?: string; label?: string } & Omit<TextFieldProps, 'onChange' | 'value' | 'error'>
->) {
-  const m = useModule(module);
-  const f = m.fields.find((x) => x.key === field);
+/** One of a module field's options; it is named after the field unless `name` says otherwise. */
+export function OptionField({ module, field, ...props }: Readonly<{ module: string; field: string; label?: string }>) {
+  const f = useModule(module).fields.find((x) => x.key === field);
+  return <FormSelect name={field} label={f?.label ?? field} options={f?.options} {...props} />;
+}
+
+/** Fields side by side, one under the other on a phone. */
+export const Row = ({ children }: Readonly<{ children: ReactNode }>) => <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>{children}</Stack>;
+
+/** A button that picks one file; the input lies over it, so the keyboard and screen readers reach it. */
+export function FilePick({ label, name, accept, disabled, onPick }: Readonly<{ label: string; name: string; accept: string; disabled?: boolean; onPick: (file: File) => void }>) {
   return (
-    <TextField
-      select size="small" fullWidth label={label ?? f?.label ?? field} value={value}
-      onChange={(e) => onChange(e.target.value)} error={Boolean(error)} helperText={error} {...rest}
-    >
-      {(f?.options ?? []).map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
-    </TextField>
+    <Button component="label" role={undefined} tabIndex={-1} variant="outlined" color="inherit" disabled={disabled} sx={{ '&:focus-within': { outline: 2, outlineOffset: 2 } }}>
+      {label}
+      <Box
+        component="input" type="file" accept={accept} aria-label={name} disabled={disabled}
+        onChange={(e: { target: HTMLInputElement }) => {
+          const file = e.target.files?.[0];
+          if (file) onPick(file);
+        }}
+        sx={{ position: 'absolute', inset: 0, width: '100%', opacity: 0, cursor: 'pointer' }}
+      />
+    </Button>
   );
+}
+
+/** The record a page shows: picked in its list, or named in the address (`?open=<id>`), which is a link to share. */
+export function useOpened(module: string) {
+  const { org } = usePortal();
+  const [params, setParams] = useSearchParams();
+  const [picked, setPicked] = useState<PortalRecord | null>(null);
+  const id = params.get('open');
+  const here = picked?.id === id ? picked : null;
+  const found = useApi<PortalRecord>(id && !here ? recordApi(org.slug, module, id) : null);
+  const open = (next: PortalRecord | null) => {
+    setPicked(next);
+    setParams(next ? { open: next.id } : {}, { replace: true });
+  };
+  return { opened: id ? here ?? found.data : null, problem: id && !here ? found.error : null, open };
 }
 
 /** "Are you sure?" with the consequence spelled out. */

@@ -1,33 +1,17 @@
-import { ApiError, errorMessage } from '@dashapp/platform-ui';
+import { ApiError, FormCheckboxes, FormSelect, FormSwitch, FormText, useSchemaForm } from '@dashapp/platform-ui';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
-import {
-  Alert,
-  Box,
-  Button,
-  Checkbox,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-  FormControlLabel,
-  IconButton,
-  Link,
-  MenuItem,
-  Stack,
-  Switch,
-  TextField,
-  Tooltip,
-  Typography,
-} from '@mui/material';
-import { useState, type FormEvent } from 'react';
+import { Box, IconButton, Link, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import { useState } from 'react';
 import catalog from '../../../../catalog/apps.json';
 import { createConnection, updateConnection } from './api.ts';
 import { ProviderIcon } from './ProviderIcon.tsx';
+import { connectionSchema } from './schemas.ts';
+import { StayDialog } from './StayDialog.tsx';
 import type { Connection, Provider, ProviderField, Slot } from './types.ts';
 
 /** Portals that can send through a connection (every catalog portal but this one). */
-const PORTALS = catalog.apps.filter((app) => app.id !== 'integrations').map((app) => ({ id: app.id, name: app.name }));
+const PORTALS = catalog.apps.filter((app) => app.id !== 'integrations').map((app) => ({ value: app.id, label: app.name }));
 
 type Props = Readonly<{
   org: string;
@@ -50,207 +34,108 @@ function initialValues(provider: Provider, connection?: Connection): Record<stri
   return values;
 }
 
-/**
- * The problem with a provider field's value, if any. A provider `pattern` (`^pk\.`) is a JavaScript RegExp tested
- * against the value, like the server does; the HTML `pattern` attribute would demand a whole-value match instead.
- * Blank values pass: a blank secret keeps the saved one, and required fields are checked by the form.
- */
-export function fieldProblem(field: ProviderField, value: string): string | undefined {
-  const v = value.trim();
-  if (!v || !field.pattern) return undefined;
-  let re: RegExp;
-  try {
-    re = new RegExp(field.pattern);
-  } catch {
-    return undefined; // The server checks it anyway.
-  }
-  return re.test(v) ? undefined : `${field.label} does not look right.`;
-}
+/** The keyboard a field opens on phones. "Name <address>" is not a plain email input. */
+const INPUT_TYPE: Record<string, string | undefined> = { number: 'number', url: 'url', phone: 'tel' };
 
-function FieldInput({
-  field,
-  value,
-  saved,
-  error,
-  onChange,
-}: Readonly<{ field: ProviderField; value: string; saved: boolean; error?: string; onChange: (value: string) => void }>) {
-  const help = error ?? (saved ? 'Saved. Leave blank to keep it.' : field.help);
-  if (field.type === 'select') {
-    return (
-      <TextField select label={field.label} value={value} onChange={(e) => onChange(e.target.value)} required={field.required} error={!!error} helperText={help} fullWidth>
-        {(field.options ?? []).map((option) => (
-          <MenuItem key={option} value={option}>
-            {option}
-          </MenuItem>
-        ))}
-      </TextField>
-    );
-  }
+function FieldInput({ field, saved }: Readonly<{ field: ProviderField; saved: boolean }>) {
+  const common = { name: `values.${field.key}`, label: field.label, required: field.required && !saved, hint: saved ? 'Saved. Leave blank to keep it.' : field.help };
+  if (field.type === 'select') return <FormSelect {...common} options={(field.options ?? []).map((value) => ({ value, label: value }))} />;
+  const placeholder = saved ? '••••••••' : field.placeholder;
+  // A key file is pasted whole: one line of dots would hide that half of it is missing.
+  if (field.type === 'json') return <FormText {...common} multiline minRows={3} maxRows={8} placeholder={placeholder} slotProps={{ htmlInput: { spellCheck: false, autoComplete: 'off' } }} />;
   return (
-    <TextField
-      label={field.label}
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      required={field.required && !saved}
-      type={field.secret ? 'password' : field.type === 'number' ? 'number' : field.type === 'url' ? 'url' : 'text'}
-      placeholder={saved ? '••••••••' : field.placeholder}
-      autoComplete={field.secret ? 'new-password' : 'off'}
-      error={!!error}
-      helperText={help}
+    <FormText
+      {...common} type={field.secret ? 'password' : (INPUT_TYPE[field.type ?? ''] ?? 'text')} placeholder={placeholder} autoComplete={field.secret ? 'new-password' : 'off'}
       slotProps={{ htmlInput: { spellCheck: false } }}
-      fullWidth
     />
   );
 }
 
+const OWN = new Set(['name', 'portals', 'notes']);
+
+/** The server names a provider's field by its key alone; here it is one of the `values`. */
+function inPlace(err: unknown): unknown {
+  if (!(err instanceof ApiError)) return err;
+  const fields = Object.fromEntries(Object.entries(err.fields).map(([key, message]) => [OWN.has(key) ? key : `values.${key}`, message]));
+  return new ApiError(err.status, err.status === 409 ? 'Someone else changed this connection. Close and open it again.' : err.message, fields);
+}
+
 /** Adds or edits a connection: the provider's own fields, which portals may use it and whether it is the default. */
 export function ConnectDialog({ org, provider, slot, redirectUri, connection, onClose, onSaved }: Props) {
-  const [name, setName] = useState(connection?.name ?? provider.name);
-  const [values, setValues] = useState(() => initialValues(provider, connection));
-  const [portals, setPortals] = useState<string[]>(connection?.portals ?? []);
-  const [isDefault, setIsDefault] = useState(connection?.isDefault ?? false);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [copied, setCopied] = useState(false);
-
-  const togglePortal = (id: string) => setPortals((list) => (list.includes(id) ? list.filter((p) => p !== id) : [...list, id]));
-
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    const problems: Record<string, string> = {};
-    for (const field of provider.fields) {
-      const problem = fieldProblem(field, values[field.key]);
-      if (problem) problems[field.key] = problem;
-    }
-    setError(null);
-    setErrors(problems);
-    if (Object.keys(problems).length > 0) return;
-    setSaving(true);
-    // Blank secrets are left out, so the server keeps the saved ones.
-    const sent = Object.fromEntries(Object.entries(values).filter(([key, value]) => value !== '' || !provider.fields.find((f) => f.key === key)?.secret));
-    const body = { provider: provider.id, name: name.trim(), values: sent, portals, isDefault, version: connection?.version };
-    try {
-      const saved = connection ? await updateConnection(org, connection.id, body) : await createConnection(org, body);
-      onSaved(saved);
-    } catch (err) {
-      if (err instanceof ApiError) {
-        setErrors(err.fields);
-        setError(err.status === 409 ? 'Someone else changed this connection. Close and open it again.' : err.message);
-      } else {
-        setError(errorMessage(err));
+  const kept = connection?.secretKeys ?? [];
+  const form = useSchemaForm(connectionSchema(provider, kept), {
+    defaultValues: {
+      name: connection?.name ?? provider.name, values: initialValues(provider, connection), portals: connection?.portals ?? [], isDefault: connection?.isDefault ?? false, notes: connection?.notes ?? '',
+    },
+    onSubmit: async ({ values, ...rest }) => {
+      // Blank secrets are left out, so the server keeps the saved ones.
+      const sent = Object.fromEntries(provider.fields.filter((f) => !f.secret || values[f.key] !== '').map((f) => [f.key, values[f.key] as string]));
+      const body = { provider: provider.id, ...rest, values: sent, version: connection?.version };
+      try {
+        onSaved(await (connection ? updateConnection(org, connection.id, body) : createConnection(org, body)));
+      } catch (err) {
+        throw inPlace(err);
       }
-      setSaving(false);
-    }
-  }
-
-  async function copy() {
-    await navigator.clipboard.writeText(redirectUri);
-    setCopied(true);
-  }
-
+    },
+  });
+  const ticked = form.watch('portals').length;
+  const label = provider.auth === 'oauth' ? 'Save and authorize' : 'Connect';
   return (
-    <Dialog open onClose={saving ? undefined : onClose} fullWidth maxWidth="sm" slotProps={{ paper: { component: 'form', onSubmit: submit } as object }}>
-      <DialogTitle component="div" sx={{ display: 'flex', alignItems: 'center', gap: 1.25, pb: 1 }}>
-        <ProviderIcon provider={provider} size={32} />
-        <Box sx={{ minWidth: 0 }}>
-          <Typography variant="h2" component="h2">
-            {connection ? `Edit ${connection.name}` : `Connect ${provider.name}`}
-          </Typography>
-          <Typography variant="body2" color="text.secondary">
-            {provider.summary}
-          </Typography>
-        </Box>
-      </DialogTitle>
-      <DialogContent>
-        <Stack spacing={1.5} sx={{ pt: 0.5 }}>
-          {error && <Alert severity="error">{error}</Alert>}
-          {(provider.setup?.length ?? 0) > 0 && (
-            <Box sx={{ bgcolor: 'action.hover', borderRadius: 1, px: 1.5, py: 1 }}>
-              <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', mb: 0.5 }}>
-                <Typography variant="subtitle2">Before you start</Typography>
-                <Link href={provider.docs} target="_blank" rel="noopener noreferrer" variant="body2" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.25 }}>
-                  Developer docs <OpenInNewIcon sx={{ fontSize: 14 }} />
-                </Link>
-              </Stack>
-              <Box component="ol" sx={{ m: 0, pl: 2.5, typography: 'body2', color: 'text.secondary', '& li + li': { mt: 0.25 } }}>
-                {provider.setup?.map((step) => <li key={step}>{step}</li>)}
-              </Box>
-            </Box>
-          )}
-          {provider.auth === 'oauth' && (
-            <TextField
-              label="Redirect URI (add it to the provider's app)"
-              value={redirectUri}
-              slotProps={{
-                htmlInput: { readOnly: true },
-                input: {
-                  endAdornment: (
-                    <Tooltip title={copied ? 'Copied' : 'Copy'}>
-                      <IconButton size="small" onClick={copy} aria-label="Copy the redirect URI">
-                        <ContentCopyIcon fontSize="inherit" />
-                      </IconButton>
-                    </Tooltip>
-                  ),
-                },
-              }}
-              fullWidth
-            />
-          )}
-          <TextField label="Connection name" value={name} onChange={(e) => setName(e.target.value)} required error={!!errors.name} helperText={errors.name ?? 'Shown to people choosing how to send, e.g. "Sales WhatsApp".'} fullWidth />
-          {provider.fields.map((field) => (
-            <FieldInput
-              key={field.key}
-              field={field}
-              value={values[field.key]}
-              saved={!!connection?.secretKeys.includes(field.key)}
-              error={errors[field.key]}
-              onChange={(value) => setValues((v) => ({ ...v, [field.key]: value }))}
-            />
-          ))}
-          <FormControlLabel
-            control={<Switch checked={isDefault} onChange={(e) => setIsDefault(e.target.checked)} />}
-            label={
-              <Typography variant="body2">
-                Default for {slot?.name ?? 'this slot'}
-                <Typography component="span" variant="body2" color="text.secondary">
-                  {' '}
-                  · the one portals use; the slot's current default stops being it
-                </Typography>
-              </Typography>
-            }
-          />
-          <Box>
-            <Typography variant="subtitle2">Portals that may use it</Typography>
-            <Typography variant="body2" color="text.secondary">
-              {portals.length === 0 ? 'Every portal. Tick some to limit it.' : `Only the ${portals.length} ticked.`}
-            </Typography>
-            {errors.portals && (
-              <Typography variant="body2" color="error">
-                {errors.portals}
-              </Typography>
-            )}
-            <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', mt: 0.5 }}>
-              {PORTALS.map((portal) => (
-                <FormControlLabel
-                  key={portal.id}
-                  control={<Checkbox size="small" checked={portals.includes(portal.id)} onChange={() => togglePortal(portal.id)} />}
-                  label={<Typography variant="body2">{portal.name}</Typography>}
-                  sx={{ m: 0 }}
-                />
-              ))}
-            </Box>
-          </Box>
-        </Stack>
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose} disabled={saving}>
-          Cancel
-        </Button>
-        <Button type="submit" variant="contained" disabled={saving}>
-          {saving ? 'Saving…' : connection ? 'Save' : provider.auth === 'oauth' ? 'Save and authorize' : 'Connect'}
-        </Button>
-      </DialogActions>
-    </Dialog>
+    <StayDialog form={form} title={<Title provider={provider} connection={connection} />} submitLabel={connection ? 'Save' : label} busyLabel="Saving…" closeLabel="Cancel" maxWidth="sm" onClose={onClose}>
+      <Setup provider={provider} />
+      {provider.auth === 'oauth' && <RedirectUri value={redirectUri} />}
+      <FormText name="name" label="Connection name" required hint={'Shown to people choosing how to send, e.g. "Sales WhatsApp".'} />
+      {provider.fields.map((field) => <FieldInput key={field.key} field={field} saved={kept.includes(field.key)} />)}
+      <FormSwitch name="isDefault" label={`Default for ${slot?.name ?? 'this slot'}`} hint="The one portals use, unless another is kept for them below; the slot's current default stops being it." />
+      <FormCheckboxes
+        name="portals" label="Keep it for some portals" options={PORTALS}
+        hint={ticked === 0 ? 'None ticked: every portal may use it, when it is the default.' : `The ${ticked} ticked send through it instead of the default; the others never do.`}
+      />
+      <FormText name="notes" label="Notes" multiline minRows={2} hint="For your team: who owns the account, when the key is changed. Never put a key here." />
+    </StayDialog>
   );
+}
+
+function Title({ provider, connection }: Readonly<{ provider: Provider; connection?: Connection }>) {
+  return (
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
+      <ProviderIcon provider={provider} size={32} />
+      <Box sx={{ minWidth: 0 }}>
+        <Typography variant="h2" component="h2">{connection ? `Edit ${connection.name}` : `Connect ${provider.name}`}</Typography>
+        <Typography variant="body2" color="text.secondary">{provider.summary}</Typography>
+      </Box>
+    </Box>
+  );
+}
+
+function Setup({ provider: { setup = [], docs } }: Readonly<{ provider: Provider }>) {
+  if (setup.length === 0) return null;
+  return (
+    <Box sx={{ bgcolor: 'action.hover', borderRadius: 1, px: 1.5, py: 1 }}>
+      <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', mb: 0.5 }}>
+        <Typography variant="subtitle2">Before you start</Typography>
+        <Link href={docs} target="_blank" rel="noopener noreferrer" variant="body2" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.25 }}>
+          Developer docs <OpenInNewIcon sx={{ fontSize: 14 }} />
+        </Link>
+      </Stack>
+      <Box component="ol" sx={{ m: 0, pl: 2.5, typography: 'body2', color: 'text.secondary', '& li + li': { mt: 0.25 } }}>
+        {setup.map((step) => <li key={step}>{step}</li>)}
+      </Box>
+    </Box>
+  );
+}
+
+/** The address the provider sends people back to, to copy into its app. */
+function RedirectUri({ value }: Readonly<{ value: string }>) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    await navigator.clipboard.writeText(value);
+    setCopied(true);
+  };
+  const button = (
+    <Tooltip title={copied ? 'Copied' : 'Copy'}>
+      <IconButton size="small" onClick={() => void copy()} aria-label="Copy the redirect URI"><ContentCopyIcon fontSize="inherit" /></IconButton>
+    </Tooltip>
+  );
+  return <TextField label="Redirect URI (add it to the provider's app)" value={value} slotProps={{ htmlInput: { readOnly: true }, input: { endAdornment: button } }} fullWidth />;
 }

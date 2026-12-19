@@ -1,10 +1,9 @@
-//! The CRM's numbers (Duncit `pages/dashboard`, `leadDashboard.compute.ts`, `leadDashboard.pipeline.ts`,
-//! `leadFunnel.service.ts` and `leadFunnel.ai.ts`): the CRM home dashboard for a range, the leads dashboard and the
+//! The CRM's numbers: the CRM home dashboard for a range, the leads dashboard and the
 //! leads funnel with their filters, and the funnel's AI insight, all computed on the server. Pure: the routes read the
 //! leads, this adds them up.
 
 use crate::rules::{LeadFacts, NONE_KEY, Slice, TOP, top_slices};
-use crate::stages::{self, DAY_MS, Funnel, Stage, Transition, average, ratio};
+use crate::stages::{self, DAY_MS, Funnel, Pipelines, Stage, Transition, average, ratio};
 use portal_engine::calendar;
 use portal_engine::values::{civil_from_days, is_date};
 use schemars::JsonSchema;
@@ -14,7 +13,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub type Errors = BTreeMap<String, String>;
 
-/// Leads one funnel reads; past it the funnel says it is partial (Duncit `MAX_FUNNEL_LEADS`).
+/// Leads one funnel reads; past it the funnel says it is partial.
 pub const MAX_FUNNEL_LEADS: usize = 50_000;
 /// Up to two months a point per day, up to two years a point per week, past that a point per month.
 pub const DAY_SPAN: i64 = 62;
@@ -55,7 +54,7 @@ pub fn monday_of(day: &str) -> String {
     calendar::add_days(day, -back)
 }
 
-// ---- Filters (Duncit `leadFilter` + priority) ----
+// ---- Filters ----
 
 /// The filters of the leads dashboard and funnel. Every field may be left out.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
@@ -98,7 +97,7 @@ impl LeadFilter {
         self.utc_offset.unwrap_or(portal_engine::ai::DEFAULT_OFFSET)
     }
 
-    /// The checked window, or the fields that are wrong (Duncit's messages).
+    /// The checked window, or the fields that are wrong.
     pub fn window(&self) -> Result<Window, Errors> {
         let mut e = Errors::new();
         let offset = self.offset();
@@ -208,7 +207,7 @@ fn outcome_of<'a>(stages: &'a [Stage], key: &str) -> &'a str {
         .map_or("open", |s| s.outcome.as_str())
 }
 
-// ---- CRM home dashboard (Duncit `pages/dashboard`, `@duncit/utils` crm-dashboard) ----
+// ---- CRM home dashboard ----
 
 /// The window a home range covers, ending now: calendar today (from midnight, not the last 24 hours), this week
 /// from Monday, this month, this year, all time, or whole custom days (the last one included).
@@ -357,7 +356,7 @@ pub fn home(leads: &[&LeadFacts], stage_list: &[Stage], types: &[(String, String
     })
 }
 
-// ---- Leads dashboard (Duncit `leadDashboard`) ----
+// ---- Leads dashboard ----
 
 /// DAY up to 62 days, WEEK up to 731, else MONTH.
 pub fn bucket_for(from_ms: i64, to_ms: i64) -> &'static str {
@@ -444,7 +443,7 @@ pub struct DashboardCtx<'a> {
     pub replied: Option<&'a HashSet<String>>,
 }
 
-/// The leads dashboard over the filtered leads (Duncit `leadDashboard.service.dashboard`).
+/// The leads dashboard over the filtered leads.
 #[allow(clippy::too_many_lines)]
 pub fn leads_dashboard(leads: &[&LeadFacts], ctx: &DashboardCtx<'_>) -> Value {
     let stage_list = ctx.stages;
@@ -666,7 +665,7 @@ pub fn leads_dashboard(leads: &[&LeadFacts], ctx: &DashboardCtx<'_>) -> Value {
     })
 }
 
-// ---- Leads funnel (Duncit `leadFunnel.service`) ----
+// ---- Leads funnel ----
 
 fn funnel_leads(leads: &[&LeadFacts]) -> Vec<stages::FunnelLead> {
     leads
@@ -680,10 +679,11 @@ fn funnel_leads(leads: &[&LeadFacts]) -> Vec<stages::FunnelLead> {
 }
 
 /// The funnel over the filtered leads: at most 50,000 read (newest first, then `truncated`), the funnel, one summary
-/// per lead type, and when it was made. dashapp has one pipeline, so the all-types funnel needs no merging.
+/// per lead type, and when it was made. Lead types with stages of their own get their own funnel; the report is all of
+/// them merged.
 pub fn funnel_report(
     leads: &[&LeadFacts],
-    stage_list: &[Stage],
+    pipelines: &Pipelines,
     history: &[Transition],
     types: &[(String, String)],
     now_ms: i64,
@@ -702,12 +702,29 @@ pub fn funnel_report(
         .filter(|t| ids.contains(t.lead.as_str()))
         .cloned()
         .collect();
-    let all = stages::funnel(stage_list, &funnel_leads(&sorted), &mine, now_ms);
+    let funnel_of = |list: &[Stage], pick: &dyn Fn(&LeadFacts) -> bool| {
+        let leads: Vec<&LeadFacts> = sorted.iter().copied().filter(|l| pick(l)).collect();
+        stages::funnel(list, &funnel_leads(&leads), &mine, now_ms)
+    };
+    // The report of one type is its own funnel; a pipeline nobody in the report uses stays out of it.
+    let mut parts = Vec::new();
+    if types.iter().any(|(t, _)| pipelines.covers(None, t))
+        || sorted.iter().any(|l| pipelines.covers(None, &l.lead_type))
+    {
+        parts.push(funnel_of(&pipelines.shared.stages, &|l| {
+            pipelines.covers(None, &l.lead_type)
+        }));
+    }
+    for (t, p) in &pipelines.own {
+        if types.iter().any(|(v, _)| v == t) || sorted.iter().any(|l| l.lead_type == *t) {
+            parts.push(funnel_of(&p.stages, &|l| l.lead_type == *t));
+        }
+    }
+    let all = stages::merge_funnels(&parts);
     let by_type: Vec<Value> = types
         .iter()
         .map(|(value, label)| {
-            let of: Vec<&LeadFacts> = sorted.iter().copied().filter(|l| &l.lead_type == value).collect();
-            let f = stages::funnel(stage_list, &funnel_leads(&of), &mine, now_ms);
+            let f = funnel_of(pipelines.of(value), &|l| l.lead_type == *value);
             json!({
                 "leadType": value, "label": label, "leads": f.totals.leads, "open": f.totals.open,
                 "won": f.totals.won, "lost": f.totals.lost, "conversionRate": f.totals.conversion_rate,
@@ -730,7 +747,7 @@ pub fn iso(ms: i64) -> String {
         .unwrap_or_default()
 }
 
-// ---- Funnel insights (Duncit `leadFunnel.ai`) ----
+// ---- Funnel insights ----
 
 /// What the model sees: the funnel's own numbers, nothing else about any lead.
 pub fn funnel_context(f: &Funnel, by_type: Option<&Value>) -> String {
@@ -834,7 +851,6 @@ mod tests {
     fn lead(id: &str, kind: &str, stage: &str, created: &str) -> LeadFacts {
         LeadFacts {
             id: id.into(),
-            name: id.into(),
             lead_type: kind.into(),
             stage: stage.into(),
             created_ms: mongodb::bson::DateTime::parse_rfc3339_str(created)
@@ -1040,7 +1056,7 @@ mod tests {
     }
 
     #[test]
-    fn the_leads_dashboard_adds_up_like_duncit() {
+    fn the_leads_dashboard_adds_up() {
         let stage_list = stages::defaults();
         let won_key = stage_list
             .iter()
@@ -1132,11 +1148,60 @@ mod tests {
     }
 
     #[test]
+    fn a_type_with_its_own_stages_gets_its_own_funnel_and_the_report_merges_them() {
+        let shared = stages::defaults();
+        let mut own = shared.clone();
+        own.retain(|s| s.key == "new" || s.key == "converted");
+        let mut demo = own[0].clone();
+        demo.key = "demo".into();
+        demo.name = "Demo".into();
+        own.insert(1, demo);
+        let pipelines = Pipelines {
+            shared: stages::Pipeline {
+                stages: shared,
+                revision: 1,
+            },
+            own: [(
+                "creator".to_owned(),
+                stages::Pipeline {
+                    stages: own,
+                    revision: 1,
+                },
+            )]
+            .into(),
+        };
+        let a = lead("a", "business", "contacted", "2026-12-10T00:00:00Z");
+        let b = lead("b", "creator", "demo", "2026-12-11T00:00:00Z");
+        let (f, extra) = funnel_report(&[&a, &b], &pipelines, &[], &types(), NOW);
+        assert_eq!((f.totals.leads, f.totals.unstaged), (2, 0));
+        let reached = |key: &str| f.stages.iter().find(|s| s.key == key).unwrap().reached;
+        assert_eq!(
+            (reached("new"), reached("demo"), reached("contacted")),
+            (2, 2, 1)
+        );
+        assert_eq!(extra["byType"][0]["leads"], 1);
+        // The report of one type has only its own stages.
+        let creator = vec![("creator".to_owned(), "Creator".to_owned())];
+        let (f, _) = funnel_report(&[&b], &pipelines, &[], &creator, NOW);
+        assert_eq!(
+            f.stages.iter().map(|s| s.key.as_str()).collect::<Vec<_>>(),
+            ["new", "demo", "converted"]
+        );
+    }
+
+    #[test]
     fn the_funnel_caps_and_splits_by_type_and_insights_are_checked() {
         let stage_list = stages::defaults();
         let a = lead("a", "business", "new", "2026-12-10T00:00:00Z");
         let b = lead("b", "creator", "new", "2026-12-11T00:00:00Z");
-        let (f, extra) = funnel_report(&[&a, &b], &stage_list, &[], &types(), NOW);
+        let one = Pipelines {
+            shared: stages::Pipeline {
+                stages: stage_list.clone(),
+                revision: 0,
+            },
+            own: std::collections::BTreeMap::new(),
+        };
+        let (f, extra) = funnel_report(&[&a, &b], &one, &[], &types(), NOW);
         assert_eq!(f.totals.leads, 2);
         assert_eq!(extra["truncated"], false);
         assert_eq!(extra["byType"][1]["leads"], 1);

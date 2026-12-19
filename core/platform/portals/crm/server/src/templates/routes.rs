@@ -1,4 +1,4 @@
-//! Email templates and their settings under `/api/o/{org}/crm/…`. Members write templates (Duncit's CRM staff);
+//! Email templates and their settings under `/api/o/{org}/crm/…`. Members write templates;
 //! the theme, the brand library and the AI prompts need an owner or admin.
 
 use super::service::{self, NewAsset, TemplateInput};

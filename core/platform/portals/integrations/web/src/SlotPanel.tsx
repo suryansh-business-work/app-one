@@ -16,7 +16,7 @@ function ProviderCard({ provider, count, canManage, onConnect }: Readonly<{ prov
         <Typography variant="subtitle2" sx={{ flexGrow: 1, minWidth: 0 }} noWrap title={provider.name}>
           {provider.name}
         </Typography>
-        {count > 0 && <Chip size="small" label={count} color="success" sx={{ height: 18, fontSize: 11 }} aria-label={`${count} connected`} />}
+        {count > 0 && <Chip size="small" label={`${count} connected`} color="success" />}
       </Stack>
       <Typography variant="body2" color="text.secondary" sx={{ flexGrow: 1, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
         {provider.summary}
@@ -24,7 +24,7 @@ function ProviderCard({ provider, count, canManage, onConnect }: Readonly<{ prov
       <Stack direction="row" sx={{ alignItems: 'center', gap: 1 }}>
         <Typography variant="caption" color="text.secondary" sx={{ flexGrow: 1 }}>
           {AUTH_LABEL[provider.auth]} ·{' '}
-          <Link href={provider.docs} target="_blank" rel="noopener noreferrer" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.25 }}>
+          <Link href={provider.docs} target="_blank" rel="noopener noreferrer" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.25, minHeight: 24 }}>
             Docs <OpenInNewIcon sx={{ fontSize: 12 }} />
           </Link>
         </Typography>

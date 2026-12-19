@@ -1,10 +1,10 @@
 /**
- * The leads dashboard (Duncit `pages/leads-dashboard`) over the one Leads set (no per-type tabs: every type is read
+ * The leads dashboard over the one Leads set (no per-type tabs: every type is read
  * together, broken down by type in the chart and the types table): the filters, tiles, the trend in the bucket the server picks, by type, stages, priorities, quality bands, sources,
  * cities, follow-ups, ages, contact coverage, the WhatsApp audience, the types and owners tables; on a grid each
  * person can arrange and download.
  */
-import { DashboardGrid, PartsChart, SectionHeader, Stat, TrendChart, useApi, usePortal, type DashboardWidget } from '@dashapp/platform-ui';
+import { DashboardGrid, PartsChart, ScrollBox, SectionHeader, Stat, TrendChart, useApi, usePortal, type DashboardWidget } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
@@ -28,24 +28,26 @@ function TypesTable({ rows }: Readonly<{ rows: DashboardAnswer['byType'] }>) {
   return (
     <Stack spacing={1}>
       <TextField size="small" label="Search types" value={q} onChange={(e) => setQ(e.target.value)} />
-      <Table size="small" aria-label="Lead types">
-        <TableHead>
-          <TableRow>
-            <TableCell>Type</TableCell><TableCell align="right">Total</TableCell><TableCell align="right">Open</TableCell>
-            <TableCell align="right">Won</TableCell><TableCell align="right">Lost</TableCell><TableCell align="right">Conversion</TableCell>
-            <TableCell align="right">Avg quality</TableCell>
-          </TableRow>
-        </TableHead>
-        <TableBody>
-          {shown.map((t) => (
-            <TableRow key={t.leadType}>
-              <TableCell>{t.label}</TableCell><TableCell align="right">{t.total}</TableCell><TableCell align="right">{t.open}</TableCell>
-              <TableCell align="right">{t.won}</TableCell><TableCell align="right">{t.lost}</TableCell>
-              <TableCell align="right">{percent(t.conversionRate)}</TableCell><TableCell align="right">{fixed(t.avgQualityScore)}</TableCell>
+      <ScrollBox label="Lead types">
+        <Table size="small" aria-label="Lead types">
+          <TableHead>
+            <TableRow>
+              <TableCell>Type</TableCell><TableCell align="right">Total</TableCell><TableCell align="right">Open</TableCell>
+              <TableCell align="right">Won</TableCell><TableCell align="right">Lost</TableCell><TableCell align="right">Conversion</TableCell>
+              <TableCell align="right">Avg quality</TableCell>
             </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+          </TableHead>
+          <TableBody>
+            {shown.map((t) => (
+              <TableRow key={t.leadType}>
+                <TableCell>{t.label}</TableCell><TableCell align="right">{t.total}</TableCell><TableCell align="right">{t.open}</TableCell>
+                <TableCell align="right">{t.won}</TableCell><TableCell align="right">{t.lost}</TableCell>
+                <TableCell align="right">{percent(t.conversionRate)}</TableCell><TableCell align="right">{fixed(t.avgQualityScore)}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </ScrollBox>
     </Stack>
   );
 }
@@ -53,22 +55,24 @@ function TypesTable({ rows }: Readonly<{ rows: DashboardAnswer['byType'] }>) {
 function OwnersTable({ rows }: Readonly<{ rows: DashboardAnswer['owners'] }>) {
   if (rows.length === 0) return <Empty>No owners assigned.</Empty>;
   return (
-    <Table size="small" aria-label="Owners">
-      <TableHead>
-        <TableRow>
-          <TableCell>Owner</TableCell><TableCell align="right">Total</TableCell><TableCell align="right">Open</TableCell>
-          <TableCell align="right">Won</TableCell><TableCell align="right">Overdue</TableCell>
-        </TableRow>
-      </TableHead>
-      <TableBody>
-        {rows.map((o) => (
-          <TableRow key={o.id}>
-            <TableCell>{o.name || o.id}{o.legacy ? ' (old owner)' : ''}</TableCell><TableCell align="right">{o.total}</TableCell>
-            <TableCell align="right">{o.open}</TableCell><TableCell align="right">{o.won}</TableCell><TableCell align="right">{o.overdue}</TableCell>
+    <ScrollBox label="Owners">
+      <Table size="small" aria-label="Owners">
+        <TableHead>
+          <TableRow>
+            <TableCell>Owner</TableCell><TableCell align="right">Total</TableCell><TableCell align="right">Open</TableCell>
+            <TableCell align="right">Won</TableCell><TableCell align="right">Overdue</TableCell>
           </TableRow>
-        ))}
-      </TableBody>
-    </Table>
+        </TableHead>
+        <TableBody>
+          {rows.map((o) => (
+            <TableRow key={o.id}>
+              <TableCell>{o.name || o.id}{o.legacy ? ' (old owner)' : ''}</TableCell><TableCell align="right">{o.total}</TableCell>
+              <TableCell align="right">{o.open}</TableCell><TableCell align="right">{o.won}</TableCell><TableCell align="right">{o.overdue}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </ScrollBox>
   );
 }
 

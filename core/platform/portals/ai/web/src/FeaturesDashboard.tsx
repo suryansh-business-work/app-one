@@ -1,18 +1,13 @@
-import { Card, FormDialog, KeyValues, SectionHeader, Stat, StatusChip, useApi, usePortal } from '@dashapp/platform-ui';
+import { Card, DataTable, DetailHero, DetailPage, FormDialog, KeyValues, sectionPath, Stat, StatusChip, usePortal, type DataColumn } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
-import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import Switch from '@mui/material/Switch';
-import Table from '@mui/material/Table';
-import TableBody from '@mui/material/TableBody';
-import TableCell from '@mui/material/TableCell';
-import TableHead from '@mui/material/TableHead';
-import TableRow from '@mui/material/TableRow';
 import Stack from '@mui/material/Stack';
-import Typography from '@mui/material/Typography';
+import Switch from '@mui/material/Switch';
 import { useState } from 'react';
-import { featurePath, featuresPath, switchFeature, type FeatureDetail as Detail, type FeatureRow, type FeaturesDashboard as Dash } from './api.ts';
-import { AdminsOnly, AREAS, Columns, count, DailyBars, Empty, Figures, GroupTable, Loading, ms, Problem, RangePicker, RunChip, usd, useIsAdmin, when } from './common.tsx';
+import { Link } from 'react-router-dom';
+import { featurePath, featuresPath, switchFeature, type FeatureArea, type FeatureDetail as Detail, type FeatureRow, type FeaturesDashboard as Dash } from './api.ts';
+import { CallLog } from './calls.tsx';
+import { CallsTrend, Columns, count, DailyBars, Figures, GroupTable, Loaded, ms, OpenName, RangePage, Rows, usd, useAreas, useOpened, when, type Col } from './common.tsx';
 
 /** Switching a feature on or off, with what it means for people. */
 function SwitchDialog({ feature, onDone, onClose }: Readonly<{ feature: FeatureRow; onDone: () => void; onClose: () => void }>) {
@@ -22,7 +17,7 @@ function SwitchDialog({ feature, onDone, onClose }: Readonly<{ feature: FeatureR
     <FormDialog
       title={off ? `Switch off ${feature.name}?` : `Switch on ${feature.name}?`}
       description={off
-        ? 'Every call of this feature is refused before it reaches a model, and is logged as stopped. You can switch it on again at any time.'
+        ? 'Apps that ask this portal before a call are refused, and the call is logged as stopped. You can switch it on again at any time.'
         : 'Calls of this feature reach the model again and cost money again.'}
       submitLabel={off ? 'Switch off' : 'Switch on'}
       busyLabel={off ? 'Switching off…' : 'Switching on…'}
@@ -33,159 +28,164 @@ function SwitchDialog({ feature, onDone, onClose }: Readonly<{ feature: FeatureR
         onDone();
       }}
     >
+      {off && <Alert severity="warning">A portal that does not ask first keeps calling the model: the switch does not reach into other portals.</Alert>}
       {off && feature.whenOff && <Alert severity="info">{`While it is off: ${feature.whenOff}`}</Alert>}
     </FormDialog>
   );
 }
 
-/** One feature: what it does, its prompts, usage per day and per model, and its latest calls. */
-export function FeatureDetail({ id, days, onBack, onSwitch }: Readonly<{ id: string; days: number; onBack: () => void; onSwitch: (f: FeatureRow) => void }>) {
+function Prompts({ feature }: Readonly<{ feature: FeatureRow }>) {
   const { org } = usePortal();
-  const { data, error, reload } = useApi<Detail>(featurePath(org.slug, id, days));
-  if (error) return <Problem error={error} retry={reload} />;
-  if (!data) return <Loading />;
-  const f = data.feature;
+  if (feature.prompts.length === 0) return null;
   return (
-    <Stack spacing={1.5}>
-      <Stack direction="row" sx={{ alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-        <Button size="small" color="inherit" onClick={onBack}>Back to all features</Button>
-        <Typography variant="h2" component="h2" sx={{ flexGrow: 1 }}>{f.name}</Typography>
-        <StatusChip label={f.enabled ? 'On' : 'Off'} tone={f.enabled ? 'good' : 'bad'} />
-        <Button size="small" variant="outlined" color={f.enabled ? 'error' : 'inherit'} onClick={() => onSwitch(f)}>{f.enabled ? 'Switch off' : 'Switch on'}</Button>
-      </Stack>
-      <Card>
-        <KeyValues
-          items={[
-            ['Key', f.key],
-            ['Area', AREAS[f.area] ?? f.area],
-            ['Model', f.model],
-            ['Last switched', f.switchedBy ? `${f.switchedBy} · ${when(f.switchedAt)}` : null],
-            ['What it does', f.description],
-            ['When switched off', f.whenOff],
-            ['Prompts', f.prompts.length ? f.prompts.map((p) => `${p.title || 'Missing prompt'} (${p.role || '—'}${p.edited ? ', edited' : ''})`).join(' · ') : null],
-          ]}
-        />
-      </Card>
-      <Figures>
-        <Stat label="Calls" value={count(f.calls)} />
-        <Stat label="Failed" value={count(f.failedCalls)} />
-        <Stat label="Stopped" value={count(f.skippedCalls)} />
-        <Stat label="Tokens" value={count(f.totalTokens)} />
-        <Stat label="Cost" value={usd(f.costUsd)} />
-        <Stat label="Average time" value={ms(f.avgDurationMs)} />
-      </Figures>
-      <Card title="Cost per day"><DailyBars days={data.daily} /></Card>
-      <Columns>
-        <Card title="By model"><GroupTable rows={data.byModel} label="Feature calls by model" first="Model" /></Card>
-        <Card title="Latest calls">
-          {data.recent.length === 0 ? <Empty>No calls in this period.</Empty> : (
-            <Box sx={{ overflowX: 'auto' }}>
-              <Table size="small" aria-label="Latest calls">
-                <TableHead><TableRow><TableCell>When</TableCell><TableCell>Result</TableCell><TableCell>Person</TableCell><TableCell align="right">Cost</TableCell></TableRow></TableHead>
-                <TableBody>
-                  {data.recent.map((c) => (
-                    <TableRow key={c.id}>
-                      <TableCell>{when(c.at)}</TableCell>
-                      <TableCell title={c.error}><RunChip status={c.status === 'success' ? 'completed' : c.status === 'skipped' ? 'cancelled' : 'failed'} /></TableCell>
-                      <TableCell>{c.person || '—'}</TableCell>
-                      <TableCell align="right">{usd(c.costUsd)}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </Box>
-          )}
-        </Card>
-      </Columns>
+    <Stack component="span" direction="row" sx={{ gap: 1, flexWrap: 'wrap' }}>
+      {feature.prompts.map((p) => {
+        const text = `${p.title || 'Missing prompt'} (${p.role || '—'}${p.edited ? ', edited' : ''})`;
+        return p.inLibrary ? <Link key={p.id} to={`${sectionPath(org.slug, 'prompts')}?prompt=${encodeURIComponent(p.id)}`}>{text}</Link> : <span key={p.id}>{text}</span>;
+      })}
     </Stack>
   );
 }
 
-/** Every AI feature with its switch and what it used over the range, totals and areas on top. */
+/** One feature: what it does, its prompts, what it used per day, model and person, and all its calls. */
+export function FeatureDetail({ id, days, onSwitch }: Readonly<{ id: string; days: number; onSwitch: (f: FeatureRow, reload: () => void) => void }>) {
+  const { org } = usePortal();
+  const areas = useAreas();
+  return (
+    <Loaded<Detail> path={featurePath(org.slug, id, days)}>
+      {({ feature: f, ...data }, reload) => (
+        <DetailPage
+          backTo={sectionPath(org.slug, 'features-dashboard')}
+          backLabel="Back to all features"
+          hero={(
+            <DetailHero
+              title={f.name}
+              subtitle={f.key}
+              chips={<StatusChip label={f.enabled ? 'On' : 'Off'} tone={f.enabled ? 'good' : 'bad'} />}
+              actions={<Button variant="outlined" color={f.enabled ? 'error' : 'inherit'} onClick={() => onSwitch(f, reload)}>{f.enabled ? 'Switch off' : 'Switch on'}</Button>}
+            />
+          )}
+        >
+          <Card>
+            <KeyValues
+              items={[
+                ['Area', areas.label(f.area)],
+                ['Model', f.model],
+                ['Last switched', f.switchedBy ? `${f.switchedBy} · ${when(f.switchedAt)}` : null],
+                ['Last call', when(f.lastCalledAt)],
+                ['What it does', f.description],
+                ['When switched off', f.whenOff],
+                ['Prompts', <Prompts key="prompts" feature={f} />],
+              ]}
+            />
+          </Card>
+          <Figures>
+            <Stat label="Calls" value={count(f.calls)} />
+            <Stat label="Failed" value={count(f.failedCalls)} />
+            <Stat label="Stopped" value={count(f.skippedCalls)} />
+            <Stat label="Tokens" value={count(f.totalTokens)} hint={`${count(f.promptTokens)} in, ${count(f.completionTokens)} out`} />
+            <Stat label="Cost" value={usd(f.costUsd)} />
+            <Stat label="Average time" value={ms(f.avgDurationMs)} />
+          </Figures>
+          <Columns>
+            <Card title="Cost per day"><DailyBars days={data.daily} /></Card>
+            <CallsTrend days={data.daily} />
+          </Columns>
+          <Columns>
+            <Card title="By model"><GroupTable rows={data.byModel} label="Feature calls by model" first="Model" /></Card>
+            <Card title="By person"><GroupTable rows={data.byPerson} label="Feature calls by person" first="Person" /></Card>
+          </Columns>
+          <Card title="Calls"><CallLog days={days} filters={{ feature: f.id }} tableId="ai.feature-calls" /></Card>
+        </DetailPage>
+      )}
+    </Loaded>
+  );
+}
+
+/** The five features that lead by one figure. */
+function Top({ rows, label, of, show }: Readonly<{ rows: FeatureRow[]; label: string; of: (f: FeatureRow) => number; show: (n: number) => string }>) {
+  const top = rows.filter((f) => of(f) > 0).sort((a, b) => of(b) - of(a)).slice(0, 5);
+  return <Rows label={label} rows={top} id={(f) => f.id} empty="No calls in this period." cols={[{ head: 'Feature', cell: (f) => f.name }, { head: label, num: true, cell: (f) => show(of(f)) }]} />;
+}
+
+type Open = { feature: FeatureRow; done: () => void };
+
+function FeatureList({ data, onOpen, onSwitch }: Readonly<{ data: Dash; onOpen: (id: string) => void; onSwitch: (f: FeatureRow) => void }>) {
+  const areas = useAreas();
+  const { totals } = data;
+  const areaCols: Col<FeatureArea>[] = [
+    { head: 'Area', cell: (a) => areas.label(a.area) },
+    { head: 'Features', num: true, cell: (a) => a.features },
+    { head: 'On', num: true, cell: (a) => a.enabled },
+    { head: 'Calls', num: true, cell: (a) => count(a.calls) },
+    { head: 'Failed', num: true, cell: (a) => count(a.failedCalls) },
+    { head: 'Tokens', num: true, cell: (a) => count(a.totalTokens) },
+    { head: 'Cost', num: true, cell: (a) => usd(a.costUsd) },
+  ];
+  const columns: DataColumn<FeatureRow>[] = [
+    { field: 'name', header: 'Feature', hideable: false, render: (f) => <OpenName name={f.name} hint={f.key} onOpen={() => onOpen(f.id)} /> },
+    { field: 'key', header: 'Key', hidden: true },
+    { field: 'area', header: 'Area', type: 'enum', options: areas.options, render: (f) => areas.label(f.area) },
+    { field: 'model', header: 'Model' },
+    { field: 'calls', header: 'Calls', type: 'number' },
+    { field: 'failedCalls', header: 'Failed', type: 'number' },
+    { field: 'skippedCalls', header: 'Stopped', type: 'number', hidden: true },
+    { field: 'totalTokens', header: 'Tokens', type: 'number' },
+    { field: 'costUsd', header: 'Cost', type: 'number', render: (f) => usd(f.costUsd) },
+    { field: 'avgDurationMs', header: 'Avg time', type: 'number', render: (f) => ms(f.avgDurationMs) },
+    { field: 'lastCalledAt', header: 'Last call', type: 'datetime' },
+    { field: 'enabled', header: 'On', type: 'boolean', render: (f) => <Switch checked={f.enabled} onChange={() => onSwitch(f)} slotProps={{ input: { 'aria-label': `${f.name} on` } }} /> },
+  ];
+  const off = data.features.filter((f) => !f.enabled);
+  return (
+    <>
+      <Figures>
+        <Stat label="Features" value={count(totals.featuresTotal)} hint={`${totals.featuresEnabled} on, ${totals.featuresUsed} used`} />
+        <Stat label="Calls" value={count(totals.calls)} />
+        <Stat label="Failed" value={count(totals.failedCalls)} />
+        <Stat label="Stopped" value={count(totals.skippedCalls)} />
+        <Stat label="Tokens" value={count(totals.totalTokens)} />
+        <Stat label="Cost" value={usd(totals.costUsd)} hint={totals.unpricedCalls ? `${totals.unpricedCalls} calls have no price` : undefined} />
+        <Stat label="Average time" value={ms(totals.avgDurationMs)} />
+      </Figures>
+      {off.length > 0 && <Alert severity="info">{`Switched off: ${off.map((f) => f.name).join(', ')}.`}</Alert>}
+      <Columns>
+        <Card title="Cost per day"><DailyBars days={data.daily} /></Card>
+        <CallsTrend days={data.daily} />
+      </Columns>
+      <Columns>
+        <Card title="Most called"><Top rows={data.features} label="Calls" of={(f) => f.calls} show={count} /></Card>
+        <Card title="Most expensive"><Top rows={data.features} label="Cost" of={(f) => f.costUsd} show={usd} /></Card>
+      </Columns>
+      <Card title="By area"><Rows label="Features by area" rows={data.areas} cols={areaCols} id={(a) => a.area} empty="No features yet." /></Card>
+      <Card title="Features">
+        <DataTable<FeatureRow>
+          tableId="ai.features" ariaLabel="Features" columns={columns} rows={data.features} getRowId={(f) => f.id}
+          searchPlaceholder="Name, key or model" defaultSort={{ field: 'costUsd', dir: 'desc' }}
+          emptyText="No AI features yet. A portal's first AI call adds one, or add one under AI features › Features."
+        />
+      </Card>
+    </>
+  );
+}
+
+/** Every AI feature with its switch and what it used over the range, totals and areas on top; one feature opens on its own page. */
 export function FeaturesDashboard({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
-  const admin = useIsAdmin();
-  const [days, setDays] = useState(30);
-  const [open, setOpen] = useState<string | null>(null);
-  const [switching, setSwitching] = useState<FeatureRow | null>(null);
-  const [tick, setTick] = useState(0);
-  const { data, error, reload } = useApi<Dash>(admin ? `${featuresPath(org.slug, days)}&t=${tick}` : null);
-
+  const [open, setOpen] = useOpened('feature');
+  const [switching, setSwitching] = useState<Open | null>(null);
   return (
-    <Stack spacing={2}>
-      <SectionHeader title={title} description="Every place the organization uses AI: switch features off, and see what each one costs." actions={admin && <RangePicker value={days} onChange={setDays} />} />
-      {!admin ? <AdminsOnly what="AI features" /> : error ? <Problem error={error} retry={reload} /> : !data ? <Loading /> : open ? (
-        <FeatureDetail key={`${open}-${tick}`} id={open} days={days} onBack={() => setOpen(null)} onSwitch={setSwitching} />
-      ) : (
+    <RangePage title={title} description="Every place the organization uses AI: switch features off, and see what each one costs." what="AI features" opened={open !== null}>
+      {(days) => (
         <>
-          <Figures>
-            <Stat label="Features" value={count(data.totals.featuresTotal)} hint={`${data.totals.featuresEnabled} on, ${data.totals.featuresUsed} used`} />
-            <Stat label="Calls" value={count(data.totals.calls)} />
-            <Stat label="Failed" value={count(data.totals.failedCalls)} />
-            <Stat label="Stopped" value={count(data.totals.skippedCalls)} />
-            <Stat label="Tokens" value={count(data.totals.totalTokens)} />
-            <Stat label="Cost" value={usd(data.totals.costUsd)} hint={data.totals.unpricedCalls ? `${data.totals.unpricedCalls} calls have no price` : undefined} />
-            <Stat label="Average time" value={ms(data.totals.avgDurationMs)} />
-          </Figures>
-          <Card title="Cost per day"><DailyBars days={data.daily} /></Card>
-          <Card title="By area">
-            {data.areas.length === 0 ? <Empty>No features yet.</Empty> : (
-              <Table size="small" aria-label="Features by area">
-                <TableHead><TableRow><TableCell>Area</TableCell><TableCell align="right">Features</TableCell><TableCell align="right">On</TableCell><TableCell align="right">Calls</TableCell><TableCell align="right">Cost</TableCell></TableRow></TableHead>
-                <TableBody>
-                  {data.areas.map((a) => (
-                    <TableRow key={a.area}>
-                      <TableCell>{AREAS[a.area] ?? a.area}</TableCell>
-                      <TableCell align="right">{a.features}</TableCell>
-                      <TableCell align="right">{a.enabled}</TableCell>
-                      <TableCell align="right">{count(a.calls)}</TableCell>
-                      <TableCell align="right">{usd(a.costUsd)}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            )}
-          </Card>
-          <Card title="Features">
-            {data.features.length === 0 ? <Empty>No AI features yet. Add them under AI features › Features.</Empty> : (
-              <Box sx={{ overflowX: 'auto' }}>
-                <Table size="small" aria-label="Features">
-                  <TableHead>
-                    <TableRow>
-                      <TableCell>Feature</TableCell><TableCell>Area</TableCell><TableCell>Model</TableCell>
-                      <TableCell align="right">Calls</TableCell><TableCell align="right">Cost</TableCell><TableCell>On</TableCell>
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {data.features.map((f) => (
-                      <TableRow key={f.id} hover>
-                        <TableCell>
-                          <Button size="small" color="inherit" onClick={() => setOpen(f.id)} sx={{ textTransform: 'none', fontWeight: 600, p: 0 }}>{f.name}</Button>
-                          <Typography variant="caption" color="text.secondary" component="div">{f.key}</Typography>
-                        </TableCell>
-                        <TableCell>{AREAS[f.area] ?? f.area}</TableCell>
-                        <TableCell>{f.model || '—'}</TableCell>
-                        <TableCell align="right">{count(f.calls)}</TableCell>
-                        <TableCell align="right">{usd(f.costUsd)}</TableCell>
-                        <TableCell>
-                          <Switch size="small" checked={f.enabled} onChange={() => setSwitching(f)} slotProps={{ input: { 'aria-label': `${f.name} on` } }} />
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </Box>
-            )}
-          </Card>
+          {open ? <FeatureDetail id={open} days={days} onSwitch={(feature, done) => setSwitching({ feature, done })} /> : (
+            <Loaded<Dash> path={featuresPath(org.slug, days)}>
+              {(data, reload) => <FeatureList data={data} onOpen={setOpen} onSwitch={(feature) => setSwitching({ feature, done: reload })} />}
+            </Loaded>
+          )}
+          {switching && <SwitchDialog feature={switching.feature} onClose={() => setSwitching(null)} onDone={() => { setSwitching(null); switching.done(); }} />}
         </>
       )}
-      {switching && (
-        <SwitchDialog
-          feature={switching}
-          onClose={() => setSwitching(null)}
-          onDone={() => { setSwitching(null); setTick((t) => t + 1); }}
-        />
-      )}
-    </Stack>
+    </RangePage>
   );
 }

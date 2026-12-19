@@ -1,25 +1,240 @@
 //! The Communications portal (communications.dashapp.cloud). The definition (`../portal.json`) holds the records:
-//! messages, templates and fragments, mail preferences, mailboxes, Slack, OTP logs and calls. This crate adds the
-//! routes that work across them: rendering and sending email templates through their fragment, the email
-//! dashboard and template usage from the message log, mail preferences (who may switch what off, who is opted out
-//! now), OTP analytics and the calls dashboard. Sending itself stays with Integrations: a message saved as
-//! `queued` is what it sends.
+//! messages, templates and fragments, mail preferences, mailboxes, Slack, OTP logs, calls and the sending rules.
+//! This crate adds the routes and MCP tools that work across them: rendering and sending templates, the logs with
+//! retry and clean-up, the dashboards, mail preferences with their public page, ready-made templates, the AI writer,
+//! OTP analytics and the calls dashboard. Sending itself stays with Integrations: a message saved as `queued` is
+//! what it sends, so every message obeys the mail preferences and the sending rules on its way to `queued`. Notices
+//! the other portals publish become emails here too (`notices`).
 
+mod campaigns;
+#[cfg(test)]
+mod campaigns_tests;
+mod catalogue;
+mod compose;
+#[cfg(test)]
+mod compose_tests;
+mod design;
+#[cfg(test)]
+mod design_tests;
+mod desk;
+#[cfg(test)]
+mod desk_tests;
+mod envelope;
+mod library;
+mod logs;
+mod mcp;
+mod notices;
+#[cfg(test)]
+mod notices_tests;
+mod outbox;
+mod preferences;
+mod roster;
 mod routes;
 mod rules;
+mod secrets;
+#[cfg(test)]
+mod secrets_tests;
 #[cfg(test)]
 mod tests;
+mod traffic;
 
-use portal_engine::extension::Extension;
+use portal_engine::error::ApiResult;
+use portal_engine::events::Envelope;
+use portal_engine::extension::{BoxFuture, Draft, Extension, WriteKind};
+use portal_engine::records::{Actor, Records};
+use portal_engine::schedule::{self, Schedule};
+use serde_json::{Map, Value, json};
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
+
+/// Templates show pictures and calls play recordings from other hosts; nothing else may load from outside.
+const CSP: &str = "default-src 'self'; img-src 'self' data: https:; media-src 'self' https:; style-src 'self' 'unsafe-inline'; \
+font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'";
+
+/// This portal's own events about its messages.
+const OWN_MESSAGES: [&str; 3] = [
+    "communications.messages.created",
+    "communications.messages.updated",
+    "communications.messages.deleted",
+];
 
 pub struct Communications;
 
 impl Extension for Communications {
     fn routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
-        routes::router(self)
+        routes::router()
     }
+
+    fn public_routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
+        envelope::public_router()
+    }
+
+    fn init<'a>(&'a self, records: &'a Records) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            envelope::ensure_indexes(records).await?;
+            roster::ensure_indexes(records).await?;
+            secrets::ensure(records).await
+        })
+    }
+
+    fn bindings(&self) -> Vec<String> {
+        notices::EVENTS
+            .iter()
+            .chain(&[catalogue::DELETED])
+            .chain(&OWN_MESSAGES)
+            .map(|e| (*e).to_owned())
+            .collect()
+    }
+
+    /// Whoever queues a message (a person, another portal's campaign, a retry), the sending rules hold: see
+    /// [`outbox::prepare`]. A fragment that templates still use cannot be deleted.
+    fn before_write<'a>(
+        &'a self,
+        records: &'a Records,
+        draft: &'a mut Draft,
+    ) -> BoxFuture<'a, ApiResult<()>> {
+        Box::pin(async move {
+            match (draft.module.as_str(), draft.kind) {
+                ("messages", WriteKind::Create | WriteKind::Update) => {
+                    let was = draft.current.as_ref().map(|c| &c.values);
+                    outbox::prepare(records, &draft.org, was, &mut draft.values).await
+                }
+                ("templates", WriteKind::Create | WriteKind::Update) => {
+                    let was = draft.current.as_ref().map(|c| &c.values);
+                    design::prepare(was, &mut draft.values)
+                }
+                ("fragments", WriteKind::Delete) => {
+                    let id = draft.current.as_ref().map_or("", |c| c.id.as_str());
+                    match library::users_of(records, &draft.org, id).await? {
+                        0 => Ok(()),
+                        n => Err(routes::refuse(format!(
+                            "{n} {} this fragment. Connect them to another one first.",
+                            if n == 1 {
+                                "template uses"
+                            } else {
+                                "templates use"
+                            }
+                        ))),
+                    }
+                }
+                _ => Ok(()),
+            }
+        })
+    }
+
+    /// What Integrations reports about a call becomes a line of the call's event log, a notice of another portal an
+    /// email, and a template the provider dropped leaves the list. The portal hears about its own messages too: the
+    /// text of a secret one is handed to Integrations then.
+    fn on_event<'a>(
+        &'a self,
+        records: &'a Records,
+        ev: &'a Envelope,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            let done = if ev.kind.starts_with("integrations.deliveries.") {
+                call_event(records, ev).await
+            } else if OWN_MESSAGES.contains(&ev.kind.as_str()) && ev.source == "communications" {
+                secrets::heard(records, ev).await
+            } else if ev.kind == catalogue::DELETED {
+                catalogue::forget(records, ev).await
+            } else if notices::EVENTS.contains(&ev.kind.as_str()) {
+                notices::handle(records, ev).await
+            } else {
+                Ok(())
+            };
+            done.map_err(|e| e.message)?;
+            secrets::mark(records, ev).await.map_err(|e| e.message)
+        })
+    }
+
+    fn csp(&self) -> Option<&'static str> {
+        Some(CSP)
+    }
+
+    fn mcp_tools(self: Arc<Self>) -> Vec<portal_engine::mcp::McpTool> {
+        mcp::tools()
+    }
+
+    /// Scheduled messages go at their moment, messages on hold as soon as their channel runs and has room. The texts
+    /// of secret messages that are no longer needed are erased. Running campaigns write their next batch.
+    fn schedules(self: Arc<Self>) -> Vec<Schedule> {
+        let campaigns = Schedule::every(
+            "communications.campaigns",
+            Duration::from_secs(60),
+            |records| async move {
+                for org in schedule::orgs(&records).await? {
+                    campaigns::round(&records, &org)
+                        .await
+                        .map_err(|e| e.message)?;
+                }
+                Ok(())
+            },
+        );
+        let held = Schedule::every(
+            "communications.release-held",
+            Duration::from_secs(60),
+            |records| async move {
+                for org in schedule::orgs(&records).await? {
+                    outbox::release_due(&records, &org)
+                        .await
+                        .map_err(|e| e.message)?;
+                    outbox::release(&records, &org)
+                        .await
+                        .map_err(|e| e.message)?;
+                }
+                secrets::sweep(&records).await.map_err(|e| e.message)?;
+                secrets::hide_old_when_due(&records)
+                    .await
+                    .map_err(|e| e.message)
+            },
+        );
+        vec![held, campaigns]
+    }
+
+    fn ai_prompts(&self) -> Vec<portal_engine::ai::PromptDef> {
+        library::prompts()
+    }
+
+    fn public_pages(self: Arc<Self>) -> Vec<portal_engine::links::PublicPage> {
+        vec![preferences::public_page()]
+    }
+}
+
+async fn call_event(records: &Records, ev: &Envelope) -> ApiResult<()> {
+    let empty = Map::new();
+    let values = ev.data["values"].as_object().unwrap_or(&empty);
+    let Some((message, kind, level)) = traffic::call_event(values) else {
+        return Ok(());
+    };
+    let id = ev.data["id"].as_str().unwrap_or_default();
+    let delivery = format!("integrations.deliveries:{id}");
+    let Some(call) = records
+        .find_by_source(&ev.org_id, "calls", &delivery)
+        .await?
+    else {
+        return Ok(());
+    };
+    // One line per status, however often the event is delivered.
+    let status = rules::text(values, "status");
+    let source = format!("{delivery}:{status}");
+    if records
+        .find_by_source(&ev.org_id, "call-events", &source)
+        .await?
+        .is_some()
+    {
+        return Ok(());
+    }
+    let line = json!({
+        "message": message, "call": call.id, "kind": kind, "level": level, "provider": rules::text(values, "provider"),
+        "data": Value::Object(values.clone()).to_string().chars().take(routes::BODY_MAX).collect::<String>(),
+    });
+    let line = line.as_object().cloned().unwrap_or_default();
+    let actor = Actor::person("integrations@communications");
+    records
+        .create(&ev.org_id, "call-events", &line, Some(source), &actor)
+        .await?;
+    Ok(())
 }
 
 const DEFINITION: &str = include_str!("../../portal.json");

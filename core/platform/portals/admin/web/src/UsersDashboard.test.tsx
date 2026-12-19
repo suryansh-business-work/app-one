@@ -1,83 +1,67 @@
-import type { Member } from '@dashapp/platform-ui';
 import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
-import { screen, waitFor, within } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { Route, Routes } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
-import { member, owner } from './fixtures.ts';
+import type { Person } from './api.ts';
+import { ADMIN, member, owner } from './fixtures.ts';
 import { figures, UsersDashboard } from './UsersDashboard.tsx';
 
-const PATH = '/api/o/acme/members';
-const people: Member[] = [
-  { email: 'owner@acme.com', role: 'owner', portals: ['crm', 'hr', 'finance'] },
-  { email: 'meera@acme.com', role: 'admin', portals: ['hr'] },
-  { email: 'asha@acme.com', role: 'member', portals: ['hr', 'crm'] },
-  { email: 'new@acme.com', role: 'member', portals: [] },
+const PATH = `GET ${ADMIN}/members`;
+const person = (email: string, role: string, over: Partial<Person> = {}): Person => ({ email, name: email, role, status: 'active', jobTitle: null, photo: null, department: null, location: null, portals: [], issues: [], ...over });
+const design = { id: 'd1', title: 'Design', deleted: false };
+const people = [
+  person('owner@acme.com', 'owner', { department: design }),
+  person('asha@acme.com', 'member', { department: design, portals: ['hr'] }),
+  person('new@acme.com', 'member', { issues: ['no-portal'] }),
+  person('gone@acme.com', 'admin', { status: 'suspended' }),
+  person('soon@acme.com', 'member', { status: 'invited' }),
 ];
-const page = (session = owner) => renderPage(<UsersDashboard title="Members dashboard" />, { session });
+const page = (session = owner) =>
+  renderPage(
+    <Routes>
+      <Route path="/o/acme/members" element={<p>The members page</p>} />
+      <Route path="*" element={<UsersDashboard title="Members dashboard" />} />
+    </Routes>,
+    { session },
+  );
 
 describe('Members dashboard', () => {
-  it('counts by role and by portal', () => {
-    expect(figures(people, ['crm', 'hr', 'finance', 'tech'])).toEqual({
-      total: 4,
-      roles: { owner: 1, admin: 1, member: 2 },
-      portals: [{ id: 'hr', count: 3 }, { id: 'crm', count: 2 }, { id: 'finance', count: 1 }],
-      withoutPortals: 1,
+  it('counts the people who are in', () => {
+    expect(figures(people, [{ id: 'crm', name: 'CRM' }, { id: 'hr', name: 'HR' }])).toEqual({
+      total: 3, owners: 1, admins: 0, withoutPortals: 1, suspended: 1, invited: 1, attention: 1,
+      portals: [{ label: 'HR', count: 2 }, { label: 'CRM', count: 1 }],
+      departments: [{ label: 'Design', count: 2 }, { label: 'No department', count: 1 }],
     });
-    expect(figures([], ['crm']).portals).toEqual([]);
   });
 
-  it('shows the figures and the people', async () => {
-    mockApi({ [`GET ${PATH}`]: { items: people } });
-    page(member);
-    expect(await screen.findByText('3 of 4')).toBeInTheDocument();
-    const table = screen.getByRole('table', { name: 'Members' });
-    expect(within(table).getAllByRole('row')).toHaveLength(5);
-    expect(within(table).getByText('CRM, HR, Finance')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Open Super-admin' })).toHaveAttribute('href', 'https://app.dashapp.cloud/');
-  });
-
-  it('searches and filters by role', async () => {
-    mockApi({ [`GET ${PATH}`]: { items: people } });
+  it('shows owners and admins the figures, and opens the members', async () => {
+    mockApi({ [PATH]: { items: people } });
     page();
-    const table = await screen.findByRole('table', { name: 'Members' });
-    await userEvent.type(screen.getByLabelText('Search by email'), 'ASHA');
-    await waitFor(() => expect(within(table).getAllByRole('row')).toHaveLength(2));
-    await userEvent.clear(screen.getByLabelText('Search by email'));
-    await userEvent.click(screen.getByLabelText('Role'));
-    await userEvent.click(await screen.findByRole('option', { name: 'Admin' }));
-    await waitFor(() => expect(within(screen.getByRole('table', { name: 'Members' })).getAllByRole('row')).toHaveLength(2));
-    await userEvent.type(screen.getByLabelText('Search by email'), 'nobody');
-    expect(await screen.findByText('Nobody matches.')).toBeInTheDocument();
+    expect(await screen.findByRole('progressbar', { name: 'Portal access: HR' })).toBeInTheDocument();
+    expect(screen.getAllByText('2 of 3')).toHaveLength(2);
+    expect(screen.getByText('Needs attention')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Who comes and goes' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Open members' }));
+    expect(screen.getByText('The members page')).toBeInTheDocument();
+  });
+
+  it('shows plain members who is here, without access figures', async () => {
+    mockApi({ [PATH]: { items: people.map(({ portals: _p, issues: _i, ...short }) => short) } });
+    page(member);
+    expect(await screen.findByRole('progressbar', { name: 'Departments: Design' })).toBeInTheDocument();
+    expect(screen.queryByText('Portal access')).not.toBeInTheDocument();
+    expect(screen.queryByText('Suspended')).not.toBeInTheDocument();
+    expect(screen.queryByText('Who comes and goes')).not.toBeInTheDocument();
   });
 
   it('shows the empty and the failed states', async () => {
-    mockApi({ [`GET ${PATH}`]: { items: [] } });
+    mockApi({ [PATH]: { items: [] } });
     const { unmount } = page();
-    expect(await screen.findByText('No members yet.')).toBeInTheDocument();
-    expect(screen.getByText('Nobody opens a portal yet.')).toBeInTheDocument();
+    expect(await screen.findAllByText('No members yet.')).toHaveLength(2);
     unmount();
-    mockApi({ [`GET ${PATH}`]: { status: 500, body: { error: 'Members are down' } } });
+    mockApi({ [PATH]: { status: 500, body: { error: 'Members are down' } } });
     page();
     expect(await screen.findByText('Members are down')).toBeInTheDocument();
-  });
-});
-
-describe('Members dashboard, more cases', () => {
-  const odd = [{ email: 'guest@acme.com', role: 'guest', portals: ['legacy'] }] as unknown as Member[];
-
-  it('counts a role it does not know', () => {
-    expect(figures(odd, ['crm']).roles).toEqual({ owner: 0, admin: 0, member: 0, guest: 1 });
-  });
-
-  it('shows unknown roles and portals as they are, and an empty answer as no members', async () => {
-    mockApi({ [`GET ${PATH}`]: { items: odd } });
-    const { unmount } = page();
-    const table = await screen.findByRole('table', { name: 'Members' });
-    expect(within(table).getByText('guest')).toBeInTheDocument();
-    expect(within(table).getByText('legacy')).toBeInTheDocument();
-    unmount();
-    mockApi({ [`GET ${PATH}`]: null });
-    page();
-    expect(await screen.findByText('No members yet.')).toBeInTheDocument();
   });
 });

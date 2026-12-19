@@ -29,7 +29,7 @@ COPY sdui/web ./sdui/web
 COPY catalog ./catalog
 RUN npm run build
 
-FROM gcr.io/distroless/cc-debian12:nonroot
+FROM gcr.io/distroless/cc-debian13:nonroot
 ARG PORTAL
 WORKDIR /app
 COPY --from=server /out/${PORTAL} /app/portal

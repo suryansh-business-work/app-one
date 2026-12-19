@@ -79,7 +79,7 @@ if [ -f portal-allowed-emails ]; then
 fi
 
 # ---- Organization portals (core/platform): SSO key pair, RabbitMQ, their MongoDB and one env file per portal ----
-PORTALS="admin analytics logs ai integrations crm marketing website communications finance legal support tech developers hr employee client"
+PORTALS="admin analytics logs ai integrations crm marketing website communications finance legal support tech developers hr employee client ecomm uploads workflows agents intel localization mcp tests tracker bookings"
 install -d -m 0755 sso platform
 if [ ! -f sso/private.pem ]; then
   # The super-admin signs the dashapp_sso cookie with the private key; the portals only verify it.
@@ -117,6 +117,15 @@ MCP_TOKEN=$(rand 48)
 RUST_LOG=info
 ENV
 done
+# The portals' response cache: the Redis of core/infra, when it is set up on this server. Without it they read MongoDB.
+INFRA_ENV="${INFRA_ENV:-/opt/dashapp-infra/.env}"
+redis_password=$(sed -n 's/^REDIS_PASSWORD=//p' "$INFRA_ENV" 2>/dev/null || true)
+for id in $PORTALS; do
+  grep -v '^REDIS_URL=' "platform/$id.env" > "platform/$id.env.tmp" || true
+  [ -z "$redis_password" ] || printf 'REDIS_URL=redis://:%s@redis:6379/0\n' "$redis_password" >> "platform/$id.env.tmp"
+  install -m 600 "platform/$id.env.tmp" "platform/$id.env"
+  rm -f "platform/$id.env.tmp"
+done
 # Integrations seals provider keys with AES-256-GCM. Losing this key means reconnecting every provider.
 if ! grep -q '^INTEGRATIONS_KEY=' platform/integrations.env; then
   printf 'INTEGRATIONS_KEY=%s\n' "$(openssl rand -base64 32)" >> platform/integrations.env
@@ -125,6 +134,32 @@ fi
 if ! grep -q '^HR_SEAL_KEY=' platform/hr.env; then
   printf 'HR_SEAL_KEY=%s\n' "$(openssl rand -base64 32)" >> platform/hr.env
 fi
+# Finance seals the account numbers it pays into the same way, under its own key.
+if ! grep -q '^FINANCE_SEAL_KEY=' platform/finance.env; then
+  printf 'FINANCE_SEAL_KEY=%s\n' "$(openssl rand -base64 32)" >> platform/finance.env
+fi
+# Developers seals the secrets that sign webhooks. Losing this key means a new secret for every webhook.
+if ! grep -q '^DEVELOPERS_SEAL_KEY=' platform/developers.env; then
+  printf 'DEVELOPERS_SEAL_KEY=%s\n' "$(openssl rand -base64 32)" >> platform/developers.env
+fi
+# Employee seals a new bank account number with BANK_TRANSIT_KEY and HR opens it: the same line in both files, nowhere
+# else, so the number crosses RabbitMQ and the event log as ciphertext. Losing it only affects changes still on the way.
+if ! grep -q '^BANK_TRANSIT_KEY=' platform/employee.env; then
+  printf 'BANK_TRANSIT_KEY=%s\n' "$(openssl rand -base64 32)" >> platform/employee.env
+fi
+grep -v '^BANK_TRANSIT_KEY=' platform/hr.env > platform/hr.env.tmp || true
+grep '^BANK_TRANSIT_KEY=' platform/employee.env >> platform/hr.env.tmp
+install -m 600 platform/hr.env.tmp platform/hr.env
+rm -f platform/hr.env.tmp
+# Finance seals the account of a payout with PAYOUT_TRANSIT_KEY and Integrations opens it: the same line in both files,
+# nowhere else. Losing it only affects payouts still on the way.
+if ! grep -q '^PAYOUT_TRANSIT_KEY=' platform/finance.env; then
+  printf 'PAYOUT_TRANSIT_KEY=%s\n' "$(openssl rand -base64 32)" >> platform/finance.env
+fi
+grep -v '^PAYOUT_TRANSIT_KEY=' platform/integrations.env > platform/integrations.env.tmp || true
+grep '^PAYOUT_TRANSIT_KEY=' platform/finance.env >> platform/integrations.env.tmp
+install -m 600 platform/integrations.env.tmp platform/integrations.env
+rm -f platform/integrations.env.tmp
 # Tech seals the Razorpay secrets with PAYMENTS_KEY and Client opens them: the same line in both files, nowhere else.
 # Losing it means pasting the Razorpay secrets into Tech → Payments again.
 if ! grep -q '^PAYMENTS_KEY=' platform/tech.env; then
@@ -177,31 +212,29 @@ if [ ! -f /etc/letsencrypt/live/app.dashapp.cloud/fullchain.pem ]; then
 fi
 
 # One certificate for every portal host (platform.dashapp.cloud). It is requested (or expanded, when a portal is added)
-# only once all of them resolve to this server, so a missing DNS record never uses up Let's Encrypt's
-# failed-validation limit; until then the portals run but Nginx does not serve them (or not the new host). Add the DNS
-# records, then run the deploy workflow again.
+# for the hosts that resolve to this server, so a missing DNS record never uses up Let's Encrypt's failed-validation
+# limit and never holds back the other portals. Add the missing DNS record, then run the deploy workflow again.
 PLATFORM_CERT=/etc/letsencrypt/live/platform.dashapp.cloud/fullchain.pem
 server_ip=$(curl -fsS -m 5 https://api.ipify.org 2>/dev/null || getent ahostsv4 dashapp.cloud | awk 'NR==1{print $1}')
+# Does the certificate name every host in "$@"?
 platform_cert_covers() {
   [ -f "$PLATFORM_CERT" ] || return 1
   local sans
   sans=$(openssl x509 -in "$PLATFORM_CERT" -noout -ext subjectAltName 2>/dev/null) || return 1
-  for id in $PORTALS; do
-    printf '%s\n' "$sans" | grep -qE "DNS:$id\.dashapp\.cloud(,|\$)" || return 1
+  local host
+  for host in "$@"; do
+    printf '%s\n' "$sans" | grep -qE "DNS:${host//./\\.}(,|\$)" || return 1
   done
 }
-if ! platform_cert_covers; then
-  domains=(); missing=()
-  for id in $PORTALS; do
-    domains+=(-d "$id.dashapp.cloud")
-    getent ahostsv4 "$id.dashapp.cloud" | awk '{print $1}' | grep -qx "$server_ip" || missing+=("$id.dashapp.cloud")
-  done
-  if [ ${#missing[@]} -eq 0 ]; then
-    certbot certonly --webroot -w /var/www/certbot --key-type ecdsa --non-interactive --agree-tos -m "$CERT_EMAIL" \
-      --expand --cert-name platform.dashapp.cloud "${domains[@]}" ${CERTBOT_EXTRA:-} || echo "platform certificate: certbot failed; retried on the next deploy" >&2
-  else
-    echo "platform certificate: waiting for DNS (A record to $server_ip) for: ${missing[*]}" >&2
-  fi
+hosts=(); missing=()
+for id in $PORTALS; do
+  if getent ahostsv4 "$id.dashapp.cloud" | awk '{print $1}' | grep -qx "$server_ip"; then hosts+=("$id.dashapp.cloud"); else missing+=("$id.dashapp.cloud"); fi
+done
+[ ${#missing[@]} -eq 0 ] || echo "platform certificate: no DNS yet (A record to $server_ip) for: ${missing[*]}" >&2
+if [ ${#hosts[@]} -gt 0 ] && ! platform_cert_covers "${hosts[@]}"; then
+  domains=(); for host in "${hosts[@]}"; do domains+=(-d "$host"); done
+  certbot certonly --webroot -w /var/www/certbot --key-type ecdsa --non-interactive --agree-tos -m "$CERT_EMAIL" \
+    --expand --cert-name platform.dashapp.cloud "${domains[@]}" ${CERTBOT_EXTRA:-} || echo "platform certificate: certbot failed; retried on the next deploy" >&2
 fi
 rm -f /etc/nginx/sites-enabled/default
 cp nginx/tls.conf /etc/nginx/snippets/dashapp-tls.conf

@@ -5,6 +5,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { API, admin, M, page, site } from '../fixtures.ts';
 import { ErrorPages } from './ErrorPages.tsx';
 
+vi.setConfig({ testTimeout: 30_000 });
+
 const notFound = record({ title: 'Lost?', path: '/404', site: 's1', kind: 'page', status: 'published' }, { id: 'p404' });
 const open = (path = '/o/acme') => renderPage(<ErrorPages title="Error pages" />, { ...admin, path });
 

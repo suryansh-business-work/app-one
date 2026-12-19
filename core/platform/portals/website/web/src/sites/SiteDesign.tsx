@@ -1,6 +1,7 @@
-/** A site's design system (tokens, fonts, base CSS) and its code (head, body end, CSS, script), with revisions. */
-import { ApiError, Card, check, errorMessage, useApi } from '@dashapp/platform-ui';
+/** A site's design system (tokens with their colours, fonts, base CSS and a sample of it all) and its code (head, body end, CSS, script), with revisions. */
+import { Card, errorMessage, Form, FormField, FormSelect, FormSubmit, FormSwitch, FormText, notifySuccess, useApi, useSchemaForm } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
+import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import IconButton from '@mui/material/IconButton';
 import List from '@mui/material/List';
@@ -8,10 +9,14 @@ import ListItem from '@mui/material/ListItem';
 import ListItemText from '@mui/material/ListItemText';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import { useState, type ReactNode } from 'react';
-import { post, put, siteApi, type Design, type Font, type SiteCode, type SiteDesign as SiteDesignAnswer, type Token } from '../api.ts';
-import { Choice, day, Field, Loaded, Toggle, useSite } from '../common.tsx';
-import { designSchema } from '../schemas.ts';
+import { useState } from 'react';
+import { post, put, siteApi, type Design, type SiteCode, type SiteDesign as SiteDesignAnswer, type Token } from '../api.ts';
+import { choices, day, Loaded, MONO, useSite } from '../common.tsx';
+import { designSchema, siteCodeSchema } from '../schemas.ts';
+import { FormCode } from './CodeField.tsx';
+import { isColour } from './Colour.tsx';
+import { DesignPreview } from './DesignPreview.tsx';
+import { FamilyField, OwnFonts } from './Fonts.tsx';
 
 type Section = 'design' | 'code';
 
@@ -33,135 +38,128 @@ export function SiteDesign({ site, section }: Readonly<{ site: string; section: 
   );
 }
 
-function SaveBar({ busy, canEdit, problem, saved, label }: Readonly<{ busy: boolean; canEdit: boolean; problem: string | null; saved: boolean; label: string }>) {
-  return (
-    <Stack spacing={1}>
-      {problem && <Alert severity="error">{problem}</Alert>}
-      {saved && <Alert severity="success">Saved. Pages pick it up straight away.</Alert>}
-      {canEdit && <Stack direction="row"><Button type="submit" variant="contained" disabled={busy}>{busy ? 'Saving…' : label}</Button></Stack>}
-    </Stack>
-  );
-}
+/** The button that saves, for who may. */
+const SaveBar = ({ canEdit, children }: Readonly<{ canEdit: boolean; children: string }>) => (canEdit ? <FormSubmit sx={{ alignSelf: 'flex-start' }}>{children}</FormSubmit> : null);
+const SAVED = 'Saved. Pages pick it up straight away.';
 
 const emptyToken: Token = { name: '--', value: '', group: '' };
-const emptyFont: Font = { family: '', source: 'google', weights: [400, 700], italic: false, role: 'body', fallback: 'sans-serif', url: '' };
+const emptyColour: Token = { name: '--color-', value: '#4f46e5', group: 'color' };
+const emptyFont = { family: '', source: 'google', weights: '400, 700', italic: false, role: 'body', fallback: 'sans-serif', url: '' };
 
 function DesignForm({ site, design, canEdit, onSaved }: Readonly<{ site: string; design: Design; canEdit: boolean; onSaved: () => void }>) {
   const { org } = useSite();
-  const [d, setD] = useState<Design>(design);
-  const [fontUrls, setFontUrls] = useState(design.fontUrls.join('\n'));
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [problem, setProblem] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const edit = (next: Partial<Design>) => { setSaved(false); setD((x) => ({ ...x, ...next })); };
-  const token = (i: number, v: Partial<Token>) => edit({ tokens: d.tokens.map((t, j) => (j === i ? { ...t, ...v } : t)) });
-  const font = (i: number, v: Partial<Font>) => edit({ fonts: d.fonts.map((f, j) => (j === i ? { ...f, ...v } : f)) });
-
-  const submit = async () => {
-    const value = { ...d, fontUrls: fontUrls.split(/\r?\n/).map((u) => u.trim()).filter(Boolean) };
-    const checked = check(designSchema, value);
-    setErrors(checked.errors);
-    setProblem(null);
-    if (!checked.ok) { setProblem('Check the highlighted fields.'); return; }
-    setBusy(true);
-    try {
-      await put(org, `sites/${encodeURIComponent(site)}/design`, checked.value);
-      setSaved(true);
+  const form = useSchemaForm(designSchema, {
+    defaultValues: { ...design, fonts: design.fonts.map((f) => ({ ...f, weights: f.weights.join(', ') })), fontUrls: design.fontUrls.join('\n') },
+    onSubmit: async (values) => {
+      await put(org, `sites/${encodeURIComponent(site)}/design`, values);
+      notifySuccess(SAVED);
       onSaved();
-    } catch (error) {
-      if (error instanceof ApiError) setErrors(error.fields);
-      setProblem(errorMessage(error));
-    } finally {
-      setBusy(false);
-    }
-  };
+    },
+  });
+  const typed = form.watch();
+  const { tokens, fonts } = typed;
+  const rows = (name: 'tokens' | 'fonts', next: unknown) => form.setValue(name, next as never, { shouldValidate: form.formState.isSubmitted });
 
   return (
-    <Stack component="form" spacing={2} noValidate onSubmit={(e) => { e.preventDefault(); void submit(); }}>
-      <Card title="Tokens" action={canEdit && <Button size="small" onClick={() => edit({ tokens: [...d.tokens, { ...emptyToken }] })}>Add token</Button>}>
-        {d.tokens.length === 0 ? <Typography variant="body2" color="text.secondary">No tokens. A token is a CSS variable every page can use, like --color-primary.</Typography> : (
+    <Form form={form}>
+      <Card title="Tokens" action={canEdit && (
+        <>
+          <Button size="small" onClick={() => rows('tokens', [...tokens, emptyColour])}>Add colour</Button>
+          <Button size="small" onClick={() => rows('tokens', [...tokens, emptyToken])}>Add token</Button>
+        </>
+      )}>
+        {tokens.length === 0 ? <Typography variant="body2" color="text.secondary">No tokens. A token is a CSS variable every page can use, like --color-primary.</Typography> : (
           <Stack spacing={1}>
-            {d.tokens.map((t, i) => (
+            {tokens.map((token, i) => (
               <Stack key={i} direction="row" spacing={1} sx={{ alignItems: 'flex-start' }}>
-                <Field label="Name" value={t.name} onChange={(v) => token(i, { name: v })} error={errors[`tokens.${i}.name`]} disabled={!canEdit} mono />
-                <Field label="Value" value={t.value} onChange={(v) => token(i, { value: v })} error={errors[`tokens.${i}.value`]} disabled={!canEdit} mono />
-                <Field label="Group" value={t.group} onChange={(v) => token(i, { group: v })} disabled={!canEdit} />
-                {canEdit && <IconButton aria-label={`Remove token ${i + 1}`} onClick={() => edit({ tokens: d.tokens.filter((_, j) => j !== i) })}>×</IconButton>}
+                <Swatch name={token.name} value={token.value} disabled={!canEdit} onChange={(v) => form.setValue(`tokens.${i}.value`, v)} />
+                <FormText name={`tokens.${i}.name`} label="Name" disabled={!canEdit} slotProps={MONO} />
+                <FormText name={`tokens.${i}.value`} label="Value" disabled={!canEdit} slotProps={MONO} />
+                <FormText name={`tokens.${i}.group`} label="Group" disabled={!canEdit} />
+                {canEdit && <IconButton aria-label={`Remove token ${i + 1}`} onClick={() => rows('tokens', tokens.filter((_, j) => j !== i))}>×</IconButton>}
               </Stack>
             ))}
           </Stack>
         )}
       </Card>
-      <Card title="Fonts" action={canEdit && <Button size="small" onClick={() => edit({ fonts: [...d.fonts, { ...emptyFont }] })}>Add font</Button>}>
-        {d.fonts.length === 0 ? <Typography variant="body2" color="text.secondary">No fonts. The browser's fonts are used.</Typography> : (
+      <Card title="Fonts" action={canEdit && <Button size="small" onClick={() => rows('fonts', [...fonts, emptyFont])}>Add font</Button>}>
+        {fonts.length === 0 ? <Typography variant="body2" color="text.secondary">No fonts. The browser's fonts are used.</Typography> : (
           <Stack spacing={1.5}>
-            {d.fonts.map((f, i) => (
+            {fonts.map((font, i) => (
               <Stack key={i} spacing={1}>
                 <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }}>
-                  <Field label="Family" value={f.family} onChange={(v) => font(i, { family: v })} error={errors[`fonts.${i}.family`]} disabled={!canEdit} />
-                  <Choice label="From" value={f.source} onChange={(v) => font(i, { source: v as Font['source'] })} options={[['google', 'Google Fonts'], ['custom', 'Own file']]} disabled={!canEdit} />
-                  <Choice label="Used for" value={f.role} onChange={(v) => font(i, { role: v })} options={[['heading', 'Headings'], ['body', 'Body'], ['accent', 'Accent'], ['none', 'Nothing yet']]} disabled={!canEdit} />
-                  {canEdit && <IconButton aria-label={`Remove font ${i + 1}`} onClick={() => edit({ fonts: d.fonts.filter((_, j) => j !== i) })}>×</IconButton>}
+                  {font.source === 'google' ? (
+                    <FormField<string> name={`fonts.${i}.family`}>
+                      {({ value, onChange, error }) => (
+                        <FamilyField value={value} error={error} disabled={!canEdit} onChange={(family, fallback) => {
+                          onChange(family);
+                          if (fallback) form.setValue(`fonts.${i}.fallback`, fallback);
+                        }} />
+                      )}
+                    </FormField>
+                  ) : <FormText name={`fonts.${i}.family`} label="Family" disabled={!canEdit} />}
+                  <FormSelect name={`fonts.${i}.source`} label="From" options={choices([['google', 'Google Fonts'], ['custom', 'Own file']])} disabled={!canEdit} />
+                  <FormSelect name={`fonts.${i}.role`} label="Used for" options={choices([['heading', 'Headings'], ['body', 'Body'], ['accent', 'Accent'], ['none', 'Nothing yet']])} disabled={!canEdit} />
+                  {canEdit && <IconButton aria-label={`Remove font ${i + 1}`} onClick={() => rows('fonts', fonts.filter((_, j) => j !== i))}>×</IconButton>}
                 </Stack>
                 <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-                  <Field label="Weights" value={f.weights.join(', ')} onChange={(v) => font(i, { weights: v.split(/[\s,]+/).filter(Boolean).map(Number).filter((n) => Number.isInteger(n)) })} help="100 to 900" disabled={!canEdit} />
-                  <Field label="Fallback" value={f.fallback} onChange={(v) => font(i, { fallback: v })} error={errors[`fonts.${i}.fallback`]} disabled={!canEdit} />
-                  {f.source === 'custom' && <Field label="File address" value={f.url} onChange={(v) => font(i, { url: v })} error={errors[`fonts.${i}.url`]} disabled={!canEdit} />}
-                  <Toggle label="Italic" checked={f.italic} onChange={(v) => font(i, { italic: v })} disabled={!canEdit} />
+                  <FormText name={`fonts.${i}.weights`} label="Weights" hint="100 to 900" disabled={!canEdit} />
+                  <FormText name={`fonts.${i}.fallback`} label="Fallback" disabled={!canEdit} />
+                  {font.source === 'custom' && <FormText name={`fonts.${i}.url`} label="File address" disabled={!canEdit} />}
+                  <FormSwitch name={`fonts.${i}.italic`} label="Italic" disabled={!canEdit} />
                 </Stack>
               </Stack>
             ))}
           </Stack>
         )}
+        <Box sx={{ mt: 2 }}>
+          <OwnFonts canEdit={canEdit} onUse={(f) => rows('fonts', [...fonts, { ...emptyFont, family: f.name.replace(/\.\w+$/, '').replace(/[^A-Za-z0-9 -]+/g, ' ').trim(), source: 'custom', weights: '400', url: f.url }])} />
+        </Box>
       </Card>
+      <Card title="How it looks"><DesignPreview design={designSchema.cast(typed, { assert: false }) as Design} /></Card>
       <Card title="Stylesheets and base CSS">
         <Stack spacing={1.5}>
-          <Field label="Stylesheet links" value={fontUrls} onChange={(v) => { setSaved(false); setFontUrls(v); }} multiline help="One https link per line" error={Object.entries(errors).find(([k]) => k.startsWith('fontUrls'))?.[1]} disabled={!canEdit} />
-          <Field label="Base CSS" value={d.baseCss} onChange={(v) => edit({ baseCss: v })} multiline rows={8} mono error={errors.baseCss} disabled={!canEdit} />
+          <FormText name="fontUrls" label="Stylesheet links" multiline minRows={2} hint="One https link per line" disabled={!canEdit} />
+          <FormCode name="baseCss" label="Base CSS" code="css" disabled={!canEdit} />
         </Stack>
       </Card>
-      <SaveBar busy={busy} canEdit={canEdit} problem={problem} saved={saved} label="Save design system" />
-    </Stack>
+      <SaveBar canEdit={canEdit}>Save design system</SaveBar>
+    </Form>
   );
+}
+
+/** The colour a token holds: a hex colour can be picked from here, any other is only shown. */
+function Swatch({ name, value, disabled, onChange }: Readonly<{ name: string; value: string; disabled: boolean; onChange: (hex: string) => void }>) {
+  const look = { width: 40, height: 40, flexShrink: 0, border: 1, borderColor: 'divider', borderRadius: 1 };
+  if (/^#[0-9a-f]{6}$/i.test(value)) {
+    return <Box component="input" type="color" aria-label={`Colour of ${name}`} value={value.toLowerCase()} disabled={disabled} onChange={(e) => onChange((e.target as HTMLInputElement).value)} sx={{ ...look, p: 0.25, bgcolor: 'background.paper', cursor: 'pointer' }} />;
+  }
+  return isColour(value) ? <Box aria-hidden="true" sx={{ ...look, background: value }} /> : null;
 }
 
 function CodeForm({ site, code, canEdit, onSaved }: Readonly<{ site: string; code: SiteCode; canEdit: boolean; onSaved: () => void }>) {
   const { org } = useSite();
-  const [c, setC] = useState<SiteCode>(code);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [problem, setProblem] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const field = (key: keyof SiteCode, label: string, help: ReactNode) => (
-    <Field label={label} value={c[key]} onChange={(v) => { setSaved(false); setC((x) => ({ ...x, [key]: v })); }} multiline rows={5} mono help={help as string} error={errors[key]} disabled={!canEdit} />
-  );
-  const submit = async () => {
-    setBusy(true);
-    setProblem(null);
-    try {
-      await put(org, `sites/${encodeURIComponent(site)}/code`, c);
-      setSaved(true);
+  const form = useSchemaForm(siteCodeSchema, {
+    defaultValues: code,
+    onSubmit: async (values) => {
+      await put(org, `sites/${encodeURIComponent(site)}/code`, values);
+      notifySuccess(SAVED);
       onSaved();
-    } catch (error) {
-      if (error instanceof ApiError) setErrors(error.fields);
-      setProblem(errorMessage(error));
-    } finally {
-      setBusy(false);
-    }
-  };
+    },
+  });
+  const field = { height: 180, disabled: !canEdit };
   return (
-    <Stack component="form" spacing={2} noValidate onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+    <Form form={form}>
       <Card title="Code on every page">
         <Stack spacing={1.5}>
-          {field('headHtml', 'In the head', 'Meta tags, analytics')}
-          {field('bodyEndHtml', 'At the end of the body', 'Chat widgets and the like')}
-          {field('css', 'CSS', 'Added after the design system')}
-          {field('js', 'Script', 'Runs on every page of the site')}
+          <FormCode name="headHtml" label="In the head" code="html" help="Meta tags, analytics" {...field} />
+          <FormCode name="bodyEndHtml" label="At the end of the body" code="html" help="Chat widgets and the like" {...field} />
+          <FormCode name="css" label="CSS" code="css" help="Added after the design system" {...field} />
+          <FormCode name="js" label="Script" code="script" help="Runs on every page of the site" {...field} />
         </Stack>
       </Card>
-      <SaveBar busy={busy} canEdit={canEdit} problem={problem} saved={saved} label="Save code" />
-    </Stack>
+      <SaveBar canEdit={canEdit}>Save code</SaveBar>
+    </Form>
   );
 }
 

@@ -153,7 +153,7 @@ impl Mailer<'_> {
     }
 
     /// Emails the colleagues mentioned in `m.after` who were not in `m.before`, except its author: one email each.
-    /// Best effort, like Duncit's: a failure is logged and the others still go. Returns who was emailed.
+    /// Best effort: a failure is logged and the others still go. Returns who was emailed.
     pub async fn notify_mentions(&self, org: &str, m: &Mention<'_>) -> Vec<String> {
         let before = m.before.map(mentions_in).unwrap_or_default();
         let fresh: Vec<String> = mentions_in(m.after)
@@ -253,6 +253,17 @@ fn truncate(s: &str, n: usize) -> String {
         t.push('…');
         t
     }
+}
+
+/// The one thing to do next in an email: a button, and its address in words for programs that show no button.
+#[must_use]
+pub fn button(label: &str, url: &str) -> String {
+    format!(
+        "<p style=\"margin:20px 0\"><a href=\"{0}\" style=\"display:inline-block;padding:12px 20px;background:#1f2933;color:#ffffff;text-decoration:none;border-radius:6px\">{1}</a></p>\
+         <p style=\"margin:0;font-size:12px;color:#52606d\">If the button does not work, open {0}</p>",
+        escape(url),
+        escape(label)
+    )
 }
 
 /// Text safe inside HTML.

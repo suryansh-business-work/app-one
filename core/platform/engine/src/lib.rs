@@ -1,33 +1,50 @@
 //! `portal-engine`: everything a dashapp.cloud organization portal runs on. A portal crate only supplies its
 //! definition: `fn main() -> ExitCode { portal_engine::run(include_str!("../../portal.json")) }`.
 
+pub mod access;
 pub mod aggregate;
 pub mod ai;
 pub mod auth;
+pub mod bulk;
+pub mod cache;
 pub mod calendar;
 pub mod catalog;
+pub mod changes;
 pub mod config;
 pub mod def;
+pub mod definitions;
 pub mod error;
 pub mod events;
 pub mod extension;
+mod file_events;
 pub mod files;
 pub mod geo;
 pub mod http;
+pub mod i18n;
 #[cfg(test)]
 mod it;
 pub mod jobs;
+pub mod limits;
 pub mod links;
 pub mod live;
+pub mod lookups;
 pub mod mail;
 pub mod mcp;
+pub mod mcp_access;
 pub mod media;
+pub mod money;
+pub mod net;
+pub mod payslip;
+pub mod pdf;
 pub mod ratelimit;
 pub mod reactions;
+mod record_actions;
 pub mod records;
 pub mod schedule;
+pub mod screen_errors;
 pub mod seal;
 pub mod sender;
+pub mod setup;
 pub mod sheets;
 pub mod staff;
 pub mod tenancy;
@@ -35,20 +52,21 @@ pub mod tenancy;
 pub(crate) mod testdata;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+mod tours;
 pub mod values;
+pub mod vault;
 pub mod views;
+pub mod writes;
 
 use auth::Auth;
-use axum::extract::{Request, State};
-use axum::http::{StatusCode, header};
-use axum::middleware::{self, Next};
-use axum::response::{IntoResponse, Response};
+use axum::middleware;
 use config::Config;
 use def::PortalDef;
 use events::EventStatus;
 use futures::FutureExt;
 use mongodb::Client;
 use mongodb::bson::doc;
+use mongodb::options::ClientOptions;
 use records::Records;
 use sha2::{Digest, Sha256};
 use std::process::ExitCode;
@@ -148,11 +166,21 @@ pub async fn serve(
     if let Some(url) = cfg.amqp_url.clone() {
         status.set("down");
         tokio::spawn(events::run(records.clone(), url, status.clone()));
+        if let Err(e) = mcp_access::tell_tools(&records).await {
+            tracing::warn!(error = %e, "telling the MCP portal about this portal's tools failed");
+        }
+        if let Err(e) = definitions::start(&records).await {
+            tracing::warn!(error = %e, "telling the other portals what this portal is made of failed");
+        }
     }
     tokio::spawn(sweep_files(records.clone()));
     tokio::spawn(jobs::run(records.clone()));
     tokio::spawn(schedule::run(records.clone()));
+    tokio::spawn(setup::watch(records.clone()));
     tokio::spawn(live::relay(records.live.clone()));
+    tokio::spawn(limits::run(records.clone()));
+    tokio::spawn(records.cache.clone().run());
+    tokio::spawn(tell_texts(records.clone(), cfg.static_dir.clone()));
     let app = router(records, Arc::new(cfg.clone()), auth, status);
     let listener = tokio::net::TcpListener::bind(cfg.bind)
         .await
@@ -164,7 +192,8 @@ pub async fn serve(
         .map_err(|e| e.to_string())
 }
 
-/// Every hour, removes uploaded files that no record has used for a day (`files::sweep`).
+/// Every hour, removes uploaded files that no record has used for a day (`files::sweep`) and tells other portals about
+/// the ones they have not heard of (`file_events::announce`).
 async fn sweep_files(records: Records) {
     let mut every = tokio::time::interval(Duration::from_secs(3600));
     loop {
@@ -177,6 +206,18 @@ async fn sweep_files(records: Records) {
             Ok(n) => tracing::info!(removed = n, "removed unused files"),
             Err(e) => tracing::warn!(error = %e, "removing unused files failed"),
         }
+        match file_events::announce(&records).await {
+            Ok(0) => {}
+            Ok(n) => tracing::info!(files = n, "told other portals about stored files"),
+            Err(e) => tracing::warn!(error = %e, "telling about stored files failed"),
+        }
+    }
+}
+
+/// Tells the Localization portal which texts this portal shows (`i18n::announce`).
+async fn tell_texts(records: Records, web: std::path::PathBuf) {
+    if let Err(e) = i18n::announce(&records, &web).await {
+        tracing::warn!(error = %e, "telling which texts the portal shows failed");
     }
 }
 
@@ -186,6 +227,21 @@ pub async fn connect(
     cfg: &Config,
     ext: Option<Arc<dyn extension::Extension>>,
     shutdown: impl Future<Output = ()> + Clone + Send,
+) -> Result<(Option<Records>, Arc<Auth>), String> {
+    let cache = match &cfg.redis_url {
+        Some(url) => cache::Cache::redis(url, &cfg.mongodb_db, &def),
+        None => cache::Cache::default(),
+    };
+    connect_with(def, cfg, ext, shutdown, cache).await
+}
+
+/// [`connect`] with a response cache that is already made.
+pub(crate) async fn connect_with(
+    def: PortalDef,
+    cfg: &Config,
+    ext: Option<Arc<dyn extension::Extension>>,
+    shutdown: impl Future<Output = ()> + Clone + Send,
+    cache: cache::Cache,
 ) -> Result<(Option<Records>, Arc<Auth>), String> {
     config::remember_app_urls(&cfg.app_url_pattern);
     // The extension's MCP tools (names, schemas) are checked before anything else, so a bad one stops the portal.
@@ -203,15 +259,18 @@ pub async fn connect(
         (None, Some(pem)) => Auth::sso(pem)?,
         (None, None) => return Err("no SSO public key".into()),
     });
-    let client = Client::with_uri_str(&cfg.mongodb_uri)
+    let mut options = ClientOptions::parse(&cfg.mongodb_uri)
         .await
         .map_err(|e| e.to_string())?;
+    cache.watch(&mut options);
+    let client = Client::with_options(options).map_err(|e| e.to_string())?;
     let db = client.database(&cfg.mongodb_db);
     let live = live::Live::new(&db, &def.id);
     let mut records = Records {
         db: db.clone(),
         client,
         def: Arc::new(def),
+        org_defs: setup::OrgDefs::default(),
         transactions: false,
         events: cfg.amqp_url.is_some(),
         outbox_ready: Arc::new(Notify::new()),
@@ -219,6 +278,11 @@ pub async fn connect(
         hooks,
         live,
         jobs_wake: Arc::new(Notify::new()),
+        lookup_state: Arc::default(),
+        cache,
+        shelf: Arc::default(),
+        faults: Arc::default(),
+        traffic: Arc::default(),
     };
     let mut attempt = 0_u32;
     loop {
@@ -228,13 +292,20 @@ pub async fn connect(
             events::ensure_indexes(&db).await?;
             files::ensure_indexes(&db).await?;
             jobs::ensure_indexes(&db).await?;
+            changes::ensure_indexes(&db).await?;
+            bulk::ensure_indexes(&db).await?;
             ai::ensure_indexes(&db).await?;
+            lookups::ensure_indexes(&db).await?;
             views::ensure_indexes(&db).await?;
             sender::ensure_indexes(&db).await?;
             links::ensure_indexes(&db).await?;
             media::ensure_indexes(&db).await?;
             geo::ensure_indexes(&records).await?;
+            mcp_access::ensure_indexes(&db).await?;
             schedule::ensure(&records).await?;
+            setup::load(&records).await?;
+            definitions::load(&records).await?;
+            limits::load(&records).await?;
             Ok::<bool, mongodb::error::Error>(hello.get_str("setName").is_ok())
         };
         match ready.await {
@@ -266,10 +337,7 @@ pub async fn connect(
     Ok((Some(records), auth))
 }
 
-#[derive(Clone)]
-struct McpGate(Arc<str>);
-
-/// The full app: API, web, and `/mcp` when `MCP_TOKEN` is set.
+/// The full app: API, web, and `/mcp` for signed-in people's AI apps and the operator (`MCP_TOKEN`).
 pub fn router(
     records: Records,
     cfg: Arc<Config>,
@@ -288,38 +356,20 @@ pub fn router(
 /// [`router`] from a ready state, which the API, the extension's routes and its MCP tools all share.
 pub fn app(state: http::AppState) -> axum::Router {
     let cfg = state.cfg.clone();
-    let mut app = http::router(state.clone());
-    if let Some(token) = &cfg.mcp_token {
-        match mcp::service(state, &cfg.public_host()) {
-            Ok(service) => {
-                let mcp = axum::Router::new().nest_service("/mcp", service).layer(
-                    middleware::from_fn_with_state(McpGate(token.as_str().into()), require_token),
-                );
-                app = mcp.merge(app);
-            }
-            // `connect` refuses to start with such tools, so only an app built without it gets here.
-            Err(e) => {
-                tracing::error!(error = %e, "MCP is off: the extension's tools are not valid")
-            }
+    let guard = middleware::from_fn_with_state(state.clone(), limits::guard);
+    let app = http::router(state.clone());
+    let app = match mcp::service(state.clone(), &cfg.public_host()) {
+        Ok(service) => axum::Router::new()
+            .nest_service("/mcp", service)
+            .layer(middleware::from_fn_with_state(state, mcp_access::gate))
+            .merge(app),
+        // `connect` refuses to start with such tools, so only an app built without it gets here.
+        Err(e) => {
+            tracing::error!(error = %e, "MCP is off: the extension's tools are not valid");
+            app
         }
-    }
-    app
-}
-
-async fn require_token(State(gate): State<McpGate>, req: Request, next: Next) -> Response {
-    let auth = req
-        .headers()
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok());
-    if token_matches(&gate.0, auth) {
-        return next.run(req).await;
-    }
-    (
-        StatusCode::UNAUTHORIZED,
-        [(header::WWW_AUTHENTICATE, "Bearer")],
-        "unauthorized",
-    )
-        .into_response()
+    };
+    app.layer(guard)
 }
 
 /// Constant-time bearer-token check (over fixed-length hashes).

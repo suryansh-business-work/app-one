@@ -13,6 +13,8 @@ pub const TITLE_MAX: usize = 120;
 pub const DEPARTMENT_MAX: usize = 80;
 pub const LOCATION_MAX: usize = 80;
 pub const ADDRESS_MAX: usize = 500;
+/// "Name (relation), phone", as the Employee portal writes it.
+pub const EMERGENCY_MAX: usize = 200;
 pub const LONG_NOTE_MAX: usize = 1000;
 pub const BANK_NAME_MAX: usize = 80;
 pub const CODE_MAX: usize = 24;
@@ -20,15 +22,6 @@ pub const COMPONENTS_MAX: usize = 20;
 pub const NOTICE_DAYS_MAX: f64 = 365.0;
 pub const ADJUST_MAX: f64 = 365.0;
 
-pub const EMPLOYMENT_TYPES: [&str; 5] =
-    ["full-time", "part-time", "contract", "intern", "consultant"];
-pub const EXIT_TYPES: [&str; 5] = [
-    "resignation",
-    "termination",
-    "end-of-contract",
-    "retirement",
-    "other",
-];
 pub const JOB_REASONS: [&str; 5] = [
     "promotion",
     "transfer",
@@ -37,7 +30,6 @@ pub const JOB_REASONS: [&str; 5] = [
     "correction",
 ];
 pub const PAY_REASONS: [&str; 4] = ["hire", "revision", "promotion", "correction"];
-pub const LEAVE_CODES: [&str; 6] = ["casual", "sick", "earned", "comp-off", "unpaid", "other"];
 
 /// Collects field messages; `done` answers 422 with all of them, or Ok.
 #[derive(Default)]
@@ -92,6 +84,12 @@ impl Check {
             self.fail(key, message);
         }
     }
+    /// A choice from the organization's own list (`Records::choices`).
+    pub fn choice(&mut self, key: &str, value: &str, options: &[(String, String)], message: &str) {
+        if !options.iter().any(|(v, _)| v == value) {
+            self.fail(key, message);
+        }
+    }
     pub fn note(
         &mut self,
         key: &str,
@@ -136,6 +134,22 @@ pub fn is_pan(s: &str) -> bool {
 pub fn is_uan(s: &str) -> bool {
     s.len() == 12 && s.bytes().all(|b| b.is_ascii_digit())
 }
+/// A time of the day: 09:30.
+pub fn is_clock(s: &str) -> bool {
+    let Some((h, m)) = s.split_once(':') else {
+        return false;
+    };
+    let two =
+        |part: &str, below: u32| part.len() == 2 && part.parse::<u32>().is_ok_and(|n| n < below);
+    two(h, 24) && two(m, 60)
+}
+/// A web address that can be opened.
+pub fn is_link(s: &str) -> bool {
+    let rest = s
+        .strip_prefix("https://")
+        .or_else(|| s.strip_prefix("http://"));
+    s.len() <= 500 && !s.contains(char::is_whitespace) && rest.is_some_and(|r| r.len() > 2)
+}
 pub fn is_month(s: &str) -> bool {
     portal_engine::calendar::parse_month(s).is_some() && s.len() == 7
 }
@@ -162,6 +176,8 @@ pub struct JobInput {
     pub notice_period_days: Option<f64>,
     pub effective_date: String,
     pub reason: String,
+    /// A few words for the history (a job change only).
+    pub note: Option<String>,
 }
 
 /// The job fields of a hire or a job change; `joining` checks the probation date.
@@ -169,12 +185,6 @@ pub fn check_job(c: &mut Check, j: &JobInput, joining: &str) {
     c.required("jobTitle", &j.job_title, "Job title", TITLE_MAX);
     c.opt_max("department", j.department.as_ref(), DEPARTMENT_MAX);
     c.opt_max("location", j.location.as_ref(), LOCATION_MAX);
-    c.one_of(
-        "employmentType",
-        &j.employment_type,
-        &EMPLOYMENT_TYPES,
-        "Choose an employment type",
-    );
     c.opt_date(
         "probationEndDate",
         j.probation_end_date.as_ref(),
@@ -208,7 +218,9 @@ pub struct PersonalInput {
     pub phone: Option<String>,
     pub personal_email: Option<String>,
     pub date_of_birth: Option<String>,
+    pub gender: Option<String>,
     pub address: Option<String>,
+    pub permanent_address: Option<String>,
     pub emergency_contact: Option<String>,
 }
 
@@ -218,9 +230,14 @@ pub fn check_personal(c: &mut Check, p: &PersonalInput) {
     c.opt_date("dateOfBirth", p.date_of_birth.as_ref(), "Date of birth");
     c.opt_max("address", p.address.as_ref(), ADDRESS_MAX);
     c.opt_max(
+        "permanentAddress",
+        p.permanent_address.as_ref(),
+        ADDRESS_MAX,
+    );
+    c.opt_max(
         "emergencyContact",
         p.emergency_contact.as_ref(),
-        NAME_MAX * 2,
+        EMERGENCY_MAX,
     );
     c.opt_max("phone", p.phone.as_ref(), 32);
 }
@@ -234,7 +251,12 @@ pub fn personal_values(p: &PersonalInput) -> Map<String, Value> {
         clean(p.personal_email.as_ref()).map_or(Value::Null, |e| Value::String(e.to_lowercase())),
     );
     v.insert("dateOfBirth".into(), text_value(p.date_of_birth.as_ref()));
+    v.insert("gender".into(), text_value(p.gender.as_ref()));
     v.insert("address".into(), text_value(p.address.as_ref()));
+    v.insert(
+        "permanentAddress".into(),
+        text_value(p.permanent_address.as_ref()),
+    );
     v.insert(
         "emergencyContact".into(),
         text_value(p.emergency_contact.as_ref()),
@@ -371,10 +393,14 @@ pub struct HireInput {
     pub probation_end_date: Option<String>,
     pub notice_period_days: Option<f64>,
     pub date_of_birth: Option<String>,
+    pub gender: Option<String>,
     pub address: Option<String>,
+    pub permanent_address: Option<String>,
     pub emergency_contact: Option<String>,
     pub bank: Option<BankInput>,
     pub compensation: Option<CompInput>,
+    /// The candidate this person was, when they applied.
+    pub candidate_id: Option<String>,
 }
 
 impl HireInput {
@@ -388,7 +414,7 @@ impl HireInput {
             probation_end_date: self.probation_end_date.clone(),
             notice_period_days: self.notice_period_days,
             effective_date: self.join_date.clone(),
-            reason: String::new(),
+            ..JobInput::default()
         }
     }
     pub fn personal(&self) -> PersonalInput {
@@ -397,7 +423,9 @@ impl HireInput {
             phone: self.phone.clone(),
             personal_email: self.personal_email.clone(),
             date_of_birth: self.date_of_birth.clone(),
+            gender: self.gender.clone(),
             address: self.address.clone(),
+            permanent_address: self.permanent_address.clone(),
             emergency_contact: self.emergency_contact.clone(),
         }
     }
@@ -449,11 +477,12 @@ pub struct ExitInput {
     pub exit_date: String,
     pub reason: Option<String>,
     pub eligible_for_rehire: bool,
+    /// Who the leaver's direct reports report to from now on (needed when there are any).
+    pub hand_over_to: Option<String>,
 }
 
 pub fn check_exit(e: &ExitInput) -> Check {
     let mut c = Check::default();
-    c.one_of("exitType", &e.exit_type, &EXIT_TYPES, "Choose an exit type");
     c.opt_date(
         "resignationDate",
         e.resignation_date.as_ref(),
@@ -479,8 +508,14 @@ pub fn check_exit(e: &ExitInput) -> Check {
 pub struct RehireInput {
     pub join_date: String,
     pub job_title: Option<String>,
+    /// Like the location and the manager: left out keeps the old one, empty clears it.
     pub department: Option<String>,
+    pub location: Option<String>,
+    pub manager_id: Option<String>,
     pub employment_type: Option<String>,
+    /// Left out: no probation this time.
+    pub probation_end_date: Option<String>,
+    pub notice_period_days: Option<f64>,
     pub reason: String,
 }
 
@@ -526,12 +561,6 @@ pub fn check_leave_adjustment(a: &LeaveAdjustInput) -> Check {
     if a.employee_id.trim().is_empty() {
         c.fail("employeeId", "Choose the employee");
     }
-    c.one_of(
-        "leaveType",
-        &a.leave_type,
-        &LEAVE_CODES,
-        "Choose a leave type",
-    );
     match a.leave_year {
         Some(y) if y.fract() == 0.0 && (2000.0..=2100.0).contains(&y) => {}
         _ => c.fail("leaveYear", "Choose a leave year"),
@@ -688,6 +717,7 @@ mod tests {
             exit_date: "2026-12-01".into(),
             reason: None,
             eligible_for_rehire: true,
+            hand_over_to: None,
         };
         assert!(check_exit(&exit("2026-11-01")).0.is_empty());
         assert_eq!(

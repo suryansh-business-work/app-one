@@ -9,15 +9,20 @@ use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
 const DEFINITION: &str = include_str!("../../portal.json");
-const ORG: &str = "acme";
+pub const ORG: &str = "acme";
 
-struct World {
-    h: Harness,
-    asha: String,
+pub struct World {
+    pub h: Harness,
+    pub asha: String,
 }
 
 impl World {
-    async fn call(&self, method: Method, path: &str, body: Option<Value>) -> (StatusCode, Value) {
+    pub async fn call(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
         self.h
             .call(
                 method,
@@ -28,15 +33,15 @@ impl World {
             .await
     }
 
-    async fn get(&self, path: &str) -> (StatusCode, Value) {
+    pub async fn get(&self, path: &str) -> (StatusCode, Value) {
         self.call(Method::GET, path, None).await
     }
 
-    async fn post(&self, path: &str, body: Value) -> (StatusCode, Value) {
+    pub async fn post(&self, path: &str, body: Value) -> (StatusCode, Value) {
         self.call(Method::POST, path, Some(body)).await
     }
 
-    async fn seed(&self, module: &str, values: Value) -> String {
+    pub async fn seed(&self, module: &str, values: Value) -> String {
         let values: Map<String, Value> = values.as_object().unwrap().clone();
         self.h
             .records
@@ -46,15 +51,15 @@ impl World {
             .id
     }
 
-    async fn messages(&self) -> Vec<Value> {
+    pub async fn messages(&self) -> Vec<Value> {
         let (_, page) = self.get("/m/messages?pageSize=100").await;
         page["items"].as_array().unwrap().clone()
     }
 }
 
 /// Asha is a member of Acme with this portal; Acme has a general fragment and a welcome and a promo template.
-async fn world() -> (World, String, String) {
-    let h = Harness::with_ext(DEFINITION, true, false, Some(Arc::new(Communications))).await;
+pub async fn world() -> (World, String, String) {
+    let h = Harness::with_ext(DEFINITION, true, true, Some(Arc::new(Communications))).await;
     h.send(org_event(ORG, 1, "Acme")).await;
     h.send(member_event(
         ORG,
@@ -304,6 +309,94 @@ async fn sends_log_what_was_not_sent_and_why() {
     assert!(promo["last_sent_at"].is_null());
     let (_, d) = w.get("/email/dashboard?days=5000").await;
     assert_eq!(d["range_days"], 90);
+    w.h.drop().await;
+}
+
+/// Campaigns, sequences, retries and hand-written messages: whoever queues it, an opt-out is obeyed.
+#[tokio::test]
+async fn every_queued_message_obeys_the_opt_outs() {
+    let (w, _, _) = world().await;
+    for body in [
+        json!({ "email": "ravi@acme.com", "category": "marketing", "subscribed": false }),
+        json!({ "email": "ravi@acme.com", "phone": "+91 98765 43210", "channel": "whatsapp", "category": "marketing", "subscribed": false }),
+    ] {
+        let (s, r) = w.post("/preferences", body).await;
+        assert_eq!(s, StatusCode::CREATED, "{r}");
+    }
+    let values = |channel: &str, category: &str, to: &str, status: &str| json!({ "recipient": to, "channel": channel, "category": category, "subject": "Sale", "body": "Hello", "status": status, "origin": "manual" });
+    let post = async |v: Value| {
+        let (s, r) = w.post("/m/messages", json!({ "values": v })).await;
+        assert_eq!(s, StatusCode::CREATED, "{r}");
+        r
+    };
+    let r = post(values("email", "marketing", "ravi@acme.com", "queued")).await;
+    assert_eq!(r["values"]["status"], "skipped");
+    assert_eq!(r["values"]["error"], "Opted out of marketing email");
+    // The others still get it; Ravi is taken out.
+    let r = post(values(
+        "email",
+        "marketing",
+        "asha@acme.com, Ravi@acme.com; meera@acme.com",
+        "queued",
+    ))
+    .await;
+    assert_eq!(r["values"]["status"], "queued");
+    assert_eq!(r["values"]["recipient"], "asha@acme.com, meera@acme.com");
+    // WhatsApp goes by the number, however it is written; other numbers and required kinds are untouched.
+    let r = post(values("whatsapp", "marketing", "9876543210", "queued")).await;
+    assert_eq!(r["values"]["status"], "skipped");
+    assert_eq!(
+        r["values"]["error"],
+        "Opted out of marketing WhatsApp messages"
+    );
+    for (channel, category, to) in [
+        ("whatsapp", "marketing", "+919876500000"),
+        ("whatsapp", "billing", "+919876543210"),
+        ("email", "billing", "ravi@acme.com"),
+        ("sms", "marketing", "+919876543210"),
+    ] {
+        let r = post(values(channel, category, to, "queued")).await;
+        assert_eq!(r["values"]["status"], "queued", "{channel} {category} {to}");
+    }
+    // A draft is not a send; queuing it is.
+    let draft = post(values("email", "marketing", "ravi@acme.com", "draft")).await;
+    assert_eq!(draft["values"]["status"], "draft");
+    let (s, r) = w
+        .call(
+            Method::PUT,
+            &format!("/m/messages/{}", draft["id"].as_str().unwrap()),
+            Some(json!({ "version": draft["version"], "values": values("email", "marketing", "ravi@acme.com", "queued") })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["values"]["status"], "skipped");
+    // A campaign of another portal comes in through a reaction.
+    w.h.send(portal_engine::events::Envelope::new(
+        "crm.broadcast-messages.created",
+        "crm",
+        ORG,
+        "asha@acme.com",
+        0,
+        json!({ "id": "b1", "title": "Sale", "values": { "recipient": "ravi@acme.com", "channel": "email", "subject": "Sale", "body": "Hello", "status": "queued" } }),
+    ))
+    .await;
+    let from_crm = w
+        .messages()
+        .await
+        .into_iter()
+        .find(|m| m["source"] == "crm.broadcast-messages:b1")
+        .expect("the campaign's message is logged");
+    assert_eq!(from_crm["values"]["status"], "skipped");
+
+    // A WhatsApp change needs the number it is about.
+    let (s, r) = w
+        .post(
+            "/preferences",
+            json!({ "email": "ravi@acme.com", "channel": "whatsapp", "category": "marketing", "subscribed": false }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(r["fields"]["phone"].is_string(), "{r}");
     w.h.drop().await;
 }
 

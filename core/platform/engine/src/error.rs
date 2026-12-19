@@ -58,6 +58,7 @@ impl ApiError {
     }
     pub fn internal(e: &dyn std::fmt::Display) -> Self {
         tracing::error!(error = %e, "request failed");
+        crate::screen_errors::because(&e.to_string());
         Self::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Something went wrong on our side. Try again.",

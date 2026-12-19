@@ -176,6 +176,8 @@ pub struct LearningRules {
     pub insights: bool,
 }
 
+pub const HELP_EXTRAS: [&str; 3] = ["chat", "tickets", "sos"];
+const WELCOME: &str = "Hi! How can we help?";
 pub const VIDEO_FORMATS: [&str; 4] = ["mp4", "mov", "webm", "m4v"];
 pub const MAX_VIDEO_MB: i64 = 300;
 pub const MAX_LEARNING_SECONDS: i64 = 15 * 60;
@@ -186,6 +188,18 @@ pub struct Settings {
     pub sla: Sla,
     pub reopen_days: i64,
     pub utc_offset_minutes: i64,
+    /// Ticket updates also go to the customer's phone on WhatsApp.
+    pub customer_whatsapp: bool,
+    /// A customer's callback reason is read by AI before the request is taken.
+    pub callback_ai_check: bool,
+    /// The help page at `/help/<org>` answers visitors who are not signed in.
+    pub public_help: bool,
+    /// What the help page offers besides its FAQs and forms: `chat`, `tickets`, `sos`.
+    pub help_extras: Vec<String>,
+    /// AI answers a visitor's chat until a person is needed.
+    pub chat_ai: bool,
+    /// The first line a visitor reads in the chat.
+    pub chat_welcome: String,
     pub problem: ProblemForm,
     pub learning: LearningRules,
 }
@@ -195,7 +209,25 @@ fn whole(n: f64) -> i64 {
     n.floor() as i64
 }
 
+/// The words of a multiselect field.
+fn words(v: &Map<String, Value>, key: &str) -> Vec<String> {
+    v.get(key)
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 impl Settings {
+    /// Whether the open help page offers `extra` (one of [`HELP_EXTRAS`]).
+    pub fn offers(&self, extra: &str) -> bool {
+        self.public_help && self.help_extras.iter().any(|e| e == extra)
+    }
+
     pub fn from_values(values: Option<&Map<String, Value>>) -> Self {
         let empty = Map::new();
         let v = values.unwrap_or(&empty);
@@ -206,17 +238,10 @@ impl Settings {
             .and_then(|s| serde_json::from_str::<Vec<Category>>(&s).ok())
             .filter(|c| !c.is_empty())
             .unwrap_or_else(default_categories);
-        let formats: Vec<String> = v
-            .get("learningFormats")
-            .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .filter(|a: &Vec<String>| !a.is_empty())
-            .unwrap_or_else(|| VIDEO_FORMATS.iter().map(|s| (*s).to_owned()).collect());
+        let mut formats = words(v, "learningFormats");
+        if formats.is_empty() {
+            formats = VIDEO_FORMATS.iter().map(|s| (*s).to_owned()).collect();
+        }
         let defaults = Sla::default();
         Self {
             sla: Sla {
@@ -227,6 +252,12 @@ impl Settings {
             },
             reopen_days: int("reopenDays", 3).max(0),
             utc_offset_minutes: int("utcOffsetMinutes", 330),
+            customer_whatsapp: yes("customerWhatsapp", false),
+            callback_ai_check: yes("callbackAiCheck", false),
+            public_help: yes("publicHelp", false),
+            help_extras: words(v, "helpExtras"),
+            chat_ai: yes("chatAi", false),
+            chat_welcome: text(v, "chatWelcome").unwrap_or_else(|| WELCOME.into()),
             problem: ProblemForm {
                 categories,
                 question: text(v, "problemQuestion").unwrap_or_else(|| "What's going on?".into()),
@@ -262,6 +293,12 @@ impl Settings {
             "sla": { "urgent": self.sla.urgent, "high": self.sla.high, "medium": self.sla.medium, "low": self.sla.low },
             "reopenDays": self.reopen_days,
             "utcOffsetMinutes": self.utc_offset_minutes,
+            "customerWhatsapp": self.customer_whatsapp,
+            "callbackAiCheck": self.callback_ai_check,
+            "publicHelp": self.public_help,
+            "helpExtras": self.help_extras,
+            "chatAi": self.chat_ai,
+            "chatWelcome": self.chat_welcome,
             "problem": {
                 "categories": p.categories, "question": p.question, "hint": p.hint, "minLength": p.min_length,
                 "screenshots": p.screenshots, "maxScreenshots": p.max_screenshots,
@@ -283,6 +320,9 @@ impl Settings {
             "slaUrgentHours": self.sla.urgent, "slaHighHours": self.sla.high,
             "slaMediumHours": self.sla.medium, "slaLowHours": self.sla.low,
             "reopenDays": self.reopen_days, "utcOffsetMinutes": self.utc_offset_minutes,
+            "customerWhatsapp": self.customer_whatsapp, "callbackAiCheck": self.callback_ai_check,
+            "publicHelp": self.public_help, "helpExtras": self.help_extras,
+            "chatAi": self.chat_ai, "chatWelcome": self.chat_welcome,
             "problemCategories": serde_json::to_string(&p.categories).unwrap_or_default(),
             "problemQuestion": p.question, "problemHint": p.hint, "problemMinLength": p.min_length,
             "problemScreenshots": p.screenshots, "problemMaxScreenshots": p.max_screenshots,
@@ -355,6 +395,12 @@ pub struct SettingsInput {
     pub sla_low_hours: Option<f64>,
     pub reopen_days: Option<f64>,
     pub utc_offset_minutes: Option<f64>,
+    pub customer_whatsapp: Option<bool>,
+    pub callback_ai_check: Option<bool>,
+    pub public_help: Option<bool>,
+    pub help_extras: Option<Vec<String>>,
+    pub chat_ai: Option<bool>,
+    pub chat_welcome: Option<String>,
     pub problem_categories: Option<Vec<CategoryInput>>,
     pub problem_question: Option<String>,
     pub problem_hint: Option<String>,
@@ -427,6 +473,30 @@ pub fn apply_settings(current: &Settings, input: &SettingsInput) -> Result<Setti
         (-720, 840),
         s.utc_offset_minutes,
     );
+    for (raw, slot) in [
+        (input.customer_whatsapp, &mut s.customer_whatsapp),
+        (input.callback_ai_check, &mut s.callback_ai_check),
+        (input.public_help, &mut s.public_help),
+        (input.chat_ai, &mut s.chat_ai),
+    ] {
+        if let Some(b) = raw {
+            *slot = b;
+        }
+    }
+    if let Some(picked) = &input.help_extras {
+        s.help_extras = HELP_EXTRAS
+            .iter()
+            .filter(|x| picked.iter().any(|p| p == *x))
+            .map(|x| (*x).to_owned())
+            .collect();
+    }
+    if let Some(w) = input.chat_welcome.as_deref().map(str::trim) {
+        if w.chars().count() > 300 {
+            e.insert("chatWelcome".into(), "Use at most 300 characters".into());
+        } else {
+            s.chat_welcome = if w.is_empty() { WELCOME } else { w }.to_owned();
+        }
+    }
     if let Some(rows) = &input.problem_categories {
         match normalize_categories(rows) {
             Ok(c) => s.problem.categories = c,
@@ -709,7 +779,48 @@ pub fn preview_of(body: &str) -> String {
     line.replace(['\n', '\r'], " ")
 }
 
+// ---------- personal links ----------
+
+/// What a record keeps in place of a personal link.
+pub const LINK_LEFT_OUT: &str = "(personal link, not kept here)";
+
+/// `body` without the personal links in it (`https://…/s/<token>`): who has such a link is let in without signing
+/// in, so records, which the whole team reads, never hold one.
+pub fn without_links(body: &str) -> String {
+    static LINK: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"https?://[^\s/]+/s/[A-Za-z0-9_-]{20,}").expect("regex"));
+    LINK.replace_all(body, LINK_LEFT_OUT).into_owned()
+}
+
 // ---------- transcripts ----------
+
+/// "1 file is attached to your ticket.": what an email says in place of the files it cannot carry.
+pub fn files_line(n: usize) -> String {
+    if n == 1 {
+        "1 file was added to your ticket.".into()
+    } else {
+        format!("{n} files were added to your ticket.")
+    }
+}
+
+/// How many files a message carries.
+pub fn files_of(values: &Map<String, Value>) -> usize {
+    values
+        .get("attachments")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len)
+}
+
+/// What a message reads as in a transcript: its text, its files, or both.
+pub fn said(body: &str, files: usize) -> String {
+    let body = body.trim();
+    let body = if body == "(attachment)" { "" } else { body };
+    match (body.is_empty(), files) {
+        (_, 0) => body.to_owned(),
+        (true, n) => format!("[{n} attachment{}]", if n == 1 { "" } else { "s" }),
+        (false, n) => format!("{body} [{n} attachment{}]", if n == 1 { "" } else { "s" }),
+    }
+}
 
 pub struct TranscriptLine {
     pub who: String,
@@ -909,6 +1020,8 @@ pub fn check_faq(question: &str, answer: &str) -> FieldErrors {
     }
     if answer.trim().is_empty() {
         e.insert("answer".into(), "Question and answer are required".into());
+    } else if answer.trim().chars().count() > 5000 {
+        e.insert("answer".into(), "Use at most 5000 characters".into());
     }
     e
 }
@@ -1273,7 +1386,7 @@ pub fn insights(days: &[String], learnings: &[LearningFacts], activity: &[Activi
 
 // ---------- alerts ----------
 
-pub const ALERT_EVENTS: [&str; 7] = [
+pub const ALERT_EVENTS: [&str; 8] = [
     "ticket-created",
     "ticket-reopened",
     "low-rating",
@@ -1281,6 +1394,7 @@ pub const ALERT_EVENTS: [&str; 7] = [
     "chat-started",
     "faq-submitted",
     "problem-reported",
+    "sos-raised",
 ];
 
 /// The subject and text of an alert about `title` (and a line of `detail`).
@@ -1293,6 +1407,7 @@ pub fn alert_message(event: &str, title: &str, detail: &str) -> (String, String)
         "chat-started" => "New chat",
         "faq-submitted" => "New FAQ question",
         "problem-reported" => "Problem reported",
+        "sos-raised" => "URGENT: someone needs help",
         _ => "Support alert",
     };
     let subject: String = format!("{what}: {title}").chars().take(200).collect();

@@ -8,53 +8,178 @@ Self-service for every member: their record, leave, payslips, bank details, targ
 | --- | --- | --- |
 | profiles | email | HR (`hr.employees.created` and `.updated`). The person edits their contact details. |
 | leave-requests | employee | The person. HR's decision comes back from `hr.leave.updated`. |
-| payslips | owner | HR (`hr.payroll-lines.updated` with `published` = true) |
+| payslips | owner | HR (`hr.payroll-lines.updated` with `published` = true), with the state, date and bank reference of the payment |
+| pay-structures | employee | HR (`hr.compensation.created`, `.updated`, `.deleted`): what was agreed, from each date on |
 | bank-changes | owner | The person, with a proof file (PDF or image, up to 5 MB). HR's decision comes back from `hr.bank-requests.updated`. |
 | targets | owner | HR (`hr.targets.*`). The person reports progress. |
 | expense-claims | employee | The person. Finance's status comes back from `finance.expenses.updated`. |
 | holidays, leave-types, work-rules | — | HR (`hr.holidays.*`, `hr.leave-types.*`, `hr.settings.*`). A deleted holiday is marked cancelled. |
-| requests | — | Generic requests |
+| notices | to | This portal, when HR, Finance or a manager decided something. Queued for an email too. |
+| requests | owner | Requests to the team. A person sees and changes only their own while nobody handles them; the manager gives an answer; owners and admins see and close all of them |
+| goals, trainings | employee | HR (`hr.goals.*`, `hr.trainings.*`). The person reports progress; a goal that is only drafted is hidden |
+| reviews | employee | HR (`hr.reviews.*`). The person writes a self-assessment, then the manager the rest. What others wrote is not shown before the review is finished |
+| documents | employee | HR (`hr.documents.*`, only those that are shared): documents, benefits and equipment. The file stays in HR |
+| attendance | employee | The person marks today; HR's and the time tracker's marks come from `hr.attendance.*` |
+| checklists | employee | HR (`hr.checklists.*`): joining and leaving. The person and their manager tick their own steps |
+| delegations | fromEmail | The person: approvals handed over to a colleague for some days |
+
+Announcements are not a module, because their generic list would show drafts and news for managers to everyone: the
+extension keeps a copy of Communications' `announcements` in `_announcements`. Copies of what HR says about how people
+work and what they show (`_people`, from `hr.people-details.updated`) and of exits (`_exits`, from `hr.exits.updated`) are
+its own too, because everyone may see only a part of them. `_notice_choices` holds which notices each person wants.
 
 Every module except `expense-claims` and `requests` is `"writes": "extension"`: the generic records API and MCP
 refuse to write them (403). People change them only through the routes below, and HR's records arrive through
 reactions, so a member cannot forge a payslip, a leave decision or a bank change.
 
+An expense claim is its owner's only until Finance decides: nobody sets its status here, and a claim that Finance
+approved, rejected or paid cannot be edited (409). The portal gives it a number (`EXP-00001`, per organization), keeps
+Finance's fields as Finance set them, and fills `receipt` with the address of the uploaded `bill`. A claim is never
+deleted, because Finance has a copy: its owner withdraws it, and Finance's copy then says not to pay.
+
+A new bank account number is not kept here. The record holds its last four digits (`•••• 7777`) and `accountSealed`, the
+number encrypted with `BANK_TRANSIT_KEY` (32 random bytes, base64), which only this portal and HR hold; `deploy.sh`
+creates it. The portal does not start without it; `PORTAL_DEV=1` uses a development key.
+
 ## Extension API (`server/`, under `/api/o/{org}`)
 
 | Route | What it does |
 | --- | --- |
-| `GET me` | My record, balances, work rules, leave types and number of reports |
-| `PUT me/contact` | Update my contact details |
-| `POST me/leave/preview` | Count the working days a leave request would take |
+| `GET me` | My record, manager, balances, work rules, leave types and number of reports |
+| `GET me/home` | The home page: balances, latest payslip, this month's targets, coming leave, next holiday, notices and what waits |
+| `PUT me/contact` | Update my contact details. The emergency contact is a name, relation and phone; HR gets them as one line. With `version`, a stale form answers 409. |
+| `PUT me/about` | My photo (a data URL, at most 100 KB), bio and links; what is left out stays. HR hears `employee.about-me.updated` |
+| `GET me/directory` | Everyone who works here: name, work email, job, department, team, manager, place, bio and links; no phone, address or pay |
+| `GET me/people/{email}/photo` | A colleague's photo |
+| `GET`, `PUT me/notices/settings` | Which kinds of notices come by the bell and by email. Notices about the bank account always come |
+| `GET me/notices` | My notices and how many are unread; the bell in the header of every page shows them |
+| `GET me/payslips/{id}/pdf` | My payslip as a PDF, never cached. Somebody else's is 404, also for owners; 422 when a name has letters the PDF cannot print (Print works then) |
+| `POST me/notices/read`, `POST me/notices/{id}/read` | Mark all or one as read |
+| `POST me/leave/preview` | The working days a request would take, what is left after it and why it would be refused |
 | `POST me/leave` | Apply for leave |
 | `POST me/leave/{id}/cancel` | Cancel my leave |
+| `GET me/pay` | My salary structure: the one of now, a later one and those before. Nobody else's, an owner's included |
 | `GET me/records/{module}` | My own records of an owned module |
-| `GET me/team` | Managers only: their team's pending leave |
-| `GET me/calendar` | Team calendar |
-| `POST me/targets/{id}/submit` | Report on a target |
-| `POST me/bank-changes` | Ask HR to change my bank details |
+| `GET me/team` | The people who report to me and their leave |
+| `POST me/team/leave/{id}/decision` | A manager's answer (`approved` or `declined` with a `note`) on a report's pending leave. HR has the last word. |
+| `GET me/calendar` | Team calendar of a `month`: holidays, leave, my pay days (paid, dated by a payslip, or expected from HR's pay calendar) and the days my targets are due |
+| `POST me/goals/{id}/progress` | How far I am (`progress`, `note`), or that I reached it (`done`) |
+| `POST me/reviews/{id}/self` | My part of a review; it can be sent again until the manager finishes it |
+| `POST me/trainings/{id}/status` | Started or finished, with a link to the certificate |
+| `GET me/documents/{id}/file` | Opens the file in HR with a grant of five minutes |
+| `GET me/attendance`, `POST me/attendance` | A `month` of my days; mark today (409 when HR already did) |
+| `GET me/checklists`, `POST me/checklists/{id}/steps/{key}` | My checklists, what I do for my team, my last day and what to give back; tick a step |
+| `GET me/announcements` | The news for me, pinned ones first |
+| `POST me/requests/{id}/withdraw` | Take back a request that is not closed |
+| `GET me/team/overview` | A manager's page: people with today's attendance and leave, goals, trainings and reviews of the own reports, and what waits |
+| `POST me/team/requests/{id}/decision` | A manager's answer on a request; whoever runs the desk has the last word |
+| `POST me/team/goals/{id}/note`, `POST me/team/reviews/{id}` | A note on a report's goal; finish their review (`rating`, `score`, `assessment`, `actionPlan`) |
+| `GET`, `POST me/delegations`, `POST me/delegations/{id}/end` | Hand over approvals to a colleague, and end it |
+| `POST me/targets/{id}/submit` | Report on a target, or correct the report until HR reviews it |
+| `POST me/bank-changes` | Ask HR to change my bank details, one request at a time |
+| `POST me/bank-changes/{id}/withdraw` | Take back a change HR has not decided |
+| `POST me/expense-claims/{id}/withdraw` | Take back a claim Finance has not decided |
 
 Leave checks:
 
-- The leave type must be active.
+- The leave type must be active, and offered in the country the person works in.
 - Half days are allowed only where the type allows them.
 - Backdating is limited.
 - The request must not overlap other leave.
 - The person must have enough balance.
 
-Weekly offs and holidays are skipped.
+Weekly offs and holidays are skipped: the person's own work days when HR set any, and only the holidays kept where they
+work. One person's requests are saved one at a time, so two quick ones cannot take the same
+day.
+
+"Today" is the day in HR's time zone (`work-rules.timeZone`, from `hr.settings`), else the day in the time zone of Admin's app settings (`records.today(org)`),
+and the UTC day until there is one.
+
+PAN and UAN arrive from HR and are kept as their last four characters (`profiles.panMasked`, `uanMasked`).
+
+## Standing in for a manager
+
+While a hand-over runs, the colleague answers leave, requests and checklist steps of the manager's reports, beside the
+manager. Goals, trainings and reviews stay with the person's own manager. Nobody answers on their own leave or request.
+
+## Other reminders
+
+Every hour, once for each thing and day: trainings and reviews that are due, records on file that end within 30 days,
+checklist steps that are due, the end of a probation within 14 days (to the manager), and new announcements.
+
+## Target reminders
+
+Every hour the portal looks for targets without a report and writes one notice a day for each, from
+`targetRemindBefore` days before the due day to `targetRemindAfter` days after it. A target without a due date is due at
+the end of its month. HR sets the days and the switch in its settings. The same targets are on the home page
+(`targetsDue`).
+
+## Notices
+
+A notice is written for the employee when HR decides on leave or a bank change, releases a payslip, sets or reviews a
+target, when a salary is paid, and when Finance decides on or pays a claim. The manager and the organization's owners and admins are told about
+leave that is asked for or cancelled; owners and admins also about bank changes, a manager's answer, and a payroll run that
+was drafted by itself, came back from Finance or is paid in full. Texts never carry an
+amount or an account number. An event that arrives twice tells once (`_notice_keys`).
+
+Notices about requests, growth (goals, trainings, reviews), records on file, checklists and announcements show in the bell
+only: their `channel` is `none`, because Communications does not email those kinds yet.
+
+HR's own notices (`hr.notices.created`) come to the people they name, an approved exit tells the person, and a finished
+checklist tells the owners and admins. Each person chooses on the Notices page which kinds come, and how.
+
+Every other notice has `channel: email`, `status: queued`, `to`, `subject` and `body`, and Communications
+emails it when it hears `employee.notices.created`.
+
+## Events other portals can use
+
+| Event | What it means |
+| --- | --- |
+| `employee.leave-requests.updated` with `managerDecision` changed | The manager answered; HR does not show it yet |
+| `employee.bank-changes.updated` with `status` `withdrawn` | The person took the change back; HR does not close its copy yet |
+| `employee.goals.updated`, `employee.trainings.updated` with a new `progressAt` | The person reported; HR's record follows |
+| `employee.reviews.updated` with a new `selfAt` or `managerAt` | The self-assessment or the manager's part; HR's record follows |
+| `employee.checklists.updated` with `tick` | A step was ticked; HR decides whether it stands and answers with the checklist |
+| `employee.attendance.created`, `.updated` with `markedFrom` `employee` | The person marked today |
+| `employee.about-me.updated` | The person changed their photo, bio or links; HR's record follows |
+| `employee.expense-claims.updated` with `status` `withdrawn` | The person took the claim back; Finance only sees the note yet |
+
+## MCP tools
+
+Every tool acts for the signed-in person (the operator's token is refused) and leaves out salaries, bank accounts and
+contact details: `get_my_home`, `list_my_leave`, `preview_my_leave`, `apply_for_leave`, `cancel_my_leave`,
+`list_team_leave`, `decide_team_leave`, `get_my_calendar`, `list_my_targets`, `report_my_target`,
+`list_my_expense_claims`, `file_expense_claim`, `withdraw_expense_claim`, `list_my_payslips`, `list_my_notices`,
+`mark_notices_read`, `withdraw_bank_change`, `list_my_goals`, `report_my_goal`, `report_my_training`,
+`send_my_self_assessment`, `list_my_records`, `list_announcements`, `get_my_attendance`, `mark_my_attendance`,
+`list_my_checklists`, `tick_my_step`, `list_my_requests`, `send_request`, `withdraw_my_request`, `get_my_team`,
+`decide_team_request`, `finish_team_review`, `note_team_goal`, `list_my_hand_overs`, `hand_over_approvals`,
+`end_hand_over`, `list_colleagues`, `get_my_work_arrangement`, `change_my_bio`, `get_my_notice_settings` and
+`change_my_notice_settings`. Cancelling, withdrawing, handing over and a manager's answer need `confirm: true`.
 
 ## Web (`web/src`)
 
 Custom pages:
 
-- my record
+- home (the overview: to do, announcements, leave, pay, targets, notices), with cards each person can arrange; owners and admins also see the organization's numbers
+- notices, and which ones reach me (`?selectedtab=settings`)
+- people (the directory; `?person=` opens someone, `?department=` and `?team=` filter)
+- announcements
+- attendance (mark today, the month as a calendar; `?month=2026-11` opens a month)
+- documents and benefits (also equipment)
+- joining and leaving (the checklists, and how far my exit is)
+- goals, reviews and trainings
+- my team (what to answer, who is here, goals and trainings, reviews)
+- hand over approvals
+- requests (mine with the answers; everyone's for owners and admins)
+- my record (with how I work, and my photo, bio and links)
 - leave (mine and my team's)
-- team calendar
+- team calendar, with the month as a list; `?month=2026-11` opens a month
 - targets
-- payslips
+- payslips (each as a PDF or printed)
+- salary (the structure HR agreed)
 - bank change
-- expenses (editable while a draft)
+- expenses (editable until Finance decides)
 
 Each page has a Vitest file.
 
@@ -62,5 +187,3 @@ Each page has a Vitest file.
 
 - `expense-claims` now has a required `employee` email field (the owner), so older records without it need that field filled in.
 - Finance has a new reaction, `employee.expense-claims.updated` with `submitted`, so a draft that is submitted later still reaches Finance.
-- Expense editing is gated only in the UI: a member can still change a submitted claim through the generic module API
-  (expense claims stay generic until the extension has routes for them).

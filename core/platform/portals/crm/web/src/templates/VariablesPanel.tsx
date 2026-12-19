@@ -1,6 +1,5 @@
 /**
  * A template's variables: those found in it, those available to it, their default values and the declared list.
- * Duncit's `PreviewVariablesPane` parts 2 to 4 and `VariableChips`.
  */
 import { notifySuccess } from '@dashapp/platform-ui';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';

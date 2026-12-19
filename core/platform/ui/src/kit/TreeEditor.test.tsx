@@ -1,4 +1,5 @@
 import { fireEvent, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { renderPage } from '../testing.tsx';
 import { descendants, TreeEditor, type TreeNode } from './TreeEditor.tsx';
@@ -17,7 +18,7 @@ function transfer(initial = '') {
   return { setData: (_: string, value: string) => { data = value; }, getData: () => data };
 }
 
-const item = (name: string) => screen.getByRole('treeitem', { name });
+const item = (name: string) => screen.getByText(name).closest<HTMLElement>('.MuiPaper-root')!;
 
 describe('TreeEditor dragging', () => {
   it('moves a card onto another, or to the top', () => {
@@ -72,17 +73,18 @@ describe('TreeEditor without handlers', () => {
     renderPage(<TreeEditor nodes={nodes} extra={(n) => (n.id === 'ceo' ? <span>Board</span> : null)} />);
     expect(screen.queryByText('Drop a card here to move it to the top.')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Add/ })).not.toBeInTheDocument();
-    expect(screen.getAllByRole('treeitem').map((t) => t.getAttribute('aria-label'))).toEqual(['CEO', 'CTO', 'Developer', 'CFO', 'Orphan']);
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.getAllByText(/^(CEO|CTO|Developer|CFO|Orphan)$/).map((t) => t.textContent)).toEqual(['CEO', 'CTO', 'Developer', 'CFO', 'Orphan']);
     expect(screen.getByText('Board')).toBeInTheDocument();
     expect(item('CEO')).toHaveAttribute('draggable', 'false');
   });
 
-  it('selects with Enter and Space but not other keys', () => {
+  it('selects by keyboard and by a click on the card, once each', async () => {
     const onSelect = vi.fn();
     renderPage(<TreeEditor nodes={nodes} onSelect={onSelect} />);
-    fireEvent.keyDown(item('CFO'), { key: 'Enter' });
-    fireEvent.keyDown(item('CTO'), { key: ' ' });
-    fireEvent.keyDown(item('CEO'), { key: 'a' });
+    screen.getByRole('button', { name: 'CFO' }).focus();
+    await userEvent.keyboard('{Enter}');
+    fireEvent.click(item('CTO'));
     expect(onSelect.mock.calls.map(([n]) => (n as TreeNode).id)).toEqual(['cfo', 'cto']);
   });
 

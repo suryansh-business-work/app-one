@@ -4,19 +4,17 @@
  * JSON in `design` so it can be opened and changed later.
  */
 import {
-  check, fileUrl, FormDialog, listQuery, moduleApi, SectionHeader, uploadFile, useApi, usePortal, withQuery,
+  fileUrl, FormDialog, FormSelect, FormText, listQuery, moduleApi, SectionHeader, uploadFile, useApi, usePortal, useSchemaForm, withQuery,
   type FileValue, type PortalRecord,
 } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import MenuItem from '@mui/material/MenuItem';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useMemo, useState } from 'react';
 import { createRecord, deleteRecord, str, updateRecord, type Page } from './api.ts';
-import { Empty, Loading, Problem, Status } from './common.tsx';
+import { choices, Empty, Loading, Problem, Status } from './common.tsx';
 import { bannerSchema, SIZES } from './schemas.ts';
 
 type Size = keyof typeof SIZES;
@@ -190,73 +188,45 @@ export function Banners({ title }: Readonly<{ title: string }>) {
 
 function Editor({ banner, media, mediaProblem, onClose, onSaved }: Readonly<{ banner: PortalRecord | null; media: Media[]; mediaProblem: Error | null; onClose: () => void; onSaved: () => void }>) {
   const { org } = usePortal();
-  const [form, setForm] = useState<Form>(banner ? fromRecord(banner) : blank);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm((f) => ({ ...f, [k]: v }));
-  const pick = (id: string) => media.find((m) => m.id === id) ?? null;
-  const url = (id: string) => {
-    const m = pick(id);
-    return m?.file ? fileUrl(org.slug, m.file.id) : null;
+  const pick = (id: string | null) => media.find((m) => m.id === id);
+  const url = (id: string | null) => {
+    const file = pick(id)?.file;
+    return file ? fileUrl(org.slug, file.id) : null;
   };
-  const picker = (key: 'background' | 'photo' | 'logo', label: string) => (
-    <TextField select label={label} value={form[key]} onChange={(e) => set(key, e.target.value)} size="small" fullWidth helperText={key === 'photo' && media.length === 0 ? 'Add pictures in the media library first.' : undefined}>
-      <MenuItem value="">None</MenuItem>
-      {form[key] && !pick(form[key]) && <MenuItem value={form[key]}>A picture no longer in the library</MenuItem>}
-      {media.map((m) => <MenuItem key={m.id} value={m.id}>{m.name}</MenuItem>)}
-    </TextField>
+  const form = useSchemaForm(bannerSchema, {
+    defaultValues: banner ? fromRecord(banner) : blank,
+    onSubmit: async ({ status, campaign, name, ...look }) => {
+      const png = await render(shown, { background: url(look.background), photo: url(look.photo), logo: url(look.logo) });
+      const image = png ? await uploadFile(org.slug, new File([png], `${name}.png`, { type: 'image/png' }), { module: 'banners', field: 'image' }) : undefined;
+      const values = { name, status, campaign, ...look, design: JSON.stringify({ version: 1, ...look, ctaText: look.ctaText ?? '' }), ...(image ? { image } : {}) };
+      if (banner) await updateRecord(org.slug, 'banners', banner, values);
+      else await createRecord(org.slug, 'banners', values);
+      onSaved();
+    },
+  });
+  const shown = form.watch();
+  const pictures = (key: 'background' | 'photo' | 'logo', label: string) => (
+    <FormSelect name={key} label={label} none="None" hint={key === 'photo' && media.length === 0 ? 'Add pictures in the media library first.' : undefined}
+      options={[...(shown[key] && !pick(shown[key]) ? [{ value: shown[key], label: 'A picture no longer in the library' }] : []), ...media.map((m) => ({ value: m.id, label: m.name }))]} />
   );
-
   return (
-    <FormDialog
-      title={banner ? `Edit ${str(banner.values.name)}` : 'New banner'}
-      submitLabel="Save banner"
-      maxWidth="lg"
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(bannerSchema, form);
-        if (!checked.ok) {
-          setErrors(checked.errors);
-          return { fields: checked.errors };
-        }
-        setErrors({});
-        const design = { version: 1, size: form.size, style: form.style, headline: form.headline.trim(), ctaText: form.ctaText.trim(), background: form.background || null, photo: form.photo || null, logo: form.logo || null };
-        const png = await render(form, { background: url(form.background), photo: url(form.photo), logo: url(form.logo) });
-        const image = png ? await uploadFile(org.slug, new File([png], `${form.name.trim()}.png`, { type: 'image/png' }), { module: 'banners', field: 'image' }) : undefined;
-        const values = {
-          name: form.name.trim(), size: form.size, style: form.style, headline: form.headline.trim(), ctaText: form.ctaText.trim() || null,
-          background: form.background || null, photo: form.photo || null, logo: form.logo || null, campaign: form.campaign || null,
-          status: form.status, design: JSON.stringify(design), ...(image ? { image } : {}),
-        };
-        if (banner) await updateRecord(org.slug, 'banners', banner, values);
-        else await createRecord(org.slug, 'banners', values);
-        onSaved();
-      }}
-    >
+    <FormDialog title={banner ? `Edit ${str(banner.values.name)}` : 'New banner'} submitLabel="Save banner" maxWidth="lg" onClose={onClose} form={form}>
       <Stack direction={{ xs: 'column', md: 'row' }} spacing={3}>
-        <Stack spacing={1.5} sx={{ flex: 1, minWidth: 260 }}>
-          <TextField label="Name" value={form.name} onChange={(e) => set('name', e.target.value)} error={!!errors.name} helperText={errors.name} size="small" required />
-          <TextField select label="Size" value={form.size} onChange={(e) => set('size', e.target.value as Size)} size="small" helperText={SIZES[form.size].hint}>
-            {Object.entries(SIZES).map(([k, s]) => <MenuItem key={k} value={k}>{s.label} {s.width}×{s.height}</MenuItem>)}
-          </TextField>
-          <TextField select label="Look" value={form.style} onChange={(e) => set('style', e.target.value as Look)} size="small">
-            {Object.entries(LOOKS).map(([k, s]) => <MenuItem key={k} value={k}>{s.label}</MenuItem>)}
-          </TextField>
-          <TextField label="Headline" value={form.headline} onChange={(e) => set('headline', e.target.value)} error={!!errors.headline} helperText={errors.headline ?? `${form.headline.length}/60`} size="small" required />
-          <TextField label="Button text" value={form.ctaText} onChange={(e) => set('ctaText', e.target.value)} error={!!errors.ctaText} helperText={errors.ctaText ?? 'Optional, such as Book now'} size="small" />
+        <Stack spacing={2} sx={{ flex: 1, minWidth: 260 }}>
+          <FormText name="name" label="Name" required />
+          <FormSelect name="size" label="Size" hint={SIZES[shown.size]!.hint} options={Object.entries(SIZES).map(([value, s]) => ({ value, label: `${s.label} ${s.width}×${s.height}` }))} />
+          <FormSelect name="style" label="Look" options={Object.entries(LOOKS).map(([value, { label }]) => ({ value, label }))} />
+          <FormText name="headline" label="Headline" hint={`${shown.headline.length}/60`} required />
+          <FormText name="ctaText" label="Button text" hint="Optional, such as Book now" />
           {mediaProblem && <Typography variant="body2" color="error">Could not load the media library: {mediaProblem.message}</Typography>}
-          {picker('background', 'Background picture')}
-          {picker('photo', 'Photo')}
-          {picker('logo', 'Logo')}
-          <TextField select label="Status" value={form.status} onChange={(e) => set('status', e.target.value)} size="small">
-            <MenuItem value="draft">Draft</MenuItem>
-            <MenuItem value="ready">Ready</MenuItem>
-            <MenuItem value="posted">Posted</MenuItem>
-          </TextField>
+          {pictures('background', 'Background picture')}
+          {pictures('photo', 'Photo')}
+          {pictures('logo', 'Logo')}
+          <FormSelect name="status" label="Status" options={choices({ draft: 'Draft', ready: 'Ready', posted: 'Posted' })} />
         </Stack>
         <Box sx={{ flex: 1, minWidth: 260 }}>
           <Typography variant="overline" color="text.secondary">Preview</Typography>
-          <Preview form={form} background={url(form.background)} photo={url(form.photo)} logo={url(form.logo)} />
+          <Preview form={shown} background={url(shown.background)} photo={url(shown.photo)} logo={url(shown.logo)} />
         </Box>
       </Stack>
     </FormDialog>

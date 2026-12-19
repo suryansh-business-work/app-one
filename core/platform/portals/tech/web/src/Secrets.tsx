@@ -2,7 +2,7 @@
  * Secrets: every password, key and token the server's deploy generated, for dashapp's platform admins. The list shows
  * names, services and fingerprints; a value is fetched only when revealed, and each reveal is logged on the server.
  */
-import { Card, formatDateTime, SectionHeader, useApi, usePortal } from '@dashapp/platform-ui';
+import { Card, formatDateTime, ScrollBox, SectionHeader, useApi, usePortal } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
@@ -73,56 +73,60 @@ function SecretsTable({ title, org }: Readonly<{ title: string; org: string }>) 
         <Card>
           {s.writtenAt && <Typography variant="body2" color="text.secondary" sx={{ px: 2, pt: 2 }}>Written by the last deploy on {formatDateTime(s.writtenAt)}.</Typography>}
           {s.secrets.length === 0 ? <Empty>No keys found.</Empty> : (
-            <Table size="small" aria-label="Server keys">
-              <TableHead>
-                <TableRow>
-                  <TableCell>Service</TableCell>
-                  <TableCell>Key</TableCell>
-                  <TableCell>Fingerprint</TableCell>
-                  <TableCell>File</TableCell>
-                  <TableCell />
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {s.secrets.map((row) => (
-                  <TableRow key={row.id}>
-                    <TableCell>{row.service}</TableCell>
-                    <TableCell>
-                      <Typography variant="body2" sx={{ fontFamily: 'monospace' }}>{row.name}</Typography>
-                      {row.note && <Typography variant="caption" color="warning.main">{row.note}</Typography>}
-                    </TableCell>
-                    <TableCell sx={{ fontFamily: 'monospace' }}>{row.fingerprint}</TableCell>
-                    <TableCell sx={{ fontFamily: 'monospace' }}>{row.source}</TableCell>
-                    <TableCell align="right">
-                      <Button size="small" onClick={() => void reveal(row)} aria-label={`Reveal ${row.name} of ${row.service}`}>Reveal</Button>
-                    </TableCell>
+            <ScrollBox label="Server keys">
+              <Table size="small" aria-label="Server keys">
+                <TableHead>
+                  <TableRow>
+                    <TableCell>Service</TableCell>
+                    <TableCell>Key</TableCell>
+                    <TableCell>Fingerprint</TableCell>
+                    <TableCell>File</TableCell>
+                    <TableCell align="right">Value</TableCell>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                </TableHead>
+                <TableBody>
+                  {s.secrets.map((row) => (
+                    <TableRow key={row.id}>
+                      <TableCell>{row.service}</TableCell>
+                      <TableCell>
+                        <Typography variant="body2" sx={{ fontFamily: 'monospace' }}>{row.name}</Typography>
+                        {row.note && <Typography variant="caption" color="warning.main">{row.note}</Typography>}
+                      </TableCell>
+                      <TableCell sx={{ fontFamily: 'monospace' }}>{row.fingerprint}</TableCell>
+                      <TableCell sx={{ fontFamily: 'monospace' }}>{row.source}</TableCell>
+                      <TableCell align="right">
+                        <Button size="small" onClick={() => void reveal(row)} aria-label={`Reveal ${row.name} of ${row.service}`}>Reveal</Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </ScrollBox>
           )}
         </Card>
       )}
       <Card title="Reveals">
         {s.reveals.length === 0 ? <Empty>No key has been revealed yet.</Empty> : (
-          <Table size="small" aria-label="Reveals">
-            <TableHead>
-              <TableRow>
-                <TableCell>When</TableCell>
-                <TableCell>Key</TableCell>
-                <TableCell>By</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {s.reveals.map((r, i) => (
-                <TableRow key={`${r.at ?? ''}-${i}`}>
-                  <TableCell>{r.at ? formatDateTime(r.at) : '—'}</TableCell>
-                  <TableCell sx={{ fontFamily: 'monospace' }}>{r.name} <Typography component="span" variant="caption" color="text.secondary">({r.source})</Typography></TableCell>
-                  <TableCell>{r.by}</TableCell>
+          <ScrollBox label="Reveals">
+            <Table size="small" aria-label="Reveals">
+              <TableHead>
+                <TableRow>
+                  <TableCell>When</TableCell>
+                  <TableCell>Key</TableCell>
+                  <TableCell>By</TableCell>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHead>
+              <TableBody>
+                {s.reveals.map((r, i) => (
+                  <TableRow key={`${r.at ?? ''}-${i}`}>
+                    <TableCell>{r.at ? formatDateTime(r.at) : '—'}</TableCell>
+                    <TableCell sx={{ fontFamily: 'monospace' }}>{r.name} <Typography component="span" variant="caption" color="text.secondary">({r.source})</Typography></TableCell>
+                    <TableCell>{r.by}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
         )}
       </Card>
       <Dialog open={shown !== null} onClose={close} fullWidth maxWidth="sm">

@@ -1,19 +1,28 @@
-//! The one Leads section (Duncit's CRM leads, ported without its per-type lists): the lead model and its form
+//! The one Leads section: the lead model and its form
 //! rules, the leads table (search, filters, sort, nearby), the lead form's routes, the forward-only status, the
 //! lead stage and dynamic field settings, the "Recalculate scores" job and the lead MCP tools.
 
+pub mod activity;
 pub mod ai;
 pub mod audience;
 mod audience_routes;
 pub mod broadcasts;
 pub mod calls;
+pub mod campaigns;
+pub mod choices;
+#[cfg(test)]
+mod choices_tests;
 pub mod comms;
 pub mod detail;
 mod detail_mcp;
 mod detail_routes;
 #[cfg(test)]
 mod detail_tests;
+pub mod form;
 pub mod import;
+pub mod inbound;
+#[cfg(test)]
+mod inbound_tests;
 pub mod insights;
 pub mod mcp;
 pub mod media;
@@ -57,6 +66,7 @@ pub fn router() -> Router<AppState> {
         .merge(detail_routes::router())
         .merge(tab_routes::router())
         .merge(reports::router())
+        .merge(activity::router())
         .merge(audience_routes::router())
         .merge(import::router())
 }
@@ -65,6 +75,7 @@ pub fn jobs() -> Vec<JobKind> {
     let mut kinds = vec![
         JobKind::new(RESCORE_JOB, rescore_step),
         JobKind::new(LOCATE_JOB, locate_step),
+        JobKind::new(choices::JOB, choices::step),
     ];
     kinds.extend(audience::jobs());
     kinds
@@ -172,7 +183,7 @@ async fn locate_step(ctx: JobCtx) -> Result<Step, String> {
         .map_err(|e| e.message)?;
     all.sort_by(|a, b| a.id.cmp(&b.id));
     let total = all.len();
-    let (list, revision) = crate::store::locations_of(&ctx.records.db, &ctx.org)
+    let (list, revision) = crate::store::locations_of(&ctx.records, &ctx.org)
         .await
         .map_err(|e| e.message)?;
     let mut ok = 0u64;

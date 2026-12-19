@@ -117,12 +117,12 @@ describe('Theme Configuration, more', () => {
     fireEvent.change(screen.getByRole('slider', { name: 'Side padding' }), { target: { value: '40' } });
     fireEvent.change(screen.getByRole('textbox', { name: 'Dark card' }), { target: { value: '#222222' } });
     await userEvent.click(screen.getByRole('button', { name: 'Save theme' }));
-    await toast('The theme is not valid.');
+    expect(await screen.findByText('The theme is not valid.')).toBeInTheDocument();
     expect(api.to(`PUT ${S}/theme`)[0]?.body).toMatchObject({ baseFontSize: 16, contentPadding: 40, darkCardColor: '#222222' });
     expect(onSaved).not.toHaveBeenCalled();
     api.set(`PUT ${S}/theme`, offline);
     await userEvent.click(screen.getByRole('button', { name: 'Save theme' }));
-    await toast('Saving failed');
+    expect(await screen.findByText('Something went wrong')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save theme' })).toBeEnabled();
   });
 
@@ -169,10 +169,10 @@ describe('Prompt Injection, more', () => {
     const box = await screen.findByRole('textbox', { name: 'Request format' });
     fireEvent.change(box, { target: { value: 'Please {{instruction}}' } });
     await userEvent.click(screen.getByRole('button', { name: 'Save prompt' }));
-    await toast('Someone else changed this prompt.');
+    expect(await screen.findByText('Someone else changed this prompt.')).toBeInTheDocument();
     api.set(`PUT ${P}/crm.email_mjml.user`, offline);
     await userEvent.click(screen.getByRole('button', { name: 'Save prompt' }));
-    await toast('Saving failed');
+    expect(await screen.findByText('Something went wrong')).toBeInTheDocument();
     expect(box).toHaveValue('Please {{instruction}}');
 
     await userEvent.click(screen.getByRole('button', { name: 'Reset to default' }));

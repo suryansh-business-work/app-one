@@ -3,18 +3,20 @@
  * as "Regarding <name>", and the body as a saved template (placeholders filled from the lead, rendered 500 ms after a
  * change, previewed in a sandboxed frame), simple text or rich text. Sending queues the email and logs it.
  */
-import { EmailStatusBadge, errorMessage, FloatingWindow, HtmlPreview, Loading, notifySuccess, Problem, RichTextEditor, useApi, usePortal } from '@dashapp/platform-ui';
+import {
+  EmailStatusBadge, errorMessage, FloatingWindow, Form, FormAutocomplete, FormField, FormSelect, FormSubmit, FormText, HtmlPreview, Loading, notifySuccess, Problem, RichTextEditor,
+  useApi, usePortal, useSchemaForm,
+} from '@dashapp/platform-ui';
 import EmailOutlined from '@mui/icons-material/EmailOutlined';
 import Alert from '@mui/material/Alert';
-import Autocomplete from '@mui/material/Autocomplete';
 import Button from '@mui/material/Button';
-import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { composeSchema } from '../../schemas.ts';
 import { composePath, renderEmail, seedValue, sendEmail, textToHtml, type ComposeOptions, type EmailMode, type Rendered } from './api.ts';
 
 /** `subject` / `body` start the window as simple text with that draft (an Ask AI email proposal). */
@@ -23,28 +25,39 @@ export type ComposeTarget = { leadId: string; leadName: string; to: string; cont
 export function ComposeWindow({ target, onClose, onSent }: Readonly<{ target: ComposeTarget; onClose: () => void; onSent: () => void }>) {
   const { org } = usePortal();
   const options = useApi<ComposeOptions>(composePath(org.slug, target.leadId));
-  const [to, setTo] = useState(target.to);
-  const [provider, setProvider] = useState('default');
-  const [subject, setSubject] = useState(target.subject ?? `Regarding ${target.leadName}`);
-  const [mode, setMode] = useState<EmailMode>(target.body === undefined ? 'template' : 'text');
-  const [templateId, setTemplateId] = useState('');
-  const [values, setValues] = useState<Record<string, string>>({});
-  const [text, setText] = useState(target.body ?? '');
-  const [rich, setRich] = useState('');
+  const form = useSchemaForm(composeSchema, {
+    defaultValues: {
+      provider: 'default',
+      to: target.to,
+      subject: target.subject ?? `Regarding ${target.leadName}`,
+      mode: (target.body === undefined ? 'template' : 'text') as EmailMode,
+      template: '',
+      values: {} as Record<string, string>,
+      text: target.body ?? '',
+      rich: '',
+    },
+    onSubmit: async ({ to, provider, subject, mode, template: picked, values, text, rich }) => {
+      const r = await sendEmail(org.slug, target.leadId, {
+        to, contactName: target.contactName, mode, subject, provider,
+        ...(mode === 'template' ? { template: picked, values, body: '' } : { body: mode === 'text' ? text : rich }),
+      });
+      notifySuccess(r.message || 'Email queued.');
+      onSent();
+      onClose();
+    },
+  });
   const [rendered, setRendered] = useState<Rendered | null>(null);
   const [rendering, setRendering] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const [sending, setSending] = useState(false);
 
   const opts = options.data;
-  const template = useMemo(() => opts?.templates.find((t) => t.id === templateId) ?? null, [opts, templateId]);
+  const { to, mode, template: templateId, values, text } = form.watch();
+  const typed = JSON.stringify(values);
+  const template = opts?.templates.find((t) => t.id === templateId);
 
   const pickTemplate = (id: string) => {
-    setTemplateId(id);
     const o = opts!;
     const t = o.templates.find((x) => x.id === id)!;
-    setValues(Object.fromEntries(t.placeholders.map((k) => [k, seedValue(k, o.variables, t.samples)])));
+    form.setValue('values', Object.fromEntries(t.placeholders.map((k) => [k, seedValue(k, o.variables, t.samples)])));
     setRendered(null);
   };
 
@@ -53,68 +66,33 @@ export function ComposeWindow({ target, onClose, onSent }: Readonly<{ target: Co
     const c = new AbortController();
     const timer = setTimeout(() => {
       setRendering(true);
-      renderEmail(org.slug, target.leadId, templateId, values, c.signal)
+      renderEmail(org.slug, target.leadId, templateId, JSON.parse(typed) as Record<string, string>, c.signal)
         .then((r) => setRendered(r))
         .catch((e: unknown) => { if (!c.signal.aborted) setRendered({ subject: '', html: '', errors: [errorMessage(e)], attachments: [] }); })
         .finally(() => { if (!c.signal.aborted) setRendering(false); });
     }, 500);
     return () => { clearTimeout(timer); c.abort(); };
-  }, [mode, templateId, values, org.slug, target.leadId]);
-
-  const send = async () => {
-    setProblem(null);
-    setFieldErrors({});
-    setSending(true);
-    try {
-      const body = mode === 'text' ? text : mode === 'rich' ? rich : '';
-      const r = await sendEmail(org.slug, target.leadId, {
-        to: to.trim(), contactName: target.contactName, mode, template: mode === 'template' ? templateId : undefined,
-        values: mode === 'template' ? values : undefined, subject: subject.trim(), body, provider,
-      });
-      notifySuccess(r.message || 'Email queued.');
-      onSent();
-      onClose();
-    } catch (e) {
-      const fields = (e as { fields?: Record<string, string> }).fields;
-      if (fields) setFieldErrors(fields);
-      setProblem(errorMessage(e));
-    } finally {
-      setSending(false);
-    }
-  };
-
-  const ready = to.trim() !== '' && (mode === 'template' ? Boolean(templateId) : mode === 'text' ? text.trim() !== '' : rich.trim() !== '');
+  }, [mode, templateId, typed, org.slug, target.leadId]);
 
   return (
     <FloatingWindow title={`Email · ${target.leadName}`} icon={<EmailOutlined fontSize="small" />} onClose={onClose} width={560} height={680}>
       {options.loading && !opts && <Loading />}
       {options.error && !opts && <Problem error={options.error} retry={options.reload} />}
       {opts && (
-        <Stack spacing={1.5} sx={{ p: 1.5 }}>
-          <TextField
-            select
-            size="small"
+        <Form form={form} spacing={1.5} sx={{ p: 1.5 }}>
+          <FormSelect
+            name="provider"
             label="Send through"
-            value={provider}
-            onChange={(e) => setProvider(e.target.value)}
             disabled={opts.providers.length === 0}
-            helperText={opts.providers.length === 0 ? 'No active providers' : undefined}
-          >
-            {opts.providers.map((p) => <MenuItem key={p.id} value={p.id}>{p.isDefault ? `${p.name} · default` : p.name}</MenuItem>)}
-          </TextField>
-          <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-            <Autocomplete
-              freeSolo
-              options={opts.to}
-              value={to}
-              onInputChange={(_, v) => setTo(v)}
-              sx={{ flexGrow: 1 }}
-              renderInput={(params) => <TextField {...params} size="small" label="To (email)" error={Boolean(fieldErrors.to)} helperText={fieldErrors.to} />}
-            />
+            hint={opts.providers.length === 0 ? 'No active providers' : undefined}
+            options={opts.providers.map((p) => ({ value: p.id, label: p.isDefault ? `${p.name} · default` : p.name }))}
+          />
+          <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }}>
+            <FormAutocomplete name="to" label="To (email)" freeSolo options={opts.to.map((address) => ({ value: address, label: address }))} />
             <EmailStatusBadge email={to.trim() || null} />
           </Stack>
-          <TextField size="small" label="Subject" value={subject} onChange={(e) => setSubject(e.target.value)} error={Boolean(fieldErrors.subject)} helperText={fieldErrors.subject} />
-          <ToggleButtonGroup exclusive size="small" value={mode} onChange={(_, v: EmailMode | null) => v && setMode(v)} aria-label="Email content type">
+          <FormText name="subject" label="Subject" />
+          <ToggleButtonGroup exclusive size="small" value={mode} onChange={(_, v: EmailMode | null) => v && form.setValue('mode', v)} aria-label="Email content type">
             <ToggleButton value="template">Template</ToggleButton>
             <ToggleButton value="text">Simple Text</ToggleButton>
             <ToggleButton value="rich">Rich Text</ToggleButton>
@@ -125,16 +103,14 @@ export function ComposeWindow({ target, onClose, onSent }: Readonly<{ target: Co
               {opts.templates.length === 0 ? (
                 <Alert severity="info">No active templates — create one under Email Templates.</Alert>
               ) : (
-                <TextField select size="small" label="Template" value={templateId} onChange={(e) => pickTemplate(e.target.value)} helperText={fieldErrors.template ?? (templateId ? undefined : 'Pick a saved template.')} error={Boolean(fieldErrors.template)}>
-                  {opts.templates.map((t) => <MenuItem key={t.id} value={t.id}>{t.name || 'Untitled template'}</MenuItem>)}
-                </TextField>
+                <FormSelect name="template" label="Template" onChange={pickTemplate} hint={templateId ? undefined : 'Pick a saved template.'} options={opts.templates.map((t) => ({ value: t.id, label: t.name || 'Untitled template' }))} />
               )}
               {template && template.placeholders.length > 0 && (
                 <Stack spacing={1}>
                   <Typography variant="subtitle2">Variable values (auto-filled from this lead — edit if needed)</Typography>
-                  {template.placeholders.map((k) => (
-                    <TextField key={k} size="small" label={k} value={values[k]!} onChange={(e) => setValues((v) => ({ ...v, [k]: e.target.value }))} />
-                  ))}
+                  <FormField<Record<string, string>> name="values">
+                    {({ value, onChange }) => template.placeholders.map((k) => <TextField key={k} size="small" label={k} value={value[k]} onChange={(e) => onChange({ ...value, [k]: e.target.value })} />)}
+                  </FormField>
                 </Stack>
               )}
               {template && template.attachments > 0 && (
@@ -146,17 +122,18 @@ export function ComposeWindow({ target, onClose, onSent }: Readonly<{ target: Co
             </Stack>
           )}
           {mode === 'text' && (
-            <TextField label="Message" multiline minRows={8} value={text} onChange={(e) => setText(e.target.value)} error={Boolean(fieldErrors.body)} helperText={fieldErrors.body ?? (text ? `Sent as: ${textToHtml(text).length} characters of HTML` : undefined)} />
+            <FormText name="text" label="Message" multiline minRows={8} hint={text ? `Sent as: ${textToHtml(text).length} characters of HTML` : undefined} />
           )}
           {mode === 'rich' && (
-            <RichTextEditor label="Message" value={rich} onChange={setRich} minHeight={200} error={Boolean(fieldErrors.body)} helperText={fieldErrors.body} />
+            <FormField<string> name="rich">
+              {({ value, onChange, error }) => <RichTextEditor label="Message" value={value} onChange={onChange} minHeight={200} error={Boolean(error)} helperText={error} />}
+            </FormField>
           )}
-          {problem && <Alert severity="error">{problem}</Alert>}
           <Stack direction="row" spacing={1} sx={{ justifyContent: 'flex-end' }}>
-            <Button onClick={onClose} disabled={sending}>Cancel</Button>
-            <Button variant="contained" onClick={() => void send()} disabled={sending || !ready}>{sending ? 'Sending…' : 'Send email'}</Button>
+            <Button onClick={onClose} disabled={form.busy}>Cancel</Button>
+            <FormSubmit color="primary" busyLabel="Sending…">Send email</FormSubmit>
           </Stack>
-        </Stack>
+        </Form>
       )}
     </FloatingWindow>
   );

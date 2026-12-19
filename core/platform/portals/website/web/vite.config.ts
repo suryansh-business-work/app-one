@@ -6,7 +6,7 @@ const api = 'http://localhost:9107';
 
 export default defineConfig({
   plugins: [react()],
-  server: { port: 10107, proxy: { '/api': api, '/health': api } },
+  server: { port: 10107, proxy: { '/api': api, '/health': api, '/media': api } },
   build: {
     outDir: 'dist',
     emptyOutDir: true,

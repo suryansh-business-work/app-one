@@ -1,12 +1,12 @@
 /**
- * The audience (Duncit CRM › User leads, without its WhatsApp Web transport): every lead as a contact a bulk send can
+ * The audience: every lead as a contact a bulk send can
  * reach. Tabs: Leads (stats, quick chips, the advanced filter with a live count and AI filter, the table with a bulk
  * bar over ticked rows or "all matching", Clean data, a contact drawer with overview, AI insight and edit), Lists
  * (by hand, saved filters, AI suggestions), Bulk sends and Safety.
  */
 import {
-  cleanFilter, COUNTRY_DIALS, describeFilterTree, emptyFilter, FilterBuilder, FormDialog, notifyError, notifySuccess, SectionHeader, sectionPath, Stat, StatusChip, UrlTabs,
-  useApi, useConfirm, useLiveCount, usePortal, type FilterFieldDef, type FilterTree,
+  cleanFilter, COUNTRY_DIALS, describeFilterTree, downloadBlob, emptyFilter, FilterBuilder, type FilterFieldDef, type FilterTree, FormDialog, FormField, FormSelect, FormText,
+  notifyError, notifySuccess, ScrollBox, SectionHeader, sectionPath, Stat, StatusChip, UrlTabs, useApi, useConfirm, useLiveCount, usePortal, useSchemaForm,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -31,14 +31,13 @@ import TableSortLabel from '@mui/material/TableSortLabel';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Empty, Loading, Problem } from '../../common.tsx';
 import {
-  aiFilter, aiLists, askInsight, bulkDelete, bulkEdit, cleanData, countAudience, deleteList, facetsPath, insightPath, listsPath, saveList, startTagging,
+  aiFilter, aiLists, askInsight, bulkDelete, bulkEdit, cleanData, countAudience, deleteList, exportAudience, facetsPath, insightPath, listsPath, saveList, startTagging,
   statsPath, tablePage, type AudienceList, type AudiencePage as Page, type AudienceRow, type AudienceStats, type BulkEdit, type Facets, type InsightAnswer,
   type Selector, type Suggestion,
 } from './api.ts';
+import { bulkEditSchema, listSchema } from '../../schemas.ts';
 import { LeadEditor } from '../LeadEditor.tsx';
 import { BulkSends, NewSend, SafetyPanel } from './BulkSends.tsx';
-
-const tags = (raw: string) => raw.split(',').map((t) => t.trim()).filter(Boolean);
 
 /** The quick chips: one rule each. */
 export const QUICK: Array<{ key: string; label: string; rule: FilterTree['rules'][number] }> = [
@@ -100,29 +99,16 @@ function FilterDrawer({ open, fields, value, onClose, onApply }: Readonly<{ open
 }
 
 function BulkEditDialog({ lists, onClose, onSubmit }: Readonly<{ lists: AudienceList[]; onClose: () => void; onSubmit: (e: BulkEdit) => Promise<void> }>) {
-  const [add, setAdd] = useState('');
-  const [remove, setRemove] = useState('');
-  const [list, setList] = useState('');
-  const [campaign, setCampaign] = useState<'' | 'exclude' | 'include'>('');
+  const form = useSchemaForm(bulkEditSchema, {
+    defaultValues: { addTags: '', removeTags: '', list: '', campaign: '' },
+    onSubmit: ({ list, ...edit }) => onSubmit({ ...edit, addLists: list ? [list] : [] }),
+  });
   return (
-    <FormDialog
-      title="Edit leads"
-      description="Empty boxes change nothing."
-      submitLabel="Apply"
-      onClose={onClose}
-      onSubmit={async () => onSubmit({ addTags: tags(add), removeTags: tags(remove), addLists: list ? [list] : [], campaign })}
-    >
-      <TextField size="small" label="Add tags" helperText="Separate tags with commas." value={add} onChange={(e) => setAdd(e.target.value)} />
-      <TextField size="small" label="Remove tags" value={remove} onChange={(e) => setRemove(e.target.value)} />
-      <TextField select size="small" label="Add to list" value={list} onChange={(e) => setList(e.target.value)}>
-        <MenuItem value="">No list</MenuItem>
-        {lists.filter((l) => l.kind === 'manual').map((l) => <MenuItem key={l.id} value={l.id}>{l.name}</MenuItem>)}
-      </TextField>
-      <TextField select size="small" label="Campaigns" value={campaign} onChange={(e) => setCampaign(e.target.value as typeof campaign)}>
-        <MenuItem value="">No change</MenuItem>
-        <MenuItem value="exclude">Leave out of campaigns</MenuItem>
-        <MenuItem value="include">Include in campaigns again</MenuItem>
-      </TextField>
+    <FormDialog title="Edit leads" description="Empty boxes change nothing." submitLabel="Apply" form={form} onClose={onClose}>
+      <FormText name="addTags" label="Add tags" hint="Separate tags with commas." />
+      <FormText name="removeTags" label="Remove tags" />
+      <FormSelect name="list" label="Add to list" none="No list" options={lists.filter((l) => l.kind === 'manual').map((l) => ({ value: l.id, label: l.name }))} />
+      <FormSelect name="campaign" label="Campaigns" none="No change" options={[{ value: 'exclude', label: 'Leave out of campaigns' }, { value: 'include', label: 'Include in campaigns again' }]} />
     </FormDialog>
   );
 }
@@ -236,6 +222,7 @@ function LeadsTab({ lists, reloadLists }: Readonly<{ lists: AudienceList[]; relo
   const sel: Selector = { filter: combined(filter, chips), list: list || null, q };
   const target: Selector = all ? sel : { ids: ticked };
   const key = JSON.stringify(sel);
+  const sorting = sort ? { sort: sort.key, dir: sort.dir } : {};
 
   useEffect(() => {
     const c = new AbortController();
@@ -314,15 +301,13 @@ function LeadsTab({ lists, reloadLists }: Readonly<{ lists: AudienceList[]; relo
             } catch (e) { notifyError((e as Error).message); }
           })()}>Send</Button>
           <Button size="small" onClick={() => void act(async () => { await startTagging(org.slug, target); return 'AI tagging started. Follow it in Jobs.'; })}>Tag with AI</Button>
-          <Button size="small" onClick={() => {
-            const csv = ['Name,Phone,Email,City,Stage', ...rows.filter((r) => all || ticked.includes(r.id)).map((r) => [r.name, r.phone ?? '', r.email ?? '', r.city ?? '', r.stageName].map((v) => `"${String(v).replaceAll('"', '""')}"`).join(','))].join('\n');
-            const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
-            const link = document.createElement('a');
-            link.href = url;
-            link.download = 'audience.csv';
-            link.click();
-            URL.revokeObjectURL(url);
-          }}>Export</Button>
+          <Button size="small" onClick={() => void (async () => {
+            try {
+              const file = await exportAudience(org.slug, { ...target, ...sorting });
+              downloadBlob(new Blob([file.csv], { type: 'text/csv' }), 'audience.csv');
+              notifySuccess(`Exported ${file.total} leads.`);
+            } catch (e) { notifyError((e as Error).message); }
+          })()}>Export</Button>
           {manager && <Button size="small" color="error" onClick={() => void (async () => {
             if (!(await confirm({ title: `Delete ${picked} leads?`, message: 'They go to the bin and can be restored.', confirmLabel: 'Delete', destructive: true }))) return;
             await act(async () => `Deleted ${(await bulkDelete(org.slug, target)).deleted} leads.`);
@@ -335,51 +320,53 @@ function LeadsTab({ lists, reloadLists }: Readonly<{ lists: AudienceList[]; relo
       {data && rows.length === 0 && <Empty>No leads match.</Empty>}
       {rows.length > 0 && (
         <>
-          <Table size="small" aria-label="Audience">
-            <TableHead>
-              <TableRow>
-                <TableCell padding="checkbox">
-                  <Checkbox
-                    slotProps={{ input: { 'aria-label': 'Select this page' } }}
-                    checked={all || rows.every((r) => ticked.includes(r.id))}
-                    onChange={(e) => { setAll(false); setTicked(e.target.checked ? rows.map((r) => r.id) : []); }}
-                  />
-                </TableCell>
-                <TableCell>{head('name', 'Name')}</TableCell><TableCell>Phone</TableCell><TableCell>Country</TableCell><TableCell>{head('stage', 'Stage')}</TableCell><TableCell>{head('city', 'City')}</TableCell>
-                <TableCell>Area</TableCell><TableCell>Type</TableCell><TableCell>Tags</TableCell><TableCell>AI tags</TableCell><TableCell>Left out</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {rows.map((r, i) => (
-                <TableRow key={r.id} hover>
+          <ScrollBox label="Audience">
+            <Table size="small" aria-label="Audience">
+              <TableHead>
+                <TableRow>
                   <TableCell padding="checkbox">
                     <Checkbox
-                      slotProps={{ input: { 'aria-label': `Select ${r.name}` } }}
-                      checked={all || ticked.includes(r.id)}
-                      onChange={() => undefined}
-                      onClick={(e) => {
-                        const on = (e.target as HTMLInputElement).checked;
-                        const span = e.shiftKey && last !== null ? rows.slice(Math.min(last, i), Math.max(last, i) + 1).map((x) => x.id) : [r.id];
-                        setAll(false);
-                        setLast(i);
-                        setTicked((t) => (on ? [...new Set([...t, ...span])] : t.filter((x) => !span.includes(x))));
-                      }}
+                      slotProps={{ input: { 'aria-label': 'Select this page' } }}
+                      checked={all || rows.every((r) => ticked.includes(r.id))}
+                      onChange={(e) => { setAll(false); setTicked(e.target.checked ? rows.map((r) => r.id) : []); }}
                     />
                   </TableCell>
-                  <TableCell><Button size="small" onClick={() => setOpen(r)}>{r.name}</Button></TableCell>
-                  <TableCell>{r.whatsapp ?? r.phone ?? '—'}</TableCell>
-                  <TableCell>{countryOf(r.whatsapp ?? r.phone) ?? '—'}</TableCell>
-                  <TableCell>{r.stageName}</TableCell>
-                  <TableCell>{r.city ?? '—'}</TableCell>
-                  <TableCell>{r.area ?? '—'}</TableCell>
-                  <TableCell>{r.leadType ?? '—'}</TableCell>
-                  <TableCell>{r.tags.join(', ')}</TableCell>
-                  <TableCell>{r.aiTags.length ? <Stack direction="row" sx={{ gap: 0.5, flexWrap: 'wrap' }}>{r.aiTags.map((t) => <Chip key={t} size="small" variant="outlined" label={t} />)}</Stack> : ''}</TableCell>
-                  <TableCell>{r.leftOut ? 'Yes' : ''}{r.replied ? ' Replied' : ''}</TableCell>
+                  <TableCell>{head('name', 'Name')}</TableCell><TableCell>Phone</TableCell><TableCell>Country</TableCell><TableCell>{head('stage', 'Stage')}</TableCell><TableCell>{head('city', 'City')}</TableCell>
+                  <TableCell>Area</TableCell><TableCell>Type</TableCell><TableCell>Tags</TableCell><TableCell>AI tags</TableCell><TableCell>Left out</TableCell>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHead>
+              <TableBody>
+                {rows.map((r, i) => (
+                  <TableRow key={r.id} hover>
+                    <TableCell padding="checkbox">
+                      <Checkbox
+                        slotProps={{ input: { 'aria-label': `Select ${r.name}` } }}
+                        checked={all || ticked.includes(r.id)}
+                        onChange={() => undefined}
+                        onClick={(e) => {
+                          const on = (e.target as HTMLInputElement).checked;
+                          const span = e.shiftKey && last !== null ? rows.slice(Math.min(last, i), Math.max(last, i) + 1).map((x) => x.id) : [r.id];
+                          setAll(false);
+                          setLast(i);
+                          setTicked((t) => (on ? [...new Set([...t, ...span])] : t.filter((x) => !span.includes(x))));
+                        }}
+                      />
+                    </TableCell>
+                    <TableCell><Button size="small" onClick={() => setOpen(r)}>{r.name}</Button></TableCell>
+                    <TableCell>{r.whatsapp ?? r.phone ?? '—'}</TableCell>
+                    <TableCell>{countryOf(r.whatsapp ?? r.phone) ?? '—'}</TableCell>
+                    <TableCell>{r.stageName}</TableCell>
+                    <TableCell>{r.city ?? '—'}</TableCell>
+                    <TableCell>{r.area ?? '—'}</TableCell>
+                    <TableCell>{r.leadType ?? '—'}</TableCell>
+                    <TableCell>{r.tags.join(', ')}</TableCell>
+                    <TableCell>{r.aiTags.length ? <Stack direction="row" sx={{ gap: 0.5, flexWrap: 'wrap' }}>{r.aiTags.map((t) => <Chip key={t} size="small" variant="outlined" label={t} />)}</Stack> : ''}</TableCell>
+                    <TableCell>{r.leftOut ? 'Yes' : ''}{r.replied ? ' Replied' : ''}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
           <TablePagination component="div" count={data!.total} page={page} rowsPerPage={size} rowsPerPageOptions={[10, 25, 50, 100]} onPageChange={(_, p) => setPage(p)} onRowsPerPageChange={(e) => { setSize(Number(e.target.value)); setPage(0); }} />
         </>
       )}
@@ -396,35 +383,34 @@ function LeadsTab({ lists, reloadLists }: Readonly<{ lists: AudienceList[]; relo
   );
 }
 
-function ListDialog({ fields, initial, onClose, onSaved }: Readonly<{ fields: FilterFieldDef[]; initial: Partial<AudienceList> | null; onClose: () => void; onSaved: () => void }>) {
+function ListDialog({ fields, initial, onClose, onSaved }: Readonly<{ fields: FilterFieldDef[]; initial: Partial<AudienceList>; onClose: () => void; onSaved: () => void }>) {
   const { org } = usePortal();
-  const [name, setName] = useState(initial?.name ?? '');
-  const [description, setDescription] = useState(initial?.description ?? '');
-  const [kind, setKind] = useState<string>(initial?.kind ?? 'filter');
-  const [filter, setFilter] = useState<FilterTree>(initial?.filter ?? emptyFilter());
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(listSchema, {
+    defaultValues: { name: initial.name ?? '', description: initial.description ?? '', kind: initial.kind ?? 'filter', filter: initial.filter ?? emptyFilter() },
+    onSubmit: async ({ filter, ...list }) => {
+      await saveList(org.slug, initial.id ?? null, { ...list, filter: list.kind === 'manual' ? null : cleanFilter(filter, fields) });
+      onSaved();
+    },
+  });
+  const kind = form.watch('kind');
   return (
-    <FormDialog
-      title={initial?.id ? 'Edit list' : 'New list'}
-      submitLabel="Save list"
-      maxWidth="md"
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        if (!name.trim()) return { fields: { name: 'Give the list a name.' } };
-        await saveList(org.slug, initial?.id ?? null, { name: name.trim(), description, kind, filter: kind === 'manual' ? null : cleanFilter(filter, fields) });
-        onSaved();
-      }}
-    >
-      <TextField size="small" label="Name" value={name} onChange={(e) => setName(e.target.value)} error={!!errors.name} helperText={errors.name} />
-      <TextField size="small" label="Description" value={description} onChange={(e) => setDescription(e.target.value)} />
-      <TextField select size="small" label="Kind" value={kind} onChange={(e) => setKind(e.target.value)}>
-        <MenuItem value="filter">Saved filter</MenuItem>
-        <MenuItem value="manual">By hand (add leads from the Leads tab)</MenuItem>
-        {kind === 'ai' && <MenuItem value="ai">Suggested by AI</MenuItem>}
-      </TextField>
-      {kind !== 'manual' && <FilterBuilder fields={fields} value={filter} onChange={setFilter} />}
-      {errors.filter && <Typography color="error">{errors.filter}</Typography>}
+    <FormDialog title={initial.id ? 'Edit list' : 'New list'} submitLabel="Save list" maxWidth="md" form={form} onClose={onClose}>
+      <FormText name="name" label="Name" />
+      <FormText name="description" label="Description" />
+      <FormSelect
+        name="kind" label="Kind"
+        options={[{ value: 'filter', label: 'Saved filter' }, { value: 'manual', label: 'By hand (add leads from the Leads tab)' }, ...(kind === 'ai' ? [{ value: 'ai', label: 'Suggested by AI' }] : [])]}
+      />
+      {kind !== 'manual' && (
+        <FormField<FilterTree> name="filter">
+          {({ value, onChange, error }) => (
+            <>
+              <FilterBuilder fields={fields} value={value} onChange={onChange} />
+              {error && <Typography color="error">{error}</Typography>}
+            </>
+          )}
+        </FormField>
+      )}
     </FormDialog>
   );
 }
@@ -461,26 +447,28 @@ function ListsTab({ lists, loading, error, reload }: Readonly<{ lists: AudienceL
       {loading && lists.length === 0 && <Loading />}
       {!loading && lists.length === 0 && <Empty>No lists yet.</Empty>}
       {lists.length > 0 && (
-        <Table size="small" aria-label="Lists">
-          <TableHead><TableRow><TableCell>List</TableCell><TableCell>Kind</TableCell><TableCell align="right">Leads</TableCell><TableCell align="right">Reachable</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
-          <TableBody>
-            {lists.map((l) => (
-              <TableRow key={l.id}>
-                <TableCell>{l.name}{l.description && <Typography variant="caption" sx={{ display: "block" }} color="text.secondary">{l.description}</Typography>}</TableCell>
-                <TableCell>{l.kind === 'manual' ? 'By hand' : l.kind === 'ai' ? 'AI' : 'Saved filter'}</TableCell>
-                <TableCell align="right">{l.count}</TableCell>
-                <TableCell align="right">{l.sendable}</TableCell>
-                <TableCell align="right">
-                  <Button size="small" onClick={() => setEditing(l)}>Edit</Button>
-                  <Button size="small" color="error" onClick={() => void (async () => {
-                    if (!(await confirm({ title: `Delete “${l.name}”?`, message: 'The leads stay; only the list goes.', confirmLabel: 'Delete', destructive: true }))) return;
-                    try { await deleteList(org.slug, l.id); notifySuccess('List deleted.'); reload(); } catch (e) { notifyError((e as Error).message); }
-                  })()}>Delete</Button>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+        <ScrollBox label="Lists">
+          <Table size="small" aria-label="Lists">
+            <TableHead><TableRow><TableCell>List</TableCell><TableCell>Kind</TableCell><TableCell align="right">Leads</TableCell><TableCell align="right">Reachable</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
+            <TableBody>
+              {lists.map((l) => (
+                <TableRow key={l.id}>
+                  <TableCell>{l.name}{l.description && <Typography variant="caption" sx={{ display: "block" }} color="text.secondary">{l.description}</Typography>}</TableCell>
+                  <TableCell>{l.kind === 'manual' ? 'By hand' : l.kind === 'ai' ? 'AI' : 'Saved filter'}</TableCell>
+                  <TableCell align="right">{l.count}</TableCell>
+                  <TableCell align="right">{l.sendable}</TableCell>
+                  <TableCell align="right">
+                    <Button size="small" onClick={() => setEditing(l)}>Edit</Button>
+                    <Button size="small" color="error" onClick={() => void (async () => {
+                      if (!(await confirm({ title: `Delete “${l.name}”?`, message: 'The leads stay; only the list goes.', confirmLabel: 'Delete', destructive: true }))) return;
+                      try { await deleteList(org.slug, l.id); notifySuccess('List deleted.'); reload(); } catch (e) { notifyError((e as Error).message); }
+                    })()}>Delete</Button>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </ScrollBox>
       )}
       {editing && <ListDialog fields={fields} initial={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); setSuggestions(null); notifySuccess('List saved.'); reload(); }} />}
     </Stack>

@@ -4,8 +4,9 @@
 //! Portals never hold provider keys. A call goes the way every outgoing message goes: the portal queues an
 //! `<portal>.ai-requests.created` event (record-shaped, `values.channel = "ai"`), the Integrations portal runs it on
 //! the organization's default AI connection and records a delivery whose `source` is
-//! `<portal>.ai-requests:<request id>`; the portal reads the answer from that delivery's
-//! `integrations.deliveries.created` / `.updated` event (`values.answer`, or `values.error` with status `failed`).
+//! `<portal>.ai-requests:<request id>`; the portal reads the answer from the `integrations.ai-answers.created` event
+//! with the same `source` (`values.answer`, or `values.error` with status `failed`). The answer itself is not kept
+//! in Integrations: its delivery only says which model answered, for whom and how many tokens it took.
 //! See README "AI requests (contract for Integrations)".
 //!
 //! ```ignore
@@ -29,6 +30,8 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use futures::TryStreamExt;
 use mongodb::IndexModel;
 use mongodb::bson::{Bson, DateTime, Document, doc};
@@ -48,7 +51,12 @@ pub const REQUESTS: &str = "_ai_requests";
 pub const CONTENT_MAX: usize = 20_000;
 /// The default UTC offset of usage periods: India (UTC+5:30).
 pub const DEFAULT_OFFSET: i32 = 330;
+/// The most pictures one question holds, and their size together.
+pub const IMAGES_MAX: usize = 4;
+pub const IMAGE_BYTES_MAX: usize = 3 * 1024 * 1024;
 const POLL: Duration = Duration::from_millis(250);
+/// How an Integrations portal that does not know the `ask` of a request refuses it (see [`AiAsk::wants`]).
+const EMPTY: &str = "The question is empty.";
 const ORG_TOTAL: &str = "*";
 
 /// Who a prompt speaks as.
@@ -327,6 +335,8 @@ pub struct AiAsk {
     by: Option<String>,
     schema: Option<Value>,
     max_tokens: Option<u32>,
+    model: Option<String>,
+    images: Vec<Vec<u8>>,
 }
 
 impl AiAsk {
@@ -372,6 +382,58 @@ impl AiAsk {
     pub fn max_tokens(mut self, n: u32) -> Self {
         self.max_tokens = Some(n);
         self
+    }
+
+    /// The model a person picked for this one question ("" leaves the choice to the prompt and the connection).
+    /// Integrations checks that the organization's AI connection offers it, and refuses the question otherwise.
+    pub fn model(mut self, model: &str) -> Self {
+        self.model = Some(model.trim().to_owned()).filter(|m| !m.is_empty());
+        self
+    }
+
+    /// A picture the question is about: PNG, JPEG or WebP, told by its bytes. At most [`IMAGES_MAX`] of them and
+    /// [`IMAGE_BYTES_MAX`] together.
+    pub fn image(mut self, bytes: Vec<u8>) -> Self {
+        self.images.push(bytes);
+        self
+    }
+
+    /// The part of the request that a question with a picked model or pictures adds, with the text of the question in
+    /// it. The request's own `prompt` stays empty then: an Integrations portal that does not know this part refuses the
+    /// question at once, where it would otherwise ask another model, or answer without having seen the pictures.
+    fn wants(&self, prompt: &str) -> ApiResult<Option<Value>> {
+        if self.model.is_none() && self.images.is_empty() {
+            return Ok(None);
+        }
+        let bad = |why: String| Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, why));
+        if self
+            .model
+            .as_ref()
+            .is_some_and(|m| m.chars().count() > 100 || m.chars().any(char::is_control))
+        {
+            return bad("Choose a model from the list.".into());
+        }
+        if self.images.len() > IMAGES_MAX {
+            return bad(format!("Use at most {IMAGES_MAX} pictures."));
+        }
+        if self.images.iter().map(Vec::len).sum::<usize>() > IMAGE_BYTES_MAX {
+            let mb = IMAGE_BYTES_MAX / 1024 / 1024;
+            return bad(format!(
+                "The pictures are too large: use at most {mb} MB together."
+            ));
+        }
+        let mut images = Vec::new();
+        for bytes in &self.images {
+            match crate::files::sniff(bytes, "picture") {
+                Some(mime @ ("image/png" | "image/jpeg" | "image/webp")) => {
+                    images.push(json!({ "mime": mime, "data": STANDARD.encode(bytes) }));
+                }
+                _ => return bad("Use PNG, JPEG or WebP pictures.".into()),
+            }
+        }
+        Ok(Some(
+            json!({ "prompt": prompt, "model": self.model, "images": images }),
+        ))
     }
 }
 
@@ -766,6 +828,8 @@ impl Ai<'_> {
             })
             .unwrap_or_default()
             .to_owned();
+        let wants = ask.wants(&prompt)?;
+        let extended = wants.is_some();
         let settings = self.admit(org, &ask).await?;
         let id = uuid::Uuid::new_v4().simple().to_string();
         let portal = &self.records.def.id;
@@ -778,18 +842,21 @@ impl Ai<'_> {
             })
             .await?;
         let actor = ask.by.clone().unwrap_or_else(|| format!("ai@{portal}"));
-        let values = json!({
+        let mut values = json!({
             "status": "queued",
             "channel": "ai",
             "feature": ask.prompt,
             "system": system_text,
-            "prompt": prompt,
+            "prompt": if extended { "" } else { &prompt },
             "responseFormat": if ask.schema.is_some() { "json_schema" } else { "text" },
             "schema": ask.schema.as_ref().map(Value::to_string),
             "model": model,
             "maxTokens": ask.max_tokens,
             "person": ask.by,
         });
+        if let Some(wants) = wants {
+            values["ask"] = wants;
+        }
         let ev = Envelope::new(
             &format!("{portal}.ai-requests.created"),
             portal,
@@ -819,6 +886,12 @@ impl Ai<'_> {
                 }
                 "failed" => {
                     let why = row.get_str("error").unwrap_or("The AI call failed.");
+                    if extended && why == EMPTY {
+                        return Err(ApiError::new(
+                            StatusCode::NOT_IMPLEMENTED,
+                            "Questions with pictures or a model of your choice are not available yet.",
+                        ));
+                    }
                     return Err(ApiError::new(
                         StatusCode::BAD_GATEWAY,
                         format!("The AI call failed: {why}"),
@@ -923,6 +996,7 @@ pub(crate) fn bindings(records: &Records) -> Vec<String> {
         return Vec::new();
     }
     vec![
+        "integrations.ai-answers.created".into(),
         "integrations.deliveries.created".into(),
         "integrations.deliveries.updated".into(),
     ]
@@ -930,7 +1004,9 @@ pub(crate) fn bindings(records: &Records) -> Vec<String> {
 
 /// Stores an answer (or failure) from Integrations for one of this portal's requests.
 pub(crate) async fn on_event(records: &Records, ev: &Envelope) -> Result<(), String> {
-    if ev.source != "integrations" || !ev.kind.starts_with("integrations.deliveries.") {
+    let answers = ev.kind == "integrations.ai-answers.created"
+        || ev.kind.starts_with("integrations.deliveries.");
+    if ev.source != "integrations" || !answers {
         return Ok(());
     }
     let prefix = format!("{}.ai-requests:", records.def.id);
@@ -1394,6 +1470,34 @@ mod tests {
         );
         assert_eq!(extract_json("[1,2]"), Some(json!([1, 2])));
         assert_eq!(extract_json("no json here"), None);
+    }
+
+    #[test]
+    fn checks_the_pictures_and_the_model_of_a_question() {
+        let png = b"\x89PNG\r\n\x1a\n....".to_vec();
+        let ask = || AiAsk::new("score.user");
+        assert_eq!(ask().model("  ").wants("Hi").unwrap(), None);
+        let full = ask().model(" big-1 ").image(png.clone()).wants("Hi");
+        let data = STANDARD.encode(&png);
+        assert_eq!(
+            full.unwrap().unwrap(),
+            json!({ "prompt": "Hi", "model": "big-1", "images": [{ "mime": "image/png", "data": data }] })
+        );
+        let many = (0..=IMAGES_MAX).fold(ask(), |a, _| a.image(png.clone()));
+        let mut large = png.clone();
+        large.resize(IMAGE_BYTES_MAX + 1, 0);
+        for (bad, why) in [
+            (ask().model(&"x".repeat(101)), "from the list"),
+            (ask().model("a\nb"), "from the list"),
+            (many, "at most 4 pictures"),
+            (ask().image(large), "at most 3 MB"),
+            (ask().image(b"GIF89a......".to_vec()), "PNG, JPEG or WebP"),
+            (ask().image(b"<svg/>".to_vec()), "PNG, JPEG or WebP"),
+        ] {
+            let e = bad.wants("Hi").unwrap_err();
+            assert_eq!(e.status, StatusCode::UNPROCESSABLE_ENTITY);
+            assert!(e.message.contains(why), "{}", e.message);
+        }
     }
 
     #[derive(Deserialize, JsonSchema)]

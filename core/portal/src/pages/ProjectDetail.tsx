@@ -1,9 +1,10 @@
 import ArrowBack from '@mui/icons-material/ArrowBack';
 import DeleteOutline from '@mui/icons-material/DeleteOutlineOutlined';
-import { Alert, Box, Button, Skeleton, Stack, Tab, Tabs, Typography } from '@mui/material';
+import { Alert, Box, Button, Skeleton, Tab, Tabs } from '@mui/material';
 import { useCallback, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { portalPath } from '../../server/portals/registry.ts';
+import { Page } from '../components/Page.tsx';
 import { DeleteProjectDialog } from '../components/project/DeleteProjectDialog.tsx';
 import { ReleaseTab } from '../components/release/ReleaseTab.tsx';
 import type { ProjectConfig } from '../../server/projectConfig.ts';
@@ -43,19 +44,18 @@ export function ProjectDetailPage() {
   const { project } = data;
 
   return (
-    <Stack spacing={2}>
-      <Box><Button component={Link} to="/projects" startIcon={<ArrowBack />}>Projects</Button></Box>
-      <Stack direction="row" spacing={2} sx={{ alignItems: 'center', flexWrap: 'wrap', gap: 1.5 }}>
-        <Typography variant="h4" component="h2">{project.displayName}</Typography>
-        <StatusChip status={project.status} />
-        <Box sx={{ flexGrow: 1 }} />
+    <Page
+      width="wide" title={project.displayName} badge={<StatusChip status={project.status} />}
+      back={<Button component={Link} to="/projects" startIcon={<ArrowBack />} sx={{ ml: -1 }}>Projects</Button>}
+      description={<Box component="span" sx={{ fontFamily: monoFont, fontSize: 13 }}>{project.projectDir}</Box>}
+      actions={<>
         {project.status === 'running' && <Button color="error" variant="outlined" onClick={() => void cancel()}>Cancel run</Button>}
         {project.status !== 'running' && (
           <Button color="error" variant="outlined" startIcon={<DeleteOutline />} onClick={() => setDeleting(true)}>Delete</Button>
         )}
         {project.projectExists && <Button variant="contained" href={vscodeUrl(project.projectDir)}>Open in VS Code</Button>}
-      </Stack>
-      <Typography color="text.secondary" sx={{ fontFamily: monoFont, fontSize: 12 }}>{project.projectDir}</Typography>
+      </>}
+    >
       <DeleteProjectDialog
         project={deleting ? project : null}
         onClose={() => setDeleting(false)}
@@ -76,6 +76,6 @@ export function ProjectDetailPage() {
       <Box sx={{ display: tab === 'log' ? 'block' : 'none' }}>
         <RunLog id={id} onStatus={onStatus} />
       </Box>
-    </Stack>
+    </Page>
   );
 }

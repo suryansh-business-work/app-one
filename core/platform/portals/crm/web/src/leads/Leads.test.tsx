@@ -1,11 +1,13 @@
+import { FormScope, useSchemaForm } from '@dashapp/platform-ui';
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CustomField } from '../api.ts';
-import { CRM, definition, member, pick, stages } from '../fixtures.ts';
+import { CRM, definition, member, pick, stages, everyGroup } from '../fixtures.ts';
 import type { FormMeta, LeadPage, LeadRow } from './api.ts';
 import { DynamicFieldsRenderer, DynamicValuesView, shownValue, valueText } from './DynamicFields.tsx';
+import { blankLead, formOf, leadSchema } from './model.ts';
 import { LeadsPage, routeOf } from './LeadsPage.tsx';
 import { firstMobile } from './LeadList.tsx';
 import { resultText } from './Nearby.tsx';
@@ -21,13 +23,14 @@ const row = (over: Partial<LeadRow> & { values?: Record<string, unknown> } = {})
   values: { name: 'Blue Cafe', leadType: 'business', city: 'Lucknow', pipelineStage: 'new', priority: 'medium', email: 'hello@blue.in', contacts: JSON.stringify([{ phone: '+91 98765 43210' }]), ...over.values },
 });
 const page = (items: LeadRow[], extra: Partial<LeadPage> = {}): LeadPage => ({ items, total: items.length, page: 1, pageSize: 25, unlocated: null, lowQuality: 50, ...extra });
-const stagesAnswer = { stages, revision: 1, counts: {}, canManage: true };
+const stagesAnswer = { stages };
 
-const seats: CustomField = { key: 'seats', label: 'Seats', kind: 'number', options: [], multi: false, placeholder: '', defaultValue: '20', hint: 'Indoor seats', leadTypes: [], required: false, active: true };
+const seats: CustomField = { key: 'seats', label: 'Seats', kind: 'number', options: [], optionList: '', multi: false, placeholder: '', defaultValue: '20', hint: 'Indoor seats', leadTypes: [], required: false, active: true };
 const meta = (over: Partial<FormMeta> = {}): FormMeta => ({
   lead: null,
   stages: stages.map((s, i) => ({ ...s, allowed: i >= 0 })),
-  fields: [seats],
+  stagesByType: {},
+  groups: everyGroup, fields: [seats],
   options: {
     leadTypes: [{ value: 'business', label: 'Business' }, { value: 'creator', label: 'Creator' }], priorities: [{ value: 'low', label: 'Low' }, { value: 'medium', label: 'Medium' }, { value: 'high', label: 'High' }],
     sources: [{ value: 'website', label: 'Website' }], platforms: [{ value: 'instagram', label: 'Instagram' }], lostReasons: [], collaborationTypes: [{ value: 'Paid', label: 'Paid' }],
@@ -50,7 +53,7 @@ describe('Leads section routes', () => {
   });
 
   it('shows not found for an unknown address and goes back', async () => {
-    mockApi({ ...views, [`GET ${CRM}/settings/stages`]: stagesAnswer, [`GET ${CRM}/leads`]: page([]) });
+    mockApi({ ...views, [`GET ${CRM}/settings/stages/all`]: stagesAnswer, [`GET ${CRM}/leads`]: page([]) });
     renderPage(<LeadsPage title="Leads" />, { session: member, definition, path: `${BASE}/l1/x/y` });
     expect(screen.getByRole('heading', { name: 'Page not found' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Back to leads' }));
@@ -70,7 +73,7 @@ describe('Leads table', () => {
   it('lists leads with duplicates, scores and low-quality rows, and searches on the server', async () => {
     const api = mockApi({
       ...views,
-      [`GET ${CRM}/settings/stages`]: stagesAnswer,
+      [`GET ${CRM}/settings/stages/all`]: stagesAnswer,
       [`POST ${CRM}/email-statuses`]: { statuses: { 'hello@blue.in': { status: 'verified' } } },
       [`GET ${CRM}/leads`]: page([
         row({ isDuplicate: true, quality: { score: 30, maxScore: 100, classification: 'cold', classificationLabel: 'Cold', qualification: 'not-qualified', verification: 'unverified', failedGates: [], factors: [{ label: 'Contact', points: 10, max: 30 }] } }),
@@ -94,7 +97,7 @@ describe('Leads table', () => {
   it('deletes a lead after asking, then reloads', async () => {
     const api = mockApi({
       ...views,
-      [`GET ${CRM}/settings/stages`]: stagesAnswer,
+      [`GET ${CRM}/settings/stages/all`]: stagesAnswer,
       [`POST ${CRM}/email-statuses`]: { statuses: {} },
       [`GET ${CRM}/leads`]: page([row()]),
       [`DELETE ${CRM}/leads/l1/form`]: { status: 204 },
@@ -112,7 +115,7 @@ describe('Leads table', () => {
   it('starts recalculating every score after asking', async () => {
     const api = mockApi({
       ...views,
-      [`GET ${CRM}/settings/stages`]: stagesAnswer,
+      [`GET ${CRM}/settings/stages/all`]: stagesAnswer,
       [`GET ${CRM}/leads`]: page([]),
       [`POST ${CRM}/leads/rescore`]: { id: 'j1', kind: 'lead-rescore', status: 'running' },
     });
@@ -127,7 +130,7 @@ describe('Leads table', () => {
   it('finds leads near a city and clears the search', async () => {
     const api = mockApi({
       ...views,
-      [`GET ${CRM}/settings/stages`]: stagesAnswer,
+      [`GET ${CRM}/settings/stages/all`]: stagesAnswer,
       [`GET ${CRM}/places`]: { items: [{ name: 'Lucknow', lat: 26.85, lng: 80.95 }] },
       [`POST ${CRM}/email-statuses`]: { statuses: {} },
       [`GET ${CRM}/leads`]: (c: { query: URLSearchParams }) => (c.query.get('city') || c.query.get('lat') ? page([row({ distanceKm: 2.34, geoPrecision: 'city' })], { unlocated: 2 }) : page([])),
@@ -153,7 +156,7 @@ describe('Leads table', () => {
   });
 
   it('says when the browser cannot share its location', async () => {
-    mockApi({ ...views, [`GET ${CRM}/settings/stages`]: stagesAnswer, [`GET ${CRM}/places`]: { items: [] }, [`GET ${CRM}/leads`]: page([]) });
+    mockApi({ ...views, [`GET ${CRM}/settings/stages/all`]: stagesAnswer, [`GET ${CRM}/places`]: { items: [] }, [`GET ${CRM}/leads`]: page([]) });
     vi.stubGlobal('navigator', { ...navigator, geolocation: { getCurrentPosition: (_ok: unknown, fail: (e: { code: number }) => void) => fail({ code: 1 }) } });
     renderPage(<LeadsPage title="Leads" />, { session: member, definition, path: BASE });
     await userEvent.click(await screen.findByRole('button', { name: 'Nearby' }));
@@ -210,10 +213,13 @@ describe('Lead form', () => {
     expect(screen.getByText('Contact 2')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Add link' }));
     await userEvent.type(screen.getAllByLabelText('Name').at(-1)!, 'Blog');
+    expect(screen.queryByText('Add the link for this name')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findAllByText('Add the link for this name')).not.toHaveLength(0);
     await userEvent.type(screen.getByLabelText('URL'), 'https://blue.in/blog');
     await userEvent.click(screen.getByRole('button', { name: 'Add service' }));
     await pick('Service', 'Other');
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findAllByText('Enter a custom service name')).not.toHaveLength(0);
     await userEvent.type(screen.getByLabelText('Custom service name'), 'Pottery');
     await userEvent.type(screen.getAllByRole('textbox', { name: 'Mobile' })[0]!, '98765 43210');
@@ -251,6 +257,19 @@ describe('Lead form', () => {
   });
 });
 
+/** The fields inside a form; `seen` is what it holds. */
+let seen: Record<string, unknown> = {};
+function Fields({ fields, values, wrong }: Readonly<{ fields: CustomField[]; values: Record<string, unknown>; wrong?: string }>) {
+  const form = useSchemaForm(leadSchema(), { defaultValues: formOf({ ...blankLead(), customValues: values }) });
+  seen = form.watch('custom');
+  return (
+    <FormScope value={form}>
+      <DynamicFieldsRenderer fields={fields} leadType="business" />
+      {wrong && <button type="button" onClick={() => form.setError('custom.seats', { message: wrong })}>Refuse</button>}
+    </FormScope>
+  );
+}
+
 describe('Dynamic fields on a lead', () => {
   const fields: CustomField[] = [
     seats,
@@ -262,29 +281,29 @@ describe('Dynamic fields on a lead', () => {
   ];
 
   it('shows defaults until changed and sends the new values', async () => {
-    const onChange = vi.fn();
-    renderPage(<DynamicFieldsRenderer fields={fields} leadType="business" values={{}} onChange={onChange} errors={{ 'custom.seats': 'Enter a number' }} />);
+    renderPage(<Fields fields={fields} values={{}} wrong="Enter a number" />);
+    await userEvent.click(screen.getByRole('button', { name: 'Refuse' }));
     expect(screen.getByLabelText('Seats')).toHaveValue(20);
     expect(screen.getByText('Enter a number')).toBeInTheDocument();
     expect(screen.getByText('Calm')).toBeInTheDocument();
     expect(screen.queryByLabelText('Code')).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('checkbox', { name: 'Pets allowed' }));
-    expect(onChange).toHaveBeenLastCalledWith({ pets: true });
+    expect(seen).toMatchObject({ pets: true });
     fireEvent.change(screen.getByLabelText('Opened'), { target: { value: '2026-01-02' } });
-    expect(onChange).toHaveBeenLastCalledWith({ opened: '2026-01-02' });
+    expect(seen).toMatchObject({ opened: '2026-01-02' });
     await userEvent.type(screen.getByLabelText('About'), 'x');
-    expect(onChange).toHaveBeenLastCalledWith({ about: 'x' });
+    expect(seen).toMatchObject({ about: 'x' });
     fireEvent.change(screen.getByLabelText('Seats'), { target: { value: '' } });
-    expect(onChange).toHaveBeenLastCalledWith({ seats: null });
+    expect(seen).toMatchObject({ seats: null });
   });
 
   it('says when a type has no fields, and reads values', () => {
-    renderPage(<DynamicFieldsRenderer fields={[]} leadType="business" values={{}} onChange={() => undefined} />);
+    renderPage(<DynamicFieldsRenderer fields={[]} leadType="business" />);
     expect(screen.getByText('No dynamic fields for this lead type.')).toBeInTheDocument();
-    expect(shownValue(fields[2]!, {})).toBe(false);
-    expect(shownValue({ ...fields[2]!, defaultValue: 'true' }, {})).toBe(true);
-    expect(shownValue(fields[1]!, {})).toEqual(['calm']);
-    expect(shownValue({ ...fields[1]!, defaultValue: '' }, {})).toEqual([]);
+    expect(shownValue(fields[2]!)).toBe(false);
+    expect(shownValue({ ...fields[2]!, defaultValue: 'true' })).toBe(true);
+    expect(shownValue(fields[1]!)).toEqual(['calm']);
+    expect(shownValue({ ...fields[1]!, defaultValue: '' })).toEqual([]);
     expect(valueText(fields[2]!, true)).toBe('Yes');
     expect(valueText(fields[2]!, false)).toBe('No');
     expect(valueText(fields[1]!, ['calm', 'odd'])).toBe('Calm, odd');

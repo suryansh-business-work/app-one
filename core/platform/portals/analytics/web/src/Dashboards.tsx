@@ -1,28 +1,42 @@
-import { SectionHeader, usePortal, useApi } from '@dashapp/platform-ui';
+import { canManage, SectionHeader, usePortal, useApi } from '@dashapp/platform-ui';
+import Alert from '@mui/material/Alert';
 import Stack from '@mui/material/Stack';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { analyticsApi, type BoardAnswer } from './api.ts';
+import { ExportButton, type ExportWhat } from './Exports.tsx';
+import { BoardFrames } from './Frames.tsx';
+import { PeriodNotes } from './Notes.tsx';
 import { PeriodBar, usePeriod } from './Period.tsx';
-import { BoardView, Loaded, Records } from './Shared.tsx';
+import { Loaded, Records } from './Shared.tsx';
 
-type Props = Readonly<{ title: string; area: string; description: string; extra?: string; empty: string }>;
+type Props = Readonly<{ title: string; area: ExportWhat | 'testing'; description: string; extra?: string; empty: string }>;
 
-/** A business dashboard over a period, compared with the period before. */
+/** A business dashboard over a period, compared with the one before or last year's. */
 function Dashboard({ title, area, description, extra = '', empty }: Props) {
   const { org } = usePortal();
   const { period, setPeriod, query } = usePeriod();
   const state = useApi<BoardAnswer>(`${analyticsApi(org.slug, `board/${area}`)}?${query}${extra}`);
   return (
     <Stack spacing={2}>
-      <SectionHeader title={title} description={description} actions={<PeriodBar value={period} onChange={setPeriod} />} />
+      <SectionHeader
+        title={title}
+        description={description}
+        actions={(
+          <>
+            <PeriodBar value={period} onChange={setPeriod} compares />
+            {area !== 'testing' && <ExportButton what={area} query={query} />}
+          </>
+        )}
+      />
       <Loaded state={state}>
         {(d) => (
           <Stack spacing={2}>
             {d.board.tiles.every((t) => !t.value && !t.previous) && <Typography variant="body2" color="text.secondary">{empty}</Typography>}
-            <BoardView board={d.board} />
+            <BoardFrames page={area} title={title} board={d.board} compare={d.window.compare} query={query} onTarget={state.reload} />
+            {area !== 'testing' && <PeriodNotes query={query} />}
           </Stack>
         )}
       </Loaded>
@@ -67,6 +81,27 @@ export function Costs({ title }: Readonly<{ title: string }>) {
       />
       <Records id="costs" title="Provider costs" />
     </Stack>
+  );
+}
+
+/** The whole team's time, from the Time Tracker portal. */
+export function WorkingTime({ title }: Readonly<{ title: string }>) {
+  const { org, session } = usePortal();
+  if (!canManage(session, org)) {
+    return (
+      <Stack spacing={2}>
+        <SectionHeader title={title} />
+        <Alert severity="info">Everybody’s working time is for the organization’s owners and admins. Your own hours are in the Time Tracker.</Alert>
+      </Stack>
+    );
+  }
+  return (
+    <Dashboard
+      title={title}
+      area="tracker"
+      description="Hours worked, targets reached and time away from the computer, as the Time Tracker tells them: a day appears here once it was worked."
+      empty="The Time Tracker has told nothing for this period yet."
+    />
   );
 }
 

@@ -1,30 +1,26 @@
-import type { PortalDefinition } from '@dashapp/platform-ui';
-import { mockApi, record, renderPage, sessionAs } from '@dashapp/platform-ui/testing';
+import { checkForm, mockApi, record, renderPage, sessionAs } from '@dashapp/platform-ui/testing';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import portal from '../../portal.json';
 import { localToday } from './api.ts';
 import { ApiKeys, isExpired } from './ApiKeys.tsx';
+import { catalogue, definition, page } from './fixtures.ts';
 import { keySchema } from './schemas.ts';
 
-const definition = portal as PortalDefinition;
+const SCOPES = 'GET /api/o/acme/api/catalogue';
 const KEYS = '/api/o/acme/m/api-keys';
 const CLIENTS = '/api/o/acme/m/api-clients';
-const active = record({ name: 'CI key', keyPrefix: 'dk_live_3f', scopes: ['read', 'write'], status: 'active', lastUsedAt: '2026-12-10T10:00:00Z' }, { id: 'k1', refs: { client: { id: 'c1', title: 'Billing sync', deleted: false } } });
-const page = (items: unknown[]) => ({ items, total: items.length, page: 1, pageSize: 100 });
+const active = record({ name: 'CI key', client: 'c1', keyPrefix: 'dk_live_3f', scopes: ['read', 'write'], status: 'active', lastUsedAt: '2026-12-10T10:00:00Z' }, { id: 'k1', refs: { client: { id: 'c1', title: 'Billing sync', deleted: false } } });
 const SECRET = 'dk_live_0123456789abcdef0123456789abcdef0123456789abcdef';
 const owner = sessionAs('developers', 'owner');
 const show = (session = owner) => renderPage(<ApiKeys title="API keys" />, { definition, session });
 
 describe('the new-key form rules', () => {
-  it('match the server: a name of 1 to 80 characters, known scopes, an expiry from today', () => {
+  it('match the server: a name of 1 to 80 characters, an expiry from today', () => {
     const schema = keySchema('2026-12-12');
-    const ok = schema.safeParse({ name: ' CI ', client: '', scopes: ['read'], expiresOn: '', notes: '' });
-    expect(ok.success && ok.data).toEqual({ name: 'CI', client: null, scopes: ['read'], expiresOn: null, notes: '' });
-    const bad = schema.safeParse({ name: 'x'.repeat(81), client: '', scopes: ['root'], expiresOn: '2026-12-11', notes: '' });
-    expect(bad.success).toBe(false);
-    expect(bad.error?.issues.map((i) => i.message)).toEqual(expect.arrayContaining(['Key name must be 80 characters or less', 'Pick today or a later day.']));
+    expect(checkForm(schema, { name: ' CI ', client: '', scopes: ['read'], expiresOn: '', notes: '' }).value).toEqual({ name: 'CI', client: null, scopes: ['read'], expiresOn: null, notes: '' });
+    const { errors } = checkForm(schema, { name: 'x'.repeat(81), client: '', scopes: ['read'], expiresOn: '2026-12-11', notes: '' });
+    expect(errors).toEqual({ name: 'Key name must be 80 characters or less', expiresOn: 'Pick today or a later day.' });
     expect(isExpired(record({ status: 'active', expiresOn: '2026-12-11' }), '2026-12-12')).toBe(true);
     expect(isExpired(record({ status: 'active', expiresOn: '2026-12-12' }), '2026-12-12')).toBe(false);
   });
@@ -37,10 +33,16 @@ describe('API keys', () => {
     expect(await screen.findByText('CI key')).toBeInTheDocument();
     expect(screen.getByText('dk_live_3f…')).toBeInTheDocument();
     expect(screen.getByText('Billing sync')).toBeInTheDocument();
-    expect(screen.getByText('Write records')).toBeInTheDocument();
-    expect(api.calls[0]?.query.get('f.status')).toBe('active');
+    expect(screen.getByText(/Send events/)).toBeInTheDocument();
+    expect(screen.getByText('asha@acme.com')).toBeInTheDocument();
+    const lists = () => api.to(`GET ${KEYS}`);
+    expect(lists()[0]?.query.get('f.status')).toBe('active');
     await userEvent.click(screen.getByRole('tab', { name: 'All' }));
-    expect(api.calls.at(-1)?.query.get('f.status')).toBeNull();
+    await vi.waitFor(() => expect(lists().at(-1)?.query.get('f.status')).toBeNull());
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Search' }), 'CI');
+    await vi.waitFor(() => expect(lists().at(-1)?.query.get('q')).toBe('CI'));
+    await userEvent.click(screen.getByRole('button', { name: 'Last used' }));
+    await vi.waitFor(() => expect(lists().at(-1)?.query.get('sort')).toBe('lastUsedAt'));
   });
 
   it('says so when there are no keys, and shows a failed load', async () => {
@@ -54,7 +56,7 @@ describe('API keys', () => {
   });
 
   it('checks the form before creating and shows server field errors', async () => {
-    const api = mockApi({ [`GET ${KEYS}`]: page([]), [`GET ${CLIENTS}`]: page([]), [`POST /api/o/acme/keys`]: { status: 422, body: { error: 'Check the highlighted fields.', fields: { client: 'Choose an existing API client.' } } } });
+    const api = mockApi({ [SCOPES]: catalogue, [`GET ${KEYS}`]: page([]), [`GET ${CLIENTS}`]: page([]), [`POST /api/o/acme/keys`]: { status: 422, body: { error: 'Check the highlighted fields.', fields: { client: 'Choose an existing API client.' } } } });
     show();
     await userEvent.click(await screen.findByRole('button', { name: 'Create key' }));
     const dialog = screen.getByRole('dialog');
@@ -70,6 +72,7 @@ describe('API keys', () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
     const api = mockApi({
+      [SCOPES]: catalogue,
       [`GET ${KEYS}`]: page([]),
       [`GET ${CLIENTS}`]: page([record({ name: 'Billing sync' }, { id: 'c1' })]),
       [`POST /api/o/acme/keys`]: { key: active, secret: SECRET },
@@ -78,14 +81,14 @@ describe('API keys', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Create key' }));
     const dialog = screen.getByRole('dialog');
     await userEvent.type(within(dialog).getByLabelText(/Name/), ' CI key ');
-    await userEvent.click(within(dialog).getByLabelText('Write records'));
+    await userEvent.click(await within(dialog).findByLabelText('Send events'));
     await userEvent.click(within(dialog).getByRole('combobox', { name: /API client/ }));
     await userEvent.click(await screen.findByRole('option', { name: 'Billing sync' }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Create key' }));
     const reveal = await screen.findByRole('dialog', { name: 'Key created' });
     expect(api.to('POST /api/o/acme/keys')[0]?.body).toEqual({ name: 'CI key', client: 'c1', scopes: ['write'], expiresOn: null, notes: '' });
     expect(within(reveal).getByDisplayValue(SECRET)).toBeInTheDocument();
-    expect(within(reveal).getByText('Copy this key now. It is not stored and will not be shown again.')).toBeInTheDocument();
+    expect(within(reveal).getByText('Copy this key now. It will not be shown again.')).toBeInTheDocument();
     await userEvent.click(within(reveal).getByRole('button', { name: 'Copy key' }));
     expect(writeText).toHaveBeenCalledWith(SECRET);
     expect(await within(reveal).findByText('Copied to the clipboard.')).toBeInTheDocument();
@@ -96,15 +99,15 @@ describe('API keys', () => {
   it('sends the expiry and notes, and says when the key cannot be copied', async () => {
     const writeText = vi.fn().mockRejectedValue(new Error('denied'));
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
-    const api = mockApi({ [`GET ${KEYS}`]: page([]), [`GET ${CLIENTS}`]: { status: 500, body: { error: 'down' } }, [`POST /api/o/acme/keys`]: { key: active, secret: SECRET } });
+    const api = mockApi({ [SCOPES]: catalogue, [`GET ${KEYS}`]: page([]), [`GET ${CLIENTS}`]: { status: 500, body: { error: 'down' } }, [`POST /api/o/acme/keys`]: { key: active, secret: SECRET } });
     show();
     await userEvent.click(await screen.findByRole('button', { name: 'Create key' }));
     const dialog = screen.getByRole('dialog');
     await userEvent.type(within(dialog).getByLabelText(/Name/), 'Nightly');
     await userEvent.type(within(dialog).getByLabelText('Expires'), '2999-01-31');
     await userEvent.type(within(dialog).getByLabelText('Notes'), 'For the nightly export');
-    await userEvent.click(within(dialog).getByLabelText('Write records'));
-    await userEvent.click(within(dialog).getByLabelText('Write records'));
+    await userEvent.click(await within(dialog).findByLabelText('Send events'));
+    await userEvent.click(within(dialog).getByLabelText('Send events'));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Create key' }));
     const reveal = await screen.findByRole('dialog', { name: 'Key created' });
     expect(api.to('POST /api/o/acme/keys')[0]?.body).toEqual({ name: 'Nightly', client: null, scopes: [], expiresOn: '2999-01-31', notes: 'For the nightly export' });
@@ -114,20 +117,19 @@ describe('API keys', () => {
   });
 
   it('shows revoked keys without actions, and says when there are none', async () => {
-    const revoked = record({ name: 'Old CI', keyPrefix: 'dk_live_9z', scopes: ['legacy'], status: 'revoked' }, { id: 'k3' });
+    const revoked = record({ name: 'Old CI', keyPrefix: 'dk_live_9z', scopes: [], status: 'revoked' }, { id: 'k3' });
     const api = mockApi({ [`GET ${KEYS}`]: (call: { query: URLSearchParams }) => page(call.query.get('f.status') === 'revoked' ? [] : [revoked]) });
     show();
     expect(await screen.findByText('Old CI')).toBeInTheDocument();
     expect(screen.getByText('Revoked', { selector: '.MuiChip-label' })).toBeInTheDocument();
-    expect(screen.getByText('legacy')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Rotate' })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('tab', { name: 'Revoked' }));
     expect(await screen.findByText('No revoked keys.')).toBeInTheDocument();
-    expect(api.calls.at(-1)?.query.get('f.status')).toBe('revoked');
+    expect(api.to(`GET ${KEYS}`).at(-1)?.query.get('f.status')).toBe('revoked');
   });
 
   it('shows a scopes error from the server, and closes the form on Cancel', async () => {
-    mockApi({ [`GET ${KEYS}`]: page([]), [`GET ${CLIENTS}`]: page([]), [`POST /api/o/acme/keys`]: { status: 422, body: { error: 'Check the highlighted fields.', fields: { scopes: 'Pick scopes your plan allows.' } } } });
+    mockApi({ [SCOPES]: catalogue, [`GET ${KEYS}`]: page([]), [`GET ${CLIENTS}`]: page([]), [`POST /api/o/acme/keys`]: { status: 422, body: { error: 'Check the highlighted fields.', fields: { scopes: 'Pick scopes your plan allows.' } } } });
     show();
     await userEvent.click(await screen.findByRole('button', { name: 'Create key' }));
     const dialog = screen.getByRole('dialog');

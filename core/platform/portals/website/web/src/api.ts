@@ -11,9 +11,20 @@ export const siteApi = (org: string, path: string) => `${orgApi(org)}/${path}`;
 export const post = <T>(org: string, path: string, body?: unknown) => request<T>(siteApi(org, path), { method: 'POST', body: body ?? {} });
 export const put = <T>(org: string, path: string, body: unknown) => request<T>(siteApi(org, path), { method: 'PUT', body });
 
-/** A module's records (first 200), for lists the portal's pages draw themselves. */
-export const listPath = (org: string, module: string, filters: Record<string, string> = {}, q = '') =>
-  withQuery(moduleApi(org, module), listQuery({ q, filters, pageSize: 200, sort: { field: 'createdAt', dir: 'desc' } }));
+/** One page (100, the most the engine answers) of a module's records, newest first. */
+export const listPath = (org: string, module: string, filters: Record<string, string> = {}, page = 1) =>
+  withQuery(moduleApi(org, module), listQuery({ filters, page, pageSize: 100, sort: { field: 'createdAt', dir: 'desc' } }));
+/** Every record that matches, page after page, for lists the portal's pages draw themselves. */
+export async function loadAll(org: string, module: string, filters: Record<string, string>, signal: AbortSignal): Promise<Rec[]> {
+  const items: Rec[] = [];
+  let more = true;
+  for (let page = 1; more; page += 1) {
+    const next = await request<Page<Rec>>(listPath(org, module, filters, page), { signal });
+    items.push(...next.items);
+    more = next.items.length > 0 && items.length < next.total;
+  }
+  return items;
+}
 export const createRecord = (org: string, module: string, values: Record<string, unknown>) =>
   request<Rec>(moduleApi(org, module), { method: 'POST', body: { values } });
 export const updateRecord = (org: string, module: string, rec: Rec, values: Record<string, unknown>) =>
@@ -27,10 +38,29 @@ export type JobStatus = 'draft' | 'open' | 'closed' | 'expired';
 export type CareerSettings = {
   hrEmail: string; hrName: string; hrPhone: string; countryCode: string; defaultExpiryDays: number;
   showClosedJobs: boolean; showApplicantCount: boolean; requirePhone: boolean; requireResume: boolean; notifyHr: boolean;
+  confirmApplicants: boolean;
 };
-export type JobRow = { job: Rec; status: JobStatus; applications: number; applicants: number; newApplications: number; hrEmail: string };
-export type JobList = { rows: JobRow[]; settings: CareerSettings };
+export type JobRow = { job: Rec; status: JobStatus; imageUrl: string | null; applications: number; applicants: number; newApplications: number; hrEmail: string };
+/** `careersUrl` is where the posts are on the organization's site; null without a site that shows them. */
+export type JobList = { rows: JobRow[]; settings: CareerSettings; careersUrl: string | null };
+export type ApplicationTotals = { applications: number; applicants: number; byStatus: Record<string, number> };
+/** One post's numbers; `days` are the last 30. */
+export type JobStats = ApplicationTotals & { views: number; uniqueViews: number; days: Array<{ day: string; views: number; applications: number }> };
+export const removeJob = (org: string, job: Rec) =>
+  request<{ ok: boolean }>(withQuery(siteApi(org, `careers/jobs/${encodeURIComponent(job.id)}`), `version=${job.version}`), { method: 'DELETE' });
 export type SettingsAnswer = { settings: CareerSettings; record: Rec | null };
+
+// ---- Forms ----
+
+export type FormSettings = {
+  alertEmails: string[]; autoReply: boolean; replySubject: string; replyText: string; welcome: boolean; welcomeSubject: string; welcomeText: string;
+  allowFiles: boolean; askQuestion: boolean;
+};
+export type FormSettingsAnswer = { settings: FormSettings; version: number | null };
+/** A file a visitor sent that may not be opened here. */
+export type HeldFile = { id: string; name: string; size: number; reason: string; deletedOn: string };
+export type HeldFiles = { files: HeldFile[]; canOpen: boolean };
+export const heldPath = (org: string, submission: string, id: string) => withQuery(siteApi(org, `held/${encodeURIComponent(id)}`), `submission=${encodeURIComponent(submission)}`);
 
 // ---- Designs ----
 
@@ -42,19 +72,48 @@ export type PlacedComponent = { id: string; key: string; name: string; html: str
 export type DesignDocument = {
   record: Rec;
   draft: Draft;
+  /** The page's own code for the document head; like a site's code it is live at once. */
+  headHtml: string;
   published: Published | null;
   updatedAt: string | null;
   versions: VersionInfo[];
-  site: { css: string; fontsHref: string | null; fontUrls: string[] };
+  /** The design's site: its CSS, and its id to draw live blocks with. */
+  site: { id?: string | null; css: string; fontsHref: string | null; fontUrls: string[] };
   components: PlacedComponent[];
   canEditCode: boolean;
 };
 export const documentPath = (kind: DesignKind, id: string) => `documents/${kind}/${encodeURIComponent(id)}`;
 
+/** An earlier published design, to look at before bringing it back. */
+export type OldVersion = VersionInfo & { html: string; css: string };
+/** A link that shows a design to someone who cannot sign in; `url` is known only when it is made. */
+export type PreviewLink = { id: string; version: number | null; createdBy: string; createdAt: string; expiresAt: string; url?: string };
+
 // ---- Sites ----
+
+/** What a site holds, for its card. */
+export type SiteCounts = { pages: number; published: number; components: number; entries: number; links: number; lastPublishedAt: string | null };
+/** Where a component is used. */
+export type ComponentUse = { kind: 'header' | 'footer' | 'page' | 'component'; id: string; title: string; live: boolean };
+export type SearchEngines = {
+  origin: string | null; hidden: boolean; sitemapUrl: string; robotsUrl: string; robots: string;
+  addresses: Array<{ path: string; title: string; kind: string; updatedAt: string | null }>;
+  leftOut: Array<{ path: string; title: string; reason: string }>;
+};
+
+/** Where one of a site's domains stands: served here, proven but pointing elsewhere, not proven, not looked at, or the platform's own. */
+export type DomainState = 'works' | 'elsewhere' | 'unproven' | 'unknown' | 'ours';
+type DnsRecord = { type: string; name: string; value: string };
+export type SiteDomain = { host: string; state: DomainState; found: string[]; checkedAt: string | null; records: [DnsRecord, DnsRecord] };
+/** `addresses`: this server's own, for a bare domain's A record. */
+export type Domains = { items: SiteDomain[]; addresses: string[]; active: boolean };
+/** The ticket or lead another portal made of a submission. */
+export type SubmissionLink = { kind: 'support.tickets' | 'crm.leads'; id: string; title: string; state: string };
 
 export type Token = { name: string; value: string; group: string };
 export type Font = { family: string; source: 'google' | 'custom'; weights: number[]; italic: boolean; role: string; fallback: string; url: string };
+/** A font file of the organization; `url` is public. */
+export type OwnFont = { id: string; name: string; url: string; size: number; addedBy: string; addedAt: string };
 export type Design = { tokens: Token[]; fonts: Font[]; fontUrls: string[]; baseCss: string };
 export type SiteCode = { headHtml: string; bodyEndHtml: string; css: string; js: string };
 export type Revision = { revision: number; section: 'design' | 'code'; restoredFrom: number | null; savedBy: string; savedAt: string };

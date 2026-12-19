@@ -24,6 +24,7 @@ describe('flow step helpers', () => {
     expect(summaryOf(node('trigger'))).toBe('Start');
     expect(summaryOf(node('send_text', { text: 'Hi' }))).toBe('Hi');
     expect(summaryOf(node('send_email', { template: 'welcome' }))).toBe('welcome');
+    expect(summaryOf(node('send_email', { template: 'welcome', subject: 'Hello' }))).toBe('Hello');
     expect(summaryOf(node('send_whatsapp', { template: 'promo' }))).toBe('promo');
     expect(summaryOf(node('ai_compose', { output: 'draft', instruction: 'Write' }))).toBe('→ draft');
     expect(summaryOf(node('ai_compose', { instruction: 'Write' }))).toBe('Write');
@@ -53,7 +54,7 @@ describe('step settings', () => {
     const cases: Array<[string, string[]]> = [
       ['send_text', ['Message']],
       ['send_whatsapp', ['WhatsApp template']],
-      ['send_email', ['Email template']],
+      ['send_email', ['Subject', 'Text', 'Email template']],
       ['ai_compose', ['Tell the model what to write', 'Save the result as']],
       ['ai_classify', ['What to sort by', 'Labels', 'Save the result as']],
       ['keyword_router', ['Routes']],

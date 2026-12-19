@@ -3,11 +3,12 @@
 //! and duplicates across every lead, keeps the primary contact copied, resets the map point when the location
 //! changes, records stage moves in the history and refreshes the quality score.
 
+use crate::data::options;
 use crate::leads::model::{self, Choices, Errors, LeadInput};
-use crate::leads::places;
 use crate::leads::table::{self, Query, Row};
+use crate::leads::{form, places, settings};
 use crate::rules::{self, text};
-use crate::stages::{self, Stage};
+use crate::stages::{self, Pipelines, Stage};
 use crate::store;
 use axum::http::StatusCode;
 use futures::TryStreamExt;
@@ -34,37 +35,25 @@ pub fn invalid(errors: Errors) -> ApiError {
     }
 }
 
-fn options_of(records: &Records, field: &str) -> Vec<String> {
-    records
-        .def
-        .module(MODULE)
-        .and_then(|m| m.field(field))
-        .map(|f| f.options.iter().map(|o| o.value.clone()).collect())
-        .unwrap_or_default()
+fn options_of(records: &Records, org: &str, field: &str) -> Vec<String> {
+    labelled(records, org, field)
+        .into_iter()
+        .map(|(v, _)| v)
+        .collect()
 }
 
-/// `(value, label)` of a leads select field.
-pub fn labelled(records: &Records, field: &str) -> Vec<(String, String)> {
-    records
-        .def
-        .module(MODULE)
-        .and_then(|m| m.field(field))
-        .map(|f| {
-            f.options
-                .iter()
-                .map(|o| (o.value.clone(), o.label.clone()))
-                .collect()
-        })
-        .unwrap_or_default()
+/// `(value, label)` of a leads select field, as the organization has it (hidden choices included).
+pub fn labelled(records: &Records, org: &str, field: &str) -> Vec<(String, String)> {
+    records.choices(org, MODULE, field)
 }
 
-pub fn choices(records: &Records, stage_list: &[Stage]) -> Choices {
+pub fn choices(records: &Records, org: &str, stage_list: &[Stage]) -> Choices {
     Choices {
-        lead_types: options_of(records, "leadType"),
-        priorities: options_of(records, "priority"),
-        sources: options_of(records, "leadSource"),
-        platforms: options_of(records, "platform"),
-        lost_reasons: options_of(records, "lostReason"),
+        lead_types: options_of(records, org, "leadType"),
+        priorities: options_of(records, org, "priority"),
+        sources: options_of(records, org, "leadSource"),
+        platforms: options_of(records, org, "platform"),
+        lost_reasons: options_of(records, org, "lostReason"),
         stages: stage_list.iter().map(|s| s.key.clone()).collect(),
     }
 }
@@ -106,12 +95,13 @@ async fn prepare(
     stage_list: &[Stage],
 ) -> ApiResult<(LeadInput, Map<String, Value>)> {
     let mut errors = Errors::new();
-    let checked = model::check(input, &choices(records, stage_list));
-    let (fields, _) = store::fields_of(&records.db, org).await?;
+    let checked = model::check(input, &choices(records, org, stage_list));
+    let (fields, _) = settings::fields(records, org).await?;
     let custom = match rules::check_custom(
         &fields,
         Some(input.lead_type.trim()).filter(|t| !t.is_empty()),
         &input.custom_values,
+        &current.map_or_else(Map::new, |c| rules::custom_values(&c.values)),
     ) {
         Ok(c) => c,
         Err(e) => {
@@ -188,7 +178,7 @@ async fn refuse_duplicates(
 
 /// Puts the lead on the map from its map link, else its city; removes the point when neither is known.
 pub async fn place(records: &Records, org: &str, l: &RecordView) -> ApiResult<()> {
-    let (list, revision) = store::locations_of(&records.db, org).await?;
+    let (list, revision) = store::locations_of(records, org).await?;
     place_with(records, org, l, &list, revision).await?;
     Ok(())
 }
@@ -229,11 +219,11 @@ pub async fn place_with(
     Ok(precision)
 }
 
-/// Duncit `placeUnplacedLeads`: places up to `limit` leads never placed, or whose map link, city or area (or the
+/// Places up to `limit` leads never placed, or whose map link, city or area (or the
 /// location list) changed since. A lead that cannot be placed is still marked, so it is not retried on every
 /// search. Answers how many leads were looked at.
 pub async fn place_unplaced(records: &Records, org: &str, limit: usize) -> ApiResult<usize> {
-    let (list, revision) = store::locations_of(&records.db, org).await?;
+    let (list, revision) = store::locations_of(records, org).await?;
     let marks: HashMap<String, String> = store::coll(&records.db, store::GEO_CHECKED)
         .find(doc! { "org": org })
         .await?
@@ -280,22 +270,23 @@ pub async fn create(
     actor: &str,
 ) -> ApiResult<RecordView> {
     let mut input = parse_input(raw)?;
-    let (stage_list, _) = store::stages_of(&records.db, org).await?;
+    if input.priority.trim().is_empty() {
+        input.priority = "medium".into();
+    }
+    if input.lead_type.trim().is_empty() {
+        input.lead_type = crate::data::default_lead_type(records, org);
+    }
+    let pipelines = store::pipelines_of(&records.db, org).await?;
+    let stage_list = pipelines.of(input.lead_type.trim());
     if input.pipeline_stage.trim().is_empty()
         && let Some(first) = stage_list.first()
     {
         input.pipeline_stage = first.key.clone();
     }
-    if input.priority.trim().is_empty() {
-        input.priority = "medium".into();
-    }
-    if input.lead_type.trim().is_empty() {
-        input.lead_type = "business".into();
-    }
     if input.contacts.is_empty() && !raw.contains_key("contacts") {
         input.contacts.push(model::Contact::default());
     }
-    let (checked, values) = prepare(records, org, &input, None, &stage_list).await?;
+    let (checked, values) = prepare(records, org, &input, None, stage_list).await?;
     refuse_duplicates(records, org, &checked, &values, None, None).await?;
     let saved = records
         .create(org, MODULE, &values, None, &Actor::person(actor))
@@ -331,10 +322,16 @@ pub async fn update(
     if version.is_some_and(|v| v != current.version) {
         return Err(conflict(&current));
     }
-    let input =
+    let mut input =
         model::merge(&model::input_of(&current.values), patch).map_err(ApiError::bad_request)?;
-    let (stage_list, _) = store::stages_of(&records.db, org).await?;
-    let (checked, values) = prepare(records, org, &input, Some(&current), &stage_list).await?;
+    let pipelines = store::pipelines_of(&records.db, org).await?;
+    let stage_list = pipelines.of(input.lead_type.trim());
+    let was = text(&current.values, "leadType").unwrap_or_default();
+    if was != input.lead_type.trim() && !patch.contains_key("pipelineStage") {
+        input.pipeline_stage =
+            stages::carry_over(pipelines.of(&was), stage_list, &input.pipeline_stage);
+    }
+    let (checked, values) = prepare(records, org, &input, Some(&current), stage_list).await?;
     let before: HashSet<(String, String)> =
         rules::identity_keys(&current.values).into_iter().collect();
     let added: HashSet<(String, String)> = rules::identity_keys(&values)
@@ -403,9 +400,14 @@ pub async fn delete(
 /// A lead's status and the stages it may move to (forward only).
 pub async fn status(records: &Records, org: &str, id: &str) -> ApiResult<Value> {
     let l = lead(records, org, id).await?;
-    let (stage_list, _) = store::stages_of(&records.db, org).await?;
+    let pipelines = store::pipelines_of(&records.db, org).await?;
     let from = text(&l.values, "pipelineStage").unwrap_or_default();
-    Ok(status_view(&l, &from, &stage_list))
+    Ok(status_view(&l, &from, stages_for(&pipelines, &l)))
+}
+
+/// The stages of the lead's own type.
+pub fn stages_for<'a>(pipelines: &'a Pipelines, l: &RecordView) -> &'a [Stage] {
+    pipelines.of(&text(&l.values, "leadType").unwrap_or_default())
 }
 
 fn status_view(l: &RecordView, from: &str, stage_list: &[Stage]) -> Value {
@@ -437,7 +439,9 @@ pub async fn set_status(
             "Pick the stage to move the lead to.".to_owned(),
         )])));
     }
-    let (stage_list, _) = store::stages_of(&records.db, org).await?;
+    let pipelines = store::pipelines_of(&records.db, org).await?;
+    let current = lead(records, org, id).await?;
+    let stage_list = stages_for(&pipelines, &current);
     let Some(target) = stage_list.iter().find(|s| s.key == stage) else {
         return Err(invalid(Errors::from([(
             "pipelineStage".to_owned(),
@@ -452,7 +456,7 @@ pub async fn set_status(
         patch.insert("lostReason".into(), json!(r));
     }
     let saved = update(records, org, id, &patch, version, actor).await?;
-    let view = status_view(&saved, &target.key, &stage_list);
+    let view = status_view(&saved, &target.key, stage_list);
     Ok((saved, view))
 }
 
@@ -528,7 +532,7 @@ pub async fn table(
         }
     }
     if near.is_some() {
-        // Duncit's nearby search places the leads never placed yet first (1000 at a time).
+        // A nearby search places the leads never placed yet first (1000 at a time).
         place_unplaced(records, org, places::PLACE_BATCH).await?;
     }
     let all = records.all(org, MODULE, &Map::new()).await?;
@@ -620,7 +624,7 @@ pub async fn duplicates_check(
         return Ok(Vec::new());
     }
     let all = records.all(org, MODULE, &Map::new()).await?;
-    let types: BTreeMap<String, String> = labelled(records, "leadType").into_iter().collect();
+    let types: BTreeMap<String, String> = labelled(records, org, "leadType").into_iter().collect();
     let by_id: HashMap<&str, &RecordView> = all.iter().map(|r| (r.id.as_str(), r)).collect();
     // One row per matching lead and value.
     let mut out = Vec::new();
@@ -707,13 +711,12 @@ pub async fn email_statuses(
     Ok(out)
 }
 
-/// The form's options: stages (with `allowed` for a lead), dynamic fields of every type, select options, cities.
-/// The managed option list (Data › Option lists) the lead form's required Category is picked from.
-pub const CATEGORY_LIST: &str = "lead-categories";
-
+/// The form's options: stages (with `allowed` for a lead), dynamic fields of every type, where the built-in details
+/// show, select options, cities.
 pub async fn form_meta(records: &Records, org: &str, id: Option<&str>) -> ApiResult<Value> {
-    let (stage_list, _) = store::stages_of(&records.db, org).await?;
-    let (fields, _) = store::fields_of(&records.db, org).await?;
+    let pipelines = store::pipelines_of(&records.db, org).await?;
+    let (fields, _) = settings::fields(records, org).await?;
+    let (groups, _) = form::groups(records, org).await?;
     let (lead_view, from) = match id {
         Some(id) => {
             let l = lead(records, org, id).await?;
@@ -722,67 +725,65 @@ pub async fn form_meta(records: &Records, org: &str, id: Option<&str>) -> ApiRes
         }
         None => (None, String::new()),
     };
-    let allowed = stages::allowed(&stage_list, &from);
-    let (locations, _) = store::locations_of(&records.db, org).await?;
-    let categories = crate::data::options::names(records, org, CATEGORY_LIST).await?;
-    let opts = |f: &str| {
-        labelled(records, f)
-            .into_iter()
-            .map(|(value, label)| json!({ "value": value, "label": label }))
+    // Each stage with whether the lead may be put in it (forward only).
+    let choices = |list: &[Stage]| -> Vec<Value> {
+        list.iter()
+            .zip(stages::allowed(list, &from))
+            .map(|(s, ok)| {
+                let mut v = serde_json::to_value(s).unwrap_or(Value::Null);
+                v["allowed"] = json!(ok);
+                v
+            })
+            .collect()
+    };
+    let stages_by_type: BTreeMap<&String, Vec<Value>> = pipelines
+        .own
+        .iter()
+        .map(|(t, p)| (t, choices(&p.stages)))
+        .collect();
+    let (locations, _) = store::locations_of(records, org).await?;
+    let categories = options::names(records, org, options::CATEGORIES).await?;
+    let listed = |names: Vec<String>| {
+        names
+            .iter()
+            .map(|n| json!({ "value": n, "label": n }))
             .collect::<Vec<_>>()
     };
-    let profile_opts = |labels: &[&str]| {
-        labels
-            .iter()
-            .map(|l| json!({ "value": l, "label": l }))
+    let collaborations = listed(options::names(records, org, options::COLLABORATIONS).await?);
+    let community_types = listed(options::names(records, org, options::COMMUNITY_TYPES).await?);
+    let frequencies = listed(options::names(records, org, options::FREQUENCIES).await?);
+    let opts = |f: &str| {
+        // The ones it offers, and what the lead already has.
+        let has = lead_view
+            .as_ref()
+            .and_then(|l| l["values"][f].as_str())
+            .unwrap_or_default();
+        let offered = records.offered(org, MODULE, f);
+        labelled(records, org, f)
+            .into_iter()
+            .filter(|(v, _)| v == has || offered.iter().any(|(o, _)| o == v))
+            .map(|(value, label)| json!({ "value": value, "label": label }))
             .collect::<Vec<_>>()
     };
     Ok(json!({
         "lead": lead_view,
-        "stages": stage_list.iter().zip(allowed).map(|(s, ok)| {
-            let mut v = serde_json::to_value(s).unwrap_or(Value::Null);
-            if let Some(o) = v.as_object_mut() { o.insert("allowed".into(), json!(ok)); }
-            v
-        }).collect::<Vec<_>>(),
+        "stages": choices(&pipelines.shared.stages),
+        // Lead types with stages of their own; every other type uses `stages`.
+        "stagesByType": stages_by_type,
         "fields": fields.into_iter().filter(|f| f.active).collect::<Vec<_>>(),
+        "groups": groups,
         "options": {
             "leadTypes": opts("leadType"),
             "priorities": opts("priority"),
             "sources": opts("leadSource"),
             "platforms": opts("platform"),
             "lostReasons": opts("lostReason"),
-            "collaborationTypes": profile_opts(&COLLABORATION_TYPES),
-            "communityTypes": profile_opts(&COMMUNITY_TYPES),
-            "meetupFrequencies": profile_opts(&FREQUENCIES),
+            "collaborationTypes": collaborations,
+            "communityTypes": community_types,
+            "meetupFrequencies": frequencies,
         },
         "cities": locations.iter().map(|c| c.name.clone()).collect::<Vec<_>>(),
         "areas": locations.iter().map(|c| (c.name.clone(), c.areas.iter().map(|a| a.name.clone()).collect::<Vec<_>>())).collect::<BTreeMap<_, _>>(),
         "categories": categories,
     }))
 }
-
-/// Duncit's creator and community dropdowns (`crm.constants.ts`), kept in `profile`.
-pub const COLLABORATION_TYPES: [&str; 8] = [
-    "Paid Post",
-    "Barter",
-    "Event Appearance",
-    "Affiliate",
-    "Ambassador",
-    "Content Creation",
-    "Hosting",
-    "Open to Discuss",
-];
-pub const COMMUNITY_TYPES: [&str; 11] = [
-    "Sports / Fitness",
-    "Running Club",
-    "Book Club",
-    "Hobby Group",
-    "Professional / Networking",
-    "Parents",
-    "Pet Owners",
-    "Students / Alumni",
-    "Residents / Society",
-    "Faith / Culture",
-    "Other",
-];
-pub const FREQUENCIES: [&str; 4] = ["One-time", "Weekly", "Monthly", "Frequently"];

@@ -1,5 +1,5 @@
-//! Lead import, export and "Fill with AI" (Duncit ExcelImportDialog, ColumnMappingStep, ImportResultView,
-//! FillWithAiDialog, importFields). The file is read by the engine (`POST /api/o/{org}/sheets/inspect` answers its
+//! Lead import, export and "Fill with AI". The file is read by the engine (`POST /api/o/{org}/sheets/inspect` answers
+//! its
 //! headers and rows); the page matches columns to the import fields below (and lets the person change them), then
 //! sends the mapped rows here. Each row is created like the lead form creates one (same checks, duplicates refused
 //! per row). The AI reads pasted text into rows of the same shape.
@@ -225,16 +225,17 @@ pub struct Choices {
     pub types: Vec<(String, String)>,
     pub priorities: Vec<(String, String)>,
     pub sources: Vec<(String, String)>,
+    /// Every pipeline's stages: a lead type the file does not name right still finds its stage.
     pub stages: Vec<(String, String)>,
 }
 
 impl Choices {
     pub async fn of(records: &Records, org: &str) -> ApiResult<Self> {
-        let (stage_list, _) = store::stages_of(&records.db, org).await?;
+        let stage_list = store::pipelines_of(&records.db, org).await?.merged();
         Ok(Self {
-            types: service::labelled(records, "leadType"),
-            priorities: service::labelled(records, "priority"),
-            sources: service::labelled(records, "leadSource"),
+            types: service::labelled(records, org, "leadType"),
+            priorities: service::labelled(records, org, "priority"),
+            sources: service::labelled(records, org, "leadSource"),
             stages: stage_list
                 .iter()
                 .map(|s| (s.key.clone(), s.name.clone()))
@@ -533,7 +534,7 @@ pub async fn parse(records: &Records, org: &str, text_in: &str, by: &str) -> Api
             ..ApiError::invalid(e)
         });
     }
-    let types = service::labelled(records, "leadType")
+    let types = service::labelled(records, org, "leadType")
         .iter()
         .map(|(v, l)| format!("{v} ({l})"))
         .collect::<Vec<_>>()

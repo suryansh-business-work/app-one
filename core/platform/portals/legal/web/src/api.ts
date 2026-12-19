@@ -28,11 +28,54 @@ export type AcceptanceDetail = {
   policyHistory: Wording[];
   personAcceptances: PortalRecord[];
   outstanding: PortalRecord[];
+  /** Other people who accepted the same wording: how many, and the first of them. */
+  sameWordingCount: number;
+  sameWording: PortalRecord[];
 };
 export type Officer = { officer: PortalRecord | null };
 
+export type SignMethod = 'draw' | 'type' | 'upload';
 /** Who signs, as the signing step collects it; `signature` is the uploaded image. */
-export type SignatureInput = { fullName: string; designation: string; initials: string; method: 'draw' | 'type' | 'upload'; signature: { id: string } };
+export type SignatureInput = { fullName: string; designation: string; initials: string; method: SignMethod; signature: { id: string } };
+
+/** What people can be asked to sign, or (a policy) to accept. */
+export type Signable = 'documents' | 'contracts' | 'policies';
+/** Who was asked to sign a record and what each person did. */
+export type Standing = {
+  signatories: Signatory[];
+  requests: PortalRecord[];
+  signed: boolean;
+  fingerprint: string;
+  methods: SignMethod[];
+  expiryDays: number;
+};
+export type Person = { name: string; email: string; designation: string };
+export type Asked = { asked: number; skipped: number; record: PortalRecord };
+
+export type LegalSettings = {
+  allowDraw: boolean; allowType: boolean; allowUpload: boolean;
+  expiryDays: number; reminderDays: number; renewalDays: number;
+  alertEmails: string[]; receipts: boolean;
+  publicPages: boolean; publicGrievances: boolean; publicAppeals: boolean; publicRequests: boolean; publicReports: boolean;
+  /** Reasons to report content that need details, besides "other". */
+  detailsReasons: string[];
+};
+export type SettingsAnswer = { settings: LegalSettings; version: number | null; publicUrl: string };
+
+export type Verdict = 'take-down' | 'keep';
+/** A report of content, what happened to it, and the other reports about the same content. */
+export type ReportDetail = {
+  report: PortalRecord;
+  history: Array<{ at: string; by: string; action: string; note: string }>;
+  sameCount: number;
+  same: Array<{ id: string; reportNo: string; reason: string; details: string; reporterName: string; status: string; createdAt: string }>;
+  ownerTakenDown: number;
+};
+/** What a key of the organization's own app may ask. */
+export type Opens = 'policies' | 'reports' | 'blocks';
+export type ApiKey = { id: string; name: string; opens: Opens[]; ending: string; createdBy: string; createdAt: string; usedAt: string | null };
+/** One type of document or policy, with the first hundred of them. */
+export type TypeCount = { module: 'documents' | 'policies'; type: string; count: number; done: number; items: Array<{ id: string; title: string; number: string | null }> };
 
 const post = <T>(path: string, body: unknown = {}) => request<T>(path, { method: 'POST', body });
 const put = <T>(path: string, body: unknown) => request<T>(path, { method: 'PUT', body });
@@ -43,8 +86,9 @@ export const api = {
   editDocument: (org: string, doc: string, body: unknown) => put<PortalRecord>(`${legalPath(org)}/documents/${id(doc)}`, body),
   setActive: (org: string, doc: string, active: boolean, version: number) =>
     post<PortalRecord>(`${legalPath(org)}/documents/${id(doc)}/active`, { active, version }),
-  deleteDocument: (org: string, doc: string, version: number) =>
-    request<null>(`${legalPath(org)}/documents/${id(doc)}?version=${version}`, { method: 'DELETE' }),
+  /** Deletes a document, contract, policy or template. */
+  remove: (org: string, module: Signable | 'templates', record: PortalRecord) =>
+    request<null>(`${legalPath(org)}/delete/${module}/${id(record.id)}?version=${record.version}`, { method: 'DELETE' }),
   cloneDocument: (org: string, doc: string) => post<PortalRecord>(`${legalPath(org)}/documents/${id(doc)}/clone`),
   documentVersions: (org: string, doc: string) => `${legalPath(org)}/documents/${id(doc)}/versions`,
   createContract: (org: string, body: unknown) => post<PortalRecord>(`${legalPath(org)}/contracts`, body),
@@ -67,21 +111,39 @@ export const api = {
   createAppeal: (org: string, body: unknown) => post<PortalRecord>(`${legalPath(org)}/appeals`, body),
   decide: (org: string, appeal: string, decision: 'accept' | 'deny', note: string) =>
     post<PortalRecord>(`${legalPath(org)}/appeals/${id(appeal)}/decide`, { decision, note }),
+  createReport: (org: string, body: unknown) => post<PortalRecord>(`${legalPath(org)}/reports`, body),
+  reportDetail: (org: string, report: string) => `${legalPath(org)}/reports/${id(report)}/detail`,
+  reviewReport: (org: string, report: string, body: { note: string; looking: boolean | null }) => post<PortalRecord>(`${legalPath(org)}/reports/${id(report)}/review`, body),
+  decideReport: (org: string, report: string, body: unknown) => post<{ report: PortalRecord; closed: number }>(`${legalPath(org)}/reports/${id(report)}/verdict`, body),
+  mailAboutReport: (org: string, report: string, body: unknown) => post<PortalRecord>(`${legalPath(org)}/reports/${id(report)}/mail`, body),
+  types: (org: string) => `${legalPath(org)}/types`,
+  keys: (org: string) => `${legalPath(org)}/api-keys`,
+  makeKey: (org: string, body: unknown) => post<ApiKey & { key: string }>(`${legalPath(org)}/api-keys`, body),
+  revokeKey: (org: string, key: string) => request<unknown>(`${legalPath(org)}/api-keys/${id(key)}`, { method: 'DELETE' }),
+  standing: (org: string, module: Signable, record: string) => `${legalPath(org)}/${module}/${id(record)}/signing`,
+  ask: (org: string, module: Signable, record: string, body: unknown) => post<Asked>(`${legalPath(org)}/${module}/${id(record)}/ask`, body),
+  stopSigning: (org: string, module: Signable, record: string) => post<PortalRecord>(`${legalPath(org)}/${module}/${id(record)}/signing/stop`),
+  remind: (org: string, signature: string) => post<PortalRecord>(`${legalPath(org)}/signature-requests/${id(signature)}/remind`),
+  cancel: (org: string, signature: string) => post<PortalRecord>(`${legalPath(org)}/signature-requests/${id(signature)}/cancel`),
+  share: (org: string, module: Signable, record: string, body: unknown) => post<{ sent: number }>(`${legalPath(org)}/${module}/${id(record)}/share`, body),
+  pdf: (org: string, module: Signable, record: string) => `${legalPath(org)}/${module}/${id(record)}/pdf`,
+  attach: (org: string, module: Signable, record: PortalRecord, file: string | null) =>
+    put<PortalRecord>(`${legalPath(org)}/${module}/${id(record.id)}/attachment`, { attachment: file ? { id: file } : null, version: record.version }),
+  saveTemplate: (org: string, template: PortalRecord | null, body: object) =>
+    template
+      ? put<PortalRecord>(`${legalPath(org)}/templates/${id(template.id)}`, { ...body, version: template.version })
+      : post<PortalRecord>(`${legalPath(org)}/templates`, body),
+  useTemplate: (org: string, template: string, body: unknown) =>
+    post<{ makes: 'document' | 'contract'; record: PortalRecord }>(`${legalPath(org)}/templates/${id(template)}/use`, body),
+  createRequest: (org: string, body: unknown) => post<PortalRecord>(`${legalPath(org)}/requests`, body),
+  changeRequest: (org: string, ask: PortalRecord, body: object) =>
+    put<PortalRecord>(`${legalPath(org)}/requests/${id(ask.id)}`, { ...body, version: ask.version }),
+  settings: (org: string) => `${legalPath(org)}/settings`,
+  saveSettings: (org: string, settings: LegalSettings, version: number | null) => put<SettingsAnswer>(`${legalPath(org)}/settings`, { settings, version }),
 };
 
 export const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 export const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-
-/** A record's JSON text field (the signatory list): parsed, or an empty list when absent or broken. */
-export function jsonList<T>(raw: unknown): T[] {
-  if (typeof raw !== 'string' || !raw.trim()) return [];
-  try {
-    const v: unknown = JSON.parse(raw);
-    return Array.isArray(v) ? (v as T[]) : [];
-  } catch {
-    return [];
-  }
-}
 
 export type Signatory = { fullName: string; designation: string; initials: string; email: string; method?: string; signature?: string; signedAt?: string };
 

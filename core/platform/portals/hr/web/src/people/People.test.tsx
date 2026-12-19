@@ -3,11 +3,11 @@ import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { Profile } from '../api.ts';
-import { HR, M, admin, asha, member, page, ravi, settings } from '../fixtures.ts';
+import { HR, M, admin, asha, details, directory, member, page, ravi, settings } from '../fixtures.ts';
 import { People } from './People.tsx';
 
 const profile = (employee = asha): Profile => ({
-  employee, history: [], compensation: [], current: null, balances: null, adjustments: [], leave: [], targets: [], lines: [], manager: null, reports: [],
+  employee, history: [], compensation: [], current: null, balances: null, adjustments: [], leave: [], targets: [], lines: [], manager: null, reports: [], seats: [], details,
 });
 const open = (path = '/o/acme') => renderPage(<People title="People" />, { ...admin, path });
 const setDate = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } });
@@ -15,7 +15,7 @@ const next = () => userEvent.click(screen.getByRole('button', { name: 'Next' }))
 
 describe('People', () => {
   it('lists employees with their job and status, and opens a profile', async () => {
-    mockApi({ [`GET ${M('employees')}`]: page([asha, ravi]), [`GET ${HR}/employees/e2/profile`]: profile(ravi) });
+    mockApi({ [`GET ${HR}/employees`]: directory([asha, ravi]), [`GET ${HR}/employees/e2/profile`]: profile(ravi) });
     open();
     const row = (await screen.findByText('Ravi Kumar')).closest('tr')!;
     expect(within(row).getByText('EMP-0002 · ravi@acme.com')).toBeInTheDocument();
@@ -24,24 +24,49 @@ describe('People', () => {
     await userEvent.click(row);
     expect(await screen.findByRole('button', { name: 'All employees' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Ravi Kumar' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'All employees' }));
+    expect(await screen.findByRole('table', { name: 'Employees' })).toBeInTheDocument();
   });
 
-  it('searches and filters by status', async () => {
-    const api = mockApi({ [`GET ${M('employees')}`]: page([]) });
+  it('searches and filters, and clears the filters', async () => {
+    const api = mockApi({ [`GET ${HR}/employees`]: directory([]) });
     open();
     expect(await screen.findByText('No employees yet. Add the first one.')).toBeInTheDocument();
-    await userEvent.type(screen.getByLabelText('Search by name, code, title or department'), 'asha');
+    await userEvent.type(screen.getByLabelText('Search by name, code, email, title or department'), 'asha');
     await userEvent.click(screen.getByLabelText('Status'));
     await userEvent.click(screen.getByRole('option', { name: 'On notice' }));
-    await vi.waitFor(() => {
-      const last = api.to(`GET ${M('employees')}`).at(-1)!.query;
-      expect([last.get('q'), last.get('f.status')]).toEqual(['asha', 'on-notice']);
-    });
+    await userEvent.click(screen.getByLabelText('Department'));
+    await userEvent.click(screen.getByRole('option', { name: 'Sales' }));
+    await userEvent.click(screen.getByLabelText('Employment type'));
+    await userEvent.click(screen.getByRole('option', { name: 'Contract' }));
+    await vi.waitFor(() => expect(Object.fromEntries(api.to(`GET ${HR}/employees`).at(-1)!.query)).toEqual({ q: 'asha', status: 'on-notice', department: 'Sales', type: 'contract' }));
     expect(await screen.findByText('No employee matches.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(await screen.findByText('No employees yet. Add the first one.')).toBeInTheDocument();
+    await vi.waitFor(() => expect([...api.to(`GET ${HR}/employees`).at(-1)!.query]).toEqual([]));
+  }, 30_000);
+
+  it('sorts by a column and turns the page, keeping both in the address', async () => {
+    const people = directory([asha, ravi], { total: 60 });
+    people.items[0]!.manager = { id: 'e2', name: 'Meera Shah' };
+    people.items[1]!.employeeCode = null;
+    const api = mockApi({ [`GET ${HR}/employees`]: (call: { query: URLSearchParams }) => ({ ...people, page: Number(call.query.get('page') ?? 1) }) });
+    open('/o/acme?department=Legal');
+    expect(await screen.findByText('Meera Shah')).toBeInTheDocument();
+    const last = () => Object.fromEntries(api.to(`GET ${HR}/employees`).at(-1)!.query);
+    const column = (name: string) => screen.getByRole('button', { name });
+    await userEvent.click(column('Joined'));
+    await vi.waitFor(() => expect(last()).toEqual({ department: 'Legal', sort: 'joinDate', dir: 'asc' }));
+    await userEvent.click(column('Joined'));
+    await vi.waitFor(() => expect(last()).toMatchObject({ dir: 'desc' }));
+    await userEvent.click(screen.getByRole('button', { name: /next page/i }));
+    await vi.waitFor(() => expect(last()).toEqual({ department: 'Legal', sort: 'joinDate', dir: 'desc', page: '2' }));
+    await userEvent.click(column('Joined'));
+    await vi.waitFor(() => expect(last()).toEqual({ department: 'Legal', sort: 'joinDate', dir: 'asc' }));
   });
 
   it('shows load errors', async () => {
-    mockApi({ [`GET ${M('employees')}`]: { status: 500, body: { error: 'Employees are unavailable' } } });
+    mockApi({ [`GET ${HR}/employees`]: { status: 500, body: { error: 'Employees are unavailable' } } });
     open();
     expect(await screen.findByText('Employees are unavailable')).toBeInTheDocument();
   });
@@ -56,8 +81,9 @@ describe('People', () => {
 
 describe('Hiring', () => {
   const routes = () => ({
+    [`GET ${HR}/employees`]: directory([ravi]),
     [`GET ${M('employees')}`]: page([ravi]),
-    [`GET ${HR}/settings`]: { settings },
+    [`GET ${HR}/settings`]: { settings, nextCode: 'EMP-0003' },
     [`POST ${HR}/hire`]: { status: 201, body: { employee: asha } },
     [`GET ${HR}/employees/e1/profile`]: profile(),
   });
@@ -97,13 +123,13 @@ describe('Hiring', () => {
     await userEvent.type(screen.getByLabelText(/Job title/), 'Engineer');
     setDate(screen.getByLabelText(/Date of joining/), '2026-12-01');
     await userEvent.click(screen.getByLabelText('Reports to'));
-    await userEvent.click(await screen.findByRole('option', { name: 'Ravi Kumar' }));
+    await userEvent.click(await screen.findByRole('option', { name: /^Ravi Kumar/ }));
     await next();
 
     setDate(await screen.findByLabelText(/Effective from/), '2026-11-01');
     await userEvent.click(screen.getByRole('button', { name: 'Apply salary template' }));
     await next();
-    expect(screen.getAllByText('Enter an amount from 0 to 100000000')).toHaveLength(2);
+    expect(await screen.findAllByText('Enter an amount from 0 to 100000000')).toHaveLength(2);
     const amounts = screen.getAllByLabelText('Monthly amount');
     await userEvent.type(amounts[0]!, '50000');
     await userEvent.type(amounts[1]!, '20000');
@@ -158,4 +184,29 @@ describe('Hiring', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
     expect(await screen.findByRole('button', { name: 'Add employee' })).toBeInTheDocument();
   });
+
+  it('hires a member without a record from their email, and pays from the joining date', async () => {
+    const api = mockApi({ ...routes(), [`GET ${HR}/settings`]: { status: 500, body: { error: 'Settings are unavailable' } } });
+    open('/o/acme?hire=1&email=nia%40acme.com');
+    expect(await screen.findByText('Leave empty to use the next code.')).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText(/^Name/), 'Nia Roy');
+    await next();
+    expect(await screen.findByLabelText(/Work email/)).toHaveValue('nia@acme.com');
+    await userEvent.type(screen.getByLabelText(/Job title/), 'Designer');
+    setDate(screen.getByLabelText(/Date of joining/), '2026-12-07');
+    await next();
+    expect(await screen.findByLabelText(/Effective from/)).toHaveValue('2026-12-07');
+    // A pay date chosen by hand stays when the joining date moves.
+    setDate(screen.getByLabelText(/Effective from/), '2026-12-10');
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }));
+    setDate(await screen.findByLabelText(/Date of joining/), '2026-12-08');
+    await next();
+    expect(await screen.findByLabelText(/Effective from/)).toHaveValue('2026-12-10');
+    await userEvent.type(screen.getByLabelText('Monthly amount'), '40000');
+    await next();
+    await next();
+    await userEvent.click(await screen.findByRole('button', { name: 'Hire employee' }));
+    await vi.waitFor(() => expect(api.to(`POST ${HR}/hire`)).toHaveLength(1));
+    expect(api.to(`POST ${HR}/hire`)[0]!.body).toMatchObject({ email: 'nia@acme.com', joinDate: '2026-12-08', compensation: { effectiveFrom: '2026-12-10' } });
+  }, 30_000);
 });

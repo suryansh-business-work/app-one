@@ -5,6 +5,9 @@ The 16 organization portals take their features from Duncit's internal consoles
 Duncit's own domain (pods, clubs, venues, hosts, its lead types, OpenWA, its mobile app builds, Duncit coin, gift
 cards, the pet store) does not.
 
+Where Duncit fixes a list or the rupee in code (lead types, expense categories, leave types, ticket categories, …),
+DashApp gives each organization its own: see "An organization's own setup" in the [README](../README.md).
+
 How a feature lands:
 
 1. **Records** become modules in `portals/<id>/portal.json`, with KPIs, widgets, boards and reactions. This needs
@@ -44,6 +47,5 @@ Duncit routes are relative to the Duncit portal. Every row is ported (✓); each
 
 ## Open items
 
-- Employee `bank-changes` still carries the full account number to HR, where it is sealed on arrival; sealing it at the source needs a way to pass sealed values between portals.
-- Some modules still take generic writes because their screens save through the generic API: Employee `expense-claims`, Marketing `tasks` and `posts`, Support `mailboxes`, AI `flows`, `features` and `checks`, Communications `messages`, `otp-logs` and `call-events`, Website `applications`, `submissions` and `subscribers`. Each needs an extension route before it can be marked `"writes": "extension"`.
+- Some modules still take generic writes because their screens save through the generic API: Marketing `tasks` and `posts`, Support `mailboxes`, AI `flows`, `features` and `checks`, Communications `messages`, `otp-logs` and `call-events`, Website `applications`, `submissions` and `subscribers`. Each needs an extension route before it can be marked `"writes": "extension"`.
 - If Finance releases a payroll run before HR approves it, the run is marked released but its payslips are not published.

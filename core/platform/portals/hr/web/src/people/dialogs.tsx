@@ -1,145 +1,144 @@
 /** The profile's dialogs: personal details, job change, pay revision, bank details, exit, cancel exit and rehire. */
-import { FormDialog, check, dates } from '@dashapp/platform-ui';
-import Checkbox from '@mui/material/Checkbox';
-import FormControlLabel from '@mui/material/FormControlLabel';
-import { useState } from 'react';
-import { hrPost, num, text, type CompLine, type Rec } from '../api.ts';
-import { Choice, Field, Row } from '../common.tsx';
-import { EMPLOYMENT, EXIT_TYPE, JOB_REASON, options } from '../labels.ts';
-import { BankFields, JobFields, PersonalFields } from './fields.tsx';
-import { PayFields, fromTemplate } from './PayLines.tsx';
-import {
-  EMPTY_BANK, bankChangeSchema, emptyPay, exitSchema, jobChangeSchema, paySchema, personalSchema, reasonSchema, rehireSchema,
-  type BankValues, type ExitValues, type JobValues, type PayValues, type PersonalValues, type RehireValues,
-} from './schemas.ts';
+import { dates, FormCheckbox, FormDate, FormDialog, FormSelect, FormText, orgCurrency, useChoices, useSchemaForm } from '@dashapp/platform-ui';
+import { hrPost, num, parseJson, text, type CompLine, type Rec } from '../api.ts';
+import { Row } from '../common.tsx';
+import { JOB_REASON, picks } from '../labels.ts';
+import { NoteDialog } from '../NoteDialog.tsx';
+import { contactParts } from './contact.ts';
+import { BankFields, JobFields, PersonalFields, useFollowing, type JobLists } from './fields.tsx';
+import { PayFields } from './PayLines.tsx';
+import { PersonPicker } from './PersonPicker.tsx';
+import { bankChangeSchema, EMPTY_BANK, emptyPay, exitSchema, jobChangeSchema, MSG, paySchema, personalBody, personalSchema, rehireSchema, type JobValues } from './schemas.ts';
+import { fromTemplate, type TemplateLine } from './template.ts';
 
 type Base = Readonly<{ org: string; employee: Rec; onClose: () => void; onDone: () => void }>;
 
-/** Checks `values` with `schema`; on success posts the parsed body to `path`, else shows the messages. */
-function useSubmit(org: string, path: string, onDone: () => void) {
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const submit = async (result: { ok: boolean; value: unknown; errors: Record<string, string> }) => {
-    setErrors(result.errors);
-    if (!result.ok) return;
-    await hrPost(org, path, result.value);
-    onDone();
-  };
-  return { errors, setErrors, submit };
+/** The texts of a record a form opens with. */
+const texts = <K extends string>(rec: Rec, ...keys: K[]) => Object.fromEntries(keys.map((key) => [key, text(rec, key)])) as Record<K, string>;
+
+/** The job on record. */
+const jobOf = (employee: Rec, employmentType: string): JobValues => ({
+  ...texts(employee, 'jobTitle', 'department', 'location', 'probationEndDate'), managerId: text(employee, 'manager'),
+  employmentType: text(employee, 'employmentType') || employmentType, noticePeriodDays: String(num(employee, 'noticePeriodDays') ?? 30),
+});
+
+/** Sends a change of the employee, and closes. */
+const sender = ({ org, employee, onDone }: Base, action: string) => async (body: unknown) => {
+  await hrPost(org, `employees/${employee.id}/${action}`, body);
+  onDone();
+};
+
+export function PersonalDialog(props: Base) {
+  const send = sender(props, 'personal');
+  const form = useSchemaForm(personalSchema(), {
+    defaultValues: {
+      ...texts(props.employee, 'name', 'phone', 'personalEmail', 'dateOfBirth', 'gender', 'address', 'permanentAddress'), ...contactParts(text(props.employee, 'emergencyContact')),
+    },
+    onSubmit: (values) => send(personalBody(values)),
+  });
+  return <FormDialog title="Edit personal details" form={form} onClose={props.onClose}><PersonalFields /></FormDialog>;
 }
 
-export function PersonalDialog({ org, employee, onClose, onDone }: Base) {
-  const [values, setValues] = useState<PersonalValues>({
-    name: text(employee, 'name'), phone: text(employee, 'phone'), personalEmail: text(employee, 'personalEmail'),
-    dateOfBirth: text(employee, 'dateOfBirth'), address: text(employee, 'address'), emergencyContact: text(employee, 'emergencyContact'),
+export function JobDialog({ managers, departments, locations, ...props }: Base & JobLists) {
+  const employment = useChoices('employees', 'employmentType');
+  const form = useSchemaForm(jobChangeSchema(text(props.employee, 'joinDate')), {
+    defaultValues: { ...jobOf(props.employee, employment.initial('full-time')), reason: 'promotion', effectiveDate: dates.todayKey(), note: '' },
+    onSubmit: sender(props, 'job'),
   });
-  const { errors, setErrors, submit } = useSubmit(org, `employees/${employee.id}/personal`, onDone);
   return (
-    <FormDialog title="Edit personal details" onClose={onClose} onFieldErrors={setErrors} onSubmit={() => submit(check(personalSchema(), values))}>
-      <PersonalFields value={values} onChange={setValues} errors={errors} />
-    </FormDialog>
-  );
-}
-
-export function JobDialog({ org, employee, onClose, onDone, managers, departments, locations }: Base & Readonly<{ managers: Rec[]; departments: string[]; locations: string[] }>) {
-  const [job, setJob] = useState<JobValues>({
-    email: text(employee, 'email'), jobTitle: text(employee, 'jobTitle'), department: text(employee, 'department'), location: text(employee, 'location'),
-    managerId: text(employee, 'manager'), employmentType: text(employee, 'employmentType') || 'full-time', joinDate: text(employee, 'joinDate'),
-    probationEndDate: text(employee, 'probationEndDate'), noticePeriodDays: String(num(employee, 'noticePeriodDays') ?? 30),
-  });
-  const [reason, setReason] = useState('promotion');
-  const [effectiveDate, setEffectiveDate] = useState(dates.todayKey());
-  const { errors, setErrors, submit } = useSubmit(org, `employees/${employee.id}/job`, onDone);
-  return (
-    <FormDialog title="Change job" onClose={onClose} onFieldErrors={(f) => setErrors(Object.fromEntries(Object.entries(f).map(([k, v]) => [['reason', 'effectiveDate'].includes(k) ? k : `job.${k}`, v])))}
-      onSubmit={() => submit(check(jobChangeSchema(), { job, reason, effectiveDate }))}>
-      <JobFields value={job} onChange={setJob} errors={errors} prefix="job." managers={managers.filter((m) => m.id !== employee.id)} departments={departments} locations={locations} withJoinDate={false} />
+    <FormDialog title="Change job" form={form} onClose={props.onClose}>
+      <JobFields managers={managers} departments={departments} locations={locations} />
       <Row>
-        <Choice label="Reason for the change" value={reason} onChange={setReason} options={options(JOB_REASON)} error={errors.reason} />
-        <Field label="Effective date" type="date" value={effectiveDate} onChange={setEffectiveDate} error={errors.effectiveDate} help="Today or earlier." />
+        <FormSelect name="reason" label="Reason for the change" options={picks(JOB_REASON)} />
+        <FormDate name="effectiveDate" label="Effective date" hint="Today or earlier." />
       </Row>
+      <FormText name="note" label="Note (optional)" hint="Kept in the employee’s history." multiline minRows={2} />
     </FormDialog>
   );
 }
 
-export function PayDialog({ org, employee, onClose, onDone, template }: Base & Readonly<{ template: CompLine[] }>) {
-  const [values, setValues] = useState<PayValues>(() => {
-    const empty = emptyPay(dates.todayKey(), 'revision');
-    return template.length ? { ...empty, lines: fromTemplate(template) } : empty;
+/** What a revision starts from: the pay in force, or the salary template when there is none. */
+function payToRevise(revisions: Rec[], template: TemplateLine[]) {
+  const today = dates.todayKey();
+  const empty = emptyPay(today, 'revision');
+  const current = revisions.find((r) => text(r, 'effectiveFrom') <= today);
+  const lines = parseJson<CompLine[]>(current?.values.lines, []);
+  if (lines.length) return { ...empty, currency: text(current, 'currency') || orgCurrency(), lines: fromTemplate(lines) };
+  return template.length ? { ...empty, lines: fromTemplate(template) } : empty;
+}
+
+export function PayDialog({ template, revisions, ...props }: Base & Readonly<{ template: TemplateLine[]; revisions: Rec[] }>) {
+  const form = useSchemaForm(paySchema(), { defaultValues: payToRevise(revisions, template), onSubmit: sender(props, 'compensation') });
+  return <FormDialog title="Revise pay" maxWidth="md" form={form} onClose={props.onClose}><PayFields template={template} /></FormDialog>;
+}
+
+export function BankDialog(props: Base) {
+  const form = useSchemaForm(bankChangeSchema(), {
+    defaultValues: { ...EMPTY_BANK, ...texts(props.employee, 'ifsc', 'bankName', 'pan', 'uan'), accountName: text(props.employee, 'bankAccountName'), reason: '' },
+    onSubmit: sender(props, 'bank'),
   });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const save = async () => {
-    const r = check(paySchema(), values);
-    setErrors(r.errors);
-    if (!r.ok) return;
-    await hrPost(org, `employees/${employee.id}/compensation`, r.value);
-    onDone();
-  };
   return (
-    <FormDialog title="Revise pay" maxWidth="md" onClose={onClose} onFieldErrors={setErrors} onSubmit={save}>
-      <PayFields value={values} onChange={setValues} errors={errors} template={template} />
+    <FormDialog title="Edit bank details" form={form} onClose={props.onClose}>
+      <BankFields />
+      <FormText name="reason" label="Reason" multiline minRows={2} />
     </FormDialog>
   );
 }
 
-export function BankDialog({ org, employee, onClose, onDone }: Base) {
-  const [bank, setBank] = useState<BankValues>({
-    ...EMPTY_BANK, accountName: text(employee, 'bankAccountName'), ifsc: text(employee, 'ifsc'), bankName: text(employee, 'bankName'),
-    pan: text(employee, 'pan'), uan: text(employee, 'uan'),
+export function ExitDialog({ managers, reports, ...props }: Base & Readonly<{ managers: Rec[]; reports: number }>) {
+  const { employee } = props;
+  const kinds = useChoices('employees', 'exitType');
+  const notice = num(employee, 'noticePeriodDays');
+  const form = useSchemaForm(exitSchema(text(employee, 'joinDate'), reports > 0), {
+    defaultValues: { exitType: kinds.initial('resignation'), resignationDate: '', exitDate: '', reason: '', eligibleForRehire: true, handOverTo: '' },
+    onSubmit: sender(props, 'exit'),
   });
-  const [reason, setReason] = useState('');
-  const { errors, setErrors, submit } = useSubmit(org, `employees/${employee.id}/bank`, onDone);
+  // The last day follows from the resignation and the notice period until someone chooses another one.
+  const resigned = useFollowing(form, 'exitDate', (day) => (notice !== null && dates.isDay(day) ? dates.addDays(day, notice) : ''));
   return (
-    <FormDialog title="Edit bank details" onClose={onClose} onFieldErrors={(f) => setErrors(Object.fromEntries(Object.entries(f).map(([k, v]) => [k === 'reason' ? k : `bank.${k}`, v])))}
-      onSubmit={() => submit(check(bankChangeSchema(), { bank, reason }))}>
-      <BankFields value={bank} onChange={setBank} errors={errors} prefix="bank." />
-      <Field label="Reason" value={reason} onChange={setReason} error={errors.reason} multiline />
-    </FormDialog>
-  );
-}
-
-export function ExitDialog({ org, employee, onClose, onDone }: Base) {
-  const [values, setValues] = useState<ExitValues>({ exitType: 'resignation', resignationDate: '', exitDate: '', reason: '', eligibleForRehire: true });
-  const set = <K extends keyof ExitValues>(key: K) => (v: ExitValues[K]) => setValues((c) => ({ ...c, [key]: v }));
-  const { errors, setErrors, submit } = useSubmit(org, `employees/${employee.id}/exit`, onDone);
-  return (
-    <FormDialog title="Record exit" danger submitLabel="Record exit" onClose={onClose} onFieldErrors={setErrors} onSubmit={() => submit(check(exitSchema(text(employee, 'joinDate')), values))}>
-      <Choice label="Exit type" value={values.exitType} onChange={set('exitType')} options={options(EXIT_TYPE)} error={errors.exitType} />
+    <FormDialog title="Record exit" danger submitLabel="Record exit" form={form} onClose={props.onClose}>
+      <FormSelect name="exitType" label="Exit type" options={kinds.offered(form.watch('exitType'))} />
       <Row>
-        <Field label="Resignation date" type="date" value={values.resignationDate} onChange={set('resignationDate')} error={errors.resignationDate} />
-        <Field label="Last working day" type="date" value={values.exitDate} onChange={set('exitDate')} error={errors.exitDate} required
-          help="A date before today ends the employment now; otherwise notice is served until then." />
+        <FormDate name="resignationDate" label="Resignation date" onChange={resigned} />
+        <FormDate name="exitDate" label="Last working day" required hint="A date before today ends the employment now; otherwise notice is served until then." />
       </Row>
-      <Field label="Reason" value={values.reason} onChange={set('reason')} error={errors.reason} multiline />
-      <FormControlLabel control={<Checkbox checked={values.eligibleForRehire} onChange={(e) => set('eligibleForRehire')(e.target.checked)} />} label="Eligible for rehire" />
+      {reports > 0 && (
+        <PersonPicker name="handOverTo" label="Their reports go to" people={managers}
+          hint={`${reports} ${reports === 1 ? 'person reports' : 'people report'} to ${text(employee, 'name')} and ${reports === 1 ? 'moves' : 'move'} to this person now.`} />
+      )}
+      <FormText name="reason" label="Reason" multiline minRows={2} />
+      <FormCheckbox name="eligibleForRehire" label="Eligible for rehire" />
     </FormDialog>
   );
 }
 
-export function CancelExitDialog({ org, employee, onClose, onDone }: Base) {
-  const [reason, setReason] = useState('');
-  const { errors, setErrors, submit } = useSubmit(org, `employees/${employee.id}/exit/cancel`, onDone);
+export function CancelExitDialog({ org, employee, ...dialog }: Base) {
   return (
-    <FormDialog title="Cancel exit" submitLabel="Cancel exit" onClose={onClose} onFieldErrors={setErrors}
+    <NoteDialog
+      {...dialog} title="Cancel exit" submitLabel="Cancel exit" label="Reason" why={MSG.reasonRequired}
       description={`Keep ${text(employee, 'name')}? Their exit on ${text(employee, 'exitDate')} is cancelled.`}
-      onSubmit={() => submit(check(reasonSchema, { reason }))}>
-      <Field label="Reason" value={reason} onChange={setReason} error={errors.reason} multiline />
-    </FormDialog>
+      send={(reason) => hrPost(org, `employees/${employee.id}/exit/cancel`, { reason })}
+    />
   );
 }
 
-export function RehireDialog({ org, employee, onClose, onDone }: Base) {
-  const [values, setValues] = useState<RehireValues>({ joinDate: '', jobTitle: text(employee, 'jobTitle'), department: text(employee, 'department'), employmentType: text(employee, 'employmentType'), reason: '' });
-  const set = (key: keyof RehireValues) => (v: string) => setValues((c) => ({ ...c, [key]: v }));
-  const { errors, setErrors, submit } = useSubmit(org, `employees/${employee.id}/rehire`, onDone);
+export function RehireDialog({ managers, departments, locations, ...props }: Base & JobLists) {
+  const employment = useChoices('employees', 'employmentType');
+  const send = sender(props, 'rehire');
+  const form = useSchemaForm(rehireSchema(text(props.employee, 'exitDate')), {
+    defaultValues: { ...jobOf(props.employee, employment.initial('full-time')), joinDate: '', probationEndDate: '', reason: '' },
+    onSubmit: (values) => {
+      // Their old manager may have left meanwhile; then they report to nobody until someone is chosen.
+      const gone = managers.length > 0 && !managers.some((m) => m.id === values.managerId);
+      // What is left empty is cleared on the record.
+      return send({ department: '', location: '', managerId: '', ...values, ...(gone && { managerId: '' }) });
+    },
+  });
   return (
-    <FormDialog title="Rehire" submitLabel="Rehire" onClose={onClose} onFieldErrors={setErrors} onSubmit={() => submit(check(rehireSchema(text(employee, 'exitDate') || null), values))}>
-      <Field label="Date of joining" type="date" value={values.joinDate} onChange={set('joinDate')} error={errors.joinDate} required />
-      <Row>
-        <Field label="Job title" value={values.jobTitle} onChange={set('jobTitle')} error={errors.jobTitle} />
-        <Field label="Department" value={values.department} onChange={set('department')} error={errors.department} />
-      </Row>
-      <Choice label="Employment type" value={values.employmentType} onChange={set('employmentType')} options={options(EMPLOYMENT)} allowEmpty="Keep as before" />
-      <Field label="Reason" value={values.reason} onChange={set('reason')} error={errors.reason} multiline />
+    <FormDialog title="Rehire" submitLabel="Rehire" form={form} onClose={props.onClose}
+      description={`${text(props.employee, 'name')} keeps their record and code, and can use the Employee portal again.`}>
+      <JobFields managers={managers} departments={departments} locations={locations} withJoinDate />
+      <FormText name="reason" label="Reason" multiline minRows={2} />
     </FormDialog>
   );
 }

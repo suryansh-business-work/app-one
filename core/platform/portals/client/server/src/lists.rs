@@ -1,6 +1,6 @@
 //! The list sources the screens' `list` components read: `GET /api/o/<org>/client/lists/<name>`.
 
-use crate::fmt::{day, inr, instant, label, number, pct, text, today};
+use crate::fmt::{day, instant, label, number, pct, text, today};
 use crate::store::{page, viewer};
 use crate::work::{
     ALL_PAYMENT_METHODS, INVOICE_STATUSES, PAYMENT_STATUSES, PROJECT_STATUSES, TICKET_CATEGORIES,
@@ -12,6 +12,7 @@ use axum::http::HeaderMap;
 use dashapp_sdui::{Action, Badge, ListItem, list_page, tone};
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::http::AppState;
+use portal_engine::money::money;
 use portal_engine::records::RecordView;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -109,7 +110,7 @@ pub fn project_item(r: &RecordView) -> ListItem {
     }
 }
 
-pub fn invoice_item(r: &RecordView) -> ListItem {
+pub fn invoice_item(r: &RecordView, cur: &str) -> ListItem {
     let v = &r.values;
     let (_, word, t) = invoice_state(v);
     let number_part = text(v, "number")
@@ -131,12 +132,12 @@ pub fn invoice_item(r: &RecordView) -> ListItem {
         meta: Vec::new(),
         badge: Some(Badge::new(word, t)),
         progress: None,
-        trailing: Some(inr(number(v, "amount").unwrap_or(0.0))),
+        trailing: Some(money(number(v, "amount").unwrap_or(0.0), cur)),
         on_click: vec![Action::navigate(format!("invoice/{}", r.id))],
     }
 }
 
-pub fn payment_item(r: &RecordView) -> ListItem {
+pub fn payment_item(r: &RecordView, cur: &str) -> ListItem {
     let v = &r.values;
     let method = text(v, "method").unwrap_or_default();
     let mut subtitle = label(&ALL_PAYMENT_METHODS, &method).to_owned();
@@ -150,7 +151,7 @@ pub fn payment_item(r: &RecordView) -> ListItem {
         meta: text(v, "decisionNote").into_iter().collect(),
         badge: badge(&PAYMENT_STATUSES, v, "status", payment_tone),
         progress: None,
-        trailing: Some(inr(number(v, "amount").unwrap_or(0.0))),
+        trailing: Some(money(number(v, "amount").unwrap_or(0.0), cur)),
         on_click: vec![Action::navigate(format!("payment/{}", r.id))],
     }
 }
@@ -208,14 +209,17 @@ pub fn update_item(r: &RecordView) -> ListItem {
     }
 }
 
-pub fn campaign_item(r: &RecordView) -> ListItem {
+pub fn campaign_item(r: &RecordView, cur: &str) -> ListItem {
     let v = &r.values;
     let spend = number(v, "spend").unwrap_or(0.0);
     let leads = number(v, "leads").unwrap_or(0.0);
     let recipients = number(v, "recipients").unwrap_or(0.0);
-    let mut meta = vec![format!("Spend {}", inr(spend)), format!("{leads:.0} leads")];
+    let mut meta = vec![
+        format!("Spend {}", money(spend, cur)),
+        format!("{leads:.0} leads"),
+    ];
     if leads > 0.0 {
-        meta.push(format!("{} per lead", inr(spend / leads)));
+        meta.push(format!("{} per lead", money(spend / leads, cur)));
     }
     if recipients > 0.0 {
         meta.push(format!(
@@ -283,12 +287,13 @@ pub async fn list(
             },
         ));
     }
-    let (module, item): (&str, fn(&RecordView) -> ListItem) = match name.as_str() {
-        "projects" => ("projects", project_item),
+    let cur = s.records.currency(&org);
+    let (module, item): (&str, fn(&RecordView, &str) -> ListItem) = match name.as_str() {
+        "projects" => ("projects", |r, _| project_item(r)),
         "invoices" => ("invoices", invoice_item),
         "payments" => ("payments", payment_item),
-        "tickets" => ("tickets", ticket_item),
-        "updates" => ("project-updates", update_item),
+        "tickets" => ("tickets", |r, _| ticket_item(r)),
+        "updates" => ("project-updates", |r, _| update_item(r)),
         "campaigns" => ("campaigns", campaign_item),
         _ => return Err(ApiError::not_found("No such list.")),
     };
@@ -296,7 +301,7 @@ pub async fn list(
     let mut items: Vec<ListItem> = records
         .iter()
         .filter(|r| !overdue_only || invoice_state(&r.values).0 == "overdue")
-        .map(item)
+        .map(|r| item(r, &cur))
         .collect();
     items.truncate(size);
     let total = if overdue_only {
@@ -350,7 +355,7 @@ mod tests {
             "i1",
             json!({ "title": "Build", "number": "INV-1", "amount": 150000, "status": "issued", "dueDate": "2020-01-01" }),
         );
-        let i = invoice_item(&past);
+        let i = invoice_item(&past, "INR");
         assert_eq!(i.title, "INV-1 · Build");
         assert_eq!(i.badge, Some(Badge::new("Overdue", tone::ERROR)));
         assert_eq!(i.trailing.as_deref(), Some("₹1,50,000"));
@@ -360,11 +365,11 @@ mod tests {
             json!({ "title": "Run", "amount": 10, "status": "paid", "paidOn": "2026-12-01", "dueDate": "2020-01-01" }),
         );
         assert_eq!(
-            invoice_item(&paid).badge,
+            invoice_item(&paid, "INR").badge,
             Some(Badge::new("Paid", tone::SUCCESS))
         );
         assert_eq!(
-            invoice_item(&paid).subtitle.as_deref(),
+            invoice_item(&paid, "INR").subtitle.as_deref(),
             Some("Paid 1 Dec 2026")
         );
         let fresh = record(
@@ -373,7 +378,7 @@ mod tests {
         );
         assert_eq!(invoice_state(&fresh.values).0, "issued");
         assert_eq!(
-            invoice_item(&fresh).subtitle.as_deref(),
+            invoice_item(&fresh, "INR").subtitle.as_deref(),
             Some("Issued 1 Dec 2026")
         );
         let submitted = record("i4", json!({ "status": "payment-submitted" }));
@@ -404,10 +409,13 @@ mod tests {
             t.badge,
             Some(Badge::new("Awaiting your reply", tone::WARNING))
         );
-        let p = payment_item(&record(
-            "y1",
-            json!({ "reference": "UTR1", "method": "upi", "paidOn": "2026-12-02", "amount": 500, "status": "rejected", "decisionNote": "Not received" }),
-        ));
+        let p = payment_item(
+            &record(
+                "y1",
+                json!({ "reference": "UTR1", "method": "upi", "paidOn": "2026-12-02", "amount": 500, "status": "rejected", "decisionNote": "Not received" }),
+            ),
+            "INR",
+        );
         assert_eq!(p.subtitle.as_deref(), Some("UPI · 2 Dec 2026"));
         assert_eq!(p.badge, Some(Badge::new("Rejected", tone::ERROR)));
         assert_eq!(p.meta, vec!["Not received"]);
@@ -416,10 +424,13 @@ mod tests {
             json!({ "title": "Sprint 1", "body": "Done", "author": "Ravi" }),
         ));
         assert_eq!(u.meta, vec!["Ravi", "1 Dec 2026, 10:00 UTC"]);
-        let c = campaign_item(&record(
-            "c1",
-            json!({ "name": "Diwali", "channel": "search-ads", "status": "active", "spend": 1000, "leads": 4, "recipients": 100, "clicks": 3 }),
-        ));
+        let c = campaign_item(
+            &record(
+                "c1",
+                json!({ "name": "Diwali", "channel": "search-ads", "status": "active", "spend": 1000, "leads": 4, "recipients": 100, "clicks": 3 }),
+            ),
+            "INR",
+        );
         assert_eq!(c.subtitle.as_deref(), Some("search ads"));
         assert_eq!(
             c.meta,
@@ -432,7 +443,7 @@ mod tests {
         );
         assert_eq!(c.badge, Some(Badge::new("Active", tone::INFO)));
         assert_eq!(
-            campaign_item(&record("c2", json!({ "name": "x" }))).badge,
+            campaign_item(&record("c2", json!({ "name": "x" })), "INR").badge,
             None
         );
         for (s, t) in [
@@ -442,7 +453,7 @@ mod tests {
             ("planned", tone::NEUTRAL),
         ] {
             assert_eq!(
-                campaign_item(&record("c", json!({ "name": "x", "status": s })))
+                campaign_item(&record("c", json!({ "name": "x", "status": s })), "INR")
                     .badge
                     .unwrap()
                     .tone,

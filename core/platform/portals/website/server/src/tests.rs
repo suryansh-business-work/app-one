@@ -9,18 +9,18 @@ use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
 const DEFINITION: &str = include_str!("../../portal.json");
-const ORG: &str = "acme";
-const ADMIN: &str = "meera@acme.com";
-const MEMBER: &str = "ravi@acme.com";
+pub const ORG: &str = "acme";
+pub const ADMIN: &str = "meera@acme.com";
+pub const MEMBER: &str = "ravi@acme.com";
 
-struct World {
-    h: Harness,
-    admin: String,
-    member: String,
+pub struct World {
+    pub h: Harness,
+    pub admin: String,
+    pub member: String,
 }
 
 impl World {
-    async fn call(
+    pub async fn call(
         &self,
         who: &str,
         method: Method,
@@ -32,13 +32,18 @@ impl World {
             .await
     }
 
-    async fn public(&self, method: Method, path: &str, body: Option<Value>) -> (StatusCode, Value) {
+    pub async fn public(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
         self.h
             .call(method, &format!("/api/public/o/{ORG}{path}"), body, None)
             .await
     }
 
-    async fn seed(&self, module: &str, values: Value) -> String {
+    pub async fn seed(&self, module: &str, values: Value) -> String {
         let values: Map<String, Value> = values.as_object().unwrap().clone();
         self.h
             .records
@@ -48,7 +53,7 @@ impl World {
             .id
     }
 
-    async fn record(&self, module: &str, id: &str) -> Value {
+    pub async fn record(&self, module: &str, id: &str) -> Value {
         let (status, body) = self
             .call(&self.admin, Method::GET, &format!("/m/{module}/{id}"), None)
             .await;
@@ -57,7 +62,7 @@ impl World {
     }
 }
 
-async fn world() -> World {
+pub async fn world() -> World {
     let h = Harness::with_ext(DEFINITION, true, false, Some(Arc::new(Website))).await;
     h.send(org_event(ORG, 1, "Acme")).await;
     h.send(member_event(ORG, ADMIN, "admin", &["website"], 1))

@@ -59,7 +59,7 @@ export function DynamicFields({ fields, control, errors, saved, inherited }: Pro
                 error={!!error}
                 helperText={error ?? help}
                 sx={{ gridColumn: multiline ? '1 / -1' : undefined }}
-                slotProps={{ htmlInput: { spellCheck: false, style: multiline ? { fontFamily: monoFont, fontSize: 12 } : undefined } }}
+                slotProps={{ htmlInput: { spellCheck: false, style: multiline ? { fontFamily: monoFont, fontSize: 13 } : undefined } }}
               >
                 {field.type === 'select' && (field.options ?? []).map((option) => <MenuItem key={option.value} value={option.value}>{option.label}</MenuItem>)}
               </TextField>

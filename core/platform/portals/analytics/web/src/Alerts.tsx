@@ -1,6 +1,7 @@
-import { canManage, Card, errorMessage, moduleApi, request, StatusChip, usePortal, useApi, type PortalRecord, type RecordPage, type Tone } from '@dashapp/platform-ui';
+import { canManage, Card, errorMessage, moduleApi, request, ScrollBox, SectionHeader, sectionPath, StatusChip, usePortal, useApi, type PortalRecord, type RecordPage, type Tone } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
+import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
@@ -9,9 +10,11 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
+import { Link as RouterLink } from 'react-router-dom';
 import { analyticsApi, type AlertState, type CheckAnswer } from './api.ts';
 import { when } from './format.ts';
 import { Loaded, Records, useModule } from './Shared.tsx';
+import { OWN_FIGURE } from './Watch.tsx';
 
 const CONDITIONS: Record<string, string> = { above: 'is above', below: 'is below', 'rises-by': 'rises by %', 'falls-by': 'falls by %' };
 const ERRORS: Record<string, string> = {
@@ -65,44 +68,45 @@ export function Alerts({ title }: Readonly<{ title: string }>) {
 
   return (
     <Stack spacing={2}>
-      <Card title={title}>
+      <SectionHeader title={title} description="Every active alert is checked once an hour. A tripped alert mails its recipients at once, then once a day while it stays tripped." />
+      <Card title="How they stand">
         <Stack spacing={1.5}>
-          <Typography variant="body2" color="text.secondary">
-            Every active alert is checked once an hour. A tripped alert mails its recipients at once, then once a day while it stays tripped.
-          </Typography>
           {note && <Alert severity={note.severity} onClose={() => setNote(null)}>{note.text}</Alert>}
           <Loaded state={alerts}>
             {(page) => page.items.length === 0 ? (
               <Typography variant="body2" color="text.secondary">No alerts yet. Add one below.</Typography>
             ) : (
-              <Table size="small">
-                <TableHead>
-                  <TableRow><TableCell>Alert</TableCell><TableCell>Watches</TableCell><TableCell>Status</TableCell><TableCell>Last checked</TableCell><TableCell /></TableRow>
-                </TableHead>
-                <TableBody>
-                  {page.items.map((a) => {
-                    const state = states.data?.[a.id];
-                    const status = statusOf(state, a.values.active !== false);
-                    return (
-                      <TableRow key={a.id}>
-                        <TableCell>{String(a.values.name ?? '')}</TableCell>
-                        <TableCell>
-                          {tileLabel(a.values.tile)} {CONDITIONS[String(a.values.condition)] ?? ''} {String(a.values.threshold ?? '')}
-                          <Typography variant="caption" component="div" color="text.secondary">over the last {String(a.values.days ?? 7)} days</Typography>
-                        </TableCell>
-                        <TableCell>
-                          <StatusChip label={status.label} tone={status.tone} />
-                          {state?.status === 'error' && state.error && <Typography variant="caption" component="div" color="text.secondary">{ERRORS[state.error] ?? state.error}</Typography>}
-                        </TableCell>
-                        <TableCell>{when(state?.checkedAt)}</TableCell>
-                        <TableCell align="right">
-                          {manager && <Button size="small" color="inherit" disabled={busy === a.id} onClick={() => void checkNow(a)}>{busy === a.id ? 'Checking…' : 'Check now'}</Button>}
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
+              <ScrollBox label="Alerts">
+                <Table size="small" aria-label="Alerts">
+                  <TableHead>
+                    <TableRow><TableCell>Alert</TableCell><TableCell>Watches</TableCell><TableCell>Status</TableCell><TableCell>Last checked</TableCell><TableCell /></TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {page.items.map((a) => {
+                      const state = states.data?.[a.id];
+                      const status = statusOf(state, a.values.active !== false);
+                      return (
+                        <TableRow key={a.id}>
+                          <TableCell>{String(a.values.name ?? '')}</TableCell>
+                          <TableCell>
+                            {tileLabel(a.values.tile)} {CONDITIONS[String(a.values.condition)] ?? ''} {String(a.values.threshold ?? '')}
+                            <Typography variant="caption" component="div" color="text.secondary">over the last {String(a.values.days ?? 7)} days</Typography>
+                            {a.values.tile === OWN_FIGURE && <Link component={RouterLink} variant="caption" to={`${sectionPath(org.slug, 'dashboards')}?id=${encodeURIComponent(String(a.values.figure).split('/')[0]!)}`}>Open its dashboard</Link>}
+                          </TableCell>
+                          <TableCell>
+                            <StatusChip label={status.label} tone={status.tone} />
+                            {state?.status === 'error' && state.error && <Typography variant="caption" component="div" color="text.secondary">{ERRORS[state.error] ?? state.error}</Typography>}
+                          </TableCell>
+                          <TableCell>{when(state?.checkedAt)}</TableCell>
+                          <TableCell align="right">
+                            {manager && <Button size="small" color="inherit" disabled={busy === a.id} onClick={() => void checkNow(a)}>{busy === a.id ? 'Checking…' : 'Check now'}</Button>}
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </ScrollBox>
             )}
           </Loaded>
         </Stack>

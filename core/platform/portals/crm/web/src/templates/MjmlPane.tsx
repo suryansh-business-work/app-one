@@ -1,6 +1,5 @@
 /**
  * The MJML source with its toolbar: Format & tidy, Verify MJML, the image library and "Create / update with AI".
- * Duncit's `MjmlEditorPane`, `MjmlAiButton` and `ImageLibraryDialog`.
  */
 import { CodeEditor, formatMarkup, ImageLibrary, notifyError, notifySuccess, notifyWarning, uploadFile, usePortal, type LibraryImage } from '@dashapp/platform-ui';
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';

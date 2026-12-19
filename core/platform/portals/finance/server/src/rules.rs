@@ -1,23 +1,17 @@
 //! What Finance's forms may send: the same limits and messages the pages check, enforced again here because these
 //! are the decisions that move money. Each check answers the cleaned input, or the messages by field.
 
+use crate::accounts::{self, Account};
 use crate::money::{compensation_status, round2};
-use portal_engine::calendar::{add_days, day_number};
+use portal_engine::calendar::{add_days, day_number, last_day_of, weekday};
 use portal_engine::values::FieldErrors;
 use regex::Regex;
+use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::sync::LazyLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-static IFSC: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[A-Z]{4}0[A-Z0-9]{6}$").expect("ifsc"));
-static UPI_ID: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^[A-Za-z0-9._-]{2,256}@[A-Za-z][A-Za-z0-9.-]{2,64}$").expect("upi")
-});
-static ACCOUNT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d{6,18}$").expect("account"));
-static GSTIN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$").expect("gstin"));
 static TIME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^([01]\d|2[0-3]):[0-5]\d$").expect("time"));
 
@@ -99,6 +93,77 @@ pub fn within_a_day(day: &str, today: &str) -> bool {
     matches!((day_number(day), day_number(today)), (Some(d), Some(t)) if (d - t).abs() <= 1)
 }
 
+/// The modules whose records say since when they have their status (`statusAt`), for the portals that follow money by
+/// Finance's events.
+const STAMPED: [&str; 9] = [
+    "payments",
+    "refunds",
+    "failed-payments",
+    "payouts",
+    "withdrawals",
+    "transfers",
+    "payroll",
+    "salaries",
+    "rentals",
+];
+
+/// Values about to be saved, with the time their status became what it is (and, for a payment, the time it was paid
+/// when nobody said).
+pub fn stamped(
+    module: &str,
+    mut values: Map<String, Value>,
+    before: Option<&Map<String, Value>>,
+) -> Map<String, Value> {
+    if !STAMPED.contains(&module) {
+        return values;
+    }
+    let status = text(&values, "status");
+    let kept = before
+        .filter(|b| text(b, "status") == status)
+        .and_then(|b| b.get("statusAt").cloned());
+    values.insert(
+        "statusAt".into(),
+        kept.unwrap_or_else(|| json!(now_rfc3339())),
+    );
+    if module == "payments"
+        && status.as_deref() == Some("success")
+        && text(&values, "paidAt").is_none()
+    {
+        values.insert("paidAt".into(), json!(now_rfc3339()));
+    }
+    values
+}
+
+/// The day an approved payee is paid: partners and suppliers follow their payout cycle (at once, on a day of the
+/// week, or at the end of the month); everyone else is paid at once.
+pub fn payout_day(settings: &Map<String, Value>, payee_type: &str, today: &str) -> String {
+    let mode = match payee_type {
+        "partner" => text(settings, "partnerPayoutMode"),
+        "supplier" => text(settings, "supplierPayoutMode"),
+        _ => None,
+    };
+    let day = text(settings, "payoutDay").unwrap_or_else(|| "mon".into());
+    cycle_day(mode.as_deref().unwrap_or_default(), &day, today)
+}
+
+/// The next day of a payout cycle: `day` of the week for "weekly", the last of the month for "month-end", today for
+/// any other.
+pub fn cycle_day(cycle: &str, day: &str, today: &str) -> String {
+    match cycle {
+        "weekly" => {
+            let wanted = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
+                .iter()
+                .position(|d| *d == day);
+            (0..7)
+                .map(|n| add_days(today, n))
+                .find(|d| weekday(d).map(|w| w as usize) == wanted)
+                .unwrap_or_else(|| today.to_owned())
+        }
+        "month-end" => last_day_of(today.get(..7).unwrap_or_default()),
+        _ => today.to_owned(),
+    }
+}
+
 /// The shape every option key is stored in: FOOD_AND_BEVERAGE.
 pub fn option_key(raw: &str) -> String {
     let mut out = String::new();
@@ -119,7 +184,7 @@ pub fn option_key(raw: &str) -> String {
 
 // ---- Withdrawals ----
 
-#[derive(Debug, Deserialize, Default)]
+#[derive(Debug, Deserialize, JsonSchema, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct WithdrawalDecision {
     pub decision: String,
@@ -209,7 +274,7 @@ pub fn check_withdrawal(
 
 // ---- Payment releases ----
 
-#[derive(Debug, Deserialize, Default)]
+#[derive(Debug, Deserialize, JsonSchema, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ReleaseReview {
     pub status: String,
@@ -347,16 +412,6 @@ pub struct TransferInput {
     pub supporting_url: String,
 }
 
-/// A verified account a transfer may go to (from a verified withdrawal).
-#[derive(Debug, Clone, PartialEq)]
-pub struct Account {
-    pub method: String,
-    pub holder: String,
-    pub number: String,
-    pub ifsc: String,
-    pub upi: String,
-}
-
 /// The Send Money form. The destination is a verified account, or one typed in here (twice for the number) that
 /// Finance confirms they checked. Answers the transfer's values.
 pub fn check_transfer(
@@ -465,55 +520,25 @@ fn custom_account(t: &TransferInput, e: &mut FieldErrors) -> Account {
             "Confirm you checked this account with the recipient.".into(),
         );
     }
-    let method = t.method.trim().to_lowercase();
-    if method == "upi" {
-        let upi = t.upi_id.trim();
-        if !UPI_ID.is_match(upi) {
-            e.insert("upiId".into(), "Enter a valid UPI ID (name@bank).".into());
-        }
-        return Account {
-            method,
-            holder: String::new(),
-            number: String::new(),
-            ifsc: String::new(),
-            upi: upi.into(),
-        };
-    }
-    if !matches!(method.as_str(), "imps" | "neft") {
-        e.insert("method".into(), "Choose UPI, IMPS or NEFT.".into());
-    }
-    let holder = t.account_holder.trim();
-    if holder.is_empty() {
-        e.insert(
-            "accountHolder".into(),
-            "Enter the name on the account.".into(),
-        );
-    } else if chars(holder) > 120 {
-        e.insert("accountHolder".into(), too_long(120));
-    }
-    let number = t.account_number.trim();
-    if !ACCOUNT.is_match(number) {
-        e.insert(
-            "accountNumber".into(),
-            "An account number is 6 to 18 digits.".into(),
-        );
-    } else if number != t.account_number_confirm.trim() {
+    let account = accounts::tidy(&Account {
+        method: t.method.clone(),
+        holder: t.account_holder.clone(),
+        number: t.account_number.clone(),
+        ifsc: t.ifsc.clone(),
+        upi: t.upi_id.clone(),
+    });
+    let wrong = accounts::problems(&account);
+    if account.method != "upi"
+        && !wrong.contains_key("accountNumber")
+        && account.number != accounts::plain(&t.account_number_confirm)
+    {
         e.insert(
             "accountNumberConfirm".into(),
             "The two account numbers do not match.".into(),
         );
     }
-    let ifsc = t.ifsc.trim().to_uppercase();
-    if !IFSC.is_match(&ifsc) {
-        e.insert("ifsc".into(), "Enter a valid IFSC (HDFC0001234).".into());
-    }
-    Account {
-        method,
-        holder: holder.into(),
-        number: number.into(),
-        ifsc,
-        upi: String::new(),
-    }
+    e.extend(wrong);
+    account
 }
 
 // ---- Payroll ----
@@ -589,7 +614,7 @@ pub fn check_refund_note(note: &str) -> FieldErrors {
 
 // ---- Ledger ----
 
-#[derive(Debug, Deserialize, Default, Clone)]
+#[derive(Debug, Deserialize, Default, Clone, JsonSchema)]
 #[serde(rename_all = "camelCase", default)]
 pub struct LedgerInput {
     pub description: String,
@@ -836,11 +861,16 @@ fn whole_in(v: &Map<String, Value>, key: &str, min: i64, max: i64, e: &mut Field
     }
 }
 
+/// What a price holds already; the rest goes on top of it.
+pub const PRICE_INCLUDES: [&str; 4] = ["both", "tax", "commission", "none"];
 pub const MAX_MIN_WITHDRAWAL: i64 = 1_000_000;
 
 /// The keys each settings page may save, and their bounds. Unknown keys are refused.
 pub fn check_settings(v: &Map<String, Value>) -> FieldErrors {
-    const ALLOWED: [&str; 28] = [
+    const ALLOWED: [&str; 30] = [
+        "taxKind",
+        "priceIncludes",
+        "taxName",
         "gstRegistered",
         "gstin",
         "gstPct",
@@ -868,7 +898,6 @@ pub fn check_settings(v: &Map<String, Value>) -> FieldErrors {
         "cashInBank",
         "fixedExpensesMonthly",
         "adSpend",
-        "manualMetrics",
     ];
     let mut e = FieldErrors::new();
     for key in v.keys() {
@@ -912,6 +941,14 @@ pub fn check_settings(v: &Map<String, Value>) -> FieldErrors {
             e.insert(key.into(), "Choose when payouts go out.".into());
         }
     }
+    if v.get("priceIncludes")
+        .is_some_and(|p| !p.as_str().is_some_and(|p| PRICE_INCLUDES.contains(&p)))
+    {
+        e.insert(
+            "priceIncludes".into(),
+            "Choose what a price includes.".into(),
+        );
+    }
     if v.get("payoutDay").is_some_and(|d| {
         !matches!(
             d.as_str(),
@@ -934,19 +971,6 @@ pub fn check_settings(v: &Map<String, Value>) -> FieldErrors {
     {
         e.insert("rentalTerms".into(), "The terms are too long.".into());
     }
-    let gstin = v
-        .get("gstin")
-        .and_then(Value::as_str)
-        .map(|s| s.trim().to_uppercase())
-        .unwrap_or_default();
-    if v.get("gstRegistered").and_then(Value::as_bool) == Some(true) && gstin.is_empty() {
-        e.insert("gstin".into(), "Enter the GSTIN to turn GST on.".into());
-    } else if !gstin.is_empty() && !GSTIN.is_match(&gstin) {
-        e.insert(
-            "gstin".into(),
-            "A GSTIN is 15 characters, like 27AAAAA0000A1Z5.".into(),
-        );
-    }
     e
 }
 
@@ -954,13 +978,13 @@ pub fn check_settings(v: &Map<String, Value>) -> FieldErrors {
 pub fn setting_defaults() -> Map<String, Value> {
     let v = json!({
         "name": "Finance settings",
-        "gstRegistered": false, "gstin": null, "gstPct": 18, "platformFeePct": 5, "partnerCommissionPct": 10,
+        "taxKind": null, "priceIncludes": "both", "gstRegistered": false, "gstin": null, "gstPct": 18, "platformFeePct": 5, "partnerCommissionPct": 10,
         "supplierCommissionPct": 10, "productCommissionPct": 5, "channelCutPct": 3, "cancellationDeductionPct": 0,
         "minWithdrawalPartner": 1000, "minWithdrawalSupplier": 1000, "minWithdrawalAffiliate": 1000, "minWithdrawalContractor": 1000,
         "partnerPayoutMode": "immediate", "supplierPayoutMode": "immediate", "payoutDay": "mon", "payoutTime": "18:00",
         "rentalsEnabled": true, "rentalCommissionPct": 10, "rentalCutoffHours": 2, "rentalAutoReleaseDays": 3,
         "rentRefundableOnCancel": true, "depositRefundable": true, "rentalTerms": null,
-        "cashInBank": 0, "fixedExpensesMonthly": 0, "adSpend": 0, "manualMetrics": null
+        "cashInBank": 0, "fixedExpensesMonthly": 0, "adSpend": 0
     });
     v.as_object().cloned().unwrap_or_default()
 }
@@ -1000,6 +1024,37 @@ mod tests {
             reason: reason.into(),
             acknowledge_unverified_account: ack,
         }
+    }
+
+    #[test]
+    fn a_status_keeps_its_time_until_it_changes() {
+        let v = |s: Value| s.as_object().unwrap().clone();
+        let old = v(json!({ "status": "queued", "statusAt": "2026-01-01T00:00:00Z" }));
+        let same = stamped("transfers", v(json!({ "status": "queued" })), Some(&old));
+        assert_eq!(same["statusAt"], "2026-01-01T00:00:00Z");
+        let moved = stamped("transfers", v(json!({ "status": "paid" })), Some(&old));
+        assert_ne!(moved["statusAt"], "2026-01-01T00:00:00Z");
+        assert!(moved.get("paidAt").is_none());
+        let paid = stamped("payments", v(json!({ "status": "success" })), None);
+        assert!(paid["paidAt"].is_string());
+        let other = stamped("ledger", v(json!({ "status": "paid" })), None);
+        assert!(other.get("statusAt").is_none());
+    }
+
+    #[test]
+    fn payouts_follow_the_payee_cycle() {
+        let s = json!({ "partnerPayoutMode": "weekly", "supplierPayoutMode": "month-end", "payoutDay": "fri" });
+        let s = s.as_object().unwrap();
+        // 2026-12-19 is a Saturday.
+        assert_eq!(payout_day(s, "partner", "2026-12-19"), "2026-12-25");
+        assert_eq!(payout_day(s, "partner", "2026-12-25"), "2026-12-25");
+        assert_eq!(payout_day(s, "supplier", "2026-12-19"), "2026-12-31");
+        assert_eq!(payout_day(s, "contractor", "2026-12-19"), "2026-12-19");
+        let odd = json!({ "partnerPayoutMode": "weekly", "payoutDay": "someday" });
+        assert_eq!(
+            payout_day(odd.as_object().unwrap(), "partner", "2026-12-19"),
+            "2026-12-19"
+        );
     }
 
     #[test]
@@ -1432,15 +1487,6 @@ mod tests {
                 && e.contains_key("channelCutPct")
                 && e.contains_key("bogus")
         );
-        let e = check_settings(&map(json!({ "gstRegistered": true, "gstin": "" })));
-        assert_eq!(e["gstin"], "Enter the GSTIN to turn GST on.");
-        assert!(
-            check_settings(&map(
-                json!({ "gstRegistered": true, "gstin": "27aaaaa0000a1z5" })
-            ))
-            .is_empty()
-        );
-        assert!(check_settings(&map(json!({ "gstin": "27AAAAA0000A1Y5" }))).contains_key("gstin"));
         let e = check_settings(&map(
             json!({ "minWithdrawalPartner": 10.5, "rentalCutoffHours": 169, "rentalAutoReleaseDays": 0, "payoutTime": "25:00", "payoutDay": "funday" }),
         ));

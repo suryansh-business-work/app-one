@@ -1,5 +1,5 @@
 /**
- * A profile photo with a circle crop (Duncit's `ImageUploadField` with `cropShape="round"`): pick a PNG or JPEG, move
+ * A profile photo with a circle crop: pick a PNG or JPEG, move
  * and zoom it inside the circle, and the square crop is uploaded as the photo. The photo shows as a circle; Change
  * and Remove sit under it. Built here because the shared UI has no crop step.
  */

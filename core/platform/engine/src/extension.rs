@@ -10,6 +10,7 @@
 
 use crate::ai::PromptDef;
 use crate::def::PortalDef;
+use crate::error::ApiResult;
 use crate::events::Envelope;
 use crate::http::AppState;
 use crate::jobs::JobKind;
@@ -17,15 +18,73 @@ use crate::links::PublicPage;
 use crate::mail::MailOutbox;
 use crate::mcp::McpTool;
 use crate::media::MediaSpec;
-use crate::records::Records;
+use crate::records::{RecordView, Records};
 use crate::schedule::Schedule;
 use crate::sender::SenderKind;
 use axum::Router;
+use serde_json::{Map, Value};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Where a write that [`Extension::before_write`] looks at came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Via {
+    /// The generic module API: a person in the portal, or their own AI app over MCP.
+    Api,
+    /// The generic MCP write tools with the operator's token. A person's AI app writes as [`Via::Api`]: the same
+    /// rules as that person in the portal.
+    Mcp,
+    /// A reaction to another portal's event.
+    Reaction,
+    /// A step of a workflow, for the person it runs as (`record_actions`). Hold it to the rules of a person.
+    Workflow,
+}
+
+/// What the write does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriteKind {
+    Create,
+    Update,
+    Delete,
+    Restore,
+}
+
+/// A write about to happen outside the extension's own routes.
+#[derive(Debug, Clone)]
+pub struct Draft {
+    pub org: String,
+    pub module: String,
+    pub via: Via,
+    pub kind: WriteKind,
+    /// Who writes.
+    pub actor: String,
+    /// The record as it is now (None when it is created).
+    pub current: Option<RecordView>,
+    /// What will be saved, before it is checked; change it to save something else (create and update only).
+    pub values: Map<String, Value>,
+}
+
+impl Draft {
+    /// The text of a value about to be saved ("" when absent).
+    pub fn text(&self, key: &str) -> &str {
+        self.values
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+    }
+
+    /// The text of a value as it is now ("" when absent or created).
+    pub fn was(&self, key: &str) -> &str {
+        self.current
+            .as_ref()
+            .and_then(|c| c.values.get(key))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+    }
+}
 
 pub trait Extension: Send + Sync + 'static {
     /// Runs once MongoDB is ready (indexes, migrations).
@@ -36,6 +95,17 @@ pub trait Extension: Send + Sync + 'static {
     /// More routing keys for this portal's queue.
     fn bindings(&self) -> Vec<String> {
         Vec::new()
+    }
+
+    /// Every write of the generic module API, the generic MCP tools, the reactions and workflows, before it is checked and
+    /// saved: change `draft.values`, or answer an error to refuse it (a reaction logs the reason and skips).
+    /// The extension's own calls to [`Records`] do not come through here.
+    fn before_write<'a>(
+        &'a self,
+        _records: &'a Records,
+        _draft: &'a mut Draft,
+    ) -> BoxFuture<'a, ApiResult<()>> {
+        Box::pin(async { Ok(()) })
     }
 
     /// Every event, after tenancy and reactions. An error sends the event to the dead-letter queue.
@@ -54,6 +124,12 @@ pub trait Extension: Send + Sync + 'static {
 
     /// Routes under `/api`, behind the same write guard (x-portal-request header, own origin) as the engine's.
     fn routes(self: Arc<Self>) -> Router<AppState> {
+        Router::new()
+    }
+
+    /// Routes outside `/api`, at the root of the portal's address: discovery documents under `/.well-known/`. They get
+    /// no write guard, so only answer GET with public facts.
+    fn root_routes(self: Arc<Self>) -> Router<AppState> {
         Router::new()
     }
 
@@ -88,6 +164,16 @@ pub trait Extension: Send + Sync + 'static {
         Vec::new()
     }
 
+    /// Whether this portal asks outside search and checking services (`records.lookups()`).
+    fn lookups(&self) -> bool {
+        false
+    }
+
+    /// Whether this portal keeps what the others say they are made of (`records.definitions()`).
+    fn definitions(&self) -> bool {
+        false
+    }
+
     /// The module whose records Communications sends as emails (the portal's outbox), for `records.mail()`.
     fn mail_outbox(&self) -> Option<MailOutbox> {
         None
@@ -118,6 +204,8 @@ pub trait Extension: Send + Sync + 'static {
 #[derive(Default)]
 pub struct Hooks {
     pub(crate) jobs: Vec<JobKind>,
+    /// The kinds every portal has (`bulk`).
+    own_jobs: Vec<JobKind>,
     pub(crate) schedules: Vec<Schedule>,
     pub(crate) prompts: Vec<PromptDef>,
     pub(crate) mail: Option<MailOutbox>,
@@ -125,6 +213,8 @@ pub struct Hooks {
     pub(crate) senders: Vec<SenderKind>,
     pub(crate) pages: Vec<PublicPage>,
     pub(crate) media: Vec<MediaSpec>,
+    pub(crate) lookups: bool,
+    pub(crate) definitions: bool,
 }
 
 impl std::fmt::Debug for Hooks {
@@ -163,10 +253,14 @@ impl Hooks {
     /// Reads and checks every building block the extension turns on; the error names the one that is wrong.
     pub fn build(def: &PortalDef, ext: Option<&Arc<dyn Extension>>) -> Result<Self, String> {
         let Some(ext) = ext else {
-            return Ok(Self::default());
+            return Ok(Self {
+                own_jobs: crate::bulk::kinds(),
+                ..Self::default()
+            });
         };
         let mut hooks = Self {
             jobs: ext.clone().jobs(),
+            own_jobs: crate::bulk::kinds(),
             schedules: ext.clone().schedules(),
             prompts: ext.ai_prompts(),
             mail: ext.mail_outbox(),
@@ -174,8 +268,11 @@ impl Hooks {
             senders: ext.clone().senders(),
             pages: ext.clone().public_pages(),
             media: ext.media(),
+            lookups: ext.lookups(),
+            definitions: ext.definitions(),
         };
-        crate::jobs::check(&hooks.jobs)?;
+        let all: Vec<JobKind> = hooks.all_jobs().cloned().collect();
+        crate::jobs::check(&all)?;
         crate::schedule::check(&hooks.schedules)?;
         crate::ai::check(&hooks.prompts)?;
         if let Some(m) = &hooks.mail {
@@ -191,9 +288,14 @@ impl Hooks {
         Ok(hooks)
     }
 
+    /// The portal's own job kinds and the ones every portal has.
+    pub(crate) fn all_jobs(&self) -> impl Iterator<Item = &JobKind> {
+        self.jobs.iter().chain(&self.own_jobs)
+    }
+
     /// The job kind named `kind`, if this portal runs it.
     pub fn job(&self, kind: &str) -> Option<&JobKind> {
-        self.jobs.iter().find(|j| j.kind == kind)
+        self.all_jobs().find(|j| j.kind == kind)
     }
 
     /// The AI prompt of `key`, if this portal has it.

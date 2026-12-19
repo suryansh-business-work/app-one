@@ -1,29 +1,53 @@
 import type { CustomSections } from '@dashapp/platform-ui';
-import { Certificates, PortMapping, StagingHosts } from './Domains.tsx';
+import { ApiKeys } from './ApiKeys.tsx';
+import { Certificates, Domains, PortMapping, StagingHosts } from './Domains.tsx';
+import { AccountDeletions } from './Deletions.tsx';
+import { DnsRecords } from './Dns.tsx';
+import { Errors } from './Errors.tsx';
 import { FeatureFlags } from './FeatureFlags.tsx';
-import { Environments, PackageUpdates, RuntimeHealth } from './Operations.tsx';
+import { Incidents } from './Incidents.tsx';
+import { Monitors } from './Monitors.tsx';
+import { Environments, PackageUpdates, PortalHealth, RuntimeHealth } from './Operations.tsx';
 import { BlockedClients, RateLimits, Systems } from './RateLimits.tsx';
-import { AccountDeletions, Backups, VerificationRequests } from './Security.tsx';
+import { Backups, VerificationRequests } from './Security.tsx';
 import { Payments } from './Payments.tsx';
+import { Releases } from './Releases.tsx';
+import { Reports } from './Reports.tsx';
 import { Secrets } from './Secrets.tsx';
+import { Database, Server } from './Server.tsx';
 import { Settings } from './Settings.tsx';
+import { SignIns } from './SignIns.tsx';
+import { StatusPage } from './StatusPage.tsx';
 
 /** Pages for the `custom` sections in portal.json. */
 export const custom: CustomSections = {
+  errors: Errors,
+  releases: Releases,
   'runtime-health': RuntimeHealth,
+  'portal-health': PortalHealth,
+  server: Server,
+  database: Database,
+  'status-page': StatusPage,
+  monitors: Monitors,
+  incidents: Incidents,
+  'status-reports': Reports,
   'feature-flags': FeatureFlags,
   'package-updates': PackageUpdates,
   environments: Environments,
+  domains: Domains,
+  'dns-records': DnsRecords,
   'staging-hosts': StagingHosts,
   'port-mapping': PortMapping,
   'ssl-certificates': Certificates,
   'rate-limits': RateLimits,
   'rate-limit-systems': Systems,
   'blocked-clients': BlockedClients,
+  'sign-ins': SignIns,
   'login-verifications': VerificationRequests,
   'deletion-requests': AccountDeletions,
   backups: Backups,
   secrets: Secrets,
   payments: Payments,
+  'api-keys': ApiKeys,
   settings: Settings,
 };

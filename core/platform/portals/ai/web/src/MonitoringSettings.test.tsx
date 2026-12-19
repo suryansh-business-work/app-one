@@ -36,11 +36,11 @@ describe('Monitoring settings', () => {
     renderPage(<MonitoringSettings title="Settings" />, { session: admin });
     await userEvent.type(await screen.findByLabelText('Close button'), 'x'.repeat(60));
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(screen.getByText('Use 60 characters at most.')).toBeInTheDocument();
+    expect(await screen.findByText('Use at most 60 characters')).toBeInTheDocument();
     expect(screen.getByText('Write the prompt the image check uses.')).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText('Image check prompt'), 'short');
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(screen.getByText('Use at least 20 characters.')).toBeInTheDocument();
+    expect(screen.getByText('Use at least 20 characters')).toBeInTheDocument();
     expect(api.to(`PUT ${API}/monitoring/settings`)).toHaveLength(0);
   });
 

@@ -1,13 +1,15 @@
+import { formatDateTime } from '@dashapp/platform-ui';
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { ADMIN, M, member, owner } from './fixtures.ts';
+import { ADMIN, definition, M, member, owner } from './fixtures.ts';
+import { RoleHistory } from './RoleHistory.tsx';
 import { Roles } from './Roles.tsx';
 
 const finance = record({ name: 'Finance team', key: 'finance', status: 'active', permissions: '{"finance":"manage","crm":"view"}', permissionCount: 2 }, { id: 'r1', version: 3 });
 const ownerRole = record({ name: 'Owner', key: 'owner', status: 'active', system: true, permissions: '{}', permissionCount: 0 }, { id: 'r0' });
-const page = (session = owner) => renderPage(<Roles title="Roles and permissions" />, { session });
+const page = (session = owner) => renderPage(<Roles title="Roles and permissions" />, { definition, session });
 
 describe('Roles and permissions', () => {
   it('shows the loading state, then an empty list', async () => {
@@ -37,9 +39,10 @@ describe('Roles and permissions', () => {
     expect(save).toBeDisabled();
     await userEvent.click(screen.getByRole('radio', { name: 'HR: Edit' }));
     await userEvent.click(screen.getByRole('radio', { name: 'CRM: No access' }));
+    await userEvent.type(screen.getByLabelText('Reason (optional)'), ' New team ');
     await userEvent.click(save);
     expect(await screen.findByText('Permissions saved.')).toBeInTheDocument();
-    expect(api.to(`PUT ${ADMIN}/roles/r1/permissions`)[0]?.body).toEqual({ permissions: { finance: 'manage', hr: 'edit' }, version: 3 });
+    expect(api.to(`PUT ${ADMIN}/roles/r1/permissions`)[0]?.body).toEqual({ permissions: { finance: 'manage', hr: 'edit' }, version: 3, reason: 'New team' });
   });
 
   it('checks a new role and fills the key from the name', async () => {
@@ -75,9 +78,10 @@ describe('Roles and permissions', () => {
     });
     page();
     await userEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+    await userEvent.type(within(screen.getByRole('dialog')).getByLabelText('Reason (optional)'), 'Team closed');
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
-    await screen.findByRole('button', { name: 'New role' });
-    expect(api.to(`DELETE ${ADMIN}/roles/r1`)[0]?.query.get('version')).toBe('3');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(Object.fromEntries(api.to(`DELETE ${ADMIN}/roles/r1`)[0]!.query)).toEqual({ version: '3', reason: 'Team closed' });
     await userEvent.click(screen.getByRole('button', { name: /Owner/ }));
     expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
   });
@@ -147,6 +151,63 @@ describe('Roles and permissions, more cases', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+});
+
+describe('Roles and permissions, who and since when', () => {
+  const ABOUT = `GET ${ADMIN}/roles/r1/about`;
+  const at = '2026-12-10T10:00:00Z';
+
+  it('shows who holds a role and what changed about it', async () => {
+    mockApi({
+      [`GET ${M}/roles`]: { items: [finance], total: 1, page: 1, pageSize: 100 },
+      [ABOUT]: {
+        holders: [{ email: 'asha@acme.com', name: 'Asha Rao', status: 'active' }, { email: 'ravi@acme.com', name: '', status: 'suspended' }],
+        history: [{ id: 'h1', at, action: 'permissions', by: 'owner@acme.com', reason: 'Month end', changes: [{ field: 'portal:crm', before: null, after: 'view' }, { field: 'portal:legacy', before: 'edit', after: null }] }],
+      },
+    });
+    page();
+    expect(await screen.findByRole('link', { name: 'Asha Rao' })).toHaveAttribute('href', '/o/acme/members/asha%40acme.com');
+    expect(screen.getByRole('link', { name: 'ravi@acme.com' })).toBeInTheDocument();
+    expect(screen.getByText('Suspended')).toBeInTheDocument();
+    const history = within(screen.getByRole('table', { name: 'History of this role' }));
+    for (const t of [formatDateTime(at), 'CRM: No access → View', 'legacy: Edit → No access', 'Month end', 'owner@acme.com']) expect(history.getByText(t)).toBeInTheDocument();
+  });
+
+  it('says when nobody has it, and when that cannot be read', async () => {
+    const api = mockApi({ [`GET ${M}/roles`]: { items: [finance], total: 1, page: 1, pageSize: 100 }, [ABOUT]: { status: 500, body: { error: 'Holders are down' } } });
+    page();
+    expect(await screen.findByText('Holders are down')).toBeInTheDocument();
+    api.set(ABOUT, { holders: [], history: [] });
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText(/Nobody has this role yet/)).toBeInTheDocument();
+    expect(screen.getByText('Nothing changed yet.')).toBeInTheDocument();
+  });
+
+  it('makes a new role from another one', async () => {
+    const from = { ...finance, values: { ...finance.values, description: 'Pays the bills' } };
+    const api = mockApi({ [`GET ${M}/roles`]: { items: [from], total: 1, page: 1, pageSize: 100 }, [`POST ${ADMIN}/roles`]: record({ name: 'Junior' }, { id: 'r9' }) });
+    page();
+    await userEvent.click(await screen.findByRole('button', { name: 'Copy' }));
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.getByText(/It starts with the permissions of “Finance team”/)).toBeInTheDocument();
+    await userEvent.type(dialog.getByLabelText('Name'), 'Junior');
+    await userEvent.click(dialog.getByRole('button', { name: 'Add role' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(`POST ${ADMIN}/roles`)[0]?.body).toEqual({ values: { name: 'Junior', key: 'junior', description: 'Pays the bills', status: 'active' }, copy: 'r1' });
+  });
+
+  it('lists every change of every role', async () => {
+    const details = record({ role: 'Finance team', roleKey: 'finance', action: 'details', changedBy: 'owner@acme.com', reason: 'Clearer', changes: '[{"field":"name","before":"Money","after":"Finance team"},{"field":"status","before":"active","after":"archived"},{"field":"description","before":null,"after":"Pays"}]' }, { id: 'l1' });
+    const list = (session = owner) => renderPage(<RoleHistory title="Role history" />, { definition, session });
+    mockApi({ [`GET ${M}/role-history`]: { items: [details], total: 1, page: 1, pageSize: 25 } });
+    const { unmount } = list();
+    for (const t of ['Name: Money → Finance team', 'Status: Active → Archived', 'Description: empty → Pays', 'Clearer']) expect(await screen.findByText(t)).toBeInTheDocument();
+    unmount();
+    mockApi({ [`GET ${M}/role-history`]: { items: [], total: 0, page: 1, pageSize: 25 } });
+    list(member);
+    expect(await screen.findByText('No role changed yet.')).toBeInTheDocument();
+    expect(screen.getByText(/You can look but not edit/)).toBeInTheDocument();
   });
 });
 

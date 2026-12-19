@@ -38,6 +38,8 @@ export const facetsPath = (org: string) => `${a(org)}/facets`;
 export const listsPath = (org: string) => `${a(org)}/lists`;
 export const tablePage = (org: string, q: Selector & { page: number; pageSize: number; sort?: string; dir?: string }, signal?: AbortSignal) =>
   request<AudiencePage>(`${a(org)}/table`, { method: 'POST', body: q, signal });
+/** Every match as a CSV file's text, in the table's order. */
+export const exportAudience = (org: string, q: Selector & { sort?: string; dir?: string }) => post<{ csv: string; total: number }>(`${a(org)}/export`, q);
 export const countAudience = (org: string, sel: Selector, signal?: AbortSignal) =>
   request<{ count: number; sendable: number }>(`${a(org)}/count`, { method: 'POST', body: sel, signal });
 export const saveList = (org: string, id: string | null, body: { name: string; description: string; kind: string; filter?: FilterTree | null }) =>

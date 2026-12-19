@@ -11,9 +11,12 @@ import TableRow from '@mui/material/TableRow';
 import TableSortLabel from '@mui/material/TableSortLabel';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
-import { isListField, isNumericField } from '../fields.ts';
+import { t } from '../i18n/texts.ts';
+import { isListField, isNumericField, recordTitle } from '../fields.ts';
 import { formatDateTime, formatRelative } from '../format.ts';
 import { PAGE_SIZES, type Field, type Module, type PortalRecord, type RecordPage, type SessionApp, type Sort } from '../types.ts';
+import { OpenRow } from '../kit/OpenRow.tsx';
+import { ScrollBox } from '../kit/ScrollBox.tsx';
 import { FieldValue } from './FieldValue.tsx';
 import { SourceChip } from './SourceChip.tsx';
 
@@ -53,13 +56,13 @@ export function RecordTable({ module, page, apps, sort, onSort, onPage, onOpen, 
 
   return (
     <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 1, bgcolor: 'background.paper', minWidth: 0 }}>
-      <Box sx={{ overflowX: 'auto', position: 'relative' }}>
+      <ScrollBox label={module.name} sx={{ position: 'relative' }}>
         <Table aria-label={module.name}>
           <TableHead>
             <TableRow>
               {columns.map((field) => header(field.key, field.label, isSortable(field), isNumericField(field) ? 'right' : 'left'))}
-              {header('updatedAt', 'Updated', true)}
-              <TableCell align="right"><Box component="span" sx={{ position: 'absolute', width: '1px', height: '1px', overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }}>Actions</Box></TableCell>
+              {header('updatedAt', t('Updated'), true)}
+              <TableCell align="right"><Box component="span" sx={{ position: 'absolute', width: '1px', height: '1px', overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }}>{t('Actions')}</Box></TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
@@ -67,34 +70,34 @@ export function RecordTable({ module, page, apps, sort, onSort, onPage, onOpen, 
               <TableRow>
                 <TableCell colSpan={columns.length + 2}>
                   <Typography variant="body2" color="text.secondary" sx={{ py: 3, textAlign: 'center' }}>
-                    {deleted ? `No deleted ${name}.` : `No ${name} yet. Create one with “New ${module.singular.toLowerCase()}”.`}
+                    {deleted ? t('No deleted {{name}}.', { name }) : t('No {{name}} yet. Create one with “New {{record}}”.', { name, record: module.singular.toLowerCase() })}
                   </Typography>
                 </TableCell>
               </TableRow>
             )}
             {page.items.map((record) => (
-              <TableRow key={record.id} hover sx={{ cursor: deleted ? 'default' : 'pointer' }} onClick={() => !deleted && onOpen(record)}>
+              <OpenRow key={record.id} onOpen={deleted ? undefined : () => onOpen(record)} aria-label={deleted ? undefined : t('Open {{name}}', { name: recordTitle(module.titleField, record, module.singular) })}>
                 {columns.map((field) => (
-                  <TableCell key={field.key} align={isNumericField(field) ? 'right' : 'left'} sx={{ maxWidth: 260, fontWeight: field.key === module.titleField ? 600 : undefined }}>
+                  <TableCell key={field.key} align={isNumericField(field) ? 'right' : 'left'} sx={{ maxWidth: 260, ...(field.key === module.titleField && { minWidth: 160, fontWeight: 600 }) }}>
                     <FieldValue field={field} value={record.values[field.key]} link={record.refs?.[field.key]} />
                     {field.key === module.titleField && <SourceChip source={record.source} apps={apps} />}
                   </TableCell>
                 ))}
                 <TableCell sx={{ whiteSpace: 'nowrap', color: 'text.secondary' }}>
-                  <Tooltip title={`${formatDateTime(deleted && record.deletedAt ? record.deletedAt : record.updatedAt)} by ${record.updatedBy}`}>
+                  <Tooltip title={t('{{time}} by {{person}}', { time: formatDateTime(deleted && record.deletedAt ? record.deletedAt : record.updatedAt), person: record.updatedBy })} describeChild>
                     <span>{formatRelative(record.updatedAt)}</span>
                   </Tooltip>
                 </TableCell>
                 <TableCell align="right" onClick={(event) => event.stopPropagation()} sx={{ py: 0 }}>
                   {deleted
-                    ? onRestore && <Tooltip title="Restore"><IconButton aria-label={`Restore ${module.singular.toLowerCase()}`} onClick={() => onRestore(record)}><RestoreFromTrash fontSize="small" /></IconButton></Tooltip>
-                    : onDelete && <Tooltip title="Delete"><IconButton aria-label={`Delete ${module.singular.toLowerCase()}`} onClick={() => onDelete(record)}><DeleteOutline fontSize="small" /></IconButton></Tooltip>}
+                    ? onRestore && <Tooltip title={t('Restore')}><IconButton aria-label={t('Restore {{record}}', { record: module.singular.toLowerCase() })} onClick={() => onRestore(record)}><RestoreFromTrash fontSize="small" /></IconButton></Tooltip>
+                    : onDelete && <Tooltip title={t('Delete')}><IconButton aria-label={t('Delete {{record}}', { record: module.singular.toLowerCase() })} onClick={() => onDelete(record)}><DeleteOutline fontSize="small" /></IconButton></Tooltip>}
                 </TableCell>
-              </TableRow>
+              </OpenRow>
             ))}
           </TableBody>
         </Table>
-      </Box>
+      </ScrollBox>
       <TablePagination
         component="div" count={page.total} page={Math.max(0, page.page - 1)} rowsPerPage={page.pageSize} rowsPerPageOptions={[...PAGE_SIZES]}
         onPageChange={(_, next) => onPage(next + 1, page.pageSize)} onRowsPerPageChange={(event) => onPage(1, Number(event.target.value))}

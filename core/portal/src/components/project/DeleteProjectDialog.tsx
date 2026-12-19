@@ -48,7 +48,7 @@ export function DeleteProjectDialog({ project, onClose, onDeleted }: Props) {
         {project.status === 'running' ? (
           <Alert severity="warning">Cancel the create-app run before deleting this project.</Alert>
         ) : (
-          <Stack spacing={2}>
+          <Stack spacing={2.5}>
             <RadioGroup value={mode} onChange={(event) => setMode(event.target.value as 'list' | 'folder')}>
               <FormControlLabel value="list" control={<Radio size="small" />} label="Remove from the portal only (keep the folder on disk)" />
               <FormControlLabel value="folder" disabled={!canDeleteFolder} control={<Radio size="small" />} label="Also delete the project folder and all its files" />

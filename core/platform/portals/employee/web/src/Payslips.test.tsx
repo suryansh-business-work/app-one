@@ -1,3 +1,4 @@
+import { formatDateTime } from '@dashapp/platform-ui';
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -25,7 +26,7 @@ describe('Payslips', () => {
   });
 
   it('lists them and opens one in full, ready to print', async () => {
-    mockApi({ [`GET ${ME}/records/payslips`]: { items: [slip] } });
+    mockApi({ [`GET ${ME}/records/payslips`]: { items: [slip] }, [`GET ${ME}/payslips/s1/pdf`]: { status: 422, body: { error: 'No PDF of this one' } } });
     const print = vi.spyOn(window, 'print').mockImplementation(() => {});
     page();
     await userEvent.click(await screen.findByRole('button', { name: 'View' }));
@@ -37,8 +38,22 @@ describe('Payslips', () => {
     expect(screen.getByText('Client visit')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Print' }));
     expect(print).toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Download PDF' }));
+    expect(await screen.findByText('No PDF of this one')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'All payslips' }));
     expect(screen.getByRole('button', { name: 'View' })).toBeInTheDocument();
+  });
+
+  it('shows the payment: its state, when it was made and the bank reference', async () => {
+    const paidAt = '2026-11-30T09:00:00Z';
+    const paid = record({ ...slip.values, payStatus: 'paid', paidAt, payReference: 'UTR-7' }, { id: 's4' });
+    const failed = record({ ...slip.values, month: '2026-10', payStatus: 'failed' }, { id: 's5' });
+    mockApi({ [`GET ${ME}/records/payslips`]: { items: [paid, failed] } });
+    page();
+    expect(await screen.findByText('Payment failed')).toBeInTheDocument();
+    await userEvent.click(within(screen.getByText('Paid').closest('tr')!).getByRole('button', { name: 'View' }));
+    expect(screen.getByText(formatDateTime(paidAt))).toBeInTheDocument();
+    expect(screen.getByText('UTR-7')).toBeInTheDocument();
   });
 
   it('shows a failed load with a retry', async () => {
@@ -64,7 +79,7 @@ describe('Payslips', () => {
     mockApi({ [`GET ${ME}/records/payslips`]: { items: [bare] } });
     page();
     const row = (await screen.findByRole('button', { name: 'View' })).closest('tr')!;
-    expect(within(row).getAllByText('—')).toHaveLength(2);
+    expect(within(row).getAllByText('—')).toHaveLength(3);
     await userEvent.click(within(row).getByRole('button', { name: 'View' }));
     expect(screen.getByText('HR sent no line-by-line breakdown for this month.')).toBeInTheDocument();
     expect(screen.queryByText('Earnings')).not.toBeInTheDocument();

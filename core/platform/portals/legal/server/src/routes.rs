@@ -1,19 +1,22 @@
 //! The Legal API (under /api, behind the engine's write guard). These routes do what a plain record write cannot:
 //! hand out reference numbers, keep every superseded wording of a document or policy, lock a record once it is
-//! signed, record acceptances once per wording, and close grievances and appeals with who did it and when.
+//! signed, record acceptances once per wording, and close grievances and appeals with who did it and when. Each
+//! route is a thin door to a function the MCP tools (`tools.rs`) and the public pages (`intake.rs`) call too.
 
-use crate::Legal;
+use crate::mail::Letter;
 use crate::rules::{
     self, AcceptanceInput, AppealInput, ContractInput, DocumentInput, GrievanceInput, OfficerInput,
-    PolicyInput, SignatureInput, Wording, text,
+    PolicyInput, Wording, text,
 };
-use axum::extract::{Path, State};
+use crate::{Legal, apikeys, copies, reports, settings, signing, types, work};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use mongodb::bson::doc;
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::http::{AppState, limited};
+use portal_engine::mcp::schemars;
 use portal_engine::records::{Actor, Outcome, RecordView, Records};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -23,10 +26,7 @@ use std::sync::Arc;
 pub fn router(_ext: Arc<Legal>) -> Router<AppState> {
     Router::new()
         .route("/o/{org}/legal/documents", post(create_document))
-        .route(
-            "/o/{org}/legal/documents/{id}",
-            put(edit_document).delete(delete_document),
-        )
+        .route("/o/{org}/legal/documents/{id}", put(edit_document))
         .route("/o/{org}/legal/documents/{id}/active", post(set_active))
         .route("/o/{org}/legal/documents/{id}/clone", post(clone_document))
         .route(
@@ -39,7 +39,7 @@ pub fn router(_ext: Arc<Legal>) -> Router<AppState> {
             "/o/{org}/legal/contracts/{id}/archive",
             post(archive_contract),
         )
-        .route("/o/{org}/legal/sign/{module}/{id}", post(sign))
+        .route("/o/{org}/legal/delete/{module}/{id}", delete(delete_record))
         .route("/o/{org}/legal/policies", post(create_policy))
         .route("/o/{org}/legal/policies/{id}", put(edit_policy))
         .route(
@@ -64,37 +64,50 @@ pub fn router(_ext: Arc<Legal>) -> Router<AppState> {
         )
         .route("/o/{org}/legal/appeals", post(create_appeal))
         .route("/o/{org}/legal/appeals/{id}/decide", post(decide))
+        .route(
+            "/o/{org}/legal/settings",
+            get(settings::get).put(settings::put),
+        )
+        .route("/o/{org}/legal/types", get(types::show))
+        .merge(apikeys::router())
+        .merge(reports::router())
+        .merge(signing::router())
+        .merge(copies::router())
+        .merge(work::router())
 }
 
 pub const MANAGERS_ONLY: &str = "Only owners and admins of the organization can do this";
 pub const DOCUMENT_LOCKED: &str = "This document is signed and can no longer be edited.";
 pub const CONTRACT_LOCKED: &str = "This contract is signed and can no longer be edited.";
+pub const OUT_FOR_SIGNATURE: &str =
+    "This is out for signature. Stop the signing first to change it.";
 pub const SLUG_TAKEN: &str = "A policy with this slug already exists";
 pub const POLICY_NOT_FOUND: &str = "Policy not found";
 pub const ALREADY_DECIDED: &str = "This appeal has already been decided";
 pub const ALREADY_NOTIFIED: &str =
     "Everyone who accepted this policy has already been told about this wording";
+pub const ALREADY_APPEALED: &str = "You already have an appeal about this waiting for a decision";
 
-fn refuse(message: impl Into<String>) -> ApiError {
+pub fn refuse(message: impl Into<String>) -> ApiError {
     ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message)
 }
 
-fn clash(message: impl Into<String>) -> ApiError {
+pub fn clash(message: impl Into<String>) -> ApiError {
     ApiError::new(StatusCode::CONFLICT, message)
 }
 
-fn field_error(key: &str, message: &str) -> ApiError {
+pub fn field_error(key: &str, message: &str) -> ApiError {
     ApiError::invalid([(key.to_owned(), message.to_owned())].into_iter().collect())
 }
 
 /// The signed-in member's email.
-async fn viewer(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<String> {
+pub async fn viewer(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<String> {
     let (user, _) = state.org(headers, org).await?;
     Ok(user.email)
 }
 
 /// The signed-in owner's or admin's email; plain members are refused.
-async fn manager(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<String> {
+pub async fn manager(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<String> {
     let (user, access) = state.org(headers, org).await?;
     if limited(&user, &access) {
         return Err(ApiError::forbidden(MANAGERS_ONLY));
@@ -102,22 +115,50 @@ async fn manager(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<
     Ok(user.email)
 }
 
-async fn find(
-    records: &Records,
-    org: &str,
-    module: &str,
-    id: &str,
-    what: &str,
-) -> ApiResult<RecordView> {
+/// What one record of a module is called in messages.
+fn name_of(module: &str) -> &'static str {
+    match module {
+        "documents" => "Document",
+        "contracts" => "Contract",
+        "policies" => "Policy",
+        "grievances" => "Grievance",
+        "appeals" => "Appeal",
+        "acceptances" => "Acceptance",
+        "reports" => "Report",
+        "templates" => "Template",
+        "signature-requests" => "Signature request",
+        _ => "Request",
+    }
+}
+
+pub async fn find(records: &Records, org: &str, module: &str, id: &str) -> ApiResult<RecordView> {
     records
         .get(org, module, id)
         .await?
         .filter(|r| r.deleted_at.is_none())
-        .ok_or_else(|| ApiError::not_found(format!("{what} not found")))
+        .ok_or_else(|| ApiError::not_found(format!("{} not found", name_of(module))))
+}
+
+/// The one record of a module that keeps only one (the grievance officer, the settings).
+pub async fn find_one(records: &Records, org: &str, module: &str) -> ApiResult<Option<RecordView>> {
+    let all = records.all(org, module, &Map::new()).await?;
+    Ok(all.into_iter().next())
+}
+
+/// Every live record of `module` whose `field` is `value`.
+pub async fn having(
+    records: &Records,
+    org: &str,
+    module: &str,
+    field: &str,
+    value: &str,
+) -> ApiResult<Vec<RecordView>> {
+    let matching = Map::from_iter([(field.to_owned(), json!(value))]);
+    records.all(org, module, &matching).await
 }
 
 /// Writes `set` over the record's current values, refusing when someone else saved it since `version` was read.
-async fn save(
+pub async fn save(
     records: &Records,
     org: &str,
     module: &str,
@@ -129,15 +170,9 @@ async fn save(
     let mut values = current.values.clone();
     values.extend(set);
     let version = version.unwrap_or(current.version);
+    let actor = Actor::person(email);
     match records
-        .update(
-            org,
-            module,
-            &current.id,
-            &values,
-            version,
-            &Actor::person(email),
-        )
+        .update(org, module, &current.id, &values, version, &actor)
         .await?
     {
         Outcome::Done(v) => Ok(v),
@@ -167,23 +202,28 @@ async fn last_number(
         .map(str::to_owned))
 }
 
-/// Creates a record with the next reference number in `field`, trying again when two people took the same one.
-async fn create_numbered(
+/// Creates a record with the next reference number of its module, trying again when two people took the same one.
+pub async fn create_numbered(
     records: &Records,
     org: &str,
     module: &str,
-    field: &str,
-    prefix: &str,
     mut values: Map<String, Value>,
     email: &str,
 ) -> ApiResult<RecordView> {
+    let (field, prefix) = match module {
+        "documents" => ("documentNo", "DOC"),
+        "contracts" => ("contractNo", "CTR"),
+        "policies" => ("policyNo", "POL"),
+        "grievances" => ("grievanceNo", "GRV"),
+        "appeals" => ("appealNo", "APL"),
+        "reports" => ("reportNo", "RPT"),
+        _ => ("requestNo", "REQ"),
+    };
     let mut tries = 0;
     loop {
         let last = last_number(records, org, module, field, prefix).await?;
-        values.insert(
-            field.into(),
-            json!(rules::next_number(prefix, last.as_deref())),
-        );
+        let number = rules::next_number(prefix, last.as_deref());
+        values.insert(field.into(), json!(number));
         match records
             .create(org, module, &values, None, &Actor::person(email))
             .await
@@ -212,9 +252,7 @@ async fn trim_versions(
     id: &str,
     email: &str,
 ) -> ApiResult<()> {
-    let all = records
-        .all(org, module, &Map::from_iter([(link.to_owned(), json!(id))]))
-        .await?;
+    let all = having(records, org, module, link, id).await?;
     let extra = all.len().saturating_sub(rules::MAX_VERSIONS);
     for old in all.iter().take(extra) {
         records
@@ -224,18 +262,74 @@ async fn trim_versions(
     Ok(())
 }
 
-fn count(values: &Map<String, Value>, key: &str) -> i64 {
+pub fn count(values: &Map<String, Value>, key: &str) -> i64 {
     values
         .get(key)
         .and_then(Value::as_f64)
         .map_or(0, |n| n as i64)
 }
 
-fn is_signed(r: &RecordView) -> bool {
+/// A record's wording exactly as stored, spaces included.
+pub fn wording(values: &Map<String, Value>) -> &str {
+    values
+        .get("content")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+}
+
+pub fn is_signed(r: &RecordView) -> bool {
     text(&r.values, "signingStatus").as_deref() == Some("signed")
 }
 
+/// Refuses to change what someone has signed or has been asked to sign.
+pub fn editable(r: &RecordView, locked: &str) -> ApiResult<()> {
+    if is_signed(r) {
+        return Err(refuse(locked));
+    }
+    if rules::signatories_of(&r.values).is_empty() {
+        Ok(())
+    } else {
+        Err(refuse(OUT_FOR_SIGNATURE))
+    }
+}
+
+fn created(r: &RecordView) -> (StatusCode, Json<Value>) {
+    (StatusCode::CREATED, Json(r.json()))
+}
+
 // ---- Documents ----
+
+pub async fn new_document(
+    records: &Records,
+    org: &str,
+    by: &str,
+    input: &DocumentInput,
+) -> ApiResult<RecordView> {
+    let categories = records.choices(org, "documents", "category");
+    let values = rules::check_new_document(input, &categories).map_err(ApiError::invalid)?;
+    unsigned_document(records, org, by, values).await
+}
+
+/// Who changed a document last, and when: columns of its list.
+fn edited(by: &str) -> Map<String, Value> {
+    Map::from_iter([
+        ("editedBy".to_owned(), json!(by)),
+        ("editedAt".to_owned(), json!(rules::now_rfc3339())),
+    ])
+}
+
+async fn unsigned_document(
+    records: &Records,
+    org: &str,
+    by: &str,
+    mut values: Map<String, Value>,
+) -> ApiResult<RecordView> {
+    values.insert("active".into(), json!(true));
+    values.insert("signingStatus".into(), json!("unsigned"));
+    values.insert("versionCount".into(), json!(0));
+    values.extend(edited(by));
+    create_numbered(records, org, "documents", values, by).await
+}
 
 async fn create_document(
     State(state): State<AppState>,
@@ -244,24 +338,46 @@ async fn create_document(
     Json(input): Json<DocumentInput>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let email = viewer(&state, &headers, &org).await?;
-    let mut values = rules::check_new_document(&input).map_err(ApiError::invalid)?;
-    values.insert("active".into(), json!(true));
-    values.insert("signingStatus".into(), json!("unsigned"));
-    values.insert("versionCount".into(), json!(0));
-    let doc = create_numbered(
-        &state.records,
-        &org,
-        "documents",
-        "documentNo",
-        "DOC",
-        values,
-        &email,
-    )
-    .await?;
-    Ok((StatusCode::CREATED, Json(doc.json())))
+    let doc = new_document(&state.records, &org, &email, &input).await?;
+    Ok(created(&doc))
 }
 
 /// An edit of a document's wording keeps what it replaced as a version; a signed document cannot change.
+pub async fn change_document(
+    records: &Records,
+    org: &str,
+    by: &str,
+    id: &str,
+    input: &DocumentInput,
+) -> ApiResult<RecordView> {
+    let current = find(records, org, "documents", id).await?;
+    editable(&current, DOCUMENT_LOCKED)?;
+    let categories = records.choices(org, "documents", "category");
+    let mut set = rules::check_document_edit(input, &categories).map_err(ApiError::invalid)?;
+    let before = rules::document_snapshot(&current.values);
+    let mut after = current.values.clone();
+    after.extend(set.clone());
+    let changed = before != rules::document_snapshot(&after);
+    let edits = json!(count(&current.values, "versionCount") + 1);
+    if changed {
+        set.insert("versionCount".into(), edits.clone());
+        set.extend(edited(by));
+    }
+    let saved = save(records, org, "documents", &current, set, input.version, by).await?;
+    if changed {
+        let mut version = before;
+        version.insert("document".into(), json!(id));
+        version.insert("versionNo".into(), edits);
+        version.insert("editedBy".into(), json!(by));
+        let module = "document-versions";
+        records
+            .create(org, module, &version, None, &Actor::person(by))
+            .await?;
+        trim_versions(records, org, module, "document", id, by).await?;
+    }
+    Ok(saved)
+}
+
 async fn edit_document(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -269,51 +385,7 @@ async fn edit_document(
     Json(input): Json<DocumentInput>,
 ) -> ApiResult<Json<Value>> {
     let email = viewer(&state, &headers, &org).await?;
-    let records = &state.records;
-    let current = find(records, &org, "documents", &id, "Document").await?;
-    if is_signed(&current) {
-        return Err(refuse(DOCUMENT_LOCKED));
-    }
-    let mut set = rules::check_document_edit(&input).map_err(ApiError::invalid)?;
-    let before = rules::document_snapshot(&current.values);
-    let mut after = current.values.clone();
-    after.extend(set.clone());
-    let changed = before != rules::document_snapshot(&after);
-    if changed {
-        set.insert(
-            "versionCount".into(),
-            json!(count(&current.values, "versionCount") + 1),
-        );
-    }
-    let saved = save(
-        records,
-        &org,
-        "documents",
-        &current,
-        set,
-        input.version,
-        &email,
-    )
-    .await?;
-    if changed {
-        let mut version = before;
-        version.insert("document".into(), json!(id));
-        version.insert(
-            "versionNo".into(),
-            json!(count(&current.values, "versionCount") + 1),
-        );
-        version.insert("editedBy".into(), json!(email));
-        records
-            .create(
-                &org,
-                "document-versions",
-                &version,
-                None,
-                &Actor::person(&email),
-            )
-            .await?;
-        trim_versions(records, &org, "document-versions", "document", &id, &email).await?;
-    }
+    let saved = change_document(&state.records, &org, &email, &id, &input).await?;
     Ok(Json(saved.json()))
 }
 
@@ -330,21 +402,13 @@ async fn set_active(
     Json(input): Json<ActiveInput>,
 ) -> ApiResult<Json<Value>> {
     let email = viewer(&state, &headers, &org).await?;
-    let current = find(&state.records, &org, "documents", &id, "Document").await?;
-    let set = Map::from_iter([("active".to_owned(), json!(input.active))]);
-    Ok(Json(
-        save(
-            &state.records,
-            &org,
-            "documents",
-            &current,
-            set,
-            input.version,
-            &email,
-        )
-        .await?
-        .json(),
-    ))
+    let records = &state.records;
+    let current = find(records, &org, "documents", &id).await?;
+    let mut set = edited(&email);
+    set.insert("active".into(), json!(input.active));
+    let version = input.version;
+    let saved = save(records, &org, "documents", &current, set, version, &email).await?;
+    Ok(Json(saved.json()))
 }
 
 #[derive(Deserialize)]
@@ -352,62 +416,78 @@ struct VersionQuery {
     version: Option<i64>,
 }
 
-/// Deletes a document (soft, like every record). Any member may delete an unsigned document; a signed one only an
-/// owner or admin, since it is a record of what people agreed to.
-async fn delete_document(
+/// Deletes a document, contract, policy or template (soft, like every record): any member one nobody relies on
+/// yet, only an owner or admin a signed one, a published policy or a template. People asked to sign or accept it
+/// can no longer; acceptances of a policy stay.
+async fn delete_record(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Path((org, id)): Path<(String, String)>,
-    axum::extract::Query(q): axum::extract::Query<VersionQuery>,
+    Path((org, module, id)): Path<(String, String, String)>,
+    Query(q): Query<VersionQuery>,
 ) -> ApiResult<StatusCode> {
     let email = viewer(&state, &headers, &org).await?;
-    let current = find(&state.records, &org, "documents", &id, "Document").await?;
-    if is_signed(&current) {
+    let current = deletable(&state.records, &org, &module, &id).await?;
+    let published = text(&current.values, "status").as_deref() == Some("published");
+    if is_signed(&current) || published || module == "templates" {
         manager(&state, &headers, &org).await?;
     }
-    match state
-        .records
-        .set_deleted(
-            &org,
-            "documents",
-            &id,
-            true,
-            Some(q.version.unwrap_or(current.version)),
-            &Actor::person(&email),
-        )
-        .await?
-    {
-        Outcome::Done(_) => Ok(StatusCode::NO_CONTENT),
-        Outcome::NotFound => Err(ApiError::not_found("Document not found")),
-        Outcome::Conflict(_) => Err(clash(
-            "Someone else changed this document. Reload it and try again.",
-        )),
+    remove(&state.records, &org, &email, &module, &current, q.version).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn deletable(
+    records: &Records,
+    org: &str,
+    module: &str,
+    id: &str,
+) -> ApiResult<RecordView> {
+    if !["documents", "contracts", "policies", "templates"].contains(&module) {
+        return Err(ApiError::not_found("This kind of record is kept"));
+    }
+    find(records, org, module, id).await
+}
+
+pub async fn remove(
+    records: &Records,
+    org: &str,
+    by: &str,
+    module: &str,
+    current: &RecordView,
+    version: Option<i64>,
+) -> ApiResult<()> {
+    let version = Some(version.unwrap_or(current.version));
+    let gone = records
+        .set_deleted(org, module, &current.id, true, version, &Actor::person(by))
+        .await?;
+    match gone {
+        Outcome::Done(_) => signing::withdraw(records, org, by, module, &current.id).await,
+        Outcome::NotFound => Err(ApiError::not_found("That record no longer exists.")),
+        Outcome::Conflict(_) => Err(clash(format!(
+            "Someone else changed this {}. Reload it and try again.",
+            name_of(module).to_lowercase()
+        ))),
     }
 }
 
 /// A new, unsigned document with the same wording, under its own number and without the history.
+pub async fn copy_document(
+    records: &Records,
+    org: &str,
+    by: &str,
+    id: &str,
+) -> ApiResult<RecordView> {
+    let source = find(records, org, "documents", id).await?;
+    unsigned_document(records, org, by, rules::clone_values(&source.values)).await
+}
+
 async fn clone_document(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((org, id)): Path<(String, String)>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let email = viewer(&state, &headers, &org).await?;
-    let source = find(&state.records, &org, "documents", &id, "Document").await?;
-    let mut values = rules::clone_values(&source.values);
-    values.insert("active".into(), json!(true));
-    values.insert("signingStatus".into(), json!("unsigned"));
-    values.insert("versionCount".into(), json!(0));
-    let doc = create_numbered(
-        &state.records,
-        &org,
-        "documents",
-        "documentNo",
-        "DOC",
-        values,
-        &email,
-    )
-    .await?;
-    Ok((StatusCode::CREATED, Json(doc.json())))
+    let doc = copy_document(&state.records, &org, &email, &id).await?;
+    Ok(created(&doc))
 }
 
 /// The document's earlier wordings, newest first.
@@ -417,22 +497,30 @@ async fn document_versions(
     Path((org, id)): Path<(String, String)>,
 ) -> ApiResult<Json<Value>> {
     viewer(&state, &headers, &org).await?;
-    find(&state.records, &org, "documents", &id, "Document").await?;
-    let mut all = state
-        .records
-        .all(
-            &org,
-            "document-versions",
-            &Map::from_iter([("document".to_owned(), json!(id))]),
-        )
-        .await?;
+    let records = &state.records;
+    find(records, &org, "documents", &id).await?;
+    let mut all = having(records, &org, "document-versions", "document", &id).await?;
     all.reverse();
-    Ok(Json(
-        json!({ "items": all.iter().map(RecordView::json).collect::<Vec<_>>() }),
-    ))
+    Ok(Json(items(&all)))
+}
+
+pub fn items(all: &[RecordView]) -> Value {
+    json!({ "items": all.iter().map(RecordView::json).collect::<Vec<_>>() })
 }
 
 // ---- Contracts ----
+
+pub async fn new_contract(
+    records: &Records,
+    org: &str,
+    by: &str,
+    input: &ContractInput,
+) -> ApiResult<RecordView> {
+    let types = records.choices(org, "contracts", "type");
+    let mut values = rules::check_contract(input, true, &types).map_err(ApiError::invalid)?;
+    values.insert("signingStatus".into(), json!("unsigned"));
+    create_numbered(records, org, "contracts", values, by).await
+}
 
 async fn create_contract(
     State(state): State<AppState>,
@@ -441,19 +529,23 @@ async fn create_contract(
     Json(input): Json<ContractInput>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let email = viewer(&state, &headers, &org).await?;
-    let mut values = rules::check_contract(&input, true).map_err(ApiError::invalid)?;
-    values.insert("signingStatus".into(), json!("unsigned"));
-    let c = create_numbered(
-        &state.records,
-        &org,
-        "contracts",
-        "contractNo",
-        "CTR",
-        values,
-        &email,
-    )
-    .await?;
-    Ok((StatusCode::CREATED, Json(c.json())))
+    let contract = new_contract(&state.records, &org, &email, &input).await?;
+    Ok(created(&contract))
+}
+
+pub async fn change_contract(
+    records: &Records,
+    org: &str,
+    by: &str,
+    id: &str,
+    input: &ContractInput,
+) -> ApiResult<RecordView> {
+    let current = find(records, org, "contracts", id).await?;
+    editable(&current, CONTRACT_LOCKED)?;
+    let types = records.choices(org, "contracts", "type");
+    let set = rules::check_contract(input, false, &types).map_err(ApiError::invalid)?;
+    let version = input.version;
+    save(records, org, "contracts", &current, set, version, by).await
 }
 
 async fn edit_contract(
@@ -463,24 +555,8 @@ async fn edit_contract(
     Json(input): Json<ContractInput>,
 ) -> ApiResult<Json<Value>> {
     let email = viewer(&state, &headers, &org).await?;
-    let current = find(&state.records, &org, "contracts", &id, "Contract").await?;
-    if is_signed(&current) {
-        return Err(refuse(CONTRACT_LOCKED));
-    }
-    let set = rules::check_contract(&input, false).map_err(ApiError::invalid)?;
-    Ok(Json(
-        save(
-            &state.records,
-            &org,
-            "contracts",
-            &current,
-            set,
-            input.version,
-            &email,
-        )
-        .await?
-        .json(),
-    ))
+    let saved = change_contract(&state.records, &org, &email, &id, &input).await?;
+    Ok(Json(saved.json()))
 }
 
 #[derive(Deserialize, Default)]
@@ -488,7 +564,21 @@ struct VersionInput {
     version: Option<i64>,
 }
 
-/// Archiving keeps the contract (and its signatures) but takes it out of force.
+/// Archiving keeps the contract (and its signatures) but takes it out of force; nobody can sign it any more.
+pub async fn close_contract(
+    records: &Records,
+    org: &str,
+    by: &str,
+    id: &str,
+    version: Option<i64>,
+) -> ApiResult<RecordView> {
+    let current = find(records, org, "contracts", id).await?;
+    let set = Map::from_iter([("status".to_owned(), json!("archived"))]);
+    let saved = save(records, org, "contracts", &current, set, version, by).await?;
+    signing::withdraw(records, org, by, "contracts", id).await?;
+    Ok(saved)
+}
+
 async fn archive_contract(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -496,89 +586,9 @@ async fn archive_contract(
     body: Option<Json<VersionInput>>,
 ) -> ApiResult<Json<Value>> {
     let email = viewer(&state, &headers, &org).await?;
-    let current = find(&state.records, &org, "contracts", &id, "Contract").await?;
-    let set = Map::from_iter([("status".to_owned(), json!("archived"))]);
     let version = body.and_then(|b| b.0.version);
-    Ok(Json(
-        save(
-            &state.records,
-            &org,
-            "contracts",
-            &current,
-            set,
-            version,
-            &email,
-        )
-        .await?
-        .json(),
-    ))
-}
-
-/// The signed-in person signs a document or contract. Once nobody listed is left unsigned the record locks: a
-/// draft contract becomes active.
-async fn sign(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((org, module, id)): Path<(String, String, String)>,
-    Json(input): Json<SignatureInput>,
-) -> ApiResult<Json<Value>> {
-    let what = match module.as_str() {
-        "documents" => "document",
-        "contracts" => "contract",
-        _ => {
-            return Err(ApiError::not_found(
-                "Only documents and contracts are signed",
-            ));
-        }
-    };
-    let email = viewer(&state, &headers, &org).await?;
-    let current = find(
-        &state.records,
-        &org,
-        &module,
-        &id,
-        if what == "document" {
-            "Document"
-        } else {
-            "Contract"
-        },
-    )
-    .await?;
-    if is_signed(&current) {
-        return Err(clash(format!("This {what} is already signed.")));
-    }
-    let clean = rules::check_signature(&input).map_err(ApiError::invalid)?;
-    let now = rules::now_rfc3339();
-    let mut list = rules::signatories_of(&current.values);
-    let finalized = rules::apply_signature(&mut list, &email, &clean, &now);
-    let mut files: Vec<Value> = match current.values.get("signatures") {
-        Some(Value::Array(a)) => a.clone(),
-        _ => Vec::new(),
-    };
-    files.retain(|f| f.get("id").and_then(Value::as_str) != Some(clean.file_id.as_str()));
-    files.push(json!({ "id": clean.file_id }));
-    let keep = files.len().saturating_sub(10);
-    files.drain(..keep);
-    let mut set = Map::from_iter([
-        (
-            "signatories".to_owned(),
-            json!(serde_json::to_string(&list).unwrap_or_default()),
-        ),
-        ("signatures".to_owned(), Value::Array(files)),
-    ]);
-    if finalized {
-        set.insert("signingStatus".into(), json!("signed"));
-        set.insert("signedAt".into(), json!(now));
-        if module == "contracts" {
-            let status = text(&current.values, "status").unwrap_or_default();
-            set.insert("status".into(), json!(rules::status_after_signing(&status)));
-        }
-    }
-    Ok(Json(
-        save(&state.records, &org, &module, &current, set, None, &email)
-            .await?
-            .json(),
-    ))
+    let saved = close_contract(&state.records, &org, &email, &id, version).await?;
+    Ok(Json(saved.json()))
 }
 
 // ---- Policies ----
@@ -589,12 +599,7 @@ async fn slug_taken(
     slug: &str,
     except: Option<&str>,
 ) -> ApiResult<bool> {
-    Ok(records
-        .all(
-            org,
-            "policies",
-            &Map::from_iter([("slug".to_owned(), json!(slug))]),
-        )
+    Ok(having(records, org, "policies", "slug", slug)
         .await?
         .iter()
         .any(|p| Some(p.id.as_str()) != except))
@@ -604,18 +609,31 @@ fn consent_errors(values: &Map<String, Value>) -> ApiResult<()> {
     if text(values, "category").as_deref() != Some("consent") {
         return Ok(());
     }
-    let e = rules::check_consent(
-        &text(values, "title").unwrap_or_default(),
-        values
-            .get("content")
-            .and_then(Value::as_str)
-            .unwrap_or_default(),
-    );
+    let title = text(values, "title").unwrap_or_default();
+    let e = rules::check_consent(&title, wording(values));
     if e.is_empty() {
         Ok(())
     } else {
         Err(ApiError::invalid(e))
     }
+}
+
+pub async fn new_policy(
+    records: &Records,
+    org: &str,
+    by: &str,
+    input: &PolicyInput,
+) -> ApiResult<RecordView> {
+    let categories = records.choices(org, "policies", "category");
+    let mut values = rules::check_policy(input, true, &categories).map_err(ApiError::invalid)?;
+    consent_errors(&values)?;
+    let slug = text(&values, "slug").unwrap_or_default();
+    if slug_taken(records, org, &slug, None).await? {
+        return Err(field_error("slug", SLUG_TAKEN));
+    }
+    values.insert("editedBy".into(), json!(by));
+    values.insert("versionCount".into(), json!(0));
+    create_numbered(records, org, "policies", values, by).await
 }
 
 async fn create_policy(
@@ -625,29 +643,65 @@ async fn create_policy(
     Json(input): Json<PolicyInput>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let email = viewer(&state, &headers, &org).await?;
-    let mut values = rules::check_policy(&input, true).map_err(ApiError::invalid)?;
-    consent_errors(&values)?;
-    let slug = text(&values, "slug").unwrap_or_default();
-    if slug_taken(&state.records, &org, &slug, None).await? {
-        return Err(field_error("slug", SLUG_TAKEN));
-    }
-    values.insert("editedBy".into(), json!(email));
-    values.insert("versionCount".into(), json!(0));
-    let p = create_numbered(
-        &state.records,
-        &org,
-        "policies",
-        "policyNo",
-        "POL",
-        values,
-        &email,
-    )
-    .await?;
-    Ok((StatusCode::CREATED, Json(p.json())))
+    let policy = new_policy(&state.records, &org, &email, &input).await?;
+    Ok(created(&policy))
 }
 
 /// Saving new wording keeps the old one as a version, written by whoever wrote it; when asked, everyone who
-/// accepted the policy is told.
+/// accepted the policy is told (`may_tell`: only owners and admins may ask for that).
+pub async fn change_policy(
+    records: &Records,
+    org: &str,
+    by: &str,
+    id: &str,
+    input: &PolicyInput,
+    may_tell: bool,
+) -> ApiResult<Value> {
+    let current = find(records, org, "policies", id).await?;
+    let categories = records.choices(org, "policies", "category");
+    let mut set = rules::check_policy(input, false, &categories).map_err(ApiError::invalid)?;
+    let mut after = current.values.clone();
+    after.extend(set.clone());
+    consent_errors(&after)?;
+    if let Some(slug) = text(&set, "slug")
+        && slug_taken(records, org, &slug, Some(id)).await?
+    {
+        return Err(field_error("slug", SLUG_TAKEN));
+    }
+    let new_words = wording(&current.values) != wording(&after);
+    let reworded = new_words || text(&current.values, "title") != text(&after, "title");
+    let wants_notice = input.notify == Some(true) && new_words;
+    if wants_notice && !may_tell {
+        return Err(ApiError::forbidden(MANAGERS_ONLY));
+    }
+    let edits = json!(count(&current.values, "versionCount") + 1);
+    if reworded {
+        set.insert("editedBy".into(), json!(by));
+        set.insert("versionCount".into(), edits.clone());
+    }
+    let version = input.version;
+    let mut policy = save(records, org, "policies", &current, set, version, by).await?;
+    if reworded {
+        let mut version = rules::policy_snapshot(&current.values);
+        version.insert("policy".into(), json!(id));
+        version.insert("versionNo".into(), edits);
+        if text(&version, "editedBy").is_none() {
+            version.insert("editedBy".into(), json!(current.created_by));
+        }
+        let module = "policy-versions";
+        records
+            .create(org, module, &version, None, &Actor::person(by))
+            .await?;
+        trim_versions(records, org, module, "policy", id, by).await?;
+    }
+    let mut notified = 0;
+    if wants_notice && text(&policy.values, "status").as_deref() == Some("published") {
+        let summary = input.notify_summary.clone().unwrap_or_default();
+        (policy, notified) = send_notices(records, org, &policy, &summary, by).await?;
+    }
+    Ok(json!({ "policy": policy.json(), "notified": notified }))
+}
+
 async fn edit_policy(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -655,84 +709,9 @@ async fn edit_policy(
     Json(input): Json<PolicyInput>,
 ) -> ApiResult<Json<Value>> {
     let (user, access) = state.org(&headers, &org).await?;
-    let email = user.email.clone();
-    let records = &state.records;
-    let current = find(records, &org, "policies", &id, "Policy").await?;
-    let mut set = rules::check_policy(&input, false).map_err(ApiError::invalid)?;
-    let mut after = current.values.clone();
-    after.extend(set.clone());
-    consent_errors(&after)?;
-    if let Some(slug) = text(&set, "slug")
-        && slug_taken(records, &org, &slug, Some(&id)).await?
-    {
-        return Err(field_error("slug", SLUG_TAKEN));
-    }
-    let before_hash = rules::content_hash(
-        current
-            .values
-            .get("content")
-            .and_then(Value::as_str)
-            .unwrap_or_default(),
-    );
-    let after_hash = rules::content_hash(
-        after
-            .get("content")
-            .and_then(Value::as_str)
-            .unwrap_or_default(),
-    );
-    let reworded =
-        before_hash != after_hash || text(&current.values, "title") != text(&after, "title");
-    let wants_notice = input.notify == Some(true) && before_hash != after_hash;
-    if wants_notice && limited(&user, &access) {
-        return Err(ApiError::forbidden(MANAGERS_ONLY));
-    }
-    if reworded {
-        set.insert("editedBy".into(), json!(email));
-        set.insert(
-            "versionCount".into(),
-            json!(count(&current.values, "versionCount") + 1),
-        );
-    }
-    let saved = save(
-        records,
-        &org,
-        "policies",
-        &current,
-        set,
-        input.version,
-        &email,
-    )
-    .await?;
-    if reworded {
-        let mut version = rules::policy_snapshot(&current.values);
-        version.insert("policy".into(), json!(id));
-        version.insert(
-            "versionNo".into(),
-            json!(count(&current.values, "versionCount") + 1),
-        );
-        if text(&version, "editedBy").is_none() {
-            version.insert("editedBy".into(), json!(current.created_by));
-        }
-        records
-            .create(
-                &org,
-                "policy-versions",
-                &version,
-                None,
-                &Actor::person(&email),
-            )
-            .await?;
-        trim_versions(records, &org, "policy-versions", "policy", &id, &email).await?;
-    }
-    let mut notified = 0;
-    let mut policy = saved;
-    if wants_notice && text(&policy.values, "status").as_deref() == Some("published") {
-        let summary = input.notify_summary.clone().unwrap_or_default();
-        (policy, notified) = send_notices(records, &org, &policy, &summary, &email).await?;
-    }
-    Ok(Json(
-        json!({ "policy": policy.json(), "notified": notified }),
-    ))
+    let may_tell = !limited(&user, &access);
+    let answer = change_policy(&state.records, &org, &user.email, &id, &input, may_tell).await?;
+    Ok(Json(answer))
 }
 
 fn wording_of(r: &RecordView, current: bool) -> Wording {
@@ -741,12 +720,7 @@ fn wording_of(r: &RecordView, current: bool) -> Wording {
         version_no: 0,
         title: text(&r.values, "title").unwrap_or_default(),
         slug: text(&r.values, "slug").unwrap_or_default(),
-        content: r
-            .values
-            .get("content")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned(),
+        content: wording(&r.values).to_owned(),
         content_hash: text(&r.values, "contentHash").unwrap_or_default(),
         edited_by: text(&r.values, "editedBy").unwrap_or_else(|| r.created_by.clone()),
         created_at: if current {
@@ -759,12 +733,7 @@ fn wording_of(r: &RecordView, current: bool) -> Wording {
 }
 
 async fn history(records: &Records, org: &str, policy: &RecordView) -> ApiResult<Vec<Wording>> {
-    let stored = records
-        .all(
-            org,
-            "policy-versions",
-            &Map::from_iter([("policy".to_owned(), json!(policy.id))]),
-        )
+    let stored = having(records, org, "policy-versions", "policy", &policy.id)
         .await?
         .iter()
         .map(|v| wording_of(v, false))
@@ -778,7 +747,7 @@ async fn policy_versions(
     Path((org, id)): Path<(String, String)>,
 ) -> ApiResult<Json<Value>> {
     viewer(&state, &headers, &org).await?;
-    let policy = find(&state.records, &org, "policies", &id, "Policy").await?;
+    let policy = find(&state.records, &org, "policies", &id).await?;
     let mut all = history(&state.records, &org, &policy).await?;
     all.reverse();
     Ok(Json(json!({ "items": all })))
@@ -786,12 +755,7 @@ async fn policy_versions(
 
 /// Everyone who accepted any wording of the policy, once each.
 async fn audience(records: &Records, org: &str, policy: &str) -> ApiResult<Vec<(String, String)>> {
-    let rows: Vec<(String, String)> = records
-        .all(
-            org,
-            "acceptances",
-            &Map::from_iter([("policy".to_owned(), json!(policy))]),
-        )
+    let rows: Vec<(String, String)> = having(records, org, "acceptances", "policy", policy)
         .await?
         .iter()
         .map(|a| {
@@ -811,21 +775,29 @@ async fn reach(
     Path((org, id)): Path<(String, String)>,
 ) -> ApiResult<Json<Value>> {
     viewer(&state, &headers, &org).await?;
-    let policy = find(&state.records, &org, "policies", &id, "Policy").await?;
+    let policy = find(&state.records, &org, "policies", &id).await?;
     let people = audience(&state.records, &org, &id).await?;
-    let hash = rules::content_hash(
-        policy
-            .values
-            .get("content")
-            .and_then(Value::as_str)
-            .unwrap_or_default(),
-    );
+    let hash = rules::content_hash(wording(&policy.values));
     Ok(Json(json!({
         "count": people.len(),
         "alreadyNotified": text(&policy.values, "lastNotifiedHash").as_deref() == Some(hash.as_str()),
         "lastNotifiedAt": policy.values.get("lastNotifiedAt"),
         "lastNotifiedCount": policy.values.get("lastNotifiedCount"),
     })))
+}
+
+/// Where a policy can be read: the address it is published at, else its public page when those are open.
+async fn policy_link(
+    records: &Records,
+    org: &str,
+    policy: &RecordView,
+) -> ApiResult<Option<String>> {
+    if let Some(url) = text(&policy.values, "url") {
+        return Ok(Some(url));
+    }
+    let open = settings::read(records, org).await?.public_pages;
+    let slug = text(&policy.values, "slug").unwrap_or_default();
+    Ok(open.then(|| format!("{}/policies/{slug}", settings::public_url(org))))
 }
 
 /// Queues one notice per person (the Communications portal sends them) and stamps the policy.
@@ -837,31 +809,31 @@ async fn send_notices(
     email: &str,
 ) -> ApiResult<(RecordView, usize)> {
     let people = audience(records, org, &policy.id).await?;
-    let hash = rules::content_hash(
-        policy
-            .values
-            .get("content")
-            .and_then(Value::as_str)
-            .unwrap_or_default(),
-    );
+    let hash = rules::content_hash(wording(&policy.values));
     let title = text(&policy.values, "title").unwrap_or_default();
+    let link = policy_link(records, org, policy).await?;
+    let about = [
+        ("policy", json!(policy.id)),
+        ("policyUrl", json!(link)),
+        ("contentHash", json!(hash)),
+    ];
     for (to, name) in &people {
-        let values = Map::from_iter([
-            ("email".to_owned(), json!(to)),
-            ("name".to_owned(), json!(name)),
-            ("policy".to_owned(), json!(policy.id)),
-            ("policyTitle".to_owned(), json!(title)),
-            ("summary".to_owned(), json!(summary.trim())),
-            (
-                "policyUrl".to_owned(),
-                policy.values.get("url").cloned().unwrap_or(Value::Null),
-            ),
-            ("contentHash".to_owned(), json!(hash)),
-            ("status".to_owned(), json!("queued")),
-        ]);
-        records
-            .create(org, "notices", &values, None, &Actor::person(email))
-            .await?;
+        Letter {
+            kind: "policy",
+            subject: format!("{title} has changed"),
+            name: name.clone(),
+            lines: vec![format!(
+                "You accepted “{title}” before. Its wording has changed since."
+            )],
+            quote: summary.to_owned(),
+            button: link.clone().map(|url| ("Read the new wording", url)),
+            facts: vec![(
+                "In force from",
+                text(&policy.values, "effectiveDate").unwrap_or_default(),
+            )],
+        }
+        .send(records, org, to, &about, email)
+        .await?;
     }
     let set = Map::from_iter([
         ("lastNotifiedAt".to_owned(), json!(rules::now_rfc3339())),
@@ -877,6 +849,31 @@ struct NotifyInput {
     summary: Option<String>,
 }
 
+pub async fn tell_change(
+    records: &Records,
+    org: &str,
+    by: &str,
+    id: &str,
+    summary: &str,
+) -> ApiResult<Value> {
+    let policy = find(records, org, "policies", id).await?;
+    if text(&policy.values, "status").as_deref() != Some("published") {
+        return Err(refuse("Publish the policy before telling people about it"));
+    }
+    let hash = rules::content_hash(wording(&policy.values));
+    if text(&policy.values, "lastNotifiedHash").as_deref() == Some(hash.as_str()) {
+        return Err(clash(ALREADY_NOTIFIED));
+    }
+    if summary.chars().count() > rules::NOTE_MAX {
+        return Err(field_error(
+            "summary",
+            "Please keep the summary under 1000 characters",
+        ));
+    }
+    let (policy, notified) = send_notices(records, org, &policy, summary, by).await?;
+    Ok(json!({ "policy": policy.json(), "notified": notified }))
+}
+
 async fn notify(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -884,50 +881,26 @@ async fn notify(
     Json(input): Json<NotifyInput>,
 ) -> ApiResult<Json<Value>> {
     let email = manager(&state, &headers, &org).await?;
-    let policy = find(&state.records, &org, "policies", &id, "Policy").await?;
-    if text(&policy.values, "status").as_deref() != Some("published") {
-        return Err(refuse("Publish the policy before telling people about it"));
-    }
-    let hash = rules::content_hash(
-        policy
-            .values
-            .get("content")
-            .and_then(Value::as_str)
-            .unwrap_or_default(),
-    );
-    if text(&policy.values, "lastNotifiedHash").as_deref() == Some(hash.as_str()) {
-        return Err(clash(ALREADY_NOTIFIED));
-    }
     let summary = input.summary.unwrap_or_default();
-    if summary.chars().count() > rules::NOTE_MAX {
-        return Err(field_error(
-            "summary",
-            "Please keep the summary under 1000 characters",
-        ));
-    }
-    let (policy, notified) = send_notices(&state.records, &org, &policy, &summary, &email).await?;
-    Ok(Json(
-        json!({ "policy": policy.json(), "notified": notified }),
-    ))
+    let answer = tell_change(&state.records, &org, &email, &id, &summary).await?;
+    Ok(Json(answer))
 }
 
 // ---- Acceptances ----
 
 /// Records that someone accepted the current wording of each policy: accepting the same wording again refreshes
-/// the record instead of adding another.
-async fn accept(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(org): Path<String>,
-    Json(input): Json<AcceptanceInput>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
-    let email = viewer(&state, &headers, &org).await?;
-    let clean = rules::check_acceptance(&input).map_err(ApiError::invalid)?;
-    let records = &state.records;
+/// the record instead of adding another. A new acceptance is confirmed to the person by email.
+pub async fn record_acceptance(
+    records: &Records,
+    org: &str,
+    by: &str,
+    input: &AcceptanceInput,
+) -> ApiResult<Vec<RecordView>> {
+    let clean = rules::check_acceptance(input).map_err(ApiError::invalid)?;
     let mut policies = Vec::new();
     for id in &clean.policy_ids {
         let p = records
-            .get(&org, "policies", id)
+            .get(org, "policies", id)
             .await?
             .filter(|p| {
                 p.deleted_at.is_none() && text(&p.values, "status").as_deref() == Some("published")
@@ -937,29 +910,17 @@ async fn accept(
     }
     let now = rules::now_rfc3339();
     let mut saved = Vec::new();
+    let mut fresh: Vec<&RecordView> = Vec::new();
     for p in &policies {
-        let hash = rules::content_hash(
-            p.values
-                .get("content")
-                .and_then(Value::as_str)
-                .unwrap_or_default(),
-        );
+        let hash = rules::content_hash(wording(&p.values));
+        let copied = |key: &str| p.values.get(key).cloned().unwrap_or(Value::Null);
         let values = Map::from_iter([
             ("email".to_owned(), json!(clean.email)),
             ("name".to_owned(), json!(clean.name)),
             ("policy".to_owned(), json!(p.id)),
-            (
-                "policyNo".to_owned(),
-                p.values.get("policyNo").cloned().unwrap_or(Value::Null),
-            ),
-            (
-                "policyTitle".to_owned(),
-                p.values.get("title").cloned().unwrap_or(Value::Null),
-            ),
-            (
-                "policySlug".to_owned(),
-                p.values.get("slug").cloned().unwrap_or(Value::Null),
-            ),
+            ("policyNo".to_owned(), copied("policyNo")),
+            ("policyTitle".to_owned(), copied("title")),
+            ("policySlug".to_owned(), copied("slug")),
             ("contentHash".to_owned(), json!(hash)),
             ("policyUpdatedAt".to_owned(), json!(p.updated_at)),
             ("method".to_owned(), json!(clean.method)),
@@ -967,35 +928,110 @@ async fn accept(
             ("signedName".to_owned(), json!(clean.signed_name)),
             ("organization".to_owned(), json!(clean.organization)),
             ("acceptedAt".to_owned(), json!(now)),
+            // Whoever accepts has an account, whatever was asked before.
+            ("accountDeletedAt".to_owned(), Value::Null),
         ]);
-        let existing = records
-            .all(
-                &org,
-                "acceptances",
-                &Map::from_iter([
-                    ("email".to_owned(), json!(clean.email)),
-                    ("policy".to_owned(), json!(p.id)),
-                    ("contentHash".to_owned(), json!(hash)),
-                ]),
-            )
-            .await?
-            .into_iter()
-            .next();
-        let row = match existing {
-            Some(a) => save(records, &org, "acceptances", &a, values, None, &email).await?,
-            None => {
-                records
-                    .create(&org, "acceptances", &values, None, &Actor::person(&email))
-                    .await?
-            }
-        };
-        saved.push(row.json());
+        saved.push(
+            match accepted(records, org, &clean.email, &p.id, &hash).await? {
+                Some(a) => save(records, org, "acceptances", &a, values, None, by).await?,
+                None => {
+                    fresh.push(p);
+                    records
+                        .create(org, "acceptances", &values, None, &Actor::person(by))
+                        .await?
+                }
+            },
+        );
     }
-    Ok((StatusCode::CREATED, Json(json!({ "items": saved }))))
+    if !fresh.is_empty() && settings::read(records, org).await?.receipts {
+        let mut facts = Vec::new();
+        for p in &fresh {
+            let title = text(&p.values, "title").unwrap_or_default();
+            let link = policy_link(records, org, p).await?.unwrap_or_default();
+            facts.push(("Accepted", format!("{title} {link}")));
+        }
+        facts.push(("On", now.clone()));
+        Letter {
+            kind: "receipt",
+            subject: "What you accepted".into(),
+            name: clean.name.clone(),
+            lines: vec!["Thank you. This is for your records; there is nothing to do.".into()],
+            facts,
+            ..Letter::default()
+        }
+        .send(records, org, &clean.email, &[], by)
+        .await?;
+    }
+    Ok(saved)
 }
 
-/// One acceptance in full: the wording that was accepted, every wording since, the person's other acceptances and
-/// the published policies they have not accepted in their current wording.
+/// The person's acceptance of exactly this wording of a policy.
+pub async fn accepted(
+    records: &Records,
+    org: &str,
+    email: &str,
+    policy: &str,
+    hash: &str,
+) -> ApiResult<Option<RecordView>> {
+    let matching = Map::from_iter([
+        ("email".to_owned(), json!(email)),
+        ("policy".to_owned(), json!(policy)),
+        ("contentHash".to_owned(), json!(hash)),
+    ]);
+    let all = records.all(org, "acceptances", &matching).await?;
+    Ok(all.into_iter().next())
+}
+
+async fn accept(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Json(input): Json<AcceptanceInput>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let email = viewer(&state, &headers, &org).await?;
+    let saved = record_acceptance(&state.records, &org, &email, &input).await?;
+    Ok((StatusCode::CREATED, Json(items(&saved))))
+}
+
+/// The published policies that must be accepted and are not, in their current wording, among the acceptances `mine` of
+/// one person.
+pub async fn outstanding(
+    records: &Records,
+    org: &str,
+    mine: &[RecordView],
+) -> ApiResult<Vec<RecordView>> {
+    let accepted: Vec<String> = mine
+        .iter()
+        .map(|a| {
+            rules::acceptance_key(
+                &text(&a.values, "policy").unwrap_or_default(),
+                &text(&a.values, "contentHash").unwrap_or_default(),
+            )
+        })
+        .collect();
+    let mut left = having(records, org, "policies", "status", "published").await?;
+    left.retain(|p| {
+        let hash = rules::content_hash(wording(&p.values));
+        p.values.get("requiresAcceptance").and_then(Value::as_bool) != Some(false)
+            && !accepted.contains(&rules::acceptance_key(&p.id, &hash))
+    });
+    Ok(left)
+}
+
+/// Writes on everything a person accepted that their account is gone; what they accepted stays on record.
+pub async fn account_deleted(records: &Records, org: &str, email: &str, by: &str) -> ApiResult<()> {
+    let now = rules::now_rfc3339();
+    for a in having(records, org, "acceptances", "email", email).await? {
+        if text(&a.values, "accountDeletedAt").is_none() {
+            let set = Map::from_iter([("accountDeletedAt".to_owned(), json!(now))]);
+            save(records, org, "acceptances", &a, set, None, by).await?;
+        }
+    }
+    Ok(())
+}
+
+/// One acceptance in full: the wording that was accepted, every wording since, who else accepted the same one, the
+/// person's other acceptances and the published policies they have not accepted in their current wording.
 async fn acceptance_detail(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1003,7 +1039,7 @@ async fn acceptance_detail(
 ) -> ApiResult<Json<Value>> {
     viewer(&state, &headers, &org).await?;
     let records = &state.records;
-    let acceptance = find(records, &org, "acceptances", &id, "Acceptance").await?;
+    let acceptance = find(records, &org, "acceptances", &id).await?;
     let email = text(&acceptance.values, "email").unwrap_or_default();
     let hash = text(&acceptance.values, "contentHash").unwrap_or_default();
     let policy = match text(&acceptance.values, "policy") {
@@ -1022,43 +1058,16 @@ async fn acceptance_detail(
         .rev()
         .find(|w| w.content_hash == hash)
         .cloned();
-    let mut mine = records
-        .all(
-            &org,
-            "acceptances",
-            &Map::from_iter([("email".to_owned(), json!(email))]),
-        )
-        .await?;
+    let mut mine = having(records, &org, "acceptances", "email", &email).await?;
     mine.sort_by_key(|a| std::cmp::Reverse(text(&a.values, "acceptedAt")));
-    let accepted: Vec<String> = mine
-        .iter()
-        .map(|a| {
-            rules::acceptance_key(
-                &text(&a.values, "policy").unwrap_or_default(),
-                &text(&a.values, "contentHash").unwrap_or_default(),
-            )
-        })
-        .collect();
-    let outstanding: Vec<Value> = records
-        .all(
-            &org,
-            "policies",
-            &Map::from_iter([("status".to_owned(), json!("published"))]),
-        )
-        .await?
-        .iter()
-        .filter(|p| p.values.get("requiresAcceptance").and_then(Value::as_bool) != Some(false))
-        .filter(|p| {
-            let h = rules::content_hash(
-                p.values
-                    .get("content")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default(),
-            );
-            !accepted.contains(&rules::acceptance_key(&p.id, &h))
-        })
-        .map(RecordView::json)
-        .collect();
+    let left = outstanding(records, &org, &mine).await?;
+    let mut others = having(records, &org, "acceptances", "contentHash", &hash).await?;
+    others.retain(|a| {
+        a.id != acceptance.id && a.values.get("policy") == acceptance.values.get("policy")
+    });
+    others.sort_by_key(|a| std::cmp::Reverse(text(&a.values, "acceptedAt")));
+    let same_wording = others.len();
+    others.truncate(rules::PERSON_ACCEPTANCES);
     mine.truncate(rules::PERSON_ACCEPTANCES);
     Ok(Json(json!({
         "acceptance": acceptance.json(),
@@ -1067,19 +1076,15 @@ async fn acceptance_detail(
         "isCurrent": accepted_version.as_ref().is_some_and(|w| w.is_current),
         "policyHistory": versions,
         "personAcceptances": mine.iter().map(RecordView::json).collect::<Vec<_>>(),
-        "outstanding": outstanding,
+        "outstanding": left.iter().map(RecordView::json).collect::<Vec<_>>(),
+        "sameWordingCount": same_wording,
+        "sameWording": others.iter().map(RecordView::json).collect::<Vec<_>>(),
     })))
 }
 
 // ---- Grievance officer ----
 
-async fn current_officer(records: &Records, org: &str) -> ApiResult<Option<RecordView>> {
-    Ok(records
-        .all(org, "grievance-officer", &Map::new())
-        .await?
-        .into_iter()
-        .next())
-}
+pub const OFFICER: &str = "grievance-officer";
 
 async fn officer(
     State(state): State<AppState>,
@@ -1087,7 +1092,7 @@ async fn officer(
     Path(org): Path<String>,
 ) -> ApiResult<Json<Value>> {
     viewer(&state, &headers, &org).await?;
-    let found = current_officer(&state.records, &org).await?;
+    let found = find_one(&state.records, &org, OFFICER).await?;
     Ok(Json(
         json!({ "officer": found.as_ref().map(RecordView::json) }),
     ))
@@ -1108,30 +1113,13 @@ async fn save_officer(
     Json(body): Json<OfficerBody>,
 ) -> ApiResult<Json<Value>> {
     let email = manager(&state, &headers, &org).await?;
+    let records = &state.records;
     let values = rules::check_officer(&body.input).map_err(ApiError::invalid)?;
-    let saved = match current_officer(&state.records, &org).await? {
-        Some(o) => {
-            save(
-                &state.records,
-                &org,
-                "grievance-officer",
-                &o,
-                values,
-                body.version,
-                &email,
-            )
-            .await?
-        }
+    let saved = match find_one(records, &org, OFFICER).await? {
+        Some(o) => save(records, &org, OFFICER, &o, values, body.version, &email).await?,
         None => {
-            state
-                .records
-                .create(
-                    &org,
-                    "grievance-officer",
-                    &values,
-                    None,
-                    &Actor::person(&email),
-                )
+            records
+                .create(&org, OFFICER, &values, None, &Actor::person(&email))
                 .await?
         }
     };
@@ -1140,6 +1128,151 @@ async fn save_officer(
 
 // ---- Grievances ----
 
+/// The officer's name and how to reach them, for the emails people get.
+async fn officer_facts(records: &Records, org: &str) -> ApiResult<Vec<(&'static str, String)>> {
+    let found = find_one(records, org, OFFICER).await?;
+    let get = |key: &str| {
+        found
+            .as_ref()
+            .and_then(|o| text(&o.values, key))
+            .unwrap_or_default()
+    };
+    Ok(vec![
+        ("Grievance officer", get("name")),
+        ("Email", get("email")),
+        ("Phone", get("phone")),
+        ("Address", get("address")),
+    ])
+}
+
+/// Where the team opens a page of this portal.
+pub fn page_url(org: &str, section: &str) -> String {
+    format!(
+        "{}/o/{org}/{section}",
+        portal_engine::config::portal_url("legal")
+    )
+}
+
+/// A person's letter about their grievance, appeal or request, then the alert to the team when it is new.
+pub struct Arrived<'a> {
+    pub kind: &'static str,
+    pub what: &'static str,
+    pub section: &'static str,
+    pub number: String,
+    pub subject: &'a str,
+    pub name: &'a str,
+    /// Blank when they gave none: then only the team is told.
+    pub email: &'a str,
+    pub story: &'a str,
+    pub facts: Vec<(&'static str, String)>,
+    /// Whether the team is alerted.
+    pub alert: bool,
+}
+
+impl Arrived<'_> {
+    pub async fn tell(self, records: &Records, org: &str, by: &str) -> ApiResult<()> {
+        let mut facts = vec![("Reference", self.number.clone())];
+        facts.extend(self.facts);
+        if !self.email.is_empty() {
+            Letter {
+                kind: self.kind,
+                subject: format!("We received your {} {}", self.what, self.number),
+                name: self.name.to_owned(),
+                lines: vec![format!(
+                    "Your {} “{}” has reached us. We will write to this address when there is news.",
+                    self.what, self.subject
+                )],
+                facts,
+                ..Letter::default()
+            }
+            .send(records, org, self.email, &[], by)
+            .await?;
+        }
+        if !self.alert {
+            return Ok(());
+        }
+        let from = [self.name, self.email].map(str::trim).join(" ");
+        let who = if from.trim().is_empty() {
+            "Somebody"
+        } else {
+            from.trim()
+        };
+        let chosen = settings::read(records, org).await?;
+        Letter {
+            kind: "alert",
+            subject: format!("New {} {}: {}", self.what, self.number, self.subject),
+            lines: vec![format!("{who} wrote:")],
+            quote: self.story.to_owned(),
+            button: Some(("Open it", page_url(org, self.section))),
+            ..Letter::default()
+        }
+        .alert(records, org, &chosen, by)
+        .await
+    }
+}
+
+/// Tells whoever raised a grievance or request, and the team, that it arrived.
+pub async fn tell_arrived(
+    records: &Records,
+    org: &str,
+    by: &str,
+    module: &'static str,
+    r: &RecordView,
+) -> ApiResult<()> {
+    let get = |key: &str| text(&r.values, key).unwrap_or_default();
+    let (subject, name) = (get("subject"), get("name"));
+    let (email, story) = (get("email"), get("description"));
+    let (kind, what, section, number, facts) = if module == "grievances" {
+        let facts = officer_facts(records, org).await?;
+        (
+            "grievance",
+            "grievance",
+            "grievances",
+            get("grievanceNo"),
+            facts,
+        )
+    } else {
+        let facts = vec![("Needed by", get("neededBy"))];
+        ("request", "request", "requests", get("requestNo"), facts)
+    };
+    Arrived {
+        kind,
+        what,
+        section,
+        number,
+        subject: &subject,
+        name: &name,
+        email: &email,
+        story: &story,
+        facts,
+        alert: true,
+    }
+    .tell(records, org, by)
+    .await
+}
+
+pub async fn new_grievance(
+    records: &Records,
+    org: &str,
+    by: &str,
+    input: &GrievanceInput,
+) -> ApiResult<RecordView> {
+    let values = rules::check_grievance(input).map_err(ApiError::invalid)?;
+    open_grievance(records, org, by, values).await
+}
+
+/// Numbers a checked grievance and tells the person and the team.
+pub async fn open_grievance(
+    records: &Records,
+    org: &str,
+    by: &str,
+    values: Map<String, Value>,
+) -> ApiResult<RecordView> {
+    let g = create_numbered(records, org, "grievances", values, by).await?;
+    tell_arrived(records, org, by, "grievances", &g).await?;
+    Ok(g)
+}
+
 async fn create_grievance(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1147,28 +1280,73 @@ async fn create_grievance(
     Json(input): Json<GrievanceInput>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let email = viewer(&state, &headers, &org).await?;
-    let values = rules::check_grievance(&input).map_err(ApiError::invalid)?;
-    let g = create_numbered(
-        &state.records,
-        &org,
-        "grievances",
-        "grievanceNo",
-        "GRV",
-        values,
-        &email,
-    )
-    .await?;
-    Ok((StatusCode::CREATED, Json(g.json())))
+    let g = new_grievance(&state.records, &org, &email, &input).await?;
+    Ok(created(&g))
 }
 
-#[derive(Deserialize)]
-struct StatusInput {
+#[derive(Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "portal_engine::mcp::schemars")]
+pub struct StatusInput {
+    /// received, in-review, resolved or rejected.
     status: String,
+    /// Internal note: what was done. It is not emailed.
     resolution: Option<String>,
     version: Option<i64>,
 }
 
-/// The officer moves a grievance along; closing it stamps when and by whom.
+/// The officer moves a grievance along; closing it stamps when and by whom, and the person is emailed.
+pub async fn move_grievance(
+    records: &Records,
+    org: &str,
+    by: &str,
+    id: &str,
+    input: &StatusInput,
+) -> ApiResult<RecordView> {
+    if !rules::GRIEVANCE_STATUSES.contains(&input.status.as_str()) {
+        return Err(field_error("status", "Unknown grievance status"));
+    }
+    let current = find(records, org, "grievances", id).await?;
+    let now = rules::now_rfc3339();
+    let before = text(&current.values, "resolvedAt");
+    let resolved_at = rules::closed_at(&input.status, before.as_deref(), &now);
+    let mut set = Map::from_iter([
+        ("status".to_owned(), json!(input.status)),
+        ("resolvedAt".to_owned(), json!(resolved_at)),
+        ("handledBy".to_owned(), json!(by)),
+    ]);
+    if let Some(r) = &input.resolution {
+        set.insert("resolution".into(), json!(rules::clip_resolution(r.trim())));
+    }
+    let version = input.version;
+    let saved = save(records, org, "grievances", &current, set, version, by).await?;
+    if text(&current.values, "status") != text(&saved.values, "status") {
+        let get = |key: &str| text(&saved.values, key).unwrap_or_default();
+        let number = get("grievanceNo");
+        let news = match input.status.as_str() {
+            "received" => "has been opened again",
+            "in-review" => "is being looked into",
+            "resolved" => "has been resolved",
+            _ => "has been closed without action",
+        };
+        let mut facts = vec![("Reference", number.clone())];
+        facts.extend(officer_facts(records, org).await?);
+        Letter {
+            kind: "grievance",
+            subject: format!("Your grievance {number} {news}"),
+            name: get("name"),
+            lines: vec![
+                format!("Your grievance “{}” {news}.", get("subject")),
+                "You can answer the grievance officer below if you want to add something.".into(),
+            ],
+            facts,
+            ..Letter::default()
+        }
+        .send(records, org, &get("email"), &[], by)
+        .await?;
+    }
+    Ok(saved)
+}
+
 async fn grievance_status(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1176,40 +1354,48 @@ async fn grievance_status(
     Json(input): Json<StatusInput>,
 ) -> ApiResult<Json<Value>> {
     let email = manager(&state, &headers, &org).await?;
-    if !rules::GRIEVANCE_STATUSES.contains(&input.status.as_str()) {
-        return Err(field_error("status", "Unknown grievance status"));
-    }
-    let current = find(&state.records, &org, "grievances", &id, "Grievance").await?;
-    let now = rules::now_rfc3339();
-    let before = text(&current.values, "resolvedAt");
-    let resolved_at = rules::closed_at(&input.status, before.as_deref(), &now);
-    let mut set = Map::from_iter([
-        ("status".to_owned(), json!(input.status)),
-        (
-            "resolvedAt".to_owned(),
-            resolved_at.map_or(Value::Null, Value::String),
-        ),
-        ("handledBy".to_owned(), json!(email)),
-    ]);
-    if let Some(r) = &input.resolution {
-        set.insert("resolution".into(), json!(rules::clip_resolution(r.trim())));
-    }
-    Ok(Json(
-        save(
-            &state.records,
-            &org,
-            "grievances",
-            &current,
-            set,
-            input.version,
-            &email,
-        )
-        .await?
-        .json(),
-    ))
+    let saved = move_grievance(&state.records, &org, &email, &id, &input).await?;
+    Ok(Json(saved.json()))
 }
 
 // ---- Appeals ----
+
+/// Logs an appeal and tells both sides. A person has one waiting appeal about the same thing at most.
+pub async fn new_appeal(
+    records: &Records,
+    org: &str,
+    by: &str,
+    input: &AppealInput,
+) -> ApiResult<RecordView> {
+    let values = rules::check_appeal(input).map_err(ApiError::invalid)?;
+    let get = |key: &str| text(&values, key).unwrap_or_default();
+    let (subject, email) = (get("subject"), get("appellantEmail"));
+    let waiting = having(records, org, "appeals", "appellantEmail", &email).await?;
+    let same = |a: &RecordView| {
+        text(&a.values, "status").as_deref() == Some("pending")
+            && text(&a.values, "subject").is_some_and(|s| s.eq_ignore_ascii_case(&subject))
+    };
+    if waiting.iter().any(same) {
+        return Err(clash(ALREADY_APPEALED));
+    }
+    let (name, story) = (get("appellantName"), get("message"));
+    let a = create_numbered(records, org, "appeals", values, by).await?;
+    Arrived {
+        kind: "appeal",
+        what: "appeal",
+        section: "appeals",
+        number: text(&a.values, "appealNo").unwrap_or_default(),
+        subject: &subject,
+        name: &name,
+        email: &email,
+        story: &story,
+        facts: Vec::new(),
+        alert: true,
+    }
+    .tell(records, org, by)
+    .await?;
+    Ok(a)
+}
 
 async fn create_appeal(
     State(state): State<AppState>,
@@ -1218,27 +1404,77 @@ async fn create_appeal(
     Json(input): Json<AppealInput>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let email = viewer(&state, &headers, &org).await?;
-    let values = rules::check_appeal(&input).map_err(ApiError::invalid)?;
-    let a = create_numbered(
-        &state.records,
-        &org,
-        "appeals",
-        "appealNo",
-        "APL",
-        values,
-        &email,
-    )
-    .await?;
-    Ok((StatusCode::CREATED, Json(a.json())))
+    let a = new_appeal(&state.records, &org, &email, &input).await?;
+    Ok(created(&a))
 }
 
-#[derive(Deserialize)]
-struct DecisionInput {
+#[derive(Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "portal_engine::mcp::schemars")]
+pub struct DecisionInput {
+    /// accept or deny.
     decision: String,
+    /// What the person will read; needed to deny.
     note: Option<String>,
 }
 
-/// Accepts or denies a pending appeal, once.
+/// Accepts or denies a pending appeal, once, and emails the decision.
+pub async fn settle_appeal(
+    records: &Records,
+    org: &str,
+    by: &str,
+    id: &str,
+    input: &DecisionInput,
+) -> ApiResult<RecordView> {
+    let current = find(records, org, "appeals", id).await?;
+    if text(&current.values, "status").as_deref() != Some("pending") {
+        return Err(clash(ALREADY_DECIDED));
+    }
+    let (status, note) =
+        rules::check_decision(&input.decision, input.note.as_deref()).map_err(|m| {
+            let key = if m.starts_with("Choose") {
+                "decision"
+            } else {
+                "note"
+            };
+            field_error(key, &m)
+        })?;
+    let set = Map::from_iter([
+        ("status".to_owned(), json!(status)),
+        ("decisionNote".to_owned(), json!(note)),
+        ("decidedBy".to_owned(), json!(by)),
+        ("decidedAt".to_owned(), json!(rules::now_rfc3339())),
+    ]);
+    // Two officers deciding at once: the second sees the first's decision, not a silent overwrite.
+    let saved = match save(records, org, "appeals", &current, set, None, by).await {
+        Err(e) if e.status == StatusCode::CONFLICT => return Err(clash(ALREADY_DECIDED)),
+        other => other?,
+    };
+    let get = |key: &str| text(&saved.values, key).unwrap_or_default();
+    let number = get("appealNo");
+    Letter {
+        kind: "appeal",
+        subject: format!("Your appeal {number} was {status}"),
+        name: get("appellantName"),
+        lines: vec![if status == "accepted" {
+            format!(
+                "Your appeal about “{}” was accepted: the decision is lifted.",
+                get("subject")
+            )
+        } else {
+            format!(
+                "Your appeal about “{}” was denied: the decision stays.",
+                get("subject")
+            )
+        }],
+        quote: note,
+        facts: vec![("Reference", number)],
+        ..Letter::default()
+    }
+    .send(records, org, &get("appellantEmail"), &[], by)
+    .await?;
+    Ok(saved)
+}
+
 async fn decide(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1246,40 +1482,6 @@ async fn decide(
     Json(input): Json<DecisionInput>,
 ) -> ApiResult<Json<Value>> {
     let email = manager(&state, &headers, &org).await?;
-    let current = find(&state.records, &org, "appeals", &id, "Appeal").await?;
-    if text(&current.values, "status").as_deref() != Some("pending") {
-        return Err(clash(ALREADY_DECIDED));
-    }
-    let (status, note) =
-        rules::check_decision(&input.decision, input.note.as_deref()).map_err(|m| {
-            field_error(
-                if m.starts_with("Choose") {
-                    "decision"
-                } else {
-                    "note"
-                },
-                &m,
-            )
-        })?;
-    let set = Map::from_iter([
-        ("status".to_owned(), json!(status)),
-        ("decisionNote".to_owned(), json!(note)),
-        ("decidedBy".to_owned(), json!(email)),
-        ("decidedAt".to_owned(), json!(rules::now_rfc3339())),
-    ]);
-    // Two officers deciding at once: the second sees the first's decision, not a silent overwrite.
-    match save(
-        &state.records,
-        &org,
-        "appeals",
-        &current,
-        set,
-        Some(current.version),
-        &email,
-    )
-    .await
-    {
-        Err(e) if e.status == StatusCode::CONFLICT => Err(clash(ALREADY_DECIDED)),
-        other => Ok(Json(other?.json())),
-    }
+    let saved = settle_appeal(&state.records, &org, &email, &id, &input).await?;
+    Ok(Json(saved.json()))
 }

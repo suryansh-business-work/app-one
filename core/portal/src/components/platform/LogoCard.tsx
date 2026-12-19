@@ -60,7 +60,7 @@ export function LogoCard({ org, onChanged }: Readonly<{ org: Org; onChanged: () 
   return (
     <Card>
       <CardContent>
-        <Typography variant="h6" component="h3" sx={{ mb: 1.5 }}>Logo</Typography>
+        <Typography variant="h6" component="h3" sx={{ mb: 2.5 }}>Logo</Typography>
         <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', flexWrap: 'wrap', rowGap: 1 }}>
           <OrgLogo name={org.name} logoUrl={preview ?? org.logoUrl} size={64} />
           <Stack spacing={1} sx={{ minWidth: 0, flex: '1 1 160px' }}>

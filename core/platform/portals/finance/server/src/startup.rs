@@ -1,11 +1,11 @@
 //! The startup dashboard's numbers, worked out from the organization's own payments and ledger: revenue, profit,
 //! burn, runway, customers and payment health, each with its change on the previous period of the same length and,
-//! for money, a month-by-month series. Metrics no record can give are entered by hand (see the settings record).
+//! for money, a month-by-month series. Metrics no record can give are entered by hand (`metrics.rs`).
 
 use crate::money::round2;
 use portal_engine::calendar::{add_days, day_number, month_key, parse_month};
 use serde::Serialize;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 
 /// A successful payment, or any other, as the dashboard reads it.
@@ -303,17 +303,6 @@ pub fn compute(
     m
 }
 
-/// The founder-entered values kept in the settings record's `manualMetrics` (JSON object of numbers).
-pub fn manual_metrics(settings: Option<&Map<String, Value>>) -> Map<String, Value> {
-    settings
-        .and_then(|s| s.get("manualMetrics"))
-        .and_then(Value::as_str)
-        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
-        .and_then(|v| v.as_object().cloned())
-        .map(|o| o.into_iter().filter(|(_, v)| v.is_number()).collect())
-        .unwrap_or_default()
-}
-
 /// The dashboard's answer.
 pub fn answer(
     from: &str,
@@ -321,13 +310,14 @@ pub fn answer(
     metrics: &BTreeMap<&'static str, Metric>,
     k: Constants,
     ad_spend: f64,
-    manual: &Map<String, Value>,
+    own: &[Value],
 ) -> Value {
     json!({
         "from": from,
         "to": to,
         "metrics": metrics,
-        "settings": { "cashInBank": k.cash_in_bank, "fixedExpensesMonthly": k.fixed_monthly, "adSpend": ad_spend, "manual": manual },
+        "settings": { "cashInBank": k.cash_in_bank, "fixedExpensesMonthly": k.fixed_monthly, "adSpend": ad_spend },
+        "own": own,
     })
 }
 
@@ -430,16 +420,5 @@ mod tests {
         assert!(m["runway_months"].value.abs() < f64::EPSILON);
         assert!(m["profit_margin_pct"].value.abs() < f64::EPSILON);
         assert!((m["break_even_status"].value - 1.0).abs() < f64::EPSILON);
-    }
-
-    #[test]
-    fn manual_metrics_keep_numbers_only() {
-        let s: Map<String, Value> =
-            serde_json::from_value(json!({ "manualMetrics": "{\"nps\": 42, \"bad\": \"x\"}" }))
-                .unwrap();
-        let m = manual_metrics(Some(&s));
-        assert_eq!(m.get("nps"), Some(&json!(42)));
-        assert!(!m.contains_key("bad"));
-        assert!(manual_metrics(None).is_empty());
     }
 }

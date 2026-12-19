@@ -3,19 +3,26 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { definition, LEGAL, lease, member, signedNda } from './fixtures.ts';
-import { initialsOf, MAX_BYTES, SignDialog } from './SignDialog.tsx';
+import { SignDialog } from './SignDialog.tsx';
+import { MAX_BYTES } from './schemas.ts';
+import { initialsOf } from './signature.tsx';
+import { fakeCanvas, fakePictures, png } from './testkit.tsx';
 
 const upload = vi.hoisted(() => vi.fn());
 vi.mock('@dashapp/platform-ui', async (original) => ({ ...(await original<object>()), uploadFile: upload }));
 
-const png = (size = 10) => new File([new Uint8Array(size)], 'sig.png', { type: 'image/png' });
+const STANDING = `GET ${LEGAL}/contracts/c1/signing`;
+const NO_IMAGE = 'Your browser could not make the signature image. Try another browser.';
 const open = (onSigned = vi.fn()) => {
   renderPage(<SignDialog module="contracts" record={lease} onClose={() => {}} onSigned={onSigned} />, { definition, session: member });
   return onSigned;
 };
 
 describe('SignDialog', () => {
-  beforeEach(() => upload.mockReset());
+  beforeEach(() => {
+    upload.mockReset();
+    fakePictures();
+  });
 
   it('makes initials from the name', () => {
     expect(initialsOf('Nisha  Rao')).toBe('NR');
@@ -52,7 +59,8 @@ describe('SignDialog', () => {
     expect(await within(dialog).findByText('The signature image must be 5 MB or smaller')).toBeInTheDocument();
   });
 
-  it('uploads the signature to the record and signs', async () => {
+  it('uploads the signature to the record, on white paper and no larger than it, and signs', async () => {
+    const pen = fakeCanvas();
     upload.mockResolvedValue({ id: 'f1', name: 'sig.png', mime: 'image/png', size: 10 });
     const api = mockApi({ [`POST ${LEGAL}/sign/contracts/c1`]: signedNda });
     const onSigned = open();
@@ -62,6 +70,7 @@ describe('SignDialog', () => {
     fireEvent.change(within(dialog).getByLabelText('Signature image'), { target: { files: [png()] } });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Sign' }));
     await waitFor(() => expect(onSigned).toHaveBeenCalledWith(signedNda));
+    expect(pen.drawImage).toHaveBeenCalledWith({ width: 1040, height: 160 }, 0, 40, 520, 80);
     expect(upload.mock.calls[0]?.[0]).toBe('acme');
     expect(upload.mock.calls[0]?.[2]).toEqual({ module: 'contracts', field: 'signatures' });
     expect(api.to(`POST ${LEGAL}/sign/contracts/c1`)[0]?.body).toEqual({
@@ -70,6 +79,7 @@ describe('SignDialog', () => {
   });
 
   it('shows the server’s refusal and stays open', async () => {
+    fakeCanvas();
     upload.mockResolvedValue({ id: 'f1', name: 'sig.png', mime: 'image/png', size: 10 });
     mockApi({ [`POST ${LEGAL}/sign/contracts/c1`]: { status: 409, body: { error: 'This contract is already signed.' } } });
     const onSigned = open();
@@ -90,23 +100,15 @@ describe('SignDialog', () => {
     await userEvent.click(within(dialog).getByRole('tab', { name: 'Type' }));
     await userEvent.type(within(dialog).getByLabelText('Type your signature'), 'Asha Rao');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Sign' }));
-    expect(await within(dialog).findByText('Your browser could not make the signature image. Upload one instead.')).toBeInTheDocument();
+    expect(await within(dialog).findByText(NO_IMAGE)).toBeInTheDocument();
     expect(upload).not.toHaveBeenCalled();
   });
 
   describe('with a canvas', () => {
-    const pen = () => ({ fillRect: vi.fn(), fillText: vi.fn(), beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), stroke: vi.fn(), clearRect: vi.fn() });
-    const withPen = (ctx = pen()) => {
-      vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
-      return ctx;
-    };
-    const blobs = (blob: Blob | null) =>
-      vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((cb: BlobCallback) => cb(blob));
     const fill = (dialog: HTMLElement) => fireEvent.change(within(dialog).getByLabelText('Designation'), { target: { value: 'Counsel' } });
 
     it('signs with a drawn signature, scaled to the pad', async () => {
-      const ctx = withPen();
-      blobs(new Blob(['png'], { type: 'image/png' }));
+      const ctx = fakeCanvas();
       upload.mockResolvedValue({ id: 'f2', name: 'signature.png', mime: 'image/png', size: 3 });
       const api = mockApi({ [`POST ${LEGAL}/sign/contracts/c1`]: signedNda });
       const onSigned = open();
@@ -126,13 +128,13 @@ describe('SignDialog', () => {
       await userEvent.click(within(dialog).getByRole('button', { name: 'Sign' }));
       await waitFor(() => expect(onSigned).toHaveBeenCalledWith(signedNda));
       const file = upload.mock.calls[0]?.[1] as File;
-      expect(file.name).toBe('signature.png');
-      expect(file.type).toBe('image/png');
+      expect(file.name).toBe('signature.jpg');
+      expect(file.type).toBe('image/jpeg');
       expect(api.to(`POST ${LEGAL}/sign/contracts/c1`)[0]?.body).toMatchObject({ method: 'draw', signature: { id: 'f2' } });
     });
 
     it('measures an unlaid-out pad at its own size, and Clear wipes the drawing', async () => {
-      const ctx = withPen();
+      const ctx = fakeCanvas();
       mockApi({});
       open();
       const dialog = screen.getByRole('dialog');
@@ -163,8 +165,7 @@ describe('SignDialog', () => {
     });
 
     it('signs with a typed signature drawn in a script face', async () => {
-      const ctx = withPen();
-      blobs(new Blob(['png'], { type: 'image/png' }));
+      const ctx = fakeCanvas();
       upload.mockResolvedValue({ id: 'f3', name: 'signature.png', mime: 'image/png', size: 3 });
       const api = mockApi({ [`POST ${LEGAL}/sign/contracts/c1`]: signedNda });
       const onSigned = open();
@@ -179,8 +180,7 @@ describe('SignDialog', () => {
     });
 
     it('a typed signature needs text, and fails when the browser makes no image', async () => {
-      withPen();
-      blobs(null);
+      fakeCanvas(null);
       mockApi({});
       open();
       const dialog = screen.getByRole('dialog');
@@ -196,26 +196,21 @@ describe('SignDialog', () => {
       expect(await within(dialog).findByText('A signature is required')).toBeInTheDocument();
       fireEvent.change(typed, { target: { value: 'Asha' } });
       await userEvent.click(within(dialog).getByRole('button', { name: 'Sign' }));
-      expect(await within(dialog).findByText('Your browser could not make the signature image. Upload one instead.')).toBeInTheDocument();
+      expect(await within(dialog).findByText(NO_IMAGE)).toBeInTheDocument();
       expect(upload).not.toHaveBeenCalled();
     });
 
-    it('fails plainly in a browser without canvas.toBlob', async () => {
-      withPen();
-      const original = HTMLCanvasElement.prototype.toBlob;
-      Object.defineProperty(HTMLCanvasElement.prototype, 'toBlob', { value: undefined, configurable: true, writable: true });
-      try {
-        mockApi({});
-        open();
-        const dialog = screen.getByRole('dialog');
-        fill(dialog);
-        await userEvent.click(within(dialog).getByRole('tab', { name: 'Type' }));
-        fireEvent.change(within(dialog).getByLabelText('Type your signature'), { target: { value: 'Asha' } });
-        await userEvent.click(within(dialog).getByRole('button', { name: 'Sign' }));
-        expect(await within(dialog).findByText('Your browser could not make the signature image. Upload one instead.')).toBeInTheDocument();
-      } finally {
-        Object.defineProperty(HTMLCanvasElement.prototype, 'toBlob', { value: original, configurable: true, writable: true });
-      }
+    it('says when a chosen picture cannot be read', async () => {
+      fakeCanvas();
+      fakePictures(null);
+      mockApi({});
+      open();
+      const dialog = screen.getByRole('dialog');
+      fill(dialog);
+      await userEvent.click(within(dialog).getByRole('tab', { name: 'Upload' }));
+      fireEvent.change(within(dialog).getByLabelText('Signature image'), { target: { files: [png()] } });
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Sign' }));
+      expect(await within(dialog).findByText('This image could not be read. Choose another one.')).toBeInTheDocument();
     });
   });
 
@@ -227,13 +222,32 @@ describe('SignDialog', () => {
     fireEvent.change(within(dialog).getByLabelText('Designation'), { target: { value: 'Counsel' } });
     await userEvent.click(within(dialog).getByRole('tab', { name: 'Upload' }));
     const input = within(dialog).getByLabelText('Signature image');
-    fireEvent.change(input, { target: { files: [png()] } });
-    expect(within(dialog).getByText('sig.png')).toBeInTheDocument();
     fireEvent.change(input, { target: { files: [] } });
     expect(within(dialog).getByText('PNG, JPEG or WebP, at most 5 MB.')).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Sign' }));
     expect(await within(dialog).findByText('A signature is required')).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('tab', { name: 'Draw' }));
     expect(within(dialog).queryByText('A signature is required')).not.toBeInTheDocument();
+  });
+
+  it('shows the chosen picture, and offers only the ways the organization allows', async () => {
+    mockApi({ [STANDING]: { signatories: [], requests: [], signed: false, fingerprint: 'f', methods: ['type', 'upload'], expiryDays: 30 } });
+    open();
+    const dialog = screen.getByRole('dialog');
+    await waitFor(() => expect(within(dialog).queryByRole('tab', { name: 'Draw' })).not.toBeInTheDocument());
+    expect(within(dialog).getByRole('link', { name: 'Read it as a PDF before you sign' })).toHaveAttribute('href', `${LEGAL}/contracts/c1/pdf`);
+    expect(within(dialog).getByLabelText('Type your signature')).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('tab', { name: 'Upload' }));
+    fireEvent.change(within(dialog).getByLabelText('Signature image'), { target: { files: [new File(['x'], 'wrong.png', { type: 'image/png' })] } });
+    fireEvent.change(within(dialog).getByLabelText('Signature image'), { target: { files: [png()] } });
+    expect(await within(dialog).findByAltText('Your signature')).toHaveAttribute('src', expect.stringMatching(/^data:image\/png;base64,/));
+    expect(within(dialog).getByText('sig.png')).toBeInTheDocument();
+  });
+
+  it('falls back to drawing when no way is allowed', async () => {
+    mockApi({ [STANDING]: { signatories: [], requests: [], signed: false, fingerprint: 'f', methods: [], expiryDays: 30 } });
+    open();
+    await waitFor(() => expect(screen.queryByRole('tab')).not.toBeInTheDocument());
+    expect(screen.getByLabelText('Draw your signature')).toBeInTheDocument();
   });
 });

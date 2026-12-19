@@ -2,7 +2,7 @@
  * Grievance tickets: complaints raised with the grievance officer, logged with who raised them and how, and moved
  * from received to in review to resolved or rejected by an owner or admin, with the resolution on record.
  */
-import { check, FormDialog, formatDateTime, KeyValues, LogView, StatusChip, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import { formatDateTime, FormDialog, FormText, KeyValues, LogView, type PortalRecord, StatusChip, usePortal, useSchemaForm } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
@@ -10,12 +10,11 @@ import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { api, str } from './api.ts';
-import { OptionField, toneOf, useLabel, useManager, useModule } from './common.tsx';
-import { grievanceSchema } from './schemas.ts';
+import { OptionField, Row, toneOf, useLabel, useManager, useModule } from './common.tsx';
+import { grievanceSchema, grievanceStatusSchema } from './schemas.ts';
 
 export function Grievances({ title }: Readonly<{ title: string }>) {
   const module = useModule('grievances');
@@ -30,7 +29,7 @@ export function Grievances({ title }: Readonly<{ title: string }>) {
         module={module}
         tabs={{ field: 'status', all: 'All tickets' }}
         filters={['raisedVia']}
-        columns={['subject', 'grievanceNo', 'name', 'email', 'raisedVia', 'status']}
+        columns={['subject', 'grievanceNo', 'name', 'email', 'phone', 'supportTicketRef', 'raisedVia', 'status']}
         tone={toneOf}
         reloadKey={reloadKey}
         onOpen={setOpen}
@@ -43,16 +42,12 @@ export function Grievances({ title }: Readonly<{ title: string }>) {
   );
 }
 
-type Draft = { name: string; email: string; phone: string; address: string; supportTicketRef: string; subject: string; description: string; raisedVia: string };
-
 export function GrievanceForm({ onClose, onSaved }: Readonly<{ onClose: () => void; onSaved: (g: PortalRecord) => void }>) {
   const { org } = usePortal();
-  const [draft, setDraft] = useState<Draft>({ name: '', email: '', phone: '', address: '', supportTicketRef: '', subject: '', description: '', raisedVia: 'email' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const set = (key: keyof Draft) => (e: { target: { value: string } }) => setDraft((d) => ({ ...d, [key]: e.target.value }));
-  const text = (key: keyof Draft, label: string, extra: object = {}) => (
-    <TextField label={label} value={draft[key]} onChange={set(key)} error={Boolean(errors[key])} helperText={errors[key]} size="small" fullWidth {...extra} />
-  );
+  const form = useSchemaForm(grievanceSchema, {
+    defaultValues: { name: '', email: '', phone: '', address: '', supportTicketRef: '', subject: '', description: '', raisedVia: 'email' },
+    onSubmit: async (values) => onSaved(await api.createGrievance(org.slug, values)),
+  });
   return (
     <FormDialog
       title="Log grievance"
@@ -60,36 +55,40 @@ export function GrievanceForm({ onClose, onSaved }: Readonly<{ onClose: () => vo
       submitLabel="Log grievance"
       maxWidth="md"
       onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(grievanceSchema, draft);
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        onSaved(await api.createGrievance(org.slug, checked.value));
-      }}
+      form={form}
     >
-      <OptionField module="grievances" field="raisedVia" value={draft.raisedVia} onChange={(v) => setDraft((d) => ({ ...d, raisedVia: v }))} />
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-        {text('name', 'Name')}
-        {text('email', 'Email')}
-        {text('phone', 'Phone', { helperText: errors.phone ?? (draft.raisedVia === 'email' ? 'Optional for grievances that came by email.' : undefined) })}
-      </Stack>
-      {text('address', 'Address', { multiline: true, minRows: 2 })}
-      {text('supportTicketRef', 'Support ticket reference')}
-      {text('subject', 'Subject')}
-      {text('description', 'Description', { multiline: true, minRows: 4 })}
+      <OptionField module="grievances" field="raisedVia" />
+      <Row>
+        <FormText name="name" label="Name" />
+        <FormText name="email" label="Email" />
+        <FormText name="phone" label="Phone" hint={form.watch('raisedVia') === 'email' && 'Optional for grievances that came by email.'} />
+      </Row>
+      <FormText name="address" label="Address" multiline minRows={2} />
+      <FormText name="supportTicketRef" label="Support ticket reference" />
+      <FormText name="subject" label="Subject" />
+      <FormText name="description" label="Description" multiline minRows={4} />
+    </FormDialog>
+  );
+}
+
+function StatusDialog({ grievance, onClose, onSaved }: Readonly<{ grievance: PortalRecord; onClose: () => void; onSaved: (g: PortalRecord) => void }>) {
+  const { org } = usePortal();
+  const form = useSchemaForm(grievanceStatusSchema, {
+    defaultValues: { status: str(grievance.values.status) || 'received', resolution: str(grievance.values.resolution) },
+    onSubmit: async (values) => onSaved(await api.grievanceStatus(org.slug, grievance.id, { ...values, version: grievance.version })),
+  });
+  return (
+    <FormDialog title="Update grievance status" submitLabel="Save" onClose={onClose} form={form}>
+      <OptionField module="grievances" field="status" />
+      <FormText name="resolution" label="Resolution" multiline minRows={3} />
     </FormDialog>
   );
 }
 
 export function GrievanceDetail({ grievance, onClose, onChanged }: Readonly<{ grievance: PortalRecord; onClose: () => void; onChanged: (g: PortalRecord) => void }>) {
-  const { org } = usePortal();
   const manager = useManager();
   const [g, setG] = useState(grievance);
   const [updating, setUpdating] = useState(false);
-  const [status, setStatus] = useState(str(grievance.values.status) || 'received');
-  const [resolution, setResolution] = useState(str(grievance.values.resolution));
-  const [errors, setErrors] = useState<Record<string, string>>({});
   const via = useLabel('grievances', 'raisedVia');
   const statusLabel = useLabel('grievances', 'status');
 
@@ -122,25 +121,7 @@ export function GrievanceDetail({ grievance, onClose, onChanged }: Readonly<{ gr
         {manager && <Button variant="contained" color="inherit" onClick={() => setUpdating(true)}>Update status</Button>}
         <Button color="inherit" onClick={onClose}>Close</Button>
       </DialogActions>
-      {updating && (
-        <FormDialog
-          title="Update grievance status"
-          submitLabel="Save"
-          onClose={() => setUpdating(false)}
-          onFieldErrors={setErrors}
-          onSubmit={async () => {
-            if (resolution.trim().length > 5000) return { fields: { resolution: 'At most 5000 characters' } };
-            setErrors({});
-            const next = await api.grievanceStatus(org.slug, g.id, { status, resolution, version: g.version });
-            setG(next);
-            setUpdating(false);
-            onChanged(next);
-          }}
-        >
-          <OptionField module="grievances" field="status" value={status} onChange={setStatus} error={errors.status} />
-          <TextField label="Resolution" value={resolution} onChange={(e) => setResolution(e.target.value)} error={Boolean(errors.resolution)} helperText={errors.resolution} size="small" fullWidth multiline minRows={3} />
-        </FormDialog>
-      )}
+      {updating && <StatusDialog grievance={g} onClose={() => setUpdating(false)} onSaved={(next) => { setG(next); setUpdating(false); onChanged(next); }} />}
     </Dialog>
   );
 }

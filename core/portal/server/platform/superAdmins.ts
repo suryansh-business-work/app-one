@@ -9,7 +9,8 @@
  */
 import { ObjectId } from 'mongodb';
 import { z } from 'zod';
-import { loginEvents, sessions, users, type UserDoc } from '../auth.ts';
+import { endSessions } from '../account/sessions.ts';
+import { loginEvents, users, type UserDoc } from '../auth.ts';
 import { dbStatus, getDb, onDbConnected } from '../db.ts';
 import { sender, type Sender } from '../mailer.ts';
 import { hashPassword } from '../password.ts';
@@ -126,7 +127,7 @@ async function giveAccess(name: string, email: string, sendEmail: boolean, reset
     password = temporaryPassword();
     await users().updateOne({ _id: existing._id }, { $set: { passwordHash: await hashPassword(password), updatedAt: now } });
     // Whoever had the old password is signed out everywhere.
-    await sessions().deleteMany({ userId: existing._id });
+    await endSessions(existing);
     account = 'reset';
   } else {
     account = 'existing';

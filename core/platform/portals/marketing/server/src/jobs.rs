@@ -46,7 +46,7 @@ pub async fn orgs(records: &Records) -> ApiResult<Vec<String>> {
 
 pub async fn tick(records: &Records, origin: &str, now: i64) -> ApiResult<()> {
     for org in orgs(records).await? {
-        let jobs: [(&str, ApiResult<()>); 6] = [
+        let jobs: [(&str, ApiResult<()>); 8] = [
             ("publishing", publish_due(records, &org, now).await),
             ("messages", app_messages(records, &org, now).await),
             (
@@ -58,6 +58,11 @@ pub async fn tick(records: &Records, origin: &str, now: i64) -> ApiResult<()> {
             ("followers", snapshot_followers(records, &org, now).await),
             ("audiences", refresh_audiences(records, &org, now).await),
             ("links", sweep_clicks(records, &org, now).await),
+            ("followups", crate::followups::run(records, &org, now).await),
+            (
+                "series",
+                crate::series::run(records, &org, origin, now).await,
+            ),
         ];
         for (job, result) in jobs {
             if let Err(e) = result {
@@ -70,6 +75,10 @@ pub async fn tick(records: &Records, origin: &str, now: i64) -> ApiResult<()> {
 
 /// Scheduled posts whose time has come go to the queue, where the Integrations portal publishes them.
 pub async fn publish_due(records: &Records, org: &str, now: i64) -> ApiResult<()> {
+    // While publishing is stopped the posts stay scheduled; they go out once it is on again.
+    if crate::api_planner::publishing(records, org).await?.paused {
+        return Ok(());
+    }
     let mut m = Map::new();
     m.insert("status".into(), json!("scheduled"));
     let mut steps = Vec::new();

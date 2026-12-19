@@ -1,5 +1,6 @@
 import { Box } from '@mui/material';
 import {
+  siApple,
   siAppstore,
   siBitbucket,
   siBrevo,
@@ -7,16 +8,20 @@ import {
   siClaude,
   siCloudflare,
   siCloudinary,
+  siDeepgram,
   siDeepseek,
   siDigitalocean,
   siDiscord,
+  siElevenlabs,
   siExpo,
   siFacebook,
   siGithub,
   siGitlab,
   siGmail,
   siGodaddy,
+  siGoogle,
   siGoogleanalytics,
+  siGoogledrive,
   siGooglegemini,
   siGooglemaps,
   siGoogleplay,
@@ -31,12 +36,15 @@ import {
   siMixpanel,
   siOpenrouter,
   siPerplexity,
+  siPexels,
+  siPixabay,
   siPlausibleanalytics,
   siPosthog,
   siResend,
   siTelegram,
   siThreads,
   siTomtom,
+  siUnsplash,
   siVonage,
   siWhatsapp,
   siX,
@@ -47,6 +55,7 @@ import type { Provider } from './types.ts';
 
 // Imported one by one so the bundle carries only these paths (bundled, because the page allows no outside scripts).
 const ICONS: Record<string, SimpleIcon> = {
+  apple: siApple,
   appstore: siAppstore,
   bitbucket: siBitbucket,
   brevo: siBrevo,
@@ -54,16 +63,20 @@ const ICONS: Record<string, SimpleIcon> = {
   claude: siClaude,
   cloudflare: siCloudflare,
   cloudinary: siCloudinary,
+  deepgram: siDeepgram,
   deepseek: siDeepseek,
   digitalocean: siDigitalocean,
   discord: siDiscord,
+  elevenlabs: siElevenlabs,
   expo: siExpo,
   facebook: siFacebook,
   github: siGithub,
   gitlab: siGitlab,
   gmail: siGmail,
   godaddy: siGodaddy,
+  google: siGoogle,
   googleanalytics: siGoogleanalytics,
+  googledrive: siGoogledrive,
   googlegemini: siGooglegemini,
   googlemaps: siGooglemaps,
   googleplay: siGoogleplay,
@@ -78,12 +91,15 @@ const ICONS: Record<string, SimpleIcon> = {
   mixpanel: siMixpanel,
   openrouter: siOpenrouter,
   perplexity: siPerplexity,
+  pexels: siPexels,
+  pixabay: siPixabay,
   plausibleanalytics: siPlausibleanalytics,
   posthog: siPosthog,
   resend: siResend,
   telegram: siTelegram,
   threads: siThreads,
   tomtom: siTomtom,
+  unsplash: siUnsplash,
   vonage: siVonage,
   whatsapp: siWhatsapp,
   x: siX,
@@ -97,6 +113,12 @@ function initials(name: string): string {
     .slice(0, 2)
     .map((word) => word.charAt(0).toUpperCase())
     .join('');
+}
+
+/** White on the brand's dark colours, black on its light ones: whichever is easier to read. */
+function textOn(colour: string): string {
+  const [r, g, b] = [1, 3, 5].map((i) => (parseInt(colour.slice(i, i + 2), 16) / 255) ** 2.2) as [number, number, number];
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 ? '#000000' : '#ffffff';
 }
 
 /** The provider's brand mark, or its monogram on its brand colour. */
@@ -116,7 +138,7 @@ export function ProviderIcon({ provider, size = 28 }: Readonly<{ provider: Provi
         bgcolor: icon ? 'transparent' : provider.color,
         border: icon ? '1px solid' : 'none',
         borderColor: 'divider',
-        color: '#fff',
+        color: textOn(provider.color),
         fontSize: size * (text.length > 2 ? 0.28 : 0.38),
         fontWeight: 700,
         letterSpacing: '-0.02em',

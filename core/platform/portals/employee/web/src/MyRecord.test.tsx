@@ -2,10 +2,10 @@ import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { meAnswer, member, ME, profile } from './fixtures.ts';
+import { definition, meAnswer, member, ME, profile } from './fixtures.ts';
 import { MyRecord } from './MyRecord.tsx';
 
-const page = () => renderPage(<MyRecord title="My record" />, { session: member });
+const page = () => renderPage(<MyRecord title="My record" />, { definition, session: member });
 
 describe('My record', () => {
   it('shows the job, contact, salary account and leave balances', async () => {
@@ -41,14 +41,21 @@ describe('My record', () => {
     await userEvent.clear(email);
     await userEvent.type(email, 'not-an-email');
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByText('Enter a valid personal email')).toBeInTheDocument();
+    expect(await screen.findByText('Enter a valid email address')).toBeInTheDocument();
     expect(api.to(`PUT ${ME}/contact`)).toHaveLength(0);
     await userEvent.clear(email);
     await userEvent.type(email, 'asha@new.in');
+    expect(screen.getByText(/^HR has: Ravi 98765 00000/)).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('Name'), 'Ravi');
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Say who they are to you')).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('Relation'), 'brother');
+    await userEvent.type(screen.getByLabelText('Their phone'), '98765 00000');
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     await screen.findByRole('heading', { name: 'Asha Rao' });
     expect(api.to(`PUT ${ME}/contact`)[0]?.body).toEqual({
-      phone: '+91 98765 43210', personalEmail: 'asha@new.in', address: '12 MG Road', emergencyContact: 'Ravi 98765 00000',
+      phone: '+91 98765 43210', personalEmail: 'asha@new.in', address: '12 MG Road', permanentAddress: '',
+      emergencyName: 'Ravi', emergencyRelation: 'brother', emergencyPhone: '98765 00000', version: 1,
     });
   });
 
@@ -61,14 +68,14 @@ describe('My record', () => {
 
   it('falls back for missing or unknown job details and shows no balances without a leave year', async () => {
     const values = { email: 'asha@acme.com', employmentType: 'apprentice', status: 'suspended' };
-    mockApi({ [`GET ${ME}`]: meAnswer({ profile: { ...profile, values }, balances: null }) });
+    mockApi({ [`GET ${ME}`]: meAnswer({ profile: { ...profile, values }, managerName: null, balances: null }) });
     page();
     expect(await screen.findByRole('heading', { name: 'My record' })).toBeInTheDocument();
     expect(screen.getByText('suspended')).toBeInTheDocument();
     expect(screen.getByText('apprentice')).toBeInTheDocument();
     expect(screen.getByText('Leave balances')).toBeInTheDocument();
     expect(screen.getByText('HR has not set up leave types yet.')).toBeInTheDocument();
-    expect(screen.queryByText(/days$/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^\d+ days$/)).not.toBeInTheDocument();
   });
 
   it('shows a notice period and no status chip when HR has not set a status', async () => {
@@ -80,10 +87,11 @@ describe('My record', () => {
   });
 
   it('marks someone on notice, and closes the contact form without saving', async () => {
-    const api = mockApi({ [`GET ${ME}`]: meAnswer({ profile: { ...profile, values: { ...profile.values, status: 'on-notice' } } }) });
+    const api = mockApi({ [`GET ${ME}`]: meAnswer({ profile: { ...profile, values: { ...profile.values, status: 'on-notice', emergencyName: 'Ravi' } } }) });
     page();
     expect(await screen.findByText('On notice')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    expect(screen.queryByText(/^HR has:/)).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(api.to(`PUT ${ME}/contact`)).toHaveLength(0);

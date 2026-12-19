@@ -10,7 +10,9 @@ use crate::http::{Ctx, json_or_error, truncate};
 use crate::oauth::value_str;
 use crate::store::Conn;
 use reqwest::Method;
+use serde::Deserialize;
 use serde_json::{Value, json};
+use std::time::Duration;
 
 /// The Messages API version this adapter is written against.
 const ANTHROPIC_VERSION: &str = "2026-10-21";
@@ -26,6 +28,10 @@ const ANTHROPIC_FALLBACK_MODELS: [&str; 6] = [
 ];
 /// Anthropic requires a limit; thinking counts against it, so leave room.
 const ANTHROPIC_MAX_TOKENS: u32 = 8192;
+/// Added to the length a portal asks for, so thinking does not eat the answer.
+const THINKING_ROOM: u32 = 4096;
+/// A portal waits at most 120 seconds for an answer (`portal_engine::ai`), so a call gets a little less.
+const ASK_TIMEOUT: Duration = Duration::from_secs(110);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Shape {
@@ -64,18 +70,18 @@ pub fn supported(id: &str) -> bool {
     )
 }
 
-async fn call(req: reqwest::RequestBuilder) -> Result<Value, String> {
+async fn call(req: crate::http::Req) -> Result<Value, String> {
     json_or_error(req.send().await.map_err(|e| e.to_string())?).await
 }
 
-fn anthropic(ctx: &Ctx, conn: &Conn, method: Method, path: &str) -> reqwest::RequestBuilder {
+fn anthropic(ctx: &Ctx, conn: &Conn, method: Method, path: &str) -> crate::http::Req {
     ctx.http
         .request(method, ctx.url(&format!("https://api.anthropic.com{path}")))
         .header("x-api-key", conn.secret("api_key"))
         .header("anthropic-version", ANTHROPIC_VERSION)
 }
 
-fn gemini(ctx: &Ctx, conn: &Conn, method: Method, path: &str) -> reqwest::RequestBuilder {
+fn gemini(ctx: &Ctx, conn: &Conn, method: Method, path: &str) -> crate::http::Req {
     ctx.http
         .request(
             method,
@@ -87,12 +93,7 @@ fn gemini(ctx: &Ctx, conn: &Conn, method: Method, path: &str) -> reqwest::Reques
         .header("x-goog-api-key", conn.secret("api_key"))
 }
 
-fn openai(
-    ctx: &Ctx,
-    conn: &Conn,
-    method: Method,
-    path: &str,
-) -> Result<reqwest::RequestBuilder, String> {
+fn openai(ctx: &Ctx, conn: &Conn, method: Method, path: &str) -> Result<crate::http::Req, String> {
     let (base, _) =
         openai_like(conn).ok_or_else(|| format!("{} is not an AI provider.", conn.provider.id))?;
     let mut req = ctx
@@ -249,18 +250,133 @@ pub async fn test(ctx: &Ctx, conn: &mut Conn) -> Result<String, String> {
     }
 }
 
+/// The provider's own list of models, as it writes them.
+pub async fn models(ctx: &Ctx, conn: &Conn) -> Result<Vec<Value>, String> {
+    let name = conn.provider.name.clone();
+    let (req, list) = match conn.provider.id.as_str() {
+        "anthropic" => (
+            anthropic(ctx, conn, Method::GET, "/v1/models").query(&[("limit", "1000")]),
+            "data",
+        ),
+        "gemini" => (
+            gemini(ctx, conn, Method::GET, "/models").query(&[("pageSize", "1000")]),
+            "models",
+        ),
+        _ => (openai(ctx, conn, Method::GET, "/models")?, "data"),
+    };
+    let v = call(req).await.map_err(|e| format!("{name}: {e}"))?;
+    let all = v[list].as_array().cloned();
+    let all = all.ok_or_else(|| format!("{name} did not send a list of models."))?;
+    // Gemini lists models that only make embeddings or pictures too.
+    let writes = |m: &Value| {
+        m["supportedGenerationMethods"]
+            .as_array()
+            .is_none_or(|a| a.iter().any(|x| x == "generateContent"))
+    };
+    Ok(all.into_iter().filter(writes).collect())
+}
+
+/// A picture sent along with a question: its media type and its bytes in base64.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Picture {
+    pub mime: String,
+    pub data: String,
+}
+
+impl Picture {
+    fn url(&self) -> String {
+        format!("data:{};base64,{}", self.mime, self.data)
+    }
+}
+
+/// The question as a provider takes it: its text alone, or the pictures first and then the text.
+fn with_pictures(ask: &Ask, text: Value, picture: impl Fn(&Picture) -> Value) -> Value {
+    let mut parts: Vec<Value> = ask.pictures.iter().map(picture).collect();
+    parts.push(text);
+    Value::Array(parts)
+}
+
+/// One question to a model.
+#[derive(Debug, Clone, Default)]
+pub struct Ask {
+    /// Rules the model follows ("" for none).
+    pub system: String,
+    pub prompt: String,
+    /// A model instead of the connection's own ("" for the connection's).
+    pub model: String,
+    /// The longest answer wanted, in tokens.
+    pub max_tokens: Option<u32>,
+    /// Pictures the model looks at. One that cannot read them says so; they are never left out.
+    pub pictures: Vec<Picture>,
+}
+
+/// What the model answered and what it took.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Answer {
+    pub text: String,
+    pub reference: String,
+    pub model: String,
+    pub tokens_in: u64,
+    pub tokens_out: u64,
+}
+
 /// Sends one prompt and returns the answer as the delivery's detail.
 pub async fn prompt(ctx: &Ctx, conn: &Conn, prompt: &str) -> Result<Sent, String> {
-    let model = conn.cfg("model");
+    let a = ask(
+        ctx,
+        conn,
+        &Ask {
+            prompt: prompt.to_owned(),
+            ..Ask::default()
+        },
+    )
+    .await?;
+    Ok(Sent {
+        detail: Some(a.text),
+        ..Sent::new(a.reference, "completed")
+    })
+}
+
+/// The first of `keys` in the provider's usage block that is a number.
+fn tokens(usage: &Value, keys: &[&str]) -> u64 {
+    keys.iter().find_map(|k| usage[*k].as_u64()).unwrap_or(0)
+}
+
+const CUT_OFF: &str = "the answer was too long and was cut off. Ask for less at a time.";
+
+/// Asks the connection's provider and waits for the whole answer.
+pub async fn ask(ctx: &Ctx, conn: &Conn, ask: &Ask) -> Result<Answer, String> {
+    let model = if ask.model.trim().is_empty() {
+        conn.cfg("model")
+    } else {
+        ask.model.trim().to_owned()
+    };
+    let (prompt, system) = (ask.prompt.as_str(), ask.system.trim());
     let name = &conn.provider.name;
     let fail = |e: String| format!("{name}: {e}");
-    let (reference, answer) = match conn.provider.id.as_str() {
+    let call = |req: crate::http::Req| call(req.timeout(ASK_TIMEOUT));
+    let plain = ask.pictures.is_empty();
+    let (reference, answer, tokens_in, tokens_out) = match conn.provider.id.as_str() {
         "anthropic" => {
+            let content = if plain {
+                json!(prompt)
+            } else {
+                with_pictures(
+                    ask,
+                    json!({ "type": "text", "text": prompt }),
+                    |p| json!({ "type": "image", "source": { "type": "base64", "media_type": p.mime, "data": p.data } }),
+                )
+            };
             let mut body = json!({
                 "model": model,
-                "max_tokens": ANTHROPIC_MAX_TOKENS,
-                "messages": [{ "role": "user", "content": prompt }],
+                "max_tokens": ask.max_tokens.map_or(ANTHROPIC_MAX_TOKENS, |n| {
+                    n.saturating_add(THINKING_ROOM).max(ANTHROPIC_MAX_TOKENS)
+                }),
+                "messages": [{ "role": "user", "content": content }],
             });
+            if !system.is_empty() {
+                body["system"] = json!(system);
+            }
             let mut req = anthropic(ctx, conn, Method::POST, "/v1/messages");
             if ANTHROPIC_FALLBACK_MODELS.contains(&model.as_str()) {
                 body["fallbacks"] = json!("default");
@@ -270,6 +386,9 @@ pub async fn prompt(ctx: &Ctx, conn: &Conn, prompt: &str) -> Result<Sent, String
             if v["stop_reason"] == "refusal" {
                 return Err(format!("{name}: the model declined this prompt."));
             }
+            if v["stop_reason"] == "max_tokens" {
+                return Err(format!("{name}: {CUT_OFF}"));
+            }
             let text = v["content"]
                 .as_array()
                 .into_iter()
@@ -278,9 +397,24 @@ pub async fn prompt(ctx: &Ctx, conn: &Conn, prompt: &str) -> Result<Sent, String
                 .map(|b| value_str(&b["text"]))
                 .collect::<Vec<_>>()
                 .join("");
-            (value_str(&v["id"]), text)
+            let usage = &v["usage"];
+            (
+                value_str(&v["id"]),
+                text,
+                tokens(usage, &["input_tokens"]),
+                tokens(usage, &["output_tokens"]),
+            )
         }
         "gemini" => {
+            let parts = with_pictures(
+                ask,
+                json!({ "text": prompt }),
+                |p| json!({ "inlineData": { "mimeType": p.mime, "data": p.data } }),
+            );
+            let mut body = json!({ "contents": [{ "role": "user", "parts": parts }] });
+            if !system.is_empty() {
+                body["systemInstruction"] = json!({ "parts": [{ "text": system }] });
+            }
             let v = call(
                 gemini(
                     ctx,
@@ -288,7 +422,7 @@ pub async fn prompt(ctx: &Ctx, conn: &Conn, prompt: &str) -> Result<Sent, String
                     Method::POST,
                     &format!("/models/{model}:generateContent"),
                 )
-                .json(&json!({ "contents": [{ "role": "user", "parts": [{ "text": prompt }] }] })),
+                .json(&body),
             )
             .await
             .map_err(fail)?;
@@ -299,6 +433,9 @@ pub async fn prompt(ctx: &Ctx, conn: &Conn, prompt: &str) -> Result<Sent, String
                     value_str(&v["promptFeedback"]["blockReason"])
                 ));
             }
+            if candidate["finishReason"] == "MAX_TOKENS" {
+                return Err(format!("{name}: {CUT_OFF}"));
+            }
             let text = candidate["content"]["parts"]
                 .as_array()
                 .into_iter()
@@ -307,14 +444,34 @@ pub async fn prompt(ctx: &Ctx, conn: &Conn, prompt: &str) -> Result<Sent, String
                 .map(|p| value_str(&p["text"]))
                 .collect::<Vec<_>>()
                 .join("");
-            (value_str(&v["responseId"]), text)
+            let usage = &v["usageMetadata"];
+            (
+                value_str(&v["responseId"]),
+                text,
+                tokens(usage, &["promptTokenCount"]),
+                tokens(usage, &["candidatesTokenCount"]) + tokens(usage, &["thoughtsTokenCount"]),
+            )
         }
         _ => {
             let (_, shape) = openai_like(conn)
                 .ok_or_else(|| format!("{} is not an AI provider.", conn.provider.id))?;
             let v = match shape {
                 Shape::Responses => {
-                    let mut body = json!({ "model": model, "input": prompt });
+                    let input = if plain {
+                        json!(prompt)
+                    } else {
+                        let text = json!({ "type": "input_text", "text": prompt });
+                        let content = with_pictures(
+                            ask,
+                            text,
+                            |p| json!({ "type": "input_image", "image_url": p.url() }),
+                        );
+                        json!([{ "role": "user", "content": content }])
+                    };
+                    let mut body = json!({ "model": model, "input": input });
+                    if !system.is_empty() {
+                        body["instructions"] = json!(system);
+                    }
                     if conn.provider.id == "perplexity" {
                         body["tools"] = json!([{ "type": "web_search" }]);
                     }
@@ -334,11 +491,22 @@ pub async fn prompt(ctx: &Ctx, conn: &Conn, prompt: &str) -> Result<Sent, String
                     .await
                 }
                 Shape::Chat => {
+                    let content = if plain {
+                        json!(prompt)
+                    } else {
+                        with_pictures(
+                            ask,
+                            json!({ "type": "text", "text": prompt }),
+                            |p| json!({ "type": "image_url", "image_url": { "url": p.url() } }),
+                        )
+                    };
+                    let mut messages = vec![json!({ "role": "user", "content": content })];
+                    if !system.is_empty() {
+                        messages.insert(0, json!({ "role": "system", "content": system }));
+                    }
                     call(
-                        openai(ctx, conn, Method::POST, "/chat/completions")?.json(&json!({
-                            "model": model,
-                            "messages": [{ "role": "user", "content": prompt }],
-                        })),
+                        openai(ctx, conn, Method::POST, "/chat/completions")?
+                            .json(&json!({ "model": model, "messages": messages })),
                     )
                     .await
                 }
@@ -347,19 +515,31 @@ pub async fn prompt(ctx: &Ctx, conn: &Conn, prompt: &str) -> Result<Sent, String
             if let Some(e) = embedded_error(&v) {
                 return Err(format!("{name}: {e}"));
             }
+            if v["status"] == "incomplete" || v["choices"][0]["finish_reason"] == "length" {
+                return Err(format!("{name}: {CUT_OFF}"));
+            }
             let text = match shape {
                 Shape::Responses => responses_text(&v),
                 Shape::Chat => chat_text(&v),
             };
-            (value_str(&v["id"]), text)
+            let usage = &v["usage"];
+            (
+                value_str(&v["id"]),
+                text,
+                tokens(usage, &["input_tokens", "prompt_tokens"]),
+                tokens(usage, &["output_tokens", "completion_tokens"]),
+            )
         }
     };
     if answer.trim().is_empty() {
         return Err(format!("{name} returned an empty answer."));
     }
-    Ok(Sent {
-        detail: Some(answer),
-        ..Sent::new(reference, "completed")
+    Ok(Answer {
+        text: answer,
+        reference,
+        model,
+        tokens_in,
+        tokens_out,
     })
 }
 

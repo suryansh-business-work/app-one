@@ -1,33 +1,74 @@
-import { Alert, Box, Card, CardContent, Stack, Typography } from '@mui/material';
-import type { ReactNode } from 'react';
+import DarkMode from '@mui/icons-material/DarkModeOutlined';
+import LightMode from '@mui/icons-material/LightModeOutlined';
+import { Alert, Button, IconButton, Stack, Typography } from '@mui/material';
+import { useEffect, type ReactNode } from 'react';
+import { supportLabel, type PublicLoginPage } from '../../server/platform/loginPageSchemas.ts';
 import { useAuth } from '../auth.tsx';
-import { Brand } from './Brand.tsx';
+import { useThemeMode } from '../themeMode.tsx';
+import { AuthLink, TAP } from './login/fields.tsx';
+import { LoginFrame } from './login/LoginFrame.tsx';
+import { useStandardLook } from './login/useStandardLook.ts';
 
-/** Centered card layout for the sign-in and sign-up pages, with the dashapp.cloud logo on top. */
-export function AuthShell({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
-  const { state } = useAuth();
+const LOCAL = ['localhost', '127.0.0.1'].includes(window.location.hostname);
+
+type Props = Readonly<{ title: string; subtitle?: string | undefined; page?: PublicLoginPage | null | undefined; notice?: ReactNode; children: ReactNode }>;
+
+/** The sign-in, sign-up and "not a member" pages: the frame with the organization's look, or the standard one. */
+export function AuthShell({ title, subtitle, page = null, notice, children }: Props) {
+  const { state, refresh } = useAuth();
+  const { mode, toggle } = useThemeMode();
+  const standard = useStandardLook(!page);
   const dbDown = state.status === 'signedOut' && state.db !== null && !state.db.connected;
+  const dark = mode === 'dark';
+  const tab = `${title} · ${page?.name ?? 'dashapp.cloud'}`;
+
+  useEffect(() => {
+    const before = document.title;
+    document.title = tab;
+    return () => {
+      document.title = before;
+    };
+  }, [tab]);
 
   return (
-    <Box component="main" sx={{ minHeight: '100vh', display: 'grid', placeItems: 'center', p: 2, bgcolor: 'background.default' }}>
-      <Stack spacing={2} sx={{ width: '100%', maxWidth: 400, minWidth: 0 }}>
-        <Stack spacing={0.5} sx={{ alignItems: 'center' }}>
-          <Brand />
-          <Typography variant="caption" color="text.secondary">Super-admin</Typography>
-        </Stack>
-        <Card>
-          <CardContent sx={{ p: 2, '&:last-child': { pb: 2 } }}>
-            <Typography variant="h5" component="h1">{title}</Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>{subtitle}</Typography>
-            {dbDown && (
-              <Alert severity="warning" sx={{ mb: 2 }}>
-                The database is not connected. Run <code>npm run db:start</code> in <code>core/portal</code>, then reload this page.
-              </Alert>
-            )}
-            {children}
-          </CardContent>
-        </Card>
+    <LoginFrame
+      look={page} standard={standard} title={title} subtitle={subtitle}
+      corner={<IconButton onClick={toggle} aria-label={dark ? 'Switch to light theme' : 'Switch to dark theme'} sx={{ width: TAP, height: TAP }}>{dark ? <LightMode fontSize="small" /> : <DarkMode fontSize="small" />}</IconButton>}
+      footer={state.status === 'signedIn' ? undefined : <SignInHelp support={page?.support ?? ''} organization={page?.name ?? null} />}
+    >
+      <Stack spacing={3}>
+        {notice}
+        {dbDown && (
+          <Alert severity="warning" action={<Button onClick={() => void refresh()} sx={{ minHeight: TAP }}>Try again</Button>}>
+            {LOCAL
+              ? <>The database is not connected. Run <code>npm run db:start</code> in <code>core/portal</code>.</>
+              : 'Sign-in is not available right now. Try again in a few minutes.'}
+          </Alert>
+        )}
+        {children}
       </Stack>
-    </Box>
+    </LoginFrame>
+  );
+}
+
+/** The heading and text over the sign-in form: the organization's, or the standard ones. */
+export const signInWords = (page: Pick<PublicLoginPage, 'name' | 'heading' | 'text'> | null | undefined): { title: string; subtitle: string | undefined } =>
+  page
+    ? { title: page.heading || `Sign in to ${page.name}`, subtitle: page.text || undefined }
+    : { title: 'Sign in', subtitle: 'Welcome back. Sign in to open your organizations and their portals.' };
+
+/** Who to ask: the organization's own contact, or the person who invited them. */
+export function SignInHelp({ support, organization }: Readonly<{ support: string; organization: string | null }>) {
+  if (support) {
+    return (
+      <Typography component="p" sx={{ fontSize: 15, color: 'text.secondary' }}>
+        Need help? <AuthLink href={support}>{supportLabel(support)}</AuthLink>
+      </Typography>
+    );
+  }
+  return (
+    <Typography component="p" sx={{ fontSize: 15, py: 1.25, color: 'text.secondary' }}>
+      Need help? Ask {organization ? `an administrator of ${organization}` : 'the administrator who invited you'}.
+    </Typography>
   );
 }

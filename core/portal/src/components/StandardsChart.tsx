@@ -80,7 +80,7 @@ export function StandardsChart() {
         )}
         {data && asTable && (
           <Box sx={{ maxHeight: 300, overflowY: 'auto' }}>
-            <Table size="small" stickyHeader>
+            <Table stickyHeader>
               <TableHead><TableRow><TableCell>Standard</TableCell><TableCell align="right">Words</TableCell><TableCell align="right">Sections</TableCell></TableRow></TableHead>
               <TableBody>
                 {sorted.map((s) => (

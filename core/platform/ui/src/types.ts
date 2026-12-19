@@ -9,7 +9,10 @@ export type FieldType =
   | 'select' | 'multiselect' | 'tags' | 'boolean'
   | 'ref' | 'file';
 
-export type FieldOption = { value: string; label: string };
+/** `hidden`: the organization no longer offers it; records that have it keep it. */
+export type FieldOption = { value: string; label: string; hidden?: boolean };
+/** Choices an organization may make its own; the options here are the ones it starts with. */
+export type OptionList = { id: string; name: string; description: string; options: FieldOption[] };
 
 export type Field = {
   key: string;
@@ -18,6 +21,8 @@ export type Field = {
   help?: string;
   required?: boolean;
   options?: FieldOption[];
+  /** The portal's list (`optionLists`) the options come from; `options` are then extra ones of this field, before the list's. */
+  optionList?: string;
   pattern?: string;
   patternMessage?: string;
   defaultValue?: string | number | boolean | string[];
@@ -31,8 +36,12 @@ export type Field = {
   accept?: string[];
   /** file: the largest file in MB (default 10, at most 25). */
   maxSizeMb?: number;
+  /** longtext: the most characters it takes (default 10 000). */
+  maxLength?: number;
   /** file: a list of up to 10 files instead of one. */
   multiple?: boolean;
+  /** Shown on the portal's own pages only: left out of the engine's MCP tools, workflows and file events. */
+  private?: boolean;
 };
 
 /** A stored file, as a `file` field holds it (a list of them when the field is `multiple`). */
@@ -89,28 +98,52 @@ export type Widget = {
   featured?: boolean;
 };
 
-export type SectionKind = 'overview' | 'module' | 'members' | 'events' | 'activity' | 'custom';
+export type SectionKind = 'overview' | 'module' | 'members' | 'events' | 'activity' | 'lists' | 'custom';
 /** `group`: the navigation heading the section sits under. */
 /** `admin`: shown only to platform admins (the DashApp team). */
-export type Section = { id: string; label: string; kind: SectionKind; module?: string; group?: string; admin?: boolean };
+export type Section = { id: string; label: string; kind: SectionKind; module?: string; group?: string; admin?: boolean; /** The routes a custom page needs, so it can be given to a member alone. */ paths?: string[] };
+/** A guided tour (README "Guided tours"): `section` opens a page, `target` is the `data-tour` of the part a step is about. */
+export type TourStep = { section?: string; target?: string; title: string; text: string };
+export type Tour = { id: string; title: string; steps: TourStep[] };
 
 export type PortalDefinition = {
   id: string;
   name: string;
   description: string;
   modules: Module[];
+  optionLists?: OptionList[];
   kpis: Kpi[];
   widgets: Widget[];
   sections: Section[];
   subscribe?: string[];
   store?: 'audit' | 'stats';
   reactions?: unknown[];
+  tours?: Tour[];
 };
 
 // ---- HTTP API ----
 
 export type OrgRole = 'owner' | 'admin' | 'member';
-export type SessionOrg = { slug: string; name: string; logo: string | null; role: OrgRole; portals: string[] };
+/** What an organization changed: the lists it made its own, by id, and its currency. */
+export type OrgSetup = { lists: Record<string, FieldOption[]>; currency: string };
+/** A language people can choose: its code (`hi`), and its name in English and in itself. */
+export type Language = { code: string; name: string; nativeName: string; rtl: boolean };
+/**
+ * The languages of an organization and the one this person reads it in: `locale` is `chosen` while the organization
+ * offers it, else its `default`. `version` names the approved texts ('' while there are none).
+ */
+export type SessionLanguages = {
+  default: string; languages: Language[]; locale: string; chosen: string | null; version: string;
+  dateFormat: string | null; timeFormat: string | null;
+};
+/** `setup`: null when the organization uses everything as defined. `i18n`: null while it set no language and no date format. */
+export type SessionOrg = {
+  slug: string; name: string; logo: string | null; role: OrgRole; portals: string[]; setup?: OrgSetup | null; i18n?: SessionLanguages | null;
+  /** How far a member may go here; null for everyone without limits. */
+  limits?: MemberLimits | null;
+};
+/** `pages`: the ids of the sections they may open, null for all of them. */
+export type MemberLimits = { readOnly: boolean; pages: string[] | null };
 export type SessionApp = { id: string; name: string; group: string; summary: string; url: string };
 
 export type Session = {
@@ -121,6 +154,8 @@ export type Session = {
   superadmin: { name: string; url: string };
   website: string;
   logout: string;
+  /** The tours this person took or put away. */
+  tours?: string[];
 };
 
 export type RecordValues = { [key: string]: unknown };
@@ -160,6 +195,12 @@ export type ChartSpec = {
 };
 
 export type Summary = { kpis: KpiValue[]; charts: ChartSpec[] };
+/** One list in its editor (`GET /api/o/:org/lists`). `version` 0: never changed. */
+export type OrgListOption = { value: string; label: string; hidden: boolean; builtIn: boolean; used: number };
+export type OrgList = {
+  id: string; name: string; description: string; options: OrgListOption[]; fields: Array<{ module: string; field: string }>;
+  version: number; updatedAt: string | null; updatedBy: string | null;
+};
 export type Member = { email: string; role: OrgRole; portals: string[] };
 export type EventRow = { id: string; type: string; source: string; actor: string; occurredAt: string; title: string; data: unknown };
 export type EventPage = { items: EventRow[]; total: number; page: number; pageSize: number };

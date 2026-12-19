@@ -3,19 +3,33 @@ import { StatusChip, formatMoney } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import type { Rec } from '../api.ts';
-import { BLOCKING, ISSUE, label } from '../labels.ts';
+import { text, type Rec } from '../api.ts';
+import { BLOCKING, ISSUE, label, PAYMENT, PAYMENT_TONE } from '../labels.ts';
 
 export const issuesOf = (line: Rec): string[] => (Array.isArray(line.values.issues) ? (line.values.issues as string[]) : []);
 /** Salaries that stop approval: a blocking issue on a salary that is not held. */
 export const blockingLines = (lines: Rec[]) => lines.filter((l) => l.values.held !== true && issuesOf(l).some((i) => BLOCKING.has(i)));
 
+export const SHOW: Record<string, string> = { issues: 'With an issue', blocking: 'Blocked', held: 'On hold', unpaid: 'Not paid yet' };
+
+/** The salaries that match the search (name, code or department) and the chosen group. */
+export function matching(lines: Rec[], q: string, show: string): Rec[] {
+  const needle = q.trim().toLowerCase();
+  const blocked = new Set(blockingLines(lines));
+  return lines.filter((l) =>
+    (!needle || [text(l, 'employeeName'), text(l, 'employeeCode'), text(l, 'department')].some((v) => v.toLowerCase().includes(needle)))
+    && (show !== 'issues' || issuesOf(l).length > 0) && (show !== 'blocking' || blocked.has(l)) && (show !== 'held' || l.values.held === true)
+    && (show !== 'unpaid' || l.values.payStatus !== 'paid'));
+}
+
 export function IssueChips({ line }: Readonly<{ line: Rec }>) {
   const issues = issuesOf(line);
-  if (!issues.length && line.values.held !== true) return null;
+  const payment = text(line, 'payStatus');
+  if (!issues.length && line.values.held !== true && !payment) return null;
   return (
     <Stack direction="row" sx={{ gap: 0.5, flexWrap: 'wrap' }}>
       {line.values.held === true && <StatusChip label="On hold" tone="warn" />}
+      {payment && <StatusChip label={label(PAYMENT, payment)} tone={PAYMENT_TONE[payment]} />}
       {issues.map((i) => <StatusChip key={i} label={label(ISSUE, i)} tone={BLOCKING.has(i) ? 'bad' : 'warn'} />)}
     </Stack>
   );

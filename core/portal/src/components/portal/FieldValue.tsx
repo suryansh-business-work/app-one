@@ -11,7 +11,7 @@ const dash = <Typography component="span" color="text.secondary">—</Typography
 export function FieldValue({ field, value }: Readonly<{ field: ModuleField; value: RecordValue | undefined }>) {
   if (value === null || value === undefined || value === '') return dash;
   if (typeof value === 'object' && !Array.isArray(value)) {
-    return value.saved ? <Typography component="span" sx={{ fontFamily: monoFont, fontSize: 12 }}>secret {value.hint}</Typography> : dash;
+    return value.saved ? <Typography component="span" sx={{ fontFamily: monoFont, fontSize: 13 }}>secret {value.hint}</Typography> : dash;
   }
   if (Array.isArray(value)) {
     if (value.length === 0) return dash;

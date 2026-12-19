@@ -4,11 +4,11 @@ import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { Callbacks, durationText } from './Callbacks.tsx';
-import { agent, API, M, page } from './fixtures.ts';
+import { agent, API, definition, lastQuery, M, rows, T } from './fixtures.ts';
 
 const pending = record({ requestNo: 'CB-AAA111', name: 'Ravi', phone: '+919800000000', reason: 'Order stuck', status: 'pending' }, { id: 'c1' });
-const list = () => renderPage(<Callbacks title="Callbacks" />, { session: agent });
-const detail = () => renderPage(<Callbacks title="Callbacks" />, { session: agent, path: '/o/acme?callback=c1' });
+const list = () => renderPage(<Callbacks title="Callbacks" />, { definition, session: agent });
+const detail = () => renderPage(<Callbacks title="Callbacks" />, { definition, session: agent, path: '/o/acme?callback=c1' });
 
 describe('Callbacks', () => {
   it('writes call lengths as minutes and seconds', () => {
@@ -16,16 +16,16 @@ describe('Callbacks', () => {
   });
 
   it('lists pending requests first', async () => {
-    const api = mockApi({ [`GET ${M('callbacks')}`]: page([pending]) });
+    const api = mockApi({ [T('callbacks')]: rows([pending]) });
     list();
     expect(await screen.findByText('CB-AAA111')).toBeInTheDocument();
     expect(screen.getByText('Any time')).toBeInTheDocument();
-    expect(api.calls[0]?.query.get('f.status')).toBe('pending');
+    expect(lastQuery(api, 'callbacks').filters).toEqual([{ field: 'status', op: 'eq', value: 'pending' }]);
   });
 
   it('checks a new request before sending it', async () => {
     const api = mockApi({
-      [`GET ${M('callbacks')}`]: page([]),
+      [T('callbacks')]: rows([]),
       [`POST ${API}/callbacks`]: { callback: pending },
       [`GET ${M('callbacks')}/c1`]: pending,
     });
@@ -76,29 +76,28 @@ describe('Callbacks', () => {
     expect(await screen.findByText('This request is already closed')).toBeInTheDocument();
   });
 
-  it('shows a request without a number, with a preferred time, and opens it from the row or the name', async () => {
+  it('shows a request without a number, with a preferred time, and opens it from the row', async () => {
     const bare = record({ name: 'Meera', phone: '+919811111111', preferredTime: '2026-12-11T09:30:00Z', status: 'pending' }, { id: 'c2' });
-    mockApi({ [`GET ${M('callbacks')}`]: page([bare]), [`GET ${M('callbacks')}/c2`]: bare });
+    mockApi({ [T('callbacks')]: rows([bare]), [`GET ${M('callbacks')}/c2`]: bare });
     list();
-    const row = (await screen.findByRole('button', { name: 'Meera' })).closest('tr')!;
+    const row = await screen.findByLabelText('Open Meera');
     expect(within(row).getByText('—')).toBeInTheDocument();
     expect(within(row).getByText(formatDateTime('2026-12-11T09:30:00Z'))).toBeInTheDocument();
-    await userEvent.click(within(row).getByText('+919811111111'));
+    await userEvent.click(within(row).getByText(formatDateTime('2026-12-11T09:30:00Z')));
     expect(await screen.findByText('Callback · Meera')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: '← All callback requests' }));
-    await userEvent.click(await screen.findByRole('button', { name: 'Meera' }));
-    expect(await screen.findByText('Callback · Meera')).toBeInTheDocument();
+    expect(await screen.findByLabelText('Open Meera')).toBeInTheDocument();
   });
 
   it('shows when the list cannot be loaded', async () => {
-    mockApi({ [`GET ${M('callbacks')}`]: { status: 500, body: { error: 'Callbacks are down' } } });
+    mockApi({ [T('callbacks')]: { status: 500, body: { error: 'Callbacks are down' } } });
     list();
     expect(await screen.findByText('Callbacks are down')).toBeInTheDocument();
   });
 
   it('sends the preferred time as an instant, and closes the form on Cancel', async () => {
     const api = mockApi({
-      [`GET ${M('callbacks')}`]: page([]),
+      [T('callbacks')]: rows([]),
       [`POST ${API}/callbacks`]: { callback: pending },
       [`GET ${M('callbacks')}/c1`]: pending,
     });
@@ -139,5 +138,25 @@ describe('Callbacks', () => {
     detail();
     expect(await screen.findByText('No such request')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+  });
+
+  it('asks AI whether the reason is clear', async () => {
+    const CHECK = `POST ${API}/callbacks/check`;
+    const api = mockApi({ [T('callbacks')]: rows([]), [CHECK]: { clear: true, message: '' } });
+    list();
+    await userEvent.click(await screen.findByRole('button', { name: 'New request' }));
+    const dialog = screen.getByRole('dialog');
+    const button = within(dialog).getByRole('button', { name: 'Check the reason with AI' });
+    expect(button).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'My order is stuck' } });
+    await userEvent.click(button);
+    expect(await within(dialog).findByText('The reason is clear.')).toBeInTheDocument();
+    expect(api.to(CHECK)[0]?.body).toEqual({ reason: 'My order is stuck' });
+    api.set(CHECK, { clear: false, message: 'Which order is it?' });
+    await userEvent.click(button);
+    expect(await within(dialog).findByText('Which order is it?')).toBeInTheDocument();
+    api.set(CHECK, { status: 503, body: { error: 'AI is not connected' } });
+    await userEvent.click(button);
+    expect(await within(dialog).findByText('AI is not connected')).toBeInTheDocument();
   });
 });

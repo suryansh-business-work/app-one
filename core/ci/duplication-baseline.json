@@ -1,0 +1,21 @@
+{
+  "maxPercent": 0.5,
+  "areas": {
+    "portal": 21,
+    "portals/agents": 102,
+    "portals/ai": 971,
+    "portals/client": 63,
+    "portals/crm": 354,
+    "portals/employee": 83,
+    "portals/finance": 104,
+    "portals/hr": 39,
+    "portals/integrations": 27,
+    "portals/legal": 138,
+    "portals/marketing": 40,
+    "portals/support": 77,
+    "portals/tech": 34,
+    "portals/website": 47,
+    "portals/workflows": 11,
+    "ui": 29
+  }
+}

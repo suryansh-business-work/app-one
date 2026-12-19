@@ -18,7 +18,9 @@ pub const EVIDENCE: &str = "evidence";
 pub const CONFIG_DRAFT: &str = "config-draft";
 pub const CONFIG_PUBLISH: &str = "config-publish";
 pub const CONFIG_DISCARD: &str = "config-discard";
-pub const CONFIG_KINDS: [&str; 3] = [CONFIG_DRAFT, CONFIG_PUBLISH, CONFIG_DISCARD];
+/// A lead type went back to the shared model.
+pub const CONFIG_SHARE: &str = "config-share";
+pub const CONFIG_KINDS: [&str; 4] = [CONFIG_DRAFT, CONFIG_PUBLISH, CONFIG_DISCARD, CONFIG_SHARE];
 
 /// What set a score off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,7 +103,7 @@ pub async fn ensure_indexes(db: &Database) -> Result<(), mongodb::error::Error> 
                 .build(),
         )
         .await?;
-    // At most one draft of the model per organization.
+    // At most one draft of each model.
     store::coll(db, store::QUALITY)
         .create_index(
             IndexModel::builder()
@@ -123,6 +125,8 @@ pub async fn ensure_indexes(db: &Database) -> Result<(), mongodb::error::Error> 
 #[derive(Debug, Clone, Default)]
 pub struct NewEvent {
     pub kind: &'static str,
+    /// The lead type whose own scoring model this is about; None for the shared one.
+    pub model: Option<String>,
     pub lead: Option<String>,
     pub trigger: Option<&'static str>,
     pub via: &'static str,
@@ -150,6 +154,9 @@ pub async fn append(db: &Database, org: &str, e: NewEvent) -> ApiResult<()> {
         "classification": &e.classification,
         "qualification": &e.qualification,
     };
+    if let Some(m) = &e.model {
+        d.insert("model", m);
+    }
     if let Some(l) = &e.lead {
         d.insert("lead", l);
     }
@@ -178,6 +185,7 @@ pub fn view(d: &Document) -> Value {
     out.insert("id".into(), store::to_json(d.get("_id")));
     for k in [
         "kind",
+        "model",
         "lead",
         "trigger",
         "via",
@@ -228,10 +236,15 @@ pub async fn of_lead(
     Ok(docs.iter().map(view).collect())
 }
 
-/// The scoring model's change log (drafts saved, versions published, drafts discarded), newest first.
-pub async fn change_log(db: &Database, org: &str, limit: Option<i64>) -> ApiResult<Vec<Value>> {
+/// One scoring model's change log (drafts saved, versions published, drafts discarded), newest first.
+pub async fn change_log(
+    db: &Database,
+    org: &str,
+    scope: Option<&str>,
+    limit: Option<i64>,
+) -> ApiResult<Vec<Value>> {
     let docs: Vec<Document> = store::coll(db, EVENTS)
-        .find(doc! { "org": org, "kind": { "$in": CONFIG_KINDS.to_vec() } })
+        .find(doc! { "org": org, "kind": { "$in": CONFIG_KINDS.to_vec() }, "model": scope })
         .sort(doc! { "at": -1, "_id": -1 })
         .limit(limit_of(limit))
         .await?

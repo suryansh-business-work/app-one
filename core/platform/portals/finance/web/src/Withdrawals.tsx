@@ -1,35 +1,34 @@
 /**
  * Withdrawals: payees take out what they have earned. Finance approves, approves part or rejects each request (an
- * unverified account needs an acknowledgement), then records what the bank did. Every step lands in the request's
- * log. The minimum a payee may withdraw is set here too.
+ * unverified account needs an acknowledgement), then records what the bank did; one the bank sent back can be sent
+ * again. Every step lands in the request's log. The minimum a payee may withdraw is set here too.
  */
-import { check, formatDateTime, formatMoney, FormDialog, SectionHeader, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import { formatDateTime, FormCheckbox, formatMoney, FormDialog, FormMoney, FormSelect, FormText, SectionHeader, usePortal, useSchemaForm, type PortalRecord } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
-import Checkbox from '@mui/material/Checkbox';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
-import FormControlLabel from '@mui/material/FormControlLabel';
-import FormHelperText from '@mui/material/FormHelperText';
 import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
 import ListItemText from '@mui/material/ListItemText';
-import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import { useState } from 'react';
 import { decideWithdrawal, jsonList, num, settleWithdrawal, str } from './api.ts';
-import { Empty, Log, Queue, ReadOnlyNote, Status, useManager, type Column } from './common.tsx';
+import { Empty, Log, PaysTo, Queue, ReadOnlyNote, Status, useManager, type Column } from './common.tsx';
+import { OutcomeDialog } from './Dialogs.tsx';
+import { DueCard } from './DueCard.tsx';
+import { FailedList } from './FailedList.tsx';
+import { PaidList } from './PaidList.tsx';
 import { minimumsSchema, withdrawalSchema } from './schemas.ts';
 import { SettingsForm, type SettingField } from './SettingsForm.tsx';
 
 const MINIMUMS: SettingField[] = [
-  { key: 'minWithdrawalPartner', label: 'Partners (₹)', kind: 'number' },
-  { key: 'minWithdrawalSupplier', label: 'Suppliers (₹)', kind: 'number' },
-  { key: 'minWithdrawalAffiliate', label: 'Affiliates (₹)', kind: 'number' },
-  { key: 'minWithdrawalContractor', label: 'Contractors (₹)', kind: 'number' },
+  { key: 'minWithdrawalPartner', label: 'Partners ({currency})', kind: 'number' },
+  { key: 'minWithdrawalSupplier', label: 'Suppliers ({currency})', kind: 'number' },
+  { key: 'minWithdrawalAffiliate', label: 'Affiliates ({currency})', kind: 'number' },
+  { key: 'minWithdrawalContractor', label: 'Contractors ({currency})', kind: 'number' },
 ];
 
 export const accountText = (r: PortalRecord): string =>
@@ -45,6 +44,7 @@ const COLUMNS: Column[] = [
 type LogLine = { at: string; by: string; action: string; note: string | null };
 
 export function Withdrawals({ title }: Readonly<{ title: string }>) {
+  const { org } = usePortal();
   const manager = useManager();
   const [deciding, setDeciding] = useState<PortalRecord | null>(null);
   const [settling, setSettling] = useState<PortalRecord | null>(null);
@@ -66,12 +66,15 @@ export function Withdrawals({ title }: Readonly<{ title: string }>) {
     <Stack spacing={2}>
       <SectionHeader title={title} description="Requests to withdraw earnings, their decisions and payouts, and the minimum per payee type." />
       {!manager && <ReadOnlyNote />}
+      <DueCard tick={tick} />
       <Queue title="Waiting for a decision" module="withdrawals" status="pending" columns={COLUMNS} empty="No withdrawal is waiting." tick={tick}
         action={(r) => manager && <Button size="small" onClick={() => setDeciding(r)}>Decide</Button>} />
       <Queue title="Approved, to pay" module="withdrawals" status="approved" columns={approvedColumns} empty="Nothing approved is waiting to be paid." tick={tick} action={settleAction} />
       <Queue title="Approved in part, to pay" module="withdrawals" status="partially-approved" columns={approvedColumns} empty="Nothing approved in part is waiting." tick={tick} action={settleAction} />
       <Queue title="At the bank" module="withdrawals" status="processing" columns={approvedColumns} empty="No payout is at the bank." tick={tick} action={settleAction} />
+      <FailedList module="withdrawals" tick={tick} retryLabel="Send again" retry={(r) => settleWithdrawal(org.slug, r.id, { outcome: 'processing', reference: '', note: '' })} onDone={done} />
       <SettingsForm title="Minimum withdrawal" fields={MINIMUMS} schema={minimumsSchema} />
+      <PaidList module="withdrawals" tick={tick} />
       <Log module="withdrawals" title="All withdrawals" />
       {deciding && <DecideDialog withdrawal={deciding} onClose={() => setDeciding(null)} onDone={done} />}
       {settling && <SettleDialog withdrawal={settling} onClose={() => setSettling(null)} onDone={done} />}
@@ -96,76 +99,46 @@ export function Withdrawals({ title }: Readonly<{ title: string }>) {
   );
 }
 
+const DECISIONS = [{ value: 'approve', label: 'Approve in full', submit: 'Approve' }, { value: 'partial', label: 'Approve part', submit: 'Approve part' }, { value: 'reject', label: 'Reject', submit: 'Reject' }];
+
 export function DecideDialog({ withdrawal, onClose, onDone }: Readonly<{ withdrawal: PortalRecord; onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
   const requested = num(withdrawal.values.amountRequested) ?? 0;
   const verified = withdrawal.values.accountVerified === true;
-  const [draft, setDraft] = useState({ decision: 'approve' as 'approve' | 'partial' | 'reject', approvedAmount: '', reason: '', acknowledgeUnverifiedAccount: false });
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(withdrawalSchema(requested, verified), {
+    defaultValues: { decision: 'approve', approvedAmount: '', reason: '', acknowledgeUnverifiedAccount: false },
+    onSubmit: async ({ approvedAmount, ...values }) => {
+      await decideWithdrawal(org.slug, withdrawal.id, { ...values, approvedAmount: String(approvedAmount ?? '') });
+      onDone();
+    },
+  });
+  const decision = form.watch('decision');
   return (
     <FormDialog
-      title={`Withdrawal by ${str(withdrawal.values.payee)}`}
-      description={`${formatMoney(requested)} to ${accountText(withdrawal)}.`}
-      submitLabel={{ approve: 'Approve', partial: 'Approve part', reject: 'Reject' }[draft.decision]}
-      danger={draft.decision === 'reject'}
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(withdrawalSchema, { ...draft, requested, verified });
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        await decideWithdrawal(org.slug, withdrawal.id, { decision: draft.decision, approvedAmount: draft.approvedAmount.trim(), reason: draft.reason.trim(), acknowledgeUnverifiedAccount: draft.acknowledgeUnverifiedAccount });
-        onDone();
-      }}
+      form={form} title={`Withdrawal by ${str(withdrawal.values.payee)}`} description={`${formatMoney(requested)} to ${accountText(withdrawal)}.`}
+      submitLabel={DECISIONS.find((d) => d.value === decision)!.submit} danger={decision === 'reject'} onClose={onClose}
     >
       {!verified && <Alert severity="warning">This account is not verified.</Alert>}
-      <TextField select label="Decision" value={draft.decision} onChange={(e) => setDraft((d) => ({ ...d, decision: e.target.value as typeof d.decision }))} size="small" fullWidth>
-        <MenuItem value="approve">Approve in full</MenuItem>
-        <MenuItem value="partial">Approve part</MenuItem>
-        <MenuItem value="reject">Reject</MenuItem>
-      </TextField>
-      {draft.decision === 'partial' && (
-        <TextField label="Amount to approve (₹)" value={draft.approvedAmount} onChange={(e) => setDraft((d) => ({ ...d, approvedAmount: e.target.value }))} error={Boolean(errors.approvedAmount)} helperText={errors.approvedAmount} size="small" fullWidth />
-      )}
-      <TextField label="Reason" value={draft.reason} onChange={(e) => setDraft((d) => ({ ...d, reason: e.target.value }))} error={Boolean(errors.reason)} helperText={errors.reason ?? 'The payee reads this.'} multiline minRows={2} size="small" fullWidth />
-      {!verified && draft.decision !== 'reject' && (
-        <>
-          <FormControlLabel
-            control={<Checkbox checked={draft.acknowledgeUnverifiedAccount} onChange={(e) => setDraft((d) => ({ ...d, acknowledgeUnverifiedAccount: e.target.checked }))} />}
-            label="I checked this account with the payee"
-          />
-          {errors.acknowledgeUnverifiedAccount && <FormHelperText error>{errors.acknowledgeUnverifiedAccount}</FormHelperText>}
-        </>
-      )}
+      <PaysTo record={withdrawal} module="withdrawals" />
+      <FormSelect name="decision" label="Decision" options={DECISIONS} />
+      {decision === 'partial' && <FormMoney name="approvedAmount" label="Amount to approve" />}
+      <FormText name="reason" label="Reason" hint="The payee reads this." multiline minRows={2} />
+      {!verified && decision !== 'reject' && <FormCheckbox name="acknowledgeUnverifiedAccount" label="I checked this account with the payee" />}
     </FormDialog>
   );
 }
 
 function SettleDialog({ withdrawal, onClose, onDone }: Readonly<{ withdrawal: PortalRecord; onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
-  const [draft, setDraft] = useState({ outcome: 'paid', reference: '', note: '' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
   return (
-    <FormDialog
-      title={`Payout to ${str(withdrawal.values.payee)}`}
-      description={`${formatMoney(num(withdrawal.values.approvedAmount))} to ${accountText(withdrawal)}.`}
-      submitLabel="Record"
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        if (draft.outcome === 'paid' && !draft.reference.trim()) return { fields: { reference: 'Enter the bank reference (UTR).' } as Record<string, string> };
-        if (draft.outcome === 'failed' && !draft.note.trim()) return { fields: { note: 'Say why the payout failed.' } as Record<string, string> };
-        await settleWithdrawal(org.slug, withdrawal.id, draft);
+    <OutcomeDialog
+      title={`Payout to ${str(withdrawal.values.payee)}`} description={`${formatMoney(num(withdrawal.values.approvedAmount))} to ${accountText(withdrawal)}.`} sent why="Why it failed" missing="Say why the payout failed." onClose={onClose}
+      save={async (outcome) => {
+        await settleWithdrawal(org.slug, withdrawal.id, outcome);
         onDone();
       }}
     >
-      <TextField select label="Outcome" value={draft.outcome} onChange={(e) => setDraft((d) => ({ ...d, outcome: e.target.value }))} size="small" fullWidth>
-        <MenuItem value="processing">Sent to the bank</MenuItem>
-        <MenuItem value="paid">Paid</MenuItem>
-        <MenuItem value="failed">Failed</MenuItem>
-      </TextField>
-      {draft.outcome === 'paid' && <TextField label="Bank reference (UTR)" value={draft.reference} onChange={(e) => setDraft((d) => ({ ...d, reference: e.target.value }))} error={Boolean(errors.reference)} helperText={errors.reference} size="small" fullWidth />}
-      {draft.outcome === 'failed' && <TextField label="Why it failed" value={draft.note} onChange={(e) => setDraft((d) => ({ ...d, note: e.target.value }))} error={Boolean(errors.note)} helperText={errors.note} multiline minRows={2} size="small" fullWidth />}
-    </FormDialog>
+      <PaysTo record={withdrawal} module="withdrawals" />
+    </OutcomeDialog>
   );
 }

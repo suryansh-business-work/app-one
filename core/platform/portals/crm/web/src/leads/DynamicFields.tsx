@@ -2,7 +2,7 @@
  * Dynamic fields on a lead: the inputs on the lead form (`DynamicFieldsRenderer`) and the read-only rows on the lead's
  * page (`DynamicValuesView`). A field shows its default until someone types; a multi-select shows chips.
  */
-import { Empty } from '@dashapp/platform-ui';
+import { Empty, useFormField } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Checkbox from '@mui/material/Checkbox';
 import Chip from '@mui/material/Chip';
@@ -12,14 +12,11 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import type { CustomField } from '../api.ts';
-
-/** The fields that show on a lead of `leadType` (active, and for every type or this one). */
-export const fieldsFor = (fields: readonly CustomField[], leadType: string) =>
-  fields.filter((f) => f.active && (f.leadTypes.length === 0 || f.leadTypes.includes(leadType)));
+import { fieldsFor } from './model.ts';
 
 /** The value shown: the saved one, else the field's default. */
-export function shownValue(f: CustomField, values: Record<string, unknown>): unknown {
-  if (f.key in values) return values[f.key];
+export function shownValue(f: CustomField, value?: unknown): unknown {
+  if (value !== undefined) return value;
   if (!f.defaultValue) return f.kind === 'select' && f.multi ? [] : f.kind === 'boolean' ? false : '';
   if (f.kind === 'boolean') return f.defaultValue === 'true';
   if (f.kind === 'number') return Number(f.defaultValue);
@@ -27,54 +24,55 @@ export function shownValue(f: CustomField, values: Record<string, unknown>): unk
   return f.defaultValue;
 }
 
-export function DynamicFieldsRenderer({ fields, leadType, values, onChange, errors = {} }: Readonly<{
-  fields: readonly CustomField[];
-  leadType: string;
-  values: Record<string, unknown>;
-  onChange: (values: Record<string, unknown>) => void;
-  errors?: Readonly<Record<string, string>>;
-}>) {
+/** The choices a lead holds that its field no longer offers. */
+const goneChoices = (f: CustomField, v: unknown): string[] =>
+  (Array.isArray(v) ? (v as string[]) : typeof v === 'string' && v ? [v] : []).filter((x) => !f.options.some((o) => o.value === x));
+
+/** One dynamic field of the lead form around it. */
+function DynamicInput({ f }: Readonly<{ f: CustomField }>) {
+  const name = `custom.${f.key}`;
+  const { value, onChange, error, inputRef, onBlur } = useFormField<unknown>(name);
+  const v = shownValue(f, value);
+  if (f.kind === 'boolean') return <FormControlLabel label={f.label} control={<Checkbox name={name} checked={v === true} onBlur={onBlur} onChange={(e) => onChange(e.target.checked)} />} />;
+  const common = {
+    name, id: name, inputRef, onBlur, label: f.label, required: f.required, error: Boolean(error), helperText: error ?? (f.hint || undefined),
+    placeholder: f.placeholder || undefined, fullWidth: true, value: String(v ?? ''),
+  };
+  const typed = (e: { target: { value: string } }) => onChange(e.target.value);
+  switch (f.kind) {
+    case 'select':
+      return (
+        <TextField
+          {...common} select value={f.multi ? (Array.isArray(v) ? v : []) : common.value} onChange={typed}
+          slotProps={{ select: { multiple: f.multi, renderValue: f.multi ? (sel) => (
+            <Stack direction="row" sx={{ gap: 0.5, flexWrap: 'wrap' }}>
+              {(sel as string[]).map((s) => <Chip key={s} size="small" label={f.options.find((o) => o.value === s)?.label ?? s} />)}
+            </Stack>
+          ) : undefined } }}
+        >
+          {!f.multi && !f.required && <MenuItem value="">None</MenuItem>}
+          {f.options.map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
+          {goneChoices(f, v).map((x) => <MenuItem key={x} value={x}>{`${x} (no longer offered)`}</MenuItem>)}
+        </TextField>
+      );
+    case 'number':
+      return <TextField {...common} type="number" onChange={(e) => onChange(e.target.value === '' ? null : Number(e.target.value))} />;
+    case 'date':
+      return <TextField {...common} type="date" onChange={typed} slotProps={{ inputLabel: { shrink: true } }} />;
+    case 'textarea':
+      return <TextField {...common} multiline minRows={3} onChange={typed} />;
+    default:
+      return <TextField {...common} onChange={typed} />;
+  }
+}
+
+/** The dynamic fields of a lead type, inside the lead's form (their values are under `custom`). */
+export function DynamicFieldsRenderer({ fields, leadType }: Readonly<{ fields: readonly CustomField[]; leadType: string }>) {
   const shown = fieldsFor(fields, leadType);
   if (shown.length === 0) return <Typography variant="body2" color="text.secondary">No dynamic fields for this lead type.</Typography>;
-  const set = (key: string, v: unknown) => onChange({ ...values, [key]: v });
   return (
     <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2 }}>
-      {shown.map((f) => {
-        const v = shownValue(f, values);
-        const name = `custom.${f.key}`;
-        const error = errors[name];
-        const common = { name, id: name, label: f.label, required: f.required, error: Boolean(error), helperText: error ?? (f.hint || undefined), placeholder: f.placeholder || undefined, size: 'small' as const, fullWidth: true };
-        switch (f.kind) {
-          case 'boolean':
-            return <FormControlLabel key={f.key} label={f.label} control={<Checkbox name={name} checked={v === true} onChange={(e) => set(f.key, e.target.checked)} />} />;
-          case 'select':
-            return (
-              <TextField
-                key={f.key}
-                select
-                {...common}
-                value={f.multi ? (Array.isArray(v) ? v : []) : String(v ?? '')}
-                onChange={(e) => set(f.key, e.target.value)}
-                slotProps={{ select: { multiple: f.multi, renderValue: f.multi ? (sel) => (
-                  <Stack direction="row" sx={{ gap: 0.5, flexWrap: 'wrap' }}>
-                    {(sel as string[]).map((s) => <Chip key={s} size="small" label={f.options.find((o) => o.value === s)?.label ?? s} />)}
-                  </Stack>
-                ) : undefined } }}
-              >
-                {!f.multi && !f.required && <MenuItem value="">None</MenuItem>}
-                {f.options.map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
-              </TextField>
-            );
-          case 'number':
-            return <TextField key={f.key} {...common} type="number" value={v === '' || v === null || v === undefined ? '' : String(v)} onChange={(e) => set(f.key, e.target.value === '' ? null : Number(e.target.value))} />;
-          case 'date':
-            return <TextField key={f.key} {...common} type="date" value={String(v ?? '')} onChange={(e) => set(f.key, e.target.value)} slotProps={{ inputLabel: { shrink: true } }} />;
-          case 'textarea':
-            return <TextField key={f.key} {...common} multiline minRows={3} value={String(v ?? '')} onChange={(e) => set(f.key, e.target.value)} />;
-          default:
-            return <TextField key={f.key} {...common} value={String(v ?? '')} onChange={(e) => set(f.key, e.target.value)} />;
-        }
-      })}
+      {shown.map((f) => <DynamicInput key={f.key} f={f} />)}
     </Box>
   );
 }

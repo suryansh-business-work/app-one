@@ -31,7 +31,7 @@ describe('CRM home dashboard', () => {
     renderPage(<HomeDashboard title="Home" />, { session: member, definition });
     expect(await screen.findByText('Business leads')).toBeInTheDocument();
     expect(screen.getByText('20%')).toBeInTheDocument();
-    expect(screen.getByText('Services offered', { selector: 'span' })).toBeInTheDocument();
+    expect(screen.getByText('Services offered', { selector: '.MuiTypography-caption' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'This month' }));
     await waitFor(() => expect(api.calls.at(-1)?.query.get('range')).toBe('month'));
   });
@@ -40,7 +40,7 @@ describe('CRM home dashboard', () => {
     const api = mockApi({ [`GET ${CRM}/home`]: home, 'GET /api/o/acme/layouts/crm-home': LAYOUT });
     renderPage(<HomeDashboard title="Home" />, { session: member, definition });
     await screen.findByText('Business leads');
-    await userEvent.click(screen.getByRole('button', { name: 'Custom' }));
+    await userEvent.click(within(screen.getByRole('group', { name: 'Range' })).getByRole('button', { name: 'Custom' }));
     expect(await screen.findByText('Pick a From and To day for a custom range.')).toBeInTheDocument();
     const before = api.calls.length;
     await userEvent.type(screen.getByLabelText('From'), '2026-02-01');

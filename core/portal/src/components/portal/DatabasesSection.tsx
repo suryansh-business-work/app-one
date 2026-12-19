@@ -8,7 +8,7 @@ import { DatabaseCard } from './DatabaseCard.tsx';
 export function DatabasesSection({ projectId }: Readonly<{ projectId: string }>) {
   const { data, error, reload } = useApi<DatabaseInfo[]>(`/projects/${projectId}/databases`);
   return (
-    <Stack spacing={1.5}>
+    <Stack spacing={2.5}>
       <Typography variant="body2" color="text.secondary">
         Each portal keeps its records in its own MongoDB database, so one portal's data never mixes with another's. Change a portal's server in its Settings.
       </Typography>

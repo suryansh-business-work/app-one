@@ -11,11 +11,13 @@ import {
 import AutoAwesomeOutlined from '@mui/icons-material/AutoAwesomeOutlined';
 import ArrowDropDown from '@mui/icons-material/ArrowDropDown';
 import CallOutlined from '@mui/icons-material/CallOutlined';
+import EastOutlined from '@mui/icons-material/EastOutlined';
 import EditOutlined from '@mui/icons-material/EditOutlined';
 import EmailOutlined from '@mui/icons-material/EmailOutlined';
 import WhatsApp from '@mui/icons-material/WhatsApp';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import ButtonBase from '@mui/material/ButtonBase';
 import ButtonGroup from '@mui/material/ButtonGroup';
 import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
@@ -27,7 +29,8 @@ import { useSearchParams } from 'react-router-dom';
 import { LeadQualityTab } from '../../quality/LeadQualityTab.tsx';
 import { emailStatuses, verifyEmail, type Contact } from '../api.ts';
 import { DynamicValuesView } from '../DynamicFields.tsx';
-import { valuesOf } from '../model.ts';
+import { groupOn, valuesOf } from '../model.ts';
+import { StageDialog } from '../StageDialog.tsx';
 import { CampaignsTab, RemindersTab } from './ActivityTabs.tsx';
 import { AskAiPanel, NewConversation } from './AskAi.tsx';
 import { viewPath, waDigits, type LeadView as View } from './api.ts';
@@ -41,14 +44,14 @@ import { FormResponsesTab, SocialChatsTab } from './SocialTabs.tsx';
 import { SurveysTab } from './SurveysTab.tsx';
 import { WebsiteTab } from './WebsiteTab.tsx';
 
-/** The tabs, in Duncit's order (email verification is another section's work). */
+/** The tabs, in order (email verification is another section's work). */
 export function leadTabs(view: View): TabItem[] {
   return [
     { value: 'overview', label: 'Overview' },
     { value: 'quality', label: 'Quality' },
     { value: 'contacts', label: 'Contacts', count: view.counts.contacts },
     { value: 'social', label: 'Social', count: view.counts.social },
-    { value: 'services', label: 'Services', count: view.counts.services },
+    ...(groupOn(view.groups, 'services', valuesOf(view.lead)) ? [{ value: 'services', label: 'Services', count: view.counts.services }] : []),
     { value: 'custom-fields', label: 'Custom Fields' },
     { value: 'media', label: 'Logos & Images', count: view.counts.media },
     { value: 'reminders', label: 'Reminders' },
@@ -98,6 +101,7 @@ export function LeadView({ id, sectionPath, onEdit }: Readonly<{ id: string; sec
   const [user, setUser] = useState<string | null>(null);
   const [sent, setSent] = useState(0);
   const [asking, setAsking] = useState(false);
+  const [moving, setMoving] = useState(false);
   const [aiKey, setAiKey] = useState(0);
   const [remindersKey, setRemindersKey] = useState(0);
   const store = useMemo(() => createEmailStatusStore(
@@ -158,33 +162,39 @@ export function LeadView({ id, sectionPath, onEdit }: Readonly<{ id: string; sec
             disabledReason={values.doNotContact ? 'This lead asked not to be contacted.' : email ? null : 'No email on file'}
           />
           <ActionButton label="Ask AI" icon={<AutoAwesomeOutlined />} onClick={() => setAsking(true)} />
+          <ActionButton
+            label="Change stage"
+            icon={<EastOutlined />}
+            onClick={() => setMoving(true)}
+            disabledReason={view.stages.some((s) => s.allowed && s.key !== values.pipelineStage) ? null : 'This lead is in its last stage.'}
+          />
           <ActionButton label="Edit" icon={<EditOutlined />} onClick={onEdit} variant="contained" />
         </>
       )}
       aside={(
-        <Box component="button" type="button" onClick={() => openTab('quality')} aria-label="Open the quality tab" sx={{ all: 'unset', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 0.5 }}>
+        <ButtonBase onClick={() => openTab('quality')} title="Open the quality tab" sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 0.5, borderRadius: 1 }}>
           <ScoreRing score={view.quality?.score ?? null} max={view.quality?.maxScore ?? 100} size={72} label="Quality score" />
           <Typography variant="caption" color="text.secondary">{view.quality?.classificationLabel ?? 'Not scored'}</Typography>
-        </Box>
+        </ButtonBase>
       )}
       stats={(
         <>
-          {values.leadType === 'creator' && (
+          {groupOn(view.groups, 'creator', values) && (
             <>
               <StatTile label="Followers" value={view.profile.followers === null ? '—' : view.profile.followers.toLocaleString()} hint={view.labels.platform || 'Platform not set'} />
               <StatTile label="Collaboration types" value={view.profile.collaborationTypes.length} hint={view.profile.collaborationTypes.slice(0, 2).join(', ') || 'None selected'} />
             </>
           )}
-          {values.leadType === 'community' && (
+          {groupOn(view.groups, 'community', values) && (
             <>
               <StatTile label="Members" value={view.profile.members === null ? '—' : view.profile.members.toLocaleString()} hint={view.profile.communityType || undefined} />
               <StatTile label="Meetup frequency" value={view.profile.meetupFrequency || '—'} hint={view.profile.interests.slice(0, 2).join(', ') || 'No interests added'} />
             </>
           )}
-          {values.leadType !== 'creator' && values.leadType !== 'community' && (
+          {!groupOn(view.groups, 'creator', values) && !groupOn(view.groups, 'community', values) && (
             <>
               <StatTile label="Contacts" value={view.counts.contacts} hint={phone?.phone || email?.email || 'No contact details'} />
-              <StatTile label="Services" value={view.counts.services} hint={view.profile.services.slice(0, 2).map((s) => s.customName || s.service).join(', ') || 'None added'} />
+              {groupOn(view.groups, 'services', values) && <StatTile label="Services" value={view.counts.services} hint={view.profile.services.slice(0, 2).map((s) => s.customName || s.service).join(', ') || 'None added'} />}
             </>
           )}
           <StatTile label="Next follow-up" value={values.nextFollowUp ? formatDate(values.nextFollowUp) : '—'} hint={view.assignee.email ? `Assigned to ${view.assignee.name || view.assignee.email}` : 'Unassigned'} />
@@ -204,7 +214,7 @@ export function LeadView({ id, sectionPath, onEdit }: Readonly<{ id: string; sec
       case 'custom-fields':
         return (
           <Stack spacing={1}>
-            <Typography variant="body2" color="text.secondary">Admin-defined fields from Settings → Dynamic Fields.</Typography>
+            <Typography variant="body2" color="text.secondary">Your own fields, from Settings › Dynamic fields.</Typography>
             <DynamicValuesView fields={v.fields} values={v.customValues} />
           </Stack>
         );
@@ -252,6 +262,15 @@ export function LeadView({ id, sectionPath, onEdit }: Readonly<{ id: string; sec
         onRetry={data.reload}
       />
       </ShiftingDrawer>
+      {moving && view && values && (
+        <StageDialog
+          lead={{ id, name, version: view.lead.version }}
+          current={values.pipelineStage}
+          stages={view.stages}
+          onClose={() => setMoving(false)}
+          onMoved={data.reload}
+        />
+      )}
       {compose && <ComposeWindow target={compose} onClose={() => setCompose(null)} onSent={reload} />}
       {user && <UserDetailsDialog email={user} onClose={() => setUser(null)} />}
     </EmailStatusProvider>

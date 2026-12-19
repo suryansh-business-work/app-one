@@ -35,14 +35,33 @@
         { "key": "category", "label": "Category", "type": "select", "defaultValue": "transactional", "filter": true, "help": "Decides whether the recipient's mail preferences can stop it.", "options": [{ "value": "transactional", "label": "Transactional" }, { "value": "authentication", "label": "Authentication" }, { "value": "marketing", "label": "Marketing" }, { "value": "service", "label": "Service" }, { "value": "notification", "label": "Notification" }, { "value": "support", "label": "Support" }, { "value": "billing", "label": "Billing" }, { "value": "legal", "label": "Legal" }, { "value": "internal", "label": "Internal" }] },
         { "key": "subject", "label": "Subject", "type": "text", "list": true, "search": true },
         { "key": "template", "label": "Template", "type": "text", "search": true, "help": "The template's name. For WhatsApp and SMS providers that need approved templates, each line of the message fills one parameter." },
-        { "key": "body", "label": "Message", "type": "longtext", "help": "For email made from a template, the HTML as it was sent." },
-        { "key": "variables", "label": "Variables", "type": "longtext", "help": "The template variables it was rendered with, as JSON." },
-        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "queued", "label": "Queued" }, { "value": "sent", "label": "Sent" }, { "value": "delivered", "label": "Delivered" }, { "value": "read", "label": "Read" }, { "value": "skipped", "label": "Skipped" }, { "value": "failed", "label": "Failed" }] },
+        { "key": "body", "label": "Message", "type": "longtext", "private": true, "help": "For email made from a template, the HTML as it was sent. Empty for a message that carries a code or a private link: its text is never kept." },
+        { "key": "variables", "label": "Variables", "type": "longtext", "private": true, "help": "The template variables it was rendered with, as JSON." },
+        { "key": "secret", "label": "Carries a code or a private link", "type": "boolean", "defaultValue": false, "list": true, "filter": true, "help": "Its text is hidden from everyone and erased when it is sent. It cannot be switched off again, and the message cannot be sent a second time." },
+        { "key": "secretRef", "label": "Hidden text", "type": "text", "private": true, "help": "Filled by itself. The text it stands for is never shown." },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "scheduled", "label": "Scheduled" }, { "value": "queued", "label": "Queued" }, { "value": "sending", "label": "Being sent" }, { "value": "held", "label": "On hold" }, { "value": "sent", "label": "Sent" }, { "value": "delivered", "label": "Delivered" }, { "value": "read", "label": "Read" }, { "value": "skipped", "label": "Skipped" }, { "value": "failed", "label": "Failed" }, { "value": "cancelled", "label": "Cancelled" }] },
         { "key": "origin", "label": "Origin", "type": "select", "defaultValue": "manual", "filter": true, "help": "What made it: a person, a template send, a test, an automation or a campaign.", "options": [{ "value": "manual", "label": "Manual" }, { "value": "template", "label": "Template" }, { "value": "test", "label": "Test" }, { "value": "automation", "label": "Automation" }, { "value": "campaign", "label": "Campaign" }] },
         { "key": "provider", "label": "Provider", "type": "text", "search": true },
         { "key": "reference", "label": "Provider reference", "type": "text", "search": true, "help": "The provider's id for the message." },
         { "key": "sentAt", "label": "Sent at", "type": "datetime", "list": true },
-        { "key": "error", "label": "Error", "type": "text", "help": "Why it was skipped or failed, as decided here or reported by the provider." }
+        { "key": "error", "label": "Error", "type": "text", "help": "Why it was skipped, held or failed, as decided here or reported by the provider." },
+        { "key": "queuedAt", "label": "Queued at", "type": "datetime", "help": "Filled by itself when it is handed to Integrations." },
+        { "key": "deliveredAt", "label": "Delivered at", "type": "datetime", "help": "Filled by itself when the provider reports it." },
+        { "key": "readAt", "label": "Read at", "type": "datetime", "help": "Filled by itself when the provider reports it." },
+        { "key": "failedAt", "label": "Failed at", "type": "datetime", "help": "Filled by itself when a send fails." },
+        { "key": "attempts", "label": "Tries", "type": "number", "help": "How many times it was handed to Integrations." },
+        { "key": "cost", "label": "Cost", "type": "currency", "currency": "INR", "help": "From the rates in Sending rules, when it goes out." },
+        { "key": "cc", "label": "Copy to (cc)", "type": "longtext", "help": "Email only: at most 50 addresses, separated by commas. Everyone sees them." },
+        { "key": "bcc", "label": "Hidden copy to (bcc)", "type": "longtext", "help": "Email only: at most 50 addresses, separated by commas. Nobody else sees them." },
+        { "key": "replyTo", "label": "Answers go to", "type": "email", "help": "Email only: the address an answer is sent to." },
+        { "key": "files", "label": "Files", "type": "file", "multiple": true, "help": "Email only: at most 10 files, 7 MB together." },
+        { "key": "attachments", "label": "File addresses", "type": "longtext", "help": "Email only: one public file address of this platform per line. The files above are added by themselves when it is sent." },
+        { "key": "unsubscribeUrl", "label": "One-click unsubscribe address", "type": "url", "help": "Email only. Filled by itself for the kinds of email a person can switch off." },
+        { "key": "templateLanguage", "label": "Template language", "type": "text", "pattern": "^[a-z]{2,3}([_-][A-Za-z]{2,4})?$", "patternMessage": "A language code, for example en or en_US.", "help": "WhatsApp only: which language of the approved template." },
+        { "key": "mediaUrl", "label": "Header media", "type": "url", "help": "WhatsApp only: the public https address of the template's picture, video or document." },
+        { "key": "sendAt", "label": "Send at", "type": "datetime", "help": "With the status Scheduled, it is sent at this moment." },
+        { "key": "nextTryAt", "label": "Next try at", "type": "datetime", "help": "Filled by itself while Integrations tries again after the provider could not be reached." },
+        { "key": "campaign", "label": "Campaign", "type": "ref", "module": "campaigns", "filter": true, "help": "The campaign it belongs to. Filled by itself." }
       ]
     },
     {
@@ -63,8 +82,13 @@
         { "key": "subject", "label": "Subject", "type": "text", "help": "Email only. May use {{variables}}." },
         { "key": "body", "label": "Body", "type": "longtext", "required": true, "search": true, "help": "Email: HTML with {{variable}} placeholders. WhatsApp and SMS: use {{1}}, {{2}} … for the parts filled in when sending." },
         { "key": "fragment", "label": "Header and footer", "type": "ref", "module": "fragments", "filter": true, "help": "Email only: the fragment that wraps the body. Empty sends it bare." },
-        { "key": "footerNote", "label": "Footer note", "type": "text", "help": "Email only: this template's own sentence for {{footer_note}} in the footer." },
-        { "key": "variables", "label": "Variables", "type": "longtext", "help": "Email only: the variables it uses, as JSON [{ key, description, sample }]." },
+        { "key": "design", "label": "Blocks", "type": "longtext", "maxLength": 20000, "help": "Email only: what it is made of, as the block editor of Email templates keeps it (JSON). The body is written from it; changing the body by hand empties it." },
+        { "key": "footerNote", "label": "Footer note", "type": "text", "help": "Email: this template's own sentence for {{footer_note}} in the footer. WhatsApp: the small line under the message." },
+        { "key": "variables", "label": "Variables", "type": "longtext", "help": "The variables it uses, as JSON [{ key, description, sample }]. WhatsApp and SMS keys are 1, 2 …" },
+        { "key": "header", "label": "WhatsApp header", "type": "select", "defaultValue": "none", "help": "WhatsApp only: what stands above the message in the approved template.", "options": [{ "value": "none", "label": "None" }, { "value": "text", "label": "Text" }, { "value": "image", "label": "Image" }, { "value": "video", "label": "Video" }, { "value": "document", "label": "Document" }] },
+        { "key": "headerText", "label": "Header text", "type": "text", "help": "WhatsApp only: the bold line of a text header, or the file name of a document." },
+        { "key": "mediaUrl", "label": "Header media", "type": "url", "help": "WhatsApp only: the public https address of the header's image, video or document." },
+        { "key": "buttons", "label": "Buttons", "type": "longtext", "help": "WhatsApp only: its buttons, as JSON [{ text, kind: reply | url | phone, value }]." },
         { "key": "active", "label": "Active", "type": "boolean", "defaultValue": true, "filter": true, "help": "A switched-off email template is skipped, not sent." },
         { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "pending-approval", "label": "Pending approval" }, { "value": "approved", "label": "Approved" }, { "value": "rejected", "label": "Rejected" }] }
       ]
@@ -96,6 +120,7 @@
       "defaultSort": { "field": "createdAt", "dir": "desc" },
       "fields": [
         { "key": "email", "label": "Email", "type": "email", "required": true, "list": true, "search": true },
+        { "key": "phone", "label": "WhatsApp number", "type": "phone", "search": true, "help": "The number a WhatsApp change is about; WhatsApp messages go by it." },
         { "key": "name", "label": "Name", "type": "text", "search": true },
         { "key": "category", "label": "Category", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "transactional", "label": "Transactional" }, { "value": "authentication", "label": "Authentication" }, { "value": "marketing", "label": "Marketing" }, { "value": "service", "label": "Service" }, { "value": "notification", "label": "Notification" }, { "value": "support", "label": "Support" }, { "value": "billing", "label": "Billing" }, { "value": "legal", "label": "Legal" }] },
         { "key": "channel", "label": "Channel", "type": "select", "required": true, "defaultValue": "email", "list": true, "filter": true, "options": [{ "value": "email", "label": "Email" }, { "value": "whatsapp", "label": "WhatsApp" }] },
@@ -206,7 +231,7 @@
       "fields": [
         { "key": "contact", "label": "Contact", "type": "text", "required": true, "list": true, "search": true },
         { "key": "phone", "label": "Phone", "type": "text", "list": true, "search": true },
-        { "key": "direction", "label": "Direction", "type": "select", "defaultValue": "outbound", "filter": true, "options": [{ "value": "outbound", "label": "Outbound" }, { "value": "inbound", "label": "Inbound" }] },
+        { "key": "direction", "label": "Direction", "type": "select", "defaultValue": "outbound", "list": true, "filter": true, "options": [{ "value": "outbound", "label": "Outbound" }, { "value": "inbound", "label": "Inbound" }] },
         { "key": "mode", "label": "Mode", "type": "select", "defaultValue": "portal", "list": true, "filter": true, "help": "Portal and AI calls are placed by the carrier; device calls ring from a phone.", "options": [{ "value": "portal", "label": "Portal" }, { "value": "ai", "label": "AI agent" }, { "value": "device", "label": "Device" }] },
         { "key": "provider", "label": "Carrier", "type": "text", "list": true, "search": true },
         { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "initiated", "list": true, "filter": true, "options": [{ "value": "queued", "label": "Queued" }, { "value": "initiated", "label": "Started" }, { "value": "ringing", "label": "Ringing" }, { "value": "in-progress", "label": "In progress" }, { "value": "completed", "label": "Completed" }, { "value": "busy", "label": "Busy" }, { "value": "no-answer", "label": "No answer" }, { "value": "failed", "label": "Failed" }, { "value": "cancelled", "label": "Cancelled" }] },
@@ -215,7 +240,7 @@
         { "key": "billedSeconds", "label": "Billed (s)", "type": "number" },
         { "key": "cost", "label": "Cost", "type": "number", "help": "What the carrier charged, in the call's currency." },
         { "key": "costCurrency", "label": "Currency", "type": "select", "defaultValue": "inr", "options": [{ "value": "inr", "label": "INR" }, { "value": "usd", "label": "USD" }, { "value": "eur", "label": "EUR" }, { "value": "gbp", "label": "GBP" }] },
-        { "key": "fromNumber", "label": "From number", "type": "text" },
+        { "key": "fromNumber", "label": "From number", "type": "text", "search": true },
         { "key": "agent", "label": "Agent", "type": "text", "search": true },
         { "key": "requestedBy", "label": "Requested by", "type": "text", "list": true, "search": true },
         { "key": "recordingUrl", "label": "Recording", "type": "url" },
@@ -249,6 +274,97 @@
         { "key": "totalMs", "label": "Total (ms)", "type": "number", "list": true },
         { "key": "data", "label": "Data", "type": "longtext" }
       ]
+    },
+    {
+      "id": "sending-rules",
+      "name": "Sending rules",
+      "singular": "Sending rule",
+      "description": "Per channel: pause everything, how many messages may go out, what one costs, and the month's target.",
+      "titleField": "name",
+      "writes": "extension",
+      "unique": [["channel"]],
+      "defaultSort": { "field": "name", "dir": "asc" },
+      "fields": [
+        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true },
+        { "key": "channel", "label": "Channel", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "email", "label": "Email" }, { "value": "sms", "label": "SMS" }, { "value": "whatsapp", "label": "WhatsApp" }] },
+        { "key": "paused", "label": "Paused", "type": "boolean", "defaultValue": false, "list": true, "filter": true, "help": "Messages wait on hold until it is switched back on." },
+        { "key": "pauseReason", "label": "Why it is paused", "type": "text" },
+        { "key": "dailyCap", "label": "Messages in 24 hours", "type": "number", "list": true, "help": "0 is no limit. What is over it waits on hold." },
+        { "key": "personWeeklyCap", "label": "Optional messages per person in 7 days", "type": "number", "list": true, "help": "0 is no limit. Counts only kinds of message a person can switch off." },
+        { "key": "monthlyTarget", "label": "Messages to send a month", "type": "number", "help": "0 is no target." },
+        { "key": "rateMarketing", "label": "Marketing rate", "type": "currency", "currency": "INR" },
+        { "key": "rateUtility", "label": "Utility rate", "type": "currency", "currency": "INR" },
+        { "key": "rateAuthentication", "label": "Authentication rate", "type": "currency", "currency": "INR" },
+        { "key": "rateService", "label": "Service rate", "type": "currency", "currency": "INR" }
+      ]
+    },
+    {
+      "id": "notice-rules",
+      "name": "Notice rules",
+      "singular": "Notice rule",
+      "description": "Which notices of the other portals are sent by email. A kind without a rule is sent.",
+      "titleField": "name",
+      "writes": "extension",
+      "unique": [["kind"]],
+      "defaultSort": { "field": "name", "dir": "asc" },
+      "fields": [
+        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true },
+        { "key": "kind", "label": "Kind", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "employee-leave", "label": "Leave decisions" }, { "value": "employee-salary", "label": "Salary notices" }, { "value": "employee-bank", "label": "Bank detail notices" }, { "value": "employee-target", "label": "Target notices" }, { "value": "employee-expense", "label": "Expense decisions" }, { "value": "employee-request", "label": "Requests to HR" }, { "value": "employee-growth", "label": "Goals, reviews and trainings" }, { "value": "employee-record", "label": "Records and documents" }, { "value": "employee-checklist", "label": "Checklist steps" }, { "value": "employee-news", "label": "Announcements" }, { "value": "applicant-interview", "label": "Interview" }, { "value": "applicant-offer", "label": "Offer" }, { "value": "applicant-rejected", "label": "Not this time" }, { "value": "member-invited", "label": "Invitations" }, { "value": "member-access", "label": "Access changes" }, { "value": "member-suspended", "label": "Suspensions" }, { "value": "member-restored", "label": "Access given back" }, { "value": "member-removed", "label": "Removals" }, { "value": "approval-decided", "label": "Approval decisions" }, { "value": "sign-in-exception", "label": "Sign-in exceptions" }, { "value": "account-deletion", "label": "Account deletions" }, { "value": "connection-failed", "label": "Connection stopped working" }, { "value": "connection-recovered", "label": "Connection works again" }, { "value": "connection-low-balance", "label": "Provider balance is low" }, { "value": "connection-expiring", "label": "Connection is about to expire" }] },
+        { "key": "enabled", "label": "Sent by email", "type": "boolean", "defaultValue": true, "list": true, "filter": true }
+      ]
+    },
+    {
+      "id": "campaigns",
+      "name": "Campaigns",
+      "singular": "Campaign",
+      "description": "One email, SMS or WhatsApp message to a list of people, each with their own values: now, at a set time, or again every few days.",
+      "titleField": "name",
+      "writes": "extension",
+      "boardField": "status",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [
+        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "channel", "label": "Channel", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "email", "label": "Email" }, { "value": "sms", "label": "SMS" }, { "value": "whatsapp", "label": "WhatsApp" }] },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "scheduled", "label": "Planned" }, { "value": "sending", "label": "Sending" }, { "value": "paused", "label": "Paused" }, { "value": "sent", "label": "Sent" }, { "value": "cancelled", "label": "Cancelled" }] },
+        { "key": "category", "label": "Category", "type": "select", "defaultValue": "marketing", "filter": true, "options": [{ "value": "transactional", "label": "Transactional" }, { "value": "marketing", "label": "Marketing" }, { "value": "service", "label": "Service" }, { "value": "notification", "label": "Notification" }, { "value": "support", "label": "Support" }, { "value": "billing", "label": "Billing" }, { "value": "legal", "label": "Legal" }, { "value": "internal", "label": "Internal" }] },
+        { "key": "template", "label": "Template", "type": "text", "search": true },
+        { "key": "message", "label": "Message", "type": "longtext", "maxLength": 60000, "private": true, "help": "What is sent, as JSON." },
+        { "key": "people", "label": "People", "type": "number", "list": true },
+        { "key": "sendAt", "label": "Starts at", "type": "datetime", "list": true },
+        { "key": "repeatDays", "label": "Again every (days)", "type": "number", "help": "0 for once." },
+        { "key": "run", "label": "Run", "type": "number", "help": "How many times it was started." },
+        { "key": "startedAt", "label": "Started at", "type": "datetime" },
+        { "key": "finishedAt", "label": "Finished at", "type": "datetime" },
+        { "key": "error", "label": "Why it stopped", "type": "text" }
+      ]
+    },
+    {
+      "id": "whatsapp-catalogue",
+      "name": "Provider templates",
+      "singular": "Provider template",
+      "description": "The WhatsApp templates as the provider has them, with the approval of each. Integrations keeps this list; a template is written and submitted at the provider.",
+      "titleField": "name",
+      "writes": "extension",
+      "boardField": "status",
+      "defaultSort": { "field": "name", "dir": "asc" },
+      "fields": [
+        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "language", "label": "Language", "type": "text", "list": true, "search": true },
+        { "key": "category", "label": "Category", "type": "select", "list": true, "filter": true, "options": [{ "value": "marketing", "label": "Marketing" }, { "value": "utility", "label": "Utility" }, { "value": "authentication", "label": "Authentication" }, { "value": "other", "label": "Other" }] },
+        { "key": "status", "label": "Approval", "type": "select", "list": true, "filter": true, "options": [{ "value": "approved", "label": "Approved" }, { "value": "pending", "label": "Waiting" }, { "value": "rejected", "label": "Rejected" }, { "value": "paused", "label": "Paused" }, { "value": "disabled", "label": "Disabled" }, { "value": "other", "label": "Other" }] },
+        { "key": "reason", "label": "Reason", "type": "text" },
+        { "key": "header", "label": "Header", "type": "select", "options": [{ "value": "none", "label": "None" }, { "value": "text", "label": "Text" }, { "value": "image", "label": "Image" }, { "value": "video", "label": "Video" }, { "value": "document", "label": "Document" }, { "value": "location", "label": "Location" }] },
+        { "key": "headerText", "label": "Header text", "type": "text" },
+        { "key": "body", "label": "Message", "type": "longtext", "search": true },
+        { "key": "footer", "label": "Footer", "type": "text" },
+        { "key": "buttons", "label": "Buttons", "type": "longtext" },
+        { "key": "variables", "label": "Variables", "type": "number" },
+        { "key": "variableNames", "label": "Variable names", "type": "text" },
+        { "key": "templateId", "label": "Provider id", "type": "text" },
+        { "key": "provider", "label": "Provider", "type": "text", "list": true },
+        { "key": "connection", "label": "Connection id", "type": "text" },
+        { "key": "connectionName", "label": "Connection", "type": "text", "list": true }
+      ]
     }
   ],
   "kpis": [
@@ -272,34 +388,81 @@
   ],
   "sections": [
     { "id": "overview", "label": "Overview", "kind": "overview" },
+    { "id": "dashboard", "label": "Dashboard", "kind": "custom", "group": "Messaging" },
     { "id": "announcements", "label": "Announcements", "kind": "module", "module": "announcements", "group": "Messaging" },
+    { "id": "compose", "label": "New message", "kind": "custom", "group": "Messaging" },
+    { "id": "campaigns", "label": "Campaigns", "kind": "custom", "module": "campaigns", "group": "Messaging" },
     { "id": "messages", "label": "Outbox", "kind": "module", "module": "messages", "group": "Messaging" },
     { "id": "templates", "label": "All templates", "kind": "module", "module": "templates", "group": "Messaging" },
+    { "id": "sending-rules", "label": "Sending rules", "kind": "custom", "module": "sending-rules", "group": "Messaging" },
+    { "id": "notices", "label": "Notices by email", "kind": "custom", "module": "notice-rules", "group": "Messaging" },
     { "id": "email-dashboard", "label": "Email dashboard", "kind": "custom", "group": "Email" },
     { "id": "email-templates", "label": "Email templates", "kind": "custom", "group": "Email" },
     { "id": "fragments", "label": "Fragments", "kind": "custom", "module": "fragments", "group": "Email" },
     { "id": "email-logs", "label": "Email logs", "kind": "custom", "group": "Email" },
     { "id": "mail-preferences", "label": "Mail preferences", "kind": "custom", "module": "preference-changes", "group": "Email" },
     { "id": "mailboxes", "label": "Mail automation", "kind": "module", "module": "mailboxes", "group": "Email" },
+    { "id": "whatsapp-dashboard", "label": "WhatsApp dashboard", "kind": "custom", "group": "WhatsApp" },
+    { "id": "whatsapp-templates", "label": "WhatsApp templates", "kind": "custom", "group": "WhatsApp" },
+    { "id": "whatsapp-approved", "label": "Provider templates", "kind": "custom", "module": "whatsapp-catalogue", "group": "WhatsApp" },
+    { "id": "whatsapp-logs", "label": "WhatsApp logs", "kind": "custom", "group": "WhatsApp" },
     { "id": "slack", "label": "Slack workspace", "kind": "custom", "module": "slack-channels", "group": "Slack" },
-    { "id": "slack-logs", "label": "Slack logs", "kind": "module", "module": "slack-messages", "group": "Slack" },
-    { "id": "otp-logs", "label": "OTP logs", "kind": "module", "module": "otp-logs", "group": "OTP" },
+    { "id": "slack-logs", "label": "Slack logs", "kind": "custom", "module": "slack-messages", "group": "Slack" },
+    { "id": "otp-logs", "label": "OTP logs", "kind": "custom", "module": "otp-logs", "group": "OTP" },
     { "id": "otp-analytics", "label": "OTP analytics", "kind": "custom", "group": "OTP" },
     { "id": "calls-dashboard", "label": "Calls dashboard", "kind": "custom", "group": "Calls" },
-    { "id": "calls", "label": "All calls", "kind": "module", "module": "calls", "group": "Calls" },
-    { "id": "call-events", "label": "Event log", "kind": "module", "module": "call-events", "group": "Calls" }
+    { "id": "calls", "label": "All calls", "kind": "custom", "module": "calls", "group": "Calls" },
+    { "id": "call-events", "label": "Event log", "kind": "custom", "module": "call-events", "group": "Calls" }
   ],
   "reactions": [
     {"on":"marketing.tasks.created","when":[{"field":"kind","op":"eq","value":"email"},{"field":"status","op":"eq","value":"queued"}],"action":"create","module":"messages","set":{"recipient":"$values.toEmail","channel":"email","category":"marketing","subject":"$values.subject","body":"$values.body","status":"queued","origin":"automation"}},
-    {"on":"marketing.tasks.created","when":[{"field":"kind","op":"eq","value":"whatsapp"},{"field":"status","op":"eq","value":"queued"}],"action":"create","module":"messages","set":{"recipient":"$values.toPhone","channel":"whatsapp","category":"marketing","subject":"$values.subject","body":"$values.body","status":"queued","origin":"automation"}},
+    {"on":"marketing.tasks.created","when":[{"field":"kind","op":"eq","value":"whatsapp"},{"field":"status","op":"eq","value":"queued"}],"action":"create","module":"messages","set":{"recipient":"$values.toPhone","channel":"whatsapp","category":"marketing","subject":"$values.subject","body":"$values.body","mediaUrl":"$values.mediaUrl","status":"queued","origin":"automation"}},
     {"on":"support.outbox.created","when":[{"field":"channel","op":"in","value":["email","sms","whatsapp"]},{"field":"status","op":"eq","value":"queued"}],"action":"create","module":"messages","set":{"recipient":"$values.to","channel":"$values.channel","category":"support","subject":"$values.subject","body":"$values.body","status":"queued","origin":"automation"}},
     {"on":"support.outbox.created","when":[{"field":"channel","op":"eq","value":"slack"},{"field":"status","op":"eq","value":"queued"}],"action":"create","module":"slack-messages","set":{"title":"$values.subject","channel":"$values.to","text":"$values.body","origin":"support","status":"queued"}},
-    {"on":"legal.notices.created","when":[{"field":"status","op":"eq","value":"queued"}],"action":"create","module":"messages","set":{"recipient":"$values.email","channel":"email","category":"legal","subject":"$values.policyTitle","body":"$values.summary","status":"queued","origin":"automation"}},
+    {"on":"legal.notices.created","when":[{"field":"status","op":"eq","value":"queued"},{"field":"kind","op":"in","value":["signature","copy"]}],"action":"create","module":"messages","set":{"recipient":"$values.email","channel":"email","category":"legal","subject":"$values.policyTitle","body":"$values.summary","secret":true,"status":"queued","origin":"automation"}},
+    {"on":"legal.notices.created","when":[{"field":"status","op":"eq","value":"queued"},{"field":"kind","op":"ne","value":"signature"},{"field":"kind","op":"ne","value":"copy"}],"action":"create","module":"messages","set":{"recipient":"$values.email","channel":"email","category":"legal","subject":"$values.policyTitle","body":"$values.summary","status":"queued","origin":"automation"}},
+    {"on":"ecomm.notices.created","when":[{"field":"status","op":"eq","value":"queued"},{"field":"kind","op":"eq","value":"code"}],"action":"create","module":"messages","set":{"recipient":"$values.email","channel":"email","category":"authentication","subject":"$values.subject","body":"$values.body","secret":true,"status":"queued","origin":"automation"}},
+    {"on":"ecomm.notices.created","when":[{"field":"status","op":"eq","value":"queued"},{"field":"kind","op":"in","value":["gift-card","cart"]}],"action":"create","module":"messages","set":{"recipient":"$values.email","channel":"email","category":"transactional","subject":"$values.subject","body":"$values.body","secret":true,"status":"queued","origin":"automation"}},
+    {"on":"ecomm.notices.created","when":[{"field":"status","op":"eq","value":"queued"},{"field":"kind","op":"ne","value":"code"},{"field":"kind","op":"ne","value":"gift-card"},{"field":"kind","op":"ne","value":"cart"}],"action":"create","module":"messages","set":{"recipient":"$values.email","channel":"email","category":"transactional","subject":"$values.subject","body":"$values.body","status":"queued","origin":"automation"}},
+    {"on":"bookings.notices.created","when":[{"field":"status","op":"eq","value":"queued"},{"field":"channel","op":"eq","value":"email"},{"field":"kind","op":"eq","value":"code"}],"action":"create","module":"messages","set":{"recipient":"$values.email","channel":"email","category":"authentication","subject":"$values.subject","body":"$values.body","secret":true,"status":"queued","origin":"automation"}},
+    {"on":"bookings.notices.created","when":[{"field":"status","op":"eq","value":"queued"},{"field":"channel","op":"eq","value":"email"},{"field":"kind","op":"in","value":["booked","pending","moved","cancelled","payment","reminder","waitlist","interest","message"]}],"action":"create","module":"messages","set":{"recipient":"$values.email","channel":"email","category":"transactional","subject":"$values.subject","body":"$values.body","secret":true,"status":"queued","origin":"automation"}},
+    {"on":"bookings.notices.created","when":[{"field":"status","op":"eq","value":"queued"},{"field":"channel","op":"eq","value":"whatsapp"},{"field":"kind","op":"in","value":["booked","pending","moved","cancelled","payment","reminder","waitlist","interest","message"]}],"action":"create","module":"messages","set":{"recipient":"$values.phone","channel":"whatsapp","category":"transactional","subject":"$values.subject","body":"$values.body","secret":true,"status":"queued","origin":"automation"}},
+    {"on":"bookings.notices.created","when":[{"field":"status","op":"eq","value":"queued"},{"field":"channel","op":"eq","value":"email"},{"field":"kind","op":"eq","value":"team"}],"action":"create","module":"messages","set":{"recipient":"$values.email","channel":"email","category":"transactional","subject":"$values.subject","body":"$values.body","status":"queued","origin":"automation"}},
+    {"on":"website.notices.created","when":[{"field":"status","op":"eq","value":"queued"}],"action":"create","module":"messages","set":{"recipient":"$values.email","channel":"email","category":"$values.category","subject":"$values.subject","body":"$values.message","status":"queued","origin":"automation"}},
+    {"on":"tracker.notices.created","when":[{"field":"status","op":"eq","value":"queued"}],"action":"create","module":"messages","set":{"recipient":"$values.email","channel":"email","category":"$values.category","subject":"$values.subject","body":"$values.body","status":"queued","origin":"automation"}},
     {"on":"analytics.deliveries.created","when":[{"field":"status","op":"eq","value":"queued"}],"action":"create","module":"messages","set":{"recipient":"$values.recipient","channel":"email","category":"notification","subject":"$values.subject","body":"$values.body","status":"queued","origin":"automation"}},
     {"on":"finance.alert-messages.created","when":[{"field":"channel","op":"in","value":["email","whatsapp"]},{"field":"status","op":"eq","value":"queued"}],"action":"create","module":"messages","set":{"recipient":"$values.to","channel":"$values.channel","category":"billing","subject":"$values.subject","body":"$values.body","status":"queued","origin":"automation"}},
     {"on":"finance.alert-messages.created","when":[{"field":"channel","op":"eq","value":"slack"},{"field":"status","op":"eq","value":"queued"}],"action":"create","module":"slack-messages","set":{"title":"$values.subject","channel":"$values.to","text":"$values.body","origin":"finance","status":"queued"}},
+    {"on":"logs.alert-messages.created","when":[{"field":"channel","op":"in","value":["email","sms","whatsapp"]},{"field":"status","op":"eq","value":"queued"}],"action":"create","module":"messages","set":{"recipient":"$values.to","channel":"$values.channel","category":"internal","subject":"$values.subject","body":"$values.body","status":"queued","origin":"automation"}},
+    {"on":"logs.alert-messages.created","when":[{"field":"channel","op":"eq","value":"slack"},{"field":"status","op":"eq","value":"queued"}],"action":"create","module":"slack-messages","set":{"title":"$values.subject","channel":"$values.to","text":"$values.body","origin":"incidents","status":"queued"}},
     {"on":"ai.limit-alerts.created","when":[{"field":"status","op":"eq","value":"queued"}],"action":"create","module":"messages","set":{"recipient":"$values.recipient","channel":"email","category":"notification","subject":"$values.subject","body":"$values.body","status":"queued","origin":"automation"}},
     {"on":"crm.broadcast-messages.created","when":[{"field":"status","op":"eq","value":"queued"}],"action":"create","module":"messages","set":{"recipient":"$values.recipient","channel":"$values.channel","category":"marketing","subject":"$values.subject","body":"$values.body","status":"queued","origin":"campaign"}},
+    {
+      "on": "integrations.templates.created",
+      "action": "create",
+      "module": "whatsapp-catalogue",
+      "set": { "name": "$values.name", "language": "$values.language", "category": "$values.category", "status": "$values.status", "reason": "$values.reason", "header": "$values.header", "headerText": "$values.headerText", "body": "$values.body", "footer": "$values.footer", "buttons": "$values.buttons", "variables": "$values.variables", "variableNames": "$values.variableNames", "templateId": "$values.templateId", "provider": "$values.provider", "connection": "$values.connection", "connectionName": "$values.connectionName" }
+    },
+    {
+      "on": "integrations.templates.updated",
+      "action": "create",
+      "module": "whatsapp-catalogue",
+      "set": { "name": "$values.name", "language": "$values.language", "category": "$values.category", "status": "$values.status", "reason": "$values.reason", "header": "$values.header", "headerText": "$values.headerText", "body": "$values.body", "footer": "$values.footer", "buttons": "$values.buttons", "variables": "$values.variables", "variableNames": "$values.variableNames", "templateId": "$values.templateId", "provider": "$values.provider", "connection": "$values.connection", "connectionName": "$values.connectionName" }
+    },
+    {
+      "on": "integrations.deliveries.created",
+      "when": [{ "field": "status", "op": "eq", "value": "retrying" }],
+      "action": "update",
+      "module": "messages",
+      "set": { "error": "$values.error", "provider": "$values.provider", "nextTryAt": "$values.nextTryAt" }
+    },
+    {
+      "on": "integrations.deliveries.updated",
+      "when": [{ "field": "status", "op": "eq", "value": "retrying" }],
+      "action": "update",
+      "module": "messages",
+      "set": { "error": "$values.error", "provider": "$values.provider", "nextTryAt": "$values.nextTryAt" }
+    },
     {
       "on": "tech.incidents.created",
       "action": "create",
@@ -311,14 +474,14 @@
       "when": [{ "field": "status", "op": "in", "value": ["sent", "delivered", "read", "failed"] }],
       "action": "update",
       "module": "messages",
-      "set": { "status": "$values.status", "error": "$values.error", "sentAt": "$values.sentAt", "provider": "$values.provider", "reference": "$values.reference" }
+      "set": { "status": "$values.status", "error": "$values.error", "sentAt": "$values.sentAt", "deliveredAt": "$values.deliveredAt", "readAt": "$values.readAt", "provider": "$values.provider", "reference": "$values.reference" }
     },
     {
       "on": "integrations.deliveries.updated",
       "when": [{ "field": "status", "op": "in", "value": ["sent", "delivered", "read", "failed"] }],
       "action": "update",
       "module": "messages",
-      "set": { "status": "$values.status", "error": "$values.error", "sentAt": "$values.sentAt", "provider": "$values.provider", "reference": "$values.reference" }
+      "set": { "status": "$values.status", "error": "$values.error", "sentAt": "$values.sentAt", "deliveredAt": "$values.deliveredAt", "readAt": "$values.readAt", "provider": "$values.provider", "reference": "$values.reference" }
     },
     {
       "on": "integrations.deliveries.created",
@@ -361,6 +524,32 @@
       "action": "update",
       "module": "calls",
       "set": { "status": "$values.status", "error": "$values.error", "provider": "$values.provider", "reference": "$values.reference" }
+    }
+  ],
+  "tours": [
+    {
+      "id": "send-a-message",
+      "title": "Send a message",
+      "steps": [
+        {
+          "section": "email-templates",
+          "target": "page",
+          "title": "Start with a template",
+          "text": "Templates keep the words and the look in one place. Everything you send can use one."
+        },
+        {
+          "section": "compose",
+          "target": "page",
+          "title": "Write and choose who gets it",
+          "text": "Email, WhatsApp or Slack: choose the people, check the preview and send, or pick a time."
+        },
+        {
+          "section": "messages",
+          "target": "page",
+          "title": "See what arrived",
+          "text": "The outbox shows every message, whether it arrived, and why not."
+        }
+      ]
     }
   ]
 }

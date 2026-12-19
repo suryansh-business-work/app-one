@@ -6,9 +6,11 @@
 //! step has named exits (`next`, `yes`/`no`, `reply`/`timeout`, `label:0`…, `route:0`…, `other`) and each exit leads
 //! to at most one step.
 
+use crate::prompts::fill;
+use crate::util::text_or as s;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 
 /// The most steps one run may take before it is stopped as a loop.
 pub const MAX_STEPS: usize = 100;
@@ -76,67 +78,73 @@ pub fn triggers_for(channel: &str) -> &'static [&'static str] {
     }
 }
 
+/// One step of a flow. Every part may be missing in what is sent: the checks say so.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct Node {
-    #[serde(default)]
     pub id: String,
-    #[serde(default)]
     pub kind: String,
-    #[serde(default)]
     pub x: f64,
-    #[serde(default)]
     pub y: f64,
-    #[serde(default)]
     pub config: Map<String, Value>,
 }
 
+/// The line from one step's exit to another step.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct Edge {
-    #[serde(default)]
     pub from: String,
-    #[serde(default)]
     pub exit: String,
-    #[serde(default)]
     pub to: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct Graph {
-    #[serde(default)]
     pub nodes: Vec<Node>,
-    #[serde(default)]
     pub edges: Vec<Edge>,
 }
 
 impl Graph {
-    /// A graph from its stored JSON text; an empty graph for blank or broken text.
+    /// A graph from its stored JSON text; an empty graph for blank text.
     pub fn parse(text: &str) -> Result<Self, String> {
-        if text.trim().is_empty() {
-            return Ok(Self::default());
+        match text.trim() {
+            "" => Ok(Self::default()),
+            json => serde_json::from_str(json)
+                .map_err(|_| "The flow could not be read. Draw it again.".to_owned()),
         }
-        serde_json::from_str(text)
-            .map_err(|_| "The flow could not be read. Draw it again.".to_owned())
     }
 
-    fn node(&self, id: &str) -> Option<&Node> {
+    /// Where a run starts.
+    pub fn start(&self) -> Option<&Node> {
+        self.nodes.iter().find(|n| n.kind == "trigger")
+    }
+
+    pub fn node(&self, id: &str) -> Option<&Node> {
         self.nodes.iter().find(|n| n.id == id)
     }
 
-    fn next(&self, from: &str, exit: &str) -> Option<&Node> {
-        self.edges
-            .iter()
-            .find(|e| e.from == from && e.exit == exit)
-            .and_then(|e| self.node(&e.to))
+    /// The steps the lines from `id` lead to.
+    fn after<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a Node> {
+        let lines = self.edges.iter().filter(move |e| e.from == id);
+        lines.filter_map(|e| self.node(&e.to))
     }
-}
 
-fn s(config: &Map<String, Value>, key: &str) -> String {
-    config
-        .get(key)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .unwrap_or_default()
-        .to_owned()
+    pub fn next(&self, from: &str, exit: &str) -> Option<&Node> {
+        let leads = |e: &&Edge| e.from == from && e.exit == exit;
+        self.node(&self.edges.iter().find(leads)?.to)
+    }
+
+    /// The ids of every step a run that starts at `start` can come to, `start` included.
+    fn reached_from<'a>(&'a self, start: &'a str) -> HashSet<&'a str> {
+        let mut reached = HashSet::from([start]);
+        let mut open = vec![start];
+        while let Some(id) = open.pop() {
+            let new = self.after(id).filter(|n| reached.insert(&n.id));
+            open.extend(new.map(|n| n.id.as_str()));
+        }
+        reached
+    }
 }
 
 fn n(config: &Map<String, Value>, key: &str) -> Option<f64> {
@@ -148,7 +156,7 @@ fn n(config: &Map<String, Value>, key: &str) -> Option<f64> {
 }
 
 /// A list of texts: an array, or one text split on new lines.
-fn items(config: &Map<String, Value>, key: &str) -> Vec<String> {
+pub fn items(config: &Map<String, Value>, key: &str) -> Vec<String> {
     match config.get(key) {
         Some(Value::Array(a)) => a
             .iter()
@@ -216,6 +224,36 @@ fn is_https(url: &str) -> bool {
     })
 }
 
+/// Whether an email step has its own subject and text instead of a template.
+fn own_text(node: &Node) -> bool {
+    !s(&node.config, "subject").is_empty() && !s(&node.config, "text").is_empty()
+}
+
+/// What keeps a flow that is fine as it is drawn from running for real: steps this portal cannot do yet.
+pub fn live_issues(graph: &Graph) -> Vec<Issue> {
+    let why = |node: &Node| match node.kind.as_str() {
+        "send_email" if !own_text(node) => {
+            Some("Write a subject and a text: templates cannot be sent from a flow yet")
+        }
+        "http_request" => Some("Calling a web address cannot run for real yet"),
+        _ => None,
+    };
+    let found = graph.nodes.iter().filter_map(|n| Some((n, why(n)?)));
+    found.map(|(n, why)| issue(Some(&n.id), why)).collect()
+}
+
+/// How long a delay step waits, in milliseconds.
+pub fn wait_ms(config: &Map<String, Value>) -> i64 {
+    let minutes = match s(config, "unit").as_str() {
+        "days" => 24 * 60,
+        "hours" => 60,
+        _ => 1,
+    };
+    #[allow(clippy::cast_possible_truncation)]
+    let amount = n(config, "amount").unwrap_or(1.0).clamp(1.0, MAX_DELAY) as i64;
+    amount * minutes * 60_000
+}
+
 /// What is wrong with one step's settings.
 fn check_node(channel: &str, trigger: &str, node: &Node) -> Vec<&'static str> {
     let c = &node.config;
@@ -239,8 +277,8 @@ fn check_node(channel: &str, trigger: &str, node: &Node) -> Vec<&'static str> {
             }
         }
         "send_email" => {
-            if s(c, "template").is_empty() {
-                out.push("Pick an email template");
+            if !own_text(node) && s(c, "template").is_empty() {
+                out.push("Write a subject and a text, or name an email template");
             }
         }
         "send_whatsapp" => {
@@ -364,25 +402,13 @@ pub fn validate(channel: &str, trigger: &str, graph: &Graph) -> Vec<Issue> {
         }
     }
     if let [start] = triggers.as_slice() {
-        if !graph
-            .edges
-            .iter()
-            .any(|e| e.from == start.id && graph.node(&e.to).is_some())
-        {
+        if graph.after(&start.id).next().is_none() {
             out.push(issue(
                 Some(&start.id),
                 "Connect the trigger to a first step",
             ));
         }
-        let mut reached: HashSet<&str> = HashSet::from([start.id.as_str()]);
-        let mut queue = VecDeque::from([start.id.as_str()]);
-        while let Some(id) = queue.pop_front() {
-            for e in graph.edges.iter().filter(|e| e.from == id) {
-                if graph.node(&e.to).is_some() && reached.insert(e.to.as_str()) {
-                    queue.push_back(e.to.as_str());
-                }
-            }
-        }
+        let reached = graph.reached_from(&start.id);
         for node in &graph.nodes {
             if !reached.contains(node.id.as_str()) && !node.id.is_empty() {
                 out.push(issue(
@@ -398,48 +424,20 @@ pub fn validate(channel: &str, trigger: &str, graph: &Graph) -> Vec<Issue> {
 /// `{{ name }}` and `{{ contact.name }}` filled in from `vars`; a placeholder with no value is left as written, so a
 /// typo shows up in the test run instead of disappearing.
 pub fn render_vars(template: &str, vars: &HashMap<String, String>) -> String {
-    let mut out = String::new();
-    let mut rest = template;
-    while let Some(start) = rest.find("{{") {
-        out.push_str(&rest[..start]);
-        let after = &rest[start + 2..];
-        let Some(end) = after.find("}}") else {
-            out.push_str(&rest[start..]);
-            return out;
-        };
-        let name = after[..end].trim();
-        let valid = name
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-            && name
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.');
-        match vars.get(name) {
-            Some(v) if valid => out.push_str(v),
-            _ => out.push_str(&rest[start..start + 2 + end + 2]),
-        }
-        rest = &after[end + 2..];
-    }
-    out.push_str(rest);
-    out
+    fill(template, ".", |name| vars.get(name))
 }
 
 /// A condition step's test, without regard to letter case.
 pub fn condition(op: &str, value: &str, target: &str) -> bool {
-    let v = value.trim().to_lowercase();
-    let t = target.trim().to_lowercase();
+    let [value, target] = [value, target].map(|t| t.trim().to_lowercase());
+    let one_of = |list: &str| list.split(['|', ',']).any(|x| x.trim() == value);
     match op {
-        "contains" => v.contains(&t),
-        "equals" => v == t,
-        "starts_with" => v.starts_with(&t),
-        "matches" => t
-            .split(['|', ','])
-            .map(str::trim)
-            .filter(|x| !x.is_empty())
-            .any(|x| v == x),
-        "is_empty" => v.is_empty(),
-        "not_empty" => !v.is_empty(),
+        "is_empty" => value.is_empty(),
+        "not_empty" => !value.is_empty(),
+        "equals" => value == target,
+        "contains" => value.contains(&target),
+        "starts_with" => value.starts_with(&target),
+        "matches" => !value.is_empty() && one_of(&target),
         _ => false,
     }
 }
@@ -477,12 +475,27 @@ pub struct TestInput {
     pub replies: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Step {
     pub node: String,
     pub kind: String,
     pub exit: Option<String>,
     pub note: String,
+    /// When a live run took it; empty in a test run.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub at: String,
+}
+
+impl Step {
+    pub fn new(node: &Node, exit: Option<String>, note: impl Into<String>) -> Self {
+        Self {
+            node: node.id.clone(),
+            kind: node.kind.clone(),
+            exit,
+            note: note.into(),
+            at: String::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -494,7 +507,7 @@ pub struct TestRun {
     pub error: Option<String>,
 }
 
-fn vars_of(input: &TestInput) -> HashMap<String, String> {
+pub fn vars_of(input: &TestInput) -> HashMap<String, String> {
     HashMap::from([
         ("message".to_owned(), input.text.clone()),
         ("subject".to_owned(), input.subject.clone()),
@@ -502,6 +515,48 @@ fn vars_of(input: &TestInput) -> HashMap<String, String> {
         ("contact.email".to_owned(), input.contact_email.clone()),
         ("contact.phone".to_owned(), input.contact_phone.clone()),
     ])
+}
+
+/// What a step does that only looks at the values of the run: its exit and what to write down. None for a step that
+/// reaches outside.
+pub fn plain_step(
+    node: &Node,
+    vars: &mut HashMap<String, String>,
+) -> Option<(Option<String>, String)> {
+    let c = &node.config;
+    let r = |key: &str, vars: &HashMap<String, String>| render_vars(&s(c, key), vars);
+    Some(match node.kind.as_str() {
+        "keyword_router" => {
+            let message = vars.get("message").cloned().unwrap_or_default();
+            let hit = keyword_route(&items(c, "routes"), &message);
+            (
+                Some(hit.map_or_else(|| "other".into(), |i| format!("route:{i}"))),
+                hit.map_or_else(
+                    || "No keyword matched".into(),
+                    |i| format!("Matched route {}", i + 1),
+                ),
+            )
+        }
+        "condition" => {
+            let value = vars.get(&s(c, "variable")).cloned().unwrap_or_default();
+            let yes = condition(&s(c, "operator"), &value, &r("value", vars));
+            (
+                Some(if yes { "yes" } else { "no" }.into()),
+                format!(
+                    "{} {}",
+                    s(c, "variable"),
+                    if yes { "passed" } else { "did not pass" }
+                ),
+            )
+        }
+        "set_variable" => {
+            let value = r("value", vars);
+            vars.insert(s(c, "name"), value.clone());
+            (Some("next".into()), format!("{} = {value}", s(c, "name")))
+        }
+        "handover" => (None, "Handed over to a person".into()),
+        _ => return None,
+    })
 }
 
 /// Walk a flow in test mode. Nothing is sent and no model is called: a send step records what it would send, an AI
@@ -517,7 +572,7 @@ pub fn simulate(graph: &Graph, input: &TestInput) -> TestRun {
         vars,
         error: error.map(str::to_owned),
     };
-    let Some(mut node) = graph.nodes.iter().find(|n| n.kind == "trigger") else {
+    let Some(mut node) = graph.start() else {
         return finish(
             "failed",
             steps,
@@ -528,7 +583,9 @@ pub fn simulate(graph: &Graph, input: &TestInput) -> TestRun {
     for _ in 0..MAX_STEPS {
         let c = &node.config;
         let r = |key: &str, vars: &HashMap<String, String>| render_vars(&s(c, key), vars);
+        let plain = plain_step(node, &mut vars);
         let (exit, note): (Option<String>, String) = match node.kind.as_str() {
+            _ if plain.is_some() => plain.unwrap_or_default(),
             "trigger" => (Some("next".into()), "Started by a test message".into()),
             "send_text" => (
                 Some("next".into()),
@@ -536,7 +593,11 @@ pub fn simulate(graph: &Graph, input: &TestInput) -> TestRun {
             ),
             "send_email" => (
                 Some("next".into()),
-                format!("Would send the email template {}", s(c, "template")),
+                if own_text(node) {
+                    format!("Would send “{}”: {}", r("subject", &vars), r("text", &vars))
+                } else {
+                    format!("Would send the email template {}", s(c, "template"))
+                },
             ),
             "send_whatsapp" => (
                 Some("next".into()),
@@ -561,29 +622,6 @@ pub fn simulate(graph: &Graph, input: &TestInput) -> TestRun {
                     format!("Labelled {label}"),
                 )
             }
-            "keyword_router" => {
-                let message = vars.get("message").cloned().unwrap_or_default();
-                let hit = keyword_route(&items(c, "routes"), &message);
-                (
-                    Some(hit.map_or_else(|| "other".into(), |i| format!("route:{i}"))),
-                    hit.map_or_else(
-                        || "No keyword matched".into(),
-                        |i| format!("Matched route {}", i + 1),
-                    ),
-                )
-            }
-            "condition" => {
-                let value = vars.get(&s(c, "variable")).cloned().unwrap_or_default();
-                let yes = condition(&s(c, "operator"), &value, &r("value", &vars));
-                (
-                    Some(if yes { "yes" } else { "no" }.into()),
-                    format!(
-                        "{} {}",
-                        s(c, "variable"),
-                        if yes { "passed" } else { "did not pass" }
-                    ),
-                )
-            }
             "wait_for_reply" => match replies.next() {
                 Some(reply) => {
                     vars.insert("reply".into(), reply.clone());
@@ -591,12 +629,7 @@ pub fn simulate(graph: &Graph, input: &TestInput) -> TestRun {
                     (Some("reply".into()), format!("Reply: {reply}"))
                 }
                 None => {
-                    steps.push(Step {
-                        node: node.id.clone(),
-                        kind: node.kind.clone(),
-                        exit: None,
-                        note: "Waiting for a reply".into(),
-                    });
+                    steps.push(Step::new(node, None, "Waiting for a reply"));
                     return finish("waiting-reply", steps, vars, None);
                 }
             },
@@ -608,11 +641,6 @@ pub fn simulate(graph: &Graph, input: &TestInput) -> TestRun {
                     s(c, "unit")
                 ),
             ),
-            "set_variable" => {
-                let value = r("value", &vars);
-                vars.insert(s(c, "name"), value.clone());
-                (Some("next".into()), format!("{} = {value}", s(c, "name")))
-            }
             "http_request" => {
                 let output = s(c, "output");
                 if valid_variable(&output) {
@@ -627,14 +655,8 @@ pub fn simulate(graph: &Graph, input: &TestInput) -> TestRun {
                     ),
                 )
             }
-            "handover" => (None, "Handed over to a person".into()),
-            other => {
-                steps.push(Step {
-                    node: node.id.clone(),
-                    kind: other.to_owned(),
-                    exit: None,
-                    note: String::new(),
-                });
+            _ => {
+                steps.push(Step::new(node, None, ""));
                 return finish(
                     "failed",
                     steps,
@@ -643,12 +665,7 @@ pub fn simulate(graph: &Graph, input: &TestInput) -> TestRun {
                 );
             }
         };
-        steps.push(Step {
-            node: node.id.clone(),
-            kind: node.kind.clone(),
-            exit: exit.clone(),
-            note,
-        });
+        steps.push(Step::new(node, exit.clone(), note));
         match exit.and_then(|e| graph.next(&node.id, &e)) {
             Some(next) => node = next,
             None => return finish("completed", steps, vars, None),
@@ -764,7 +781,7 @@ mod tests {
             messages("email", "inbound-email", &g),
             vec![
                 "Pick the mailbox the flow listens on",
-                "Pick an email template",
+                "Write a subject and a text, or name an email template",
                 "This step is not available on an email flow"
             ]
         );
@@ -949,5 +966,32 @@ mod tests {
         );
         assert!(Graph::parse("not json").is_err());
         assert_eq!(Graph::parse(" ").unwrap(), Graph::default());
+    }
+
+    #[test]
+    fn names_the_steps_that_cannot_run_for_real_and_times_a_wait() {
+        let g = graph(json!({
+            "nodes": [
+                { "id": "t", "kind": "trigger" },
+                { "id": "own", "kind": "send_email", "config": { "subject": "Hi {{ contact.name }}", "text": "Welcome" } },
+                { "id": "tpl", "kind": "send_email", "config": { "template": "welcome" } },
+                { "id": "web", "kind": "http_request", "config": { "method": "GET", "url": "https://x.test" } }
+            ],
+            "edges": [{ "from": "t", "exit": "next", "to": "own" }]
+        }));
+        let stuck: Vec<_> = live_issues(&g).into_iter().filter_map(|i| i.node).collect();
+        assert_eq!(stuck, ["tpl", "web"]);
+        let input = TestInput {
+            contact_name: "Ravi".into(),
+            ..TestInput::default()
+        };
+        assert!(simulate(&g, &input).steps[1].note.contains("Hi Ravi"));
+        let wait = |v: Value| wait_ms(v.as_object().unwrap());
+        assert_eq!(
+            wait(json!({ "amount": "2", "unit": "days" })),
+            2 * 86_400_000
+        );
+        assert_eq!(wait(json!({ "amount": 3, "unit": "hours" })), 3 * 3_600_000);
+        assert_eq!(wait(json!({ "unit": "minutes" })), 60_000);
     }
 }

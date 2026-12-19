@@ -46,6 +46,25 @@ describe('Campaigns tab', () => {
     expect(screen.getByText('Queued')).toBeInTheDocument();
   });
 
+  it('tells a Marketing campaign from a broadcast, with how often it was opened and clicked', async () => {
+    const message = (id: string, over: Record<string, unknown>) => ({ id, event: 'clicked', status: 'delivered', channel: 'email', recipient: `${id}@blue.in`, subject: null, error: null, at: '2026-12-01T10:00:00Z', ...over });
+    mockApi({
+      [`GET ${L}/campaigns`]: {
+        items: [
+          { id: 'm1', source: 'marketing', name: 'Spring menu', channel: 'email', status: null, deleted: false, counts: {}, events: [message('e1', { opens: 3, clicks: 1 }), message('e2', { event: 'opened', opens: 1, clicks: 0 })] },
+          { id: 'b1', source: 'crm', name: 'Offer', channel: 'email', status: null, deleted: false, counts: {}, events: [message('e3', { event: 'sent' })] },
+        ],
+        summary: { ...summary, clicked: 1 },
+      },
+    });
+    renderPage(<CampaignsTab leadId="l1" />, { session: member, definition });
+    expect(await screen.findByRole('heading', { name: 'Spring menu' })).toBeInTheDocument();
+    expect(screen.getAllByText('Marketing campaign')).toHaveLength(1);
+    expect(screen.getAllByText('Clicked')).toHaveLength(2);
+    expect(screen.getByText(/ · opened 3 times, clicked once$/)).toBeInTheDocument();
+    expect(screen.getByText(/ · opened once$/)).toBeInTheDocument();
+  });
+
   it('says when the lead was in no broadcast', async () => {
     mockApi({ [`GET ${L}/campaigns`]: { items: [], summary } });
     renderPage(<CampaignsTab leadId="l1" />, { session: member, definition });

@@ -66,7 +66,7 @@ export function TopBar({ user, mode, onToggleMode, sidebarMode, onCycleSidebar }
   };
 
   return (
-    <Box component="header" sx={{ display: 'flex', alignItems: 'center', gap: 1, position: 'sticky', top: 0, zIndex: 1, bgcolor: 'background.default', px: { xs: 1.5, md: 2.5 }, height: 48, borderBottom: 1, borderColor: 'divider' }}>
+    <Box component="header" sx={{ display: 'flex', alignItems: 'center', gap: { xs: 1, sm: 1.5 }, position: 'sticky', top: 0, zIndex: 1, bgcolor: 'background.default', px: { xs: 2, sm: 3, md: 4 }, height: 64, borderBottom: 1, borderColor: 'divider' }}>
       <Tooltip title={sidebarToggle.label}>
         <IconButton onClick={onCycleSidebar} aria-label={sidebarToggle.label} sx={iconButtonSx}>{sidebarToggle.icon}</IconButton>
       </Tooltip>
@@ -104,12 +104,12 @@ export function TopBar({ user, mode, onToggleMode, sidebarMode, onCycleSidebar }
       </Tooltip>}
       <ButtonBase
         onClick={(event) => setUserAnchor(event.currentTarget)} aria-label="Account menu" aria-haspopup="menu" aria-expanded={userAnchor !== null}
-        sx={{ border: 1, borderColor: 'divider', borderRadius: 1, px: 0.5, py: 0.25, gap: 1, textAlign: 'left', flexShrink: 0 }}
+        sx={{ border: 1, borderColor: 'divider', borderRadius: 1, px: 0.75, py: 0.5, minHeight: 44, gap: 1.25, textAlign: 'left', flexShrink: 0 }}
       >
-        <UserAvatar user={user} size={26} />
+        <UserAvatar user={user} size={30} />
         <Box sx={{ pr: 0.5, display: { xs: 'none', md: 'block' } }}>
-          <Typography variant="body2" sx={{ fontWeight: 600, lineHeight: 1.15, fontSize: 13 }}>{user.name}</Typography>
-          <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.1, display: 'block', fontSize: 11 }}>{user.email}</Typography>
+          <Typography variant="body2" sx={{ fontWeight: 600, lineHeight: 1.25, fontSize: 14 }}>{user.name}</Typography>
+          <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.25, display: 'block', fontSize: 13 }}>{user.email}</Typography>
         </Box>
       </ButtonBase>
       <MuiMenu anchorEl={userAnchor} open={userAnchor !== null} onClose={() => setUserAnchor(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}>

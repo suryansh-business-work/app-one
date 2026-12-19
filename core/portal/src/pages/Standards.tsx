@@ -1,8 +1,9 @@
 import Add from '@mui/icons-material/Add';
-import { Alert, Button, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Button, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, TextField } from '@mui/material';
 import { useState, type SyntheticEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api, useApi, type FileEntry } from '../api.ts';
+import { Page } from '../components/Page.tsx';
 import { FileBrowser } from '../components/FileBrowser.tsx';
 
 function NewStandardDialog({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated: (file: FileEntry) => void }) {
@@ -58,11 +59,10 @@ export function StandardsPage() {
   const standards = data ? data.filter((file) => file.group === 'Standards' || file.path === 'agent.md') : null;
 
   return (
-    <Stack spacing={2}>
-      <Stack direction="row" sx={{ alignItems: 'center' }}>
-        <Typography variant="h4" component="h2" sx={{ fontWeight: 600, flexGrow: 1 }}>Standards</Typography>
-        <Button variant="contained" startIcon={<Add />} onClick={() => setDialogOpen(true)}>New standard</Button>
-      </Stack>
+    <Page
+      width="wide" title="Standards" description="The rules every app is built against."
+      actions={<Button variant="contained" startIcon={<Add />} onClick={() => setDialogOpen(true)}>New standard</Button>}
+    >
       <Alert severity="info">Changes save directly to the markdown files in this repository. Review them with Git before committing.</Alert>
       <FileBrowser files={standards} error={error} emptyMessage="No standards match the filter." onSaved={() => void reload()} />
       <NewStandardDialog
@@ -73,6 +73,6 @@ export function StandardsPage() {
           setParams({ file: file.path });
         }}
       />
-    </Stack>
+    </Page>
   );
 }

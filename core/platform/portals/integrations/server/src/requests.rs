@@ -96,3 +96,26 @@ pub async fn answer(records: &Records, ev: &Envelope) -> Result<(), String> {
         _ => Ok(()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+
+    #[test]
+    fn every_group_of_providers_can_be_asked_for() {
+        let definition: Value = serde_json::from_str(crate::DEFINITION).unwrap();
+        let options = definition["modules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["id"] == super::MODULE)
+            .and_then(|m| m["fields"].as_array())
+            .and_then(|f| f.iter().find(|f| f["key"] == "group"))
+            .map(|f| f["options"].clone())
+            .unwrap();
+        for g in &crate::providers::registry().groups {
+            let known = options.as_array().unwrap().iter();
+            assert!(known.into_iter().any(|o| o["value"] == g.id), "{}", g.id);
+        }
+    }
+}

@@ -1,9 +1,9 @@
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ChatDetail } from './api.ts';
-import { agent, API, M, page } from './fixtures.ts';
+import { agent, API, M, page, stubEvents, stubSound, stubUploads } from './fixtures.ts';
 import { LiveChat } from './LiveChat.tsx';
 
 const chat = record({ chatNo: 'CH-XYZ789', visitor: 'Neha', email: 'neha@example.com', status: 'waiting', lastMessage: 'Hello?', unread: 1 }, { id: 'h1' });
@@ -50,7 +50,7 @@ describe('Live chat', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Send' }));
     expect(await screen.findByText('Support executive agent@acme.com will be assisting you now.')).toBeInTheDocument();
     expect(screen.getByText(/^You ·/)).toBeInTheDocument();
-    expect(api.to(`POST ${API}/chats/h1/messages`)[0]?.body).toEqual({ body: 'Hi Neha', role: 'agent' });
+    expect(api.to(`POST ${API}/chats/h1/messages`)[0]?.body).toEqual({ body: 'Hi Neha', role: 'agent', attachments: [] });
   });
 
   it('picks up, turns into a ticket and offers the transcript', async () => {
@@ -61,7 +61,11 @@ describe('Live chat', () => {
       [`POST ${API}/chats/h1/ticket`]: answer({ unread: 0, status: 'active', agent: 'agent@acme.com', ticket: 't9' }, { ticket: record({ ticketNo: 'ST-T9T9T9' }, { id: 't9' }) }),
     });
     inbox('/o/acme?chat=h1');
-    expect(await screen.findByRole('link', { name: 'Transcript' })).toHaveAttribute('href', `${API}/chats/h1/transcript`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Transcript' }));
+    const text = screen.getByRole('menuitem', { name: 'Text file' });
+    expect(text).toHaveAttribute('href', `${API}/chats/h1/transcript?format=txt`);
+    fireEvent.click(text);
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
     await userEvent.click(screen.getByRole('button', { name: 'Pick up' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Pick up' })).not.toBeInTheDocument());
     await userEvent.click(screen.getByRole('button', { name: 'Make a ticket' }));
@@ -164,5 +168,137 @@ describe('Live chat', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument();
     expect(api.to(`POST ${API}/chats/h1/reopen`)[0]?.body).toEqual({ reason: '' });
+  });
+
+  it('searches the chats, and is heard when a visitor starts one', async () => {
+    const send = stubEvents();
+    const sound = stubSound();
+    const api = mockApi({ [`GET ${M('chats')}`]: page([]) });
+    inbox();
+    await screen.findByText('No waiting chats.');
+    fireEvent.change(screen.getByLabelText('Search chats'), { target: { value: 'neha' } });
+    await waitFor(() => expect(api.calls.at(-1)?.query.get('q')).toBe('neha'));
+    send('record', { module: 'chats', id: 'h1', action: 'updated' });
+    send('record', { module: 'tickets', id: 't1', action: 'created' });
+    expect(sound.count).toBe(0);
+    api.set(`GET ${M('chats')}`, page([chat]));
+    send('record', { module: 'chats', id: 'h1', action: 'created' });
+    expect(await screen.findByText('Neha')).toBeInTheDocument();
+    expect(sound.count).toBe(1);
+  });
+
+  it('shows a new message of the open chat, and leaves other chats alone', async () => {
+    const send = stubEvents();
+    const api = mockApi({ [`GET ${M('chats')}`]: page([]), [`GET ${API}/chats/h1`]: answer({ unread: 0 }) });
+    inbox('/o/acme?chat=h1');
+    await screen.findByText('Hello?');
+    api.set(`GET ${API}/chats/h1`, answer({ unread: 0 }, { messages: [record({ author: 'Neha', role: 'visitor', body: 'Still there?' }, { id: 'm2' })] }));
+    send('record', { module: 'chats', id: 'h2', action: 'updated' });
+    send('record', { module: 'chat-messages', id: 'm2', action: 'created' });
+    expect(await screen.findByText('Still there?')).toBeInTheDocument();
+    expect(api.to(`GET ${API}/chats/h1`)).toHaveLength(2);
+  });
+
+  it('reads the chats again every minute when nothing is heard', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const api = mockApi({ [`GET ${M('chats')}`]: page([]) });
+      inbox();
+      await screen.findByText('No waiting chats.');
+      await vi.advanceTimersByTimeAsync(60_000);
+      await waitFor(() => expect(api.to(`GET ${M('chats')}`).length).toBeGreaterThan(1));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('sends a file without any text', async () => {
+    const pdf = { id: 'f2', name: 'bill.pdf', mime: 'application/pdf', size: 5 };
+    const sent = stubUploads(pdf);
+    const api = mockApi({
+      [`GET ${M('chats')}`]: page([]),
+      [`GET ${API}/chats/h1`]: answer({ unread: 0 }),
+      [`POST ${API}/chats/h1/messages`]: answer({ unread: 0 }, { messages: [record({ author: 'Sam', role: 'agent', body: '', attachments: [pdf] }, { id: 'm3' })] }),
+    });
+    inbox('/o/acme?chat=h1');
+    fireEvent.change(await screen.findByLabelText('Upload Files'), { target: { files: [new File(['x'], 'bill.pdf', { type: 'application/pdf' })] } });
+    await screen.findByText('bill.pdf');
+    expect(sent[0]).toBe('/api/o/acme/files?module=chat-messages&field=attachments');
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(await screen.findByRole('link', { name: 'bill.pdf' })).toHaveAttribute('href', '/api/o/acme/files/f2');
+    expect(api.to(`POST ${API}/chats/h1/messages`)[0]?.body).toEqual({ body: '', role: 'agent', attachments: [pdf] });
+  });
+
+  it('shows a visitor who is online, typing and has read the answer', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const send = stubEvents();
+      const read = record({ chat: 'h1', author: 'agent@acme.com', role: 'agent', body: 'One moment' }, { id: 'm2', createdAt: '2026-12-10T10:00:00Z' });
+      mockApi({
+        [`GET ${M('chats')}`]: page([record({ visitor: 'Neha', status: 'waiting', withAi: true, lastMessage: 'Hello?' }, { id: 'h1' })]),
+        [`GET ${API}/chats/h1`]: answer({ unread: 0, withAi: true, visitorReadAt: '2026-12-10T10:00:05Z' }, { messages: [read], presence: { online: true, typing: true } }),
+      });
+      inbox('/o/acme?chat=h1');
+      expect(await screen.findByText('Online')).toBeInTheDocument();
+      expect(screen.getByText('Neha is typing…')).toBeInTheDocument();
+      expect(screen.getByText(/ · Read$/)).toBeInTheDocument();
+      expect(screen.getByText(/^AI is answering this visitor/)).toBeInTheDocument();
+      expect(screen.getByText('AI is answering · Hello?')).toBeInTheDocument();
+      send('support.chat-typing', { chat: 'h1', typing: false });
+      expect(screen.queryByText('Neha is typing…')).not.toBeInTheDocument();
+      send('support.chat-typing', { chat: 'h2', typing: true });
+      expect(screen.queryByText('Neha is typing…')).not.toBeInTheDocument();
+      send('support.chat-typing', { chat: 'h1', typing: true });
+      expect(screen.getByText('Neha is typing…')).toBeInTheDocument();
+      await act(async () => { await vi.advanceTimersByTimeAsync(8100); });
+      expect(screen.queryByText('Neha is typing…')).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('tells the visitor that the agent is typing, at most every few seconds', async () => {
+    const TYPING = `POST ${API}/chats/h1/typing`;
+    const api = mockApi({ [`GET ${M('chats')}`]: page([]), [`GET ${API}/chats/h1`]: answer({ unread: 0 }, { presence: { online: true, typing: false } }), [TYPING]: { status: 500, body: { error: 'Down' } } });
+    inbox('/o/acme?chat=h1');
+    const box = await screen.findByLabelText('Message');
+    fireEvent.change(box, { target: { value: 'H' } });
+    fireEvent.change(box, { target: { value: 'Hi' } });
+    await waitFor(() => expect(api.to(TYPING)).toHaveLength(1));
+    expect(screen.queryByText('Down')).not.toBeInTheDocument();
+  });
+
+  it('writes down who the visitor is', async () => {
+    const NAME = `PUT ${API}/chats/h1/visitor`;
+    const api = mockApi({
+      [`GET ${M('chats')}`]: page([]),
+      [`GET ${API}/chats/h1`]: answer({ unread: 0, visitor: 'Visitor', email: null }),
+      [NAME]: answer({ unread: 0, visitor: 'Neha Rao', email: 'neha@example.com' }),
+    });
+    inbox('/o/acme?chat=h1');
+    await userEvent.click(await screen.findByRole('button', { name: 'Visitor' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: 'Visitor' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Who is this visitor?' }));
+    fireEvent.change(dialog.getByLabelText('Name'), { target: { value: '' } });
+    fireEvent.change(dialog.getByLabelText('Email'), { target: { value: 'neha@example.com' } });
+    await userEvent.click(dialog.getByRole('button', { name: 'Save' }));
+    expect(await dialog.findByText("Enter the visitor's name")).toBeInTheDocument();
+    fireEvent.change(dialog.getByLabelText('Name'), { target: { value: 'Neha Rao' } });
+    await userEvent.click(dialog.getByRole('button', { name: 'Save' }));
+    expect((await screen.findAllByText(/Neha Rao/)).length).toBeGreaterThan(0);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(NAME)[0]?.body).toEqual({ visitor: 'Neha Rao', email: 'neha@example.com', phone: '' });
+  });
+
+  it('shows how the visitor rated the chat', async () => {
+    const api = mockApi({ [`GET ${M('chats')}`]: page([]), [`GET ${API}/chats/h1`]: answer({ unread: 0, status: 'closed', rating: 2, feedback: 'Slow' }) });
+    const first = inbox('/o/acme?chat=h1');
+    expect(await screen.findByText('The visitor rated this chat 2/5: Slow.')).toBeInTheDocument();
+    first.unmount();
+    api.set(`GET ${API}/chats/h1`, answer({ unread: 0, status: 'closed', rating: 5 }));
+    inbox('/o/acme?chat=h1');
+    expect(await screen.findByText('The visitor rated this chat 5/5.')).toBeInTheDocument();
   });
 });

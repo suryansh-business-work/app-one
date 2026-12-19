@@ -32,9 +32,9 @@ describe('TreeEditor', () => {
     const onSelect = vi.fn();
     const onAdd = vi.fn();
     renderPage(<TreeEditor nodes={nodes} onSelect={onSelect} onAdd={onAdd} selected="cto" />);
-    const cto = screen.getByRole('treeitem', { name: 'CTO' });
-    expect(cto).toHaveAttribute('aria-selected', 'true');
-    await userEvent.click(screen.getByRole('treeitem', { name: 'Developer' }));
+    const cto = screen.getByRole('button', { name: 'CTO' });
+    expect(cto).toHaveAttribute('aria-pressed', 'true');
+    await userEvent.click(screen.getByRole('button', { name: 'Developer' }));
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'dev' }));
     await userEvent.click(screen.getByRole('button', { name: 'Add under CFO' }));
     expect(onAdd).toHaveBeenCalledWith('cfo');
@@ -97,8 +97,8 @@ describe('MonthCalendar', () => {
   it('puts events on their days, shades weekly offs and changes month', async () => {
     const onMonth = vi.fn();
     renderPage(<MonthCalendar month="2026-12" onMonth={onMonth} weeklyOffs={[0, 6]} events={[{ id: 'h', from: '2026-12-25', to: '2026-12-25', title: 'Christmas' }, { id: 'l', from: '2026-12-21', to: '2026-12-22', title: 'Asha on leave', tone: 'violet' }]} />);
-    expect(within(screen.getByRole('gridcell', { name: '2026-12-25' })).getByText('Christmas')).toBeInTheDocument();
-    expect(within(screen.getByRole('gridcell', { name: '2026-12-22' })).getByText('Asha on leave')).toBeInTheDocument();
+    expect(screen.getByText('Christmas').closest('[role="gridcell"]')).toHaveTextContent(/^25/);
+    expect(screen.getAllByText('Asha on leave').map((e) => e.closest('[role="gridcell"]')?.getAttribute('data-day'))).toEqual(['2026-12-21', '2026-12-22']);
     await userEvent.click(screen.getByRole('button', { name: 'Next month' }));
     expect(onMonth).toHaveBeenCalledWith('2027-01');
   });

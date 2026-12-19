@@ -102,10 +102,10 @@ export const startDiscovery = (org: string, r: DiscoveryRequest) => request<{ jo
 export const cancelDiscovery = (org: string, id: string) => request<Job>(`${base(org)}/discoveries/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
 export const retryDiscovery = (org: string, id: string) => request<Job>(`${base(org)}/discoveries/${encodeURIComponent(id)}/retry`, { method: 'POST' });
 
-/** Maps a discovery action's error to what a person can do about it (Duncit `discoveryErrors.ts`). */
+/** Maps a discovery action's error to what a person can do about it. */
 export function discoveryError(e: unknown): string {
   const message = e instanceof Error ? e.message : String(e);
-  if (/needs the web-search provider key/i.test(message)) return 'Lead discovery is not set up: an admin needs to add the web-search provider key.';
+  if (/needs a web search provider/i.test(message)) return 'Lead discovery is not set up: an admin needs to connect a web search provider in Integrations.';
   if (/already have \d+ discoveries running/i.test(message)) return message;
   if (/only the person who started/i.test(message)) return 'Only the person who started this discovery can cancel it.';
   if (/still running/i.test(message)) return 'That discovery is still running. Cancel it first or wait for it to finish.';

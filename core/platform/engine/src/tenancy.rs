@@ -2,6 +2,7 @@
 //! from `superadmin.*` events, so it can check access without calling anyone. Older versions never overwrite newer.
 
 use crate::auth::User;
+use crate::error::{ApiError, ApiResult};
 use base64::Engine;
 use futures::TryStreamExt;
 use mongodb::Database;
@@ -32,13 +33,13 @@ pub struct Member {
     pub portals: Vec<String>,
 }
 
-fn is_duplicate(e: &Error) -> bool {
+pub(crate) fn is_duplicate(e: &Error) -> bool {
     matches!(&*e.kind, ErrorKind::Write(WriteFailure::WriteError(w)) if w.code == 11000)
         || matches!(&*e.kind, ErrorKind::Command(c) if c.code == 11000)
 }
 
 /// Upsert guarded by version: only replaces a stored document with a lower version.
-async fn upsert_versioned(
+pub(crate) async fn upsert_versioned(
     db: &Database,
     coll: &str,
     id: &str,
@@ -248,6 +249,17 @@ pub async fn access(
         .find(|o| o.slug == slug))
 }
 
+/// The organization's name, its slug while it has none.
+pub async fn org_name(db: &Database, slug: &str) -> Result<String, Error> {
+    let org = db
+        .collection::<Document>(ORGS)
+        .find_one(doc! { "_id": slug })
+        .await?;
+    Ok(org
+        .and_then(|o| o.get_str("name").ok().map(str::to_owned))
+        .unwrap_or_else(|| slug.to_owned()))
+}
+
 pub async fn logo(db: &Database, slug: &str) -> Result<Option<(String, Vec<u8>)>, Error> {
     let org = db
         .collection::<Document>(ORGS)
@@ -285,6 +297,36 @@ pub async fn members(db: &Database, slug: &str) -> Result<Vec<Member>, Error> {
                 .unwrap_or_default(),
         })
         .collect())
+}
+
+/// May `email` decide on something of their own (a claim, a payout, their bank account)? Only when no other owner
+/// or admin of the organization could decide instead: a one-person business has nobody else to ask.
+pub async fn may_decide_own(db: &Database, slug: &str, email: &str) -> Result<bool, Error> {
+    let others = db
+        .collection::<Document>(MEMBERS)
+        .count_documents(doc! {
+            "org": slug, "role": { "$in": ["owner", "admin"] }, "email": { "$ne": email.to_lowercase() },
+        })
+        .await?;
+    Ok(others == 0)
+}
+
+/// Refuses a decision by `email` about something of their own (`owner`), unless nobody else could decide it.
+/// `what` finishes "You cannot …": `approve your own expense claim`.
+pub async fn not_your_own(
+    db: &Database,
+    slug: &str,
+    email: &str,
+    owner: &str,
+    what: &str,
+) -> ApiResult<()> {
+    let own = !owner.trim().is_empty() && owner.trim().eq_ignore_ascii_case(email.trim());
+    if !own || may_decide_own(db, slug, email).await? {
+        return Ok(());
+    }
+    Err(ApiError::forbidden(format!(
+        "You cannot {what}. Another owner or admin of the organization has to do it."
+    )))
 }
 
 /// Development: an organization to work in when none came from the super-admin.

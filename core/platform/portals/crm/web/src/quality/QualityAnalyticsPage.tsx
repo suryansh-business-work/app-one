@@ -60,7 +60,7 @@ function Body({ a, onType }: Readonly<{ a: Analytics; onType: (t: string) => voi
   if (a.empty) return <Empty>No leads have been scored yet. Scores appear here once leads are added or rescored.</Empty>;
 
   const topColumns: DataColumn<TopLead>[] = [
-    { field: 'name', header: 'Lead', sortable: true, render: (l) => <Link component={RouterLink} to={`/o/${encodeURIComponent(org)}/pipeline?lead=${encodeURIComponent(l.id)}`}>{l.name || 'Unnamed lead'}</Link> },
+    { field: 'name', header: 'Lead', sortable: true, render: (l) => <Link component={RouterLink} to={`/o/${encodeURIComponent(org)}/leads/${encodeURIComponent(l.id)}`}>{l.name || 'Unnamed lead'}</Link> },
     { field: 'leadTypeLabel', header: 'Type', sortable: true },
     { field: 'city', header: 'City', sortable: true },
     { field: 'score', header: 'Score', type: 'number', sortable: true, render: (l) => (l.score === null ? '—' : `${l.score}/100`) },

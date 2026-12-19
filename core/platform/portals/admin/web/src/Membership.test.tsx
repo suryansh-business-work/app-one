@@ -11,6 +11,8 @@ const events = record({ label: 'Events', group: 'Access', cells: '{"free":"2 a m
 const lounge = record({ label: 'Lounge', group: 'Perks', cells: '{"plus":"✓"}', sortOrder: 1, active: true }, { id: 'b2' });
 const pageOf = (items: unknown[]) => ({ items, total: items.length, page: 1, pageSize: 100 });
 
+const PRICE = /^Price \(.+\)$/;
+
 describe('Membership plans', () => {
   it('words the price', () => {
     expect(priceText(free.values)).toBe('Free');
@@ -37,7 +39,7 @@ describe('Membership plans', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'New plan' }));
     const dialog = screen.getByRole('dialog');
     await userEvent.type(within(dialog).getByLabelText('Colour'), 'purple');
-    await userEvent.type(within(dialog).getByLabelText('Price (INR)'), '-1');
+    await userEvent.type(within(dialog).getByLabelText(PRICE), '-1');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Add plan' }));
     expect(await within(dialog).findByText('Name the plan')).toBeInTheDocument();
     expect(within(dialog).getByText('Use a hex colour like #5B3DF5')).toBeInTheDocument();
@@ -46,8 +48,8 @@ describe('Membership plans', () => {
     expect(within(dialog).getByLabelText('Key')).toHaveValue('plus-annual');
     await userEvent.clear(within(dialog).getByLabelText('Colour'));
     await userEvent.type(within(dialog).getByLabelText('Colour'), '#5B3DF5');
-    await userEvent.clear(within(dialog).getByLabelText('Price (INR)'));
-    await userEvent.type(within(dialog).getByLabelText('Price (INR)'), '4999');
+    await userEvent.clear(within(dialog).getByLabelText(PRICE));
+    await userEvent.type(within(dialog).getByLabelText(PRICE), '4999');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Add plan' }));
     await screen.findByRole('button', { name: 'New plan' });
     expect(api.to(`POST ${M}/membership-plans`)[0]?.body).toEqual({
@@ -152,7 +154,7 @@ describe('Membership plans, more cases', () => {
     renderPage(<Plans title="Plans" />, { session: owner });
     await userEvent.click(await screen.findByRole('button', { name: 'Edit Plus' }));
     const dialog = screen.getByRole('dialog');
-    await userEvent.clear(within(dialog).getByLabelText('Price (INR)'));
+    await userEvent.clear(within(dialog).getByLabelText(PRICE));
     await userEvent.clear(within(dialog).getByLabelText('Order'));
     await userEvent.type(within(dialog).getByLabelText('Name'), ' Plus');
     expect(within(dialog).getByLabelText('Key')).toHaveValue('plus');
@@ -249,7 +251,7 @@ describe('Membership benefits, more cases', () => {
     mockApi({ [`GET ${M}/membership-plans`]: pageOf([free, plus]), [`GET ${M}/membership-benefits`]: pageOf([lounge, quiet]) });
     renderPage(<Benefits title="Benefits" />, { session: owner });
     const row = (await screen.findByText('Badge')).closest('tr')!;
-    expect(row).toHaveStyle({ opacity: '0.5' });
+    expect(within(row).getByText('Off')).toBeInTheDocument();
     expect(within(row).getAllByText('—')).toHaveLength(2);
     await userEvent.click(screen.getByRole('button', { name: 'Edit Lounge' }));
     expect(within(screen.getByRole('dialog')).getByLabelText('Free')).toHaveValue('');

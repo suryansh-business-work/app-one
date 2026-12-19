@@ -3,8 +3,8 @@ import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { meAnswer, member, ME, profile } from './fixtures.ts';
-import { canCancel, Leave } from './Leave.tsx';
+import { definition, meAnswer, member, ME, profile } from './fixtures.ts';
+import { canCancel, comingUp, Leave } from './Leave.tsx';
 
 const today = dates.todayKey();
 const later = dates.addDays(today, 10);
@@ -12,10 +12,10 @@ const mine = record({ summary: 'Wedding', employee: 'asha@acme.com', leaveType: 
 const routes = (over: Record<string, unknown> = {}) => ({
   [`GET ${ME}`]: meAnswer(),
   [`GET ${ME}/records/leave-requests`]: { items: [mine] },
-  [`POST ${ME}/leave/preview`]: { days: 1, dates: [[today, 1]], holidays: [] },
+  [`POST ${ME}/leave/preview`]: { days: 1, dates: [[today, 1]], holidays: [], available: 8, after: 7, problem: null },
   ...over,
 });
-const page = () => renderPage(<Leave title="Leave" />, { session: member });
+const page = () => renderPage(<Leave title="Leave" />, { definition, session: member });
 
 describe('Leave', () => {
   it('lets pending and future approved leave be taken back, nothing else', () => {
@@ -45,7 +45,7 @@ describe('Leave', () => {
     page();
     await userEvent.click(await screen.findByRole('button', { name: 'Ask for leave' }));
     const dialog = screen.getByRole('dialog');
-    expect(await within(dialog).findByRole('status')).toHaveTextContent('This costs 1 day.');
+    expect(await within(dialog).findByRole('status')).toHaveTextContent('This costs 1 day. 7 days left after it.');
     // A last day before the first, and no reason.
     fireEvent.change(within(dialog).getByLabelText('To'), { target: { value: dates.addDays(today, -1) } });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Send to HR' }));
@@ -210,6 +210,16 @@ describe('Leave, the less common paths', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
+  it('forgets the half day when the leave type has none', async () => {
+    const api = mockApi(routes());
+    page();
+    const dialog = await openDialog();
+    await pick(dialog, 'Half day', 'First half');
+    await pick(dialog, 'Leave type', 'Unpaid');
+    expect(within(dialog).queryByLabelText('Half day')).not.toBeInTheDocument();
+    await waitFor(() => expect(api.to(`POST ${ME}/leave/preview`).at(-1)?.body).toMatchObject({ leaveType: 'unpaid', halfDay: null }));
+  }, 30_000);
+
   it('asks for half a day only on one date and sends the handover notes', async () => {
     const api = mockApi(routes({ [`POST ${ME}/leave`]: { status: 201, body: { request: mine } } }));
     page();
@@ -223,8 +233,7 @@ describe('Leave, the less common paths', () => {
     expect(within(dialog).queryByLabelText('Half day')).not.toBeInTheDocument();
     await userEvent.type(within(dialog).getByLabelText('Reason'), 'Moving house');
     await userEvent.type(within(dialog).getByLabelText('Handover notes'), 'Ravi covers reviews');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Send to HR' }));
-    expect(await within(dialog).findByText('A half day must start and end on the same date')).toBeInTheDocument();
+    await waitFor(() => expect(api.to(`POST ${ME}/leave/preview`).at(-1)?.body).toMatchObject({ endDate: dates.addDays(today, 1), halfDay: null }));
     fireEvent.change(within(dialog).getByLabelText('To'), { target: { value: today } });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Send to HR' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
@@ -233,7 +242,7 @@ describe('Leave, the less common paths', () => {
 
   it('clears the count for dates the wrong way round, and warns when every date is a day off', async () => {
     const start = dates.addDays(today, 2);
-    mockApi(routes({ [`POST ${ME}/leave/preview`]: { days: 0, dates: [], holidays: [{ date: start, name: 'Founders day' }] } }));
+    mockApi(routes({ [`POST ${ME}/leave/preview`]: { days: 0, dates: [], holidays: [{ date: start, name: 'Founders day' }], available: null, after: null, problem: 'Every date you picked is a weekly off or a holiday' } }));
     page();
     const dialog = await openDialog();
     expect(await within(dialog).findByRole('status')).toHaveTextContent(`Every date you picked is a weekly off or a holiday. Holidays inside: Founders day (${formatDate(start)}).`);
@@ -263,5 +272,51 @@ describe('Leave, the less common paths', () => {
     }
     expect(screen.queryByText('Too late.')).not.toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('lets a manager answer a pending request of the team, with a reason to decline', async () => {
+    const trip = record({ summary: 'Trip', employee: 'ravi@acme.com', employeeName: 'Ravi Kumar', leaveType: 'casual', startDate: later, endDate: later, days: 1, status: 'pending' }, { id: 'l2' });
+    const own = record({ ...trip.values, employeeName: '', summary: 'Own trip' }, { id: 'l3' });
+    const answer = { members: [{ name: 'Ravi Kumar', email: 'ravi@acme.com', jobTitle: null }], leave: [trip] };
+    const api = mockApi(routes({ [`GET ${ME}`]: meAnswer({ reports: 1 }), [`GET ${ME}/team`]: { ...answer, leave: [trip, own] }, [`POST ${ME}/team/leave/l2/decision`]: { request: trip }, [`POST ${ME}/team/leave/l3/decision`]: { request: own } }));
+    page();
+    await userEvent.click(await screen.findByRole('tab', { name: /My team/ }));
+    await userEvent.click((await screen.findAllByRole('button', { name: 'Decline' }))[0]!);
+    let dialog = screen.getByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Decline leave' }));
+    expect(await within(dialog).findByText('Say why you decline it')).toBeInTheDocument();
+    await userEvent.type(within(dialog).getByLabelText('Why'), 'Release week');
+    const said = { ...trip, values: { ...trip.values, managerDecision: 'declined', managerBy: 'Asha Rao', managerNote: 'Release week' } };
+    api.set(`GET ${ME}/team`, { ...answer, leave: [said, own] });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Decline leave' }));
+    expect(await screen.findByText('Asha Rao declined it: Release week')).toBeInTheDocument();
+    expect(api.to(`POST ${ME}/team/leave/l2/decision`)[0]?.body).toEqual({ decision: 'declined', note: 'Release week' });
+    expect(screen.getAllByRole('button', { name: 'Decline' })).toHaveLength(1);
+
+    await userEvent.click(screen.getAllByRole('button', { name: 'Approve' })[1]!);
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await userEvent.click(screen.getAllByRole('button', { name: 'Approve' })[1]!);
+    dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('ravi@acme.com');
+    api.set(`GET ${ME}/team`, { ...answer, leave: [{ ...own, values: { ...own.values, managerDecision: 'approved', managerBy: 'Asha Rao' } }] });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Approve leave' }));
+    expect(await screen.findByText('Asha Rao approved it')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+  });
+
+  it('lists what is coming up, soonest first', () => {
+    const r = (id: string, startDate: string, status: string) => record({ startDate, endDate: startDate, status }, { id });
+    const all = [r('a', '2026-12-20', 'approved'), r('b', '2026-12-10', 'pending'), r('c', '2026-12-01', 'approved'), r('d', '2026-12-12', 'rejected')];
+    expect(comingUp(all, '2026-12-05').map((x) => x.id)).toEqual(['b', 'a']);
+  });
+
+  it('waits for the team when its tab is opened first', async () => {
+    mockApi(routes({ [`GET ${ME}`]: meAnswer({ reports: 1 }), [`GET ${ME}/team`]: { members: [], leave: [] } }));
+    const held = holdCalls('/me/team');
+    page();
+    await userEvent.click(await screen.findByRole('tab', { name: 'My team' }));
+    expect(screen.getByRole('progressbar', { name: 'Loading' })).toBeInTheDocument();
+    held.forEach((go) => go());
+    expect(await screen.findByText('Nobody reports to you.')).toBeInTheDocument();
   });
 });

@@ -1,4 +1,5 @@
-//! Code hosting: GitHub, GitLab and Bitbucket. A test proves the token and names the account and what it reaches.
+//! Code hosting (GitHub, GitLab, Bitbucket) and the tools that watch code and servers (SonarQube, SigNoz). A test
+//! proves the token and names the account and what it reaches.
 
 use crate::http::{Ctx, json_or_error};
 use crate::oauth::value_str;
@@ -7,14 +8,63 @@ use serde_json::{Value, json};
 
 #[cfg(test)]
 pub fn supported(id: &str) -> bool {
-    matches!(id, "github" | "gitlab" | "bitbucket")
+    matches!(
+        id,
+        "github" | "gitlab" | "bitbucket" | "sonarqube" | "signoz"
+    )
 }
 
-async fn call(req: reqwest::RequestBuilder) -> Result<Value, String> {
+async fn call(req: crate::http::Req) -> Result<Value, String> {
     json_or_error(req.send().await.map_err(|e| e.to_string())?).await
 }
 
+/// SonarQube and SonarCloud: a wrong token is answered with 200 and `valid: false`.
+async fn sonarqube(ctx: &Ctx, conn: &Conn) -> Result<String, String> {
+    let base = conn.cfg("base_url");
+    let base = base.trim_end_matches('/');
+    let read = |path: &str| {
+        call(
+            ctx.http
+                .get(ctx.url(&format!("{base}{path}")))
+                .bearer_auth(conn.secret("token")),
+        )
+    };
+    let v = read("/api/authentication/validate").await?;
+    if v["valid"] != json!(true) {
+        return Err("SonarQube refused the token.".into());
+    }
+    let mut path = "/api/components/search_projects?ps=1".to_owned();
+    let org = conn.cfg("organization");
+    if !org.is_empty() {
+        let org: String = url::form_urlencoded::byte_serialize(org.as_bytes()).collect();
+        path = format!("{path}&organization={org}");
+    }
+    let all = read(&path).await?;
+    Ok(format!(
+        "The token works; it sees {} projects.",
+        value_str(&all["paging"]["total"])
+    ))
+}
+
+/// SigNoz: the list of alert rules is what any key may read.
+async fn signoz(ctx: &Ctx, conn: &Conn) -> Result<String, String> {
+    let base = conn.cfg("base_url");
+    let v = call(
+        ctx.http
+            .get(ctx.url(&format!("{}/api/v1/rules", base.trim_end_matches('/'))))
+            .header("SIGNOZ-API-KEY", conn.secret("api_key")),
+    )
+    .await?;
+    let rules = v["data"]["rules"].as_array().map_or(0, Vec::len);
+    Ok(format!("The key works; {rules} alert rules."))
+}
+
 pub async fn test(ctx: &Ctx, conn: &mut Conn) -> Result<String, String> {
+    match conn.provider.id.as_str() {
+        "sonarqube" => return sonarqube(ctx, conn).await,
+        "signoz" => return signoz(ctx, conn).await,
+        _ => {}
+    }
     let (id, name, line) = match conn.provider.id.as_str() {
         "github" => {
             let gh = |url: &str| {

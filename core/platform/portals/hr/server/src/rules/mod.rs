@@ -4,7 +4,9 @@
 pub mod employee;
 pub mod input;
 pub mod leave;
+pub mod org;
 pub mod payroll;
+pub mod place;
 
 /// Rupees (as sent and stored) to whole paise, without float drift: 1234.56 is 123 456 paise.
 #[allow(clippy::cast_possible_truncation)]
@@ -18,7 +20,7 @@ pub fn to_rupees(paise: i64) -> f64 {
     paise as f64 / 100.0
 }
 
-/// Today's day key (UTC).
+/// Today's day key in UTC; the desk works by the organization's own day (`store::today`).
 pub fn today() -> String {
     now()[..10].to_owned()
 }

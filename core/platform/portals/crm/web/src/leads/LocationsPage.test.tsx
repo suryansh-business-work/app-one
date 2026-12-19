@@ -1,9 +1,10 @@
-import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
+import { checkForm, mockApi, renderPage } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CRM, definition, member } from '../fixtures.ts';
 import type { LocationList, Place } from './api.ts';
-import { locationErrors, LocationsPage } from './LocationsPage.tsx';
+import { locationsSchema } from '../schemas.ts';
+import { LocationsPage } from './LocationsPage.tsx';
 
 const PATH = `${CRM}/settings/locations`;
 const jobs = { 'GET /api/o/acme/jobs': { items: [], total: 0, page: 1, pageSize: 20 } };
@@ -14,35 +15,30 @@ const textbox = (name: RegExp | string) => screen.getByRole('textbox', { name })
 const numbers = (label: string) => screen.getAllByRole('spinbutton', { name: label });
 const set = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } });
 const cities = () => screen.getByRole('list', { name: 'Cities' });
-/** Reads a toast and closes it, so the next one in the queue shows. */
-async function toast(text: string) {
-  const alert = (await screen.findByText(text)).closest('[role="alert"]') as HTMLElement;
-  fireEvent.click(within(alert).getByRole('button', { name: 'Close' }));
-  await waitFor(() => expect(screen.queryByText(text)).not.toBeInTheDocument());
-}
-
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('locationErrors', () => {
+describe('locationsSchema', () => {
   it('words every problem the way the server does, and reads a city without areas', () => {
-    const bad: Place[] = [
+    const lat = 'Enter a latitude from -90 to 90';
+    const lng = 'Enter a longitude from -180 to 180';
+    const bad = [
       { name: ' ', lat: 0, lng: 0 },
-      { name: 'Pune', lat: 91, lng: 0, areas: [{ name: '', lat: 0, lng: 181 }, { name: 'Baner', lat: 0, lng: 0 }, { name: 'baner ', lat: Number.NaN, lng: 0 }] },
-      { name: 'pune', lat: 0, lng: Number.NaN },
+      { name: 'Pune', lat: 91, lng: 0, areas: [{ name: '', lat: 0, lng: 181 }, { name: 'Baner', lat: 0, lng: 0 }, { name: 'baner ', lat: '', lng: 0 }] },
+      { name: 'pune', lat: 0, lng: '' },
     ];
-    expect(locationErrors(bad)).toEqual({
+    expect(checkForm(locationsSchema, { cities: bad }).errors).toEqual({
       'cities.0.name': 'City name is required',
-      'cities.1.lat': 'Enter a latitude from -90 to 90 and a longitude from -180 to 180',
+      'cities.1.lat': lat,
       'cities.1.areas.0.name': 'Area name is required',
-      'cities.1.areas.0.lat': 'Enter a latitude from -90 to 90 and a longitude from -180 to 180',
+      'cities.1.areas.0.lng': lng,
       'cities.1.areas.2.name': 'This area is already in the city',
-      'cities.1.areas.2.lat': 'Enter a latitude from -90 to 90 and a longitude from -180 to 180',
+      'cities.1.areas.2.lat': lat,
       'cities.2.name': 'This city is already on the list',
-      'cities.2.lat': 'Enter a latitude from -90 to 90 and a longitude from -180 to 180',
+      'cities.2.lng': lng,
     });
-    expect(locationErrors([lucknow, { name: 'Pune', lat: 18.5, lng: 73.8 }])).toEqual({});
+    expect(checkForm(locationsSchema, { cities: [lucknow, { name: 'Pune', lat: 18.5, lng: 73.8 }] }).errors).toEqual({});
   });
 });
 
@@ -109,15 +105,15 @@ describe('Settings › Lead locations', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add city' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save locations' }));
 
-    expect(await screen.findByText('Fix the highlighted cities and areas.')).toBeInTheDocument();
-    expect(screen.getByText('City name is required')).toBeInTheDocument();
+    expect(await screen.findByText('City name is required')).toBeInTheDocument();
     fireEvent.click(within(cities()).getByText('Lucknow'));
-    expect(screen.getByText('This area is already in the city')).toBeInTheDocument();
-    expect(screen.getAllByText('Enter a latitude from -90 to 90 and a longitude from -180 to 180')).toHaveLength(2);
+    expect(screen.getByText('This area is already in the city', { selector: 'p' })).toBeInTheDocument();
+    expect(screen.getByText('Enter a latitude from -90 to 90', { selector: 'p' })).toBeInTheDocument();
+    expect(screen.getByText('Enter a longitude from -180 to 180', { selector: 'p' })).toBeInTheDocument();
     set(textbox(/^City/), 'Pune');
     fireEvent.click(within(cities()).getByText('New city'));
     set(textbox(/^City/), 'pune');
-    expect(screen.getByText('This city is already on the list')).toBeInTheDocument();
+    expect(await screen.findByText('This city is already on the list')).toBeInTheDocument();
     expect(api.to(`PUT ${PATH}`)).toHaveLength(0);
   });
 
@@ -144,21 +140,19 @@ describe('Settings › Lead locations', () => {
     expect(await screen.findByRole('button', { name: 'Saving…' })).toBeDisabled();
     release();
     expect(await screen.findByText('Someone else has this city')).toBeInTheDocument();
-    await toast('Check the list.');
-    expect(screen.getByText('Fix the highlighted cities and areas.')).toBeInTheDocument();
+    expect(screen.getByText('Check the list.')).toBeInTheDocument();
     set(textbox(/^City/), 'Lucknow ');
-    expect(screen.queryByText('Someone else has this city')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText('Someone else has this city')).not.toBeInTheDocument());
 
     api.set(`PUT ${PATH}`, { status: 409, body: { error: 'The list changed. Reload it.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save locations' }));
     await waitFor(() => expect(api.to(`PUT ${PATH}`)).toHaveLength(2));
-    await toast('The list changed. Reload it.');
-    expect(screen.queryByText('Fix the highlighted cities and areas.')).not.toBeInTheDocument();
+    expect(await screen.findByText('The list changed. Reload it.')).toBeInTheDocument();
 
     api.set(`PUT ${PATH}`, () => { throw 'offline'; });
     fireEvent.click(await screen.findByRole('button', { name: 'Save locations' }));
     await waitFor(() => expect(api.to(`PUT ${PATH}`)).toHaveLength(3));
-    expect(await screen.findByText('Saving failed')).toBeInTheDocument();
+    expect(await screen.findByText('Something went wrong')).toBeInTheDocument();
   });
 
   it('retries a failed load, and starts an empty list with a city', async () => {

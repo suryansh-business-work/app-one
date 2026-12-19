@@ -10,7 +10,7 @@ export const FIELDS: Array<{ key: string; label: string; kind: FieldKind; option
   { key: 'company', label: 'Company', kind: 'text' },
   { key: 'city', label: 'City', kind: 'text' },
   { key: 'handle', label: 'Social handle', kind: 'text' },
-  { key: 'origin', label: 'Came from', kind: 'choice', options: [['website', 'Website'], ['crm', 'CRM'], ['social', 'Social'], ['referral', 'Referral'], ['event', 'Event'], ['ads', 'Ads'], ['outreach', 'Outreach'], ['import', 'Import'], ['other', 'Other']] },
+  { key: 'origin', label: 'Came from', kind: 'choice' }, // its options are the organization's contact origins
   { key: 'stage', label: 'Stage', kind: 'choice', options: [['new', 'New'], ['contacted', 'Contacted'], ['replied', 'Replied'], ['qualified', 'Qualified'], ['converted', 'Converted'], ['lost', 'Lost']] },
   { key: 'tags', label: 'Tags', kind: 'list' },
   { key: 'optedOut', label: 'Opted out of', kind: 'list', options: [['marketing', 'Marketing'], ['service', 'Service updates'], ['notification', 'Notifications'], ['support', 'Support']] },

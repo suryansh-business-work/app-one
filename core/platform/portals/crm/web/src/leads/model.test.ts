@@ -1,11 +1,16 @@
-import { record } from '@dashapp/platform-ui/testing';
+import { checkForm, record } from '@dashapp/platform-ui/testing';
 import { describe, expect, it } from 'vitest';
 import type { CustomField } from '../api.ts';
-import { blankContact, blankLead, cleanTags, contactsOf, customErrors, distanceText, errorLabel, isWebUrl, leadErrors, profileOf, toPayload, valuesOf } from './model.ts';
+import type { LeadValues } from './api.ts';
+import { blankContact, blankLead, carryOver, cleanTags, contactsOf, distanceText, errorLabel, formOf, isWebUrl, leadSchema, newLead, profileOf, toPayload, valuesOf } from './model.ts';
 
 const field = (over: Partial<CustomField>): CustomField => ({
-  key: 'seats', label: 'Seats', kind: 'number', options: [], multi: false, placeholder: '', defaultValue: '', hint: '', leadTypes: [], required: false, active: true, ...over,
+  key: 'seats', label: 'Seats', kind: 'number', options: [], optionList: '', multi: false, placeholder: '', defaultValue: '', hint: '', leadTypes: [], required: false, active: true, ...over,
 });
+
+const leadErrors = (v: LeadValues, fields: CustomField[] = []) => checkForm(leadSchema(fields), formOf(v)).errors;
+/** The messages of the dynamic fields only. */
+const customErrors = (fields: CustomField[], customValues: Record<string, unknown>) => Object.fromEntries(Object.entries(leadErrors({ ...blankLead('new'), customValues }, fields)).filter(([key]) => key.startsWith('custom.')));
 
 describe('Lead form rules', () => {
   it('starts a new lead with the first stage, Medium priority and one empty contact', () => {
@@ -49,8 +54,8 @@ describe('Lead form rules', () => {
 
   it('checks dynamic fields of the lead type only', () => {
     const fields = [field({ required: true }), field({ key: 'vibe', label: 'Vibe', kind: 'select', options: [{ value: 'calm', label: 'Calm' }] }), field({ key: 'only', label: 'Only creators', required: true, leadTypes: ['creator'] }), field({ key: 'off', label: 'Off', required: true, active: false })];
-    expect(customErrors(fields, 'business', { vibe: 'loud' })).toEqual({ 'custom.seats': 'Seats is required', 'custom.vibe': 'Pick one of the options' });
-    expect(customErrors(fields, 'business', { seats: 'many', vibe: ['calm'] })).toEqual({ 'custom.seats': 'Enter a number' });
+    expect(customErrors(fields, { vibe: 'loud' })).toEqual({ 'custom.seats': 'Seats is required', 'custom.vibe': 'Pick one of the options' });
+    expect(customErrors(fields, { seats: 'many', vibe: ['calm'] })).toEqual({ 'custom.seats': 'Enter a number' });
   });
 
   it('reads a saved lead, with the old single contact and broken JSON', () => {
@@ -68,7 +73,7 @@ describe('Lead form rules', () => {
 
   it('tidies tags and shows distances and error names', () => {
     expect(cleanTags([' Cafe', 'cafe', '', 'Music'])).toEqual(['cafe', 'music']);
-    expect(toPayload({ ...blankLead(), name: ' Blue ', tags: ['A', 'a'] })).toMatchObject({ name: 'Blue', tags: ['a'] });
+    expect(toPayload(formOf({ ...blankLead(), tags: ['A', 'a'], customValues: { seats: 4 } }))).toMatchObject({ tags: ['a'], customValues: { seats: 4 } });
     expect(isWebUrl('www.blue.in')).toBe(true);
     expect(isWebUrl('blue')).toBe(false);
     expect(distanceText(2.345)).toBe('2.3 km');
@@ -80,5 +85,29 @@ describe('Lead form rules', () => {
     expect(errorLabel('custom.seats')).toBe('seats');
     expect(errorLabel('pipelineStage')).toBe('Status');
     expect(errorLabel('mystery')).toBe('mystery');
+  });
+});
+
+describe('A lead and the stages of its type', () => {
+  const list = (...keys: string[]) => keys.map((key) => ({ key }));
+
+  it('keeps the stage, or takes the nearest earlier one the other list has', () => {
+    const from = list('new', 'contacted', 'meeting', 'won');
+    expect(carryOver(from, list('new', 'won'), 'won')).toBe('won');
+    expect(carryOver(from, list('new', 'contacted', 'won'), 'meeting')).toBe('contacted');
+    expect(carryOver(from, list('intro', 'won'), 'meeting')).toBe('intro');
+    expect(carryOver(from, list('new'), 'odd')).toBe('new');
+    expect(carryOver(from, [], 'meeting')).toBe('meeting');
+  });
+
+  it('starts a new lead with what the organization offers', () => {
+    const option = (value: string) => ({ value, label: value });
+    const stage = (key: string) => ({ key }) as never;
+    const meta = (leadTypes: string[], priorities: string[]) => ({
+      options: { leadTypes: leadTypes.map(option), priorities: priorities.map(option) } as never, stages: [stage('new')], stagesByType: { venue: [stage('spotted')] },
+    });
+    expect(newLead(meta(['venue', 'business'], ['low', 'medium']))).toMatchObject({ leadType: 'business', priority: 'medium', pipelineStage: 'new' });
+    expect(newLead(meta(['venue'], ['hot']))).toMatchObject({ leadType: 'venue', priority: 'hot', pipelineStage: 'spotted' });
+    expect(newLead({ ...meta([], []), stages: [] })).toMatchObject({ leadType: 'business', priority: 'medium', pipelineStage: '' });
   });
 });

@@ -1,14 +1,16 @@
 /**
- * The lead page's Website tab (Duncit's website pages): "Scrape pages" discovers up to N pages of the lead's site
+ * The lead page's Website tab: "Scrape pages" discovers up to N pages of the lead's site
  * (1 to 200, its sitemap first, else the homepage's links, same site only); the table lists each page's URL, title
  * and state; "Fetch content" reads one page and "Fetch all" reads every unfetched page one after another; "View
  * content" shows the text saved for Ask AI; a page can be removed. The lead's location shows on a Google map.
  */
-import { Empty, errorMessage, formatDateTime, FormDialog, Loading, notifyError, notifySuccess, Problem, StatusChip, useApi, useConfirm, usePortal, type Tone } from '@dashapp/platform-ui';
+import {
+  Empty, errorMessage, formatDateTime, FormDialog, FormNumber, Loading, notifyError, notifySuccess, Problem, ScrollBox, StatusChip, type Tone, useApi, useConfirm, usePortal,
+  useSchemaForm,
+} from '@dashapp/platform-ui';
 import DeleteOutline from '@mui/icons-material/DeleteOutlined';
 import DownloadOutlined from '@mui/icons-material/DownloadOutlined';
 import VisibilityOutlined from '@mui/icons-material/VisibilityOutlined';
-import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
@@ -22,10 +24,10 @@ import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
+import { pagesSchema } from '../../schemas.ts';
 import { MapEmbed } from './ProfileTabs.tsx';
 import { deleteWebsitePage, fetchPageContent, scrapeWebsite, websitePagesPath, type WebsitePage, type WebsitePages } from './tabsApi.ts';
 
@@ -35,15 +37,8 @@ const STATE: Record<WebsitePage['status'], { label: string; tone: Tone }> = {
   ERROR: { label: 'Error', tone: 'bad' },
 };
 
-/** Duncit's limit check: a whole number from min to max. */
-export function checkLimit(raw: string, min: number, max: number): string | null {
-  const n = Number(raw);
-  return Number.isInteger(n) && n >= min && n <= max ? null : `Enter a number from ${min} to ${max}.`;
-}
-
 function ScrapeDialog({ limits, onClose, onScrape }: Readonly<{ limits: WebsitePages['limit']; onClose: () => void; onScrape: (limit: number) => Promise<void> }>) {
-  const [value, setValue] = useState(String(limits.initial));
-  const [error, setError] = useState<string | null>(null);
+  const form = useSchemaForm(pagesSchema(limits), { defaultValues: { limit: limits.initial }, onSubmit: ({ limit }) => onScrape(limit) });
   return (
     <FormDialog
       title="Scrape website pages"
@@ -51,16 +46,9 @@ function ScrapeDialog({ limits, onClose, onScrape }: Readonly<{ limits: WebsiteP
       submitLabel="Scrape pages"
       busyLabel="Scraping…"
       onClose={onClose}
-      onSubmit={async () => {
-        const e = checkLimit(value, limits.min, limits.max);
-        setError(e);
-        if (e) return undefined;
-        await onScrape(Number(value));
-        return undefined;
-      }}
+      form={form}
     >
-      <TextField size="small" type="number" label="Max pages to discover" value={value} onChange={(e) => setValue(e.target.value)}
-        error={Boolean(error)} helperText={error ?? `Between ${limits.min} and ${limits.max}.`} slotProps={{ htmlInput: { min: limits.min, max: limits.max } }} />
+      <FormNumber name="limit" label="Max pages to discover" hint={`Between ${limits.min} and ${limits.max}.`} slotProps={{ htmlInput: { min: limits.min, max: limits.max } }} />
     </FormDialog>
   );
 }
@@ -150,7 +138,7 @@ export function WebsiteTab({ leadId, mapQuery }: Readonly<{ leadId: string; mapQ
       )}
       {website && pages.length === 0 && <Empty>No pages saved yet. Click “Scrape pages” to discover the site’s pages.</Empty>}
       {pages.length > 0 && (
-        <Box sx={{ overflowX: 'auto' }}>
+        <ScrollBox label="Website pages">
           <Table size="small" aria-label="Website pages">
             <TableHead>
               <TableRow>
@@ -179,7 +167,7 @@ export function WebsiteTab({ leadId, mapQuery }: Readonly<{ leadId: string; mapQ
               ))}
             </TableBody>
           </Table>
-        </Box>
+        </ScrollBox>
       )}
       {mapQuery && (
         <Stack spacing={1}>

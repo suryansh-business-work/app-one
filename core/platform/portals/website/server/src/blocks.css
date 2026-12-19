@@ -1,0 +1,59 @@
+.cms-section{padding:48px 20px;box-sizing:border-box}
+.cms-inner{max-width:1120px;margin:0 auto}
+.cms-narrow{max-width:720px}
+.cms-full{max-width:none}
+.cms-columns{display:grid;gap:24px;grid-template-columns:repeat(var(--cms-cols,2),minmax(0,1fr))}
+.cms-columns.cms-wide-left{grid-template-columns:minmax(0,2fr) minmax(0,1fr)}
+.cms-columns.cms-wide-right{grid-template-columns:minmax(0,1fr) minmax(0,2fr)}
+.cms-middle{align-items:center}
+.cms-section img,.cms-columns img,.cms-cards img{max-width:100%;height:auto}
+.cms-video{position:relative;aspect-ratio:16/9;background:#000;border-radius:8px;overflow:hidden}
+.cms-video.cms-upright{aspect-ratio:9/16}
+.cms-video iframe,.cms-video video{position:absolute;inset:0;width:100%;height:100%;border:0}
+.cms-cards{list-style:none;margin:0;padding:0;display:grid;gap:24px;grid-template-columns:repeat(var(--cms-cols,3),minmax(0,1fr))}
+.cms-cards.cms-rows{grid-template-columns:minmax(0,1fr)}
+.cms-cards.cms-slider{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:12px}
+.cms-cards.cms-slider>li{flex:0 0 min(280px,80vw);scroll-snap-align:start}
+.cms-card{display:flex;flex-direction:column;border:1px solid rgba(127,127,127,.3);border-radius:8px;overflow:hidden}
+.cms-card>a>img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover}
+.cms-card-text{padding:16px;display:flex;flex-direction:column;gap:8px;align-items:flex-start}
+.cms-card-text>*{margin:0}
+.cms-cards.cms-rows>.cms-card{flex-direction:row}
+.cms-cards.cms-rows>.cms-card>a{flex:0 0 30%}
+.cms-meta{font-size:.875em;opacity:.75}
+.cms-price{font-size:1.25em;font-weight:700}
+.cms-badge{display:inline-block;padding:2px 10px;border-radius:99px;font-size:.8125em;font-weight:600;border:1px solid currentColor}
+.cms-gets{padding-left:1.2em}
+.cms-compare{overflow-x:auto;margin-top:32px}
+.cms-compare table{border-collapse:collapse;width:100%}
+.cms-compare th,.cms-compare td{padding:12px;text-align:left;border-bottom:1px solid rgba(127,127,127,.3)}
+.cms-code{font-family:ui-monospace,monospace;padding:2px 8px;border:1px dashed currentColor;border-radius:4px}
+.cms-tags{list-style:none;margin:0 0 24px;padding:0;display:flex;flex-wrap:wrap;gap:8px}
+.cms-tags a,.cms-tags span{display:inline-block;padding:6px 14px;border:1px solid rgba(127,127,127,.4);border-radius:99px;text-decoration:none;color:inherit}
+.cms-tags a[aria-current]{font-weight:700;border-color:currentColor}
+.cms-pager{display:flex;gap:16px;align-items:center;justify-content:center;margin-top:32px}
+.cms-article{max-width:760px;margin:0 auto}
+.cms-cover{display:block;width:100%;height:auto;border-radius:8px;margin:0 0 24px}
+.cms-lead{font-size:1.2em}
+.cms-body img{max-width:100%;height:auto}
+.cms-facts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 20px;margin:0 0 24px}
+.cms-facts dt{font-weight:600}
+.cms-facts dd{margin:0;overflow-wrap:anywhere}
+.cms-buttons{display:flex;flex-wrap:wrap;gap:12px;margin:24px 0}
+.cms-form{display:grid;gap:16px;max-width:560px}
+.cms-form label{display:grid;gap:6px;font-weight:600}
+.cms-form input,.cms-form textarea{font:inherit;font-weight:400;color:inherit;background:transparent;padding:10px 12px;border:1px solid rgba(127,127,127,.6);border-radius:6px;width:100%;box-sizing:border-box;min-height:44px}
+.cms-form textarea{min-height:120px}
+.cms-form [aria-invalid=true]{border-color:#c62828}
+.cms-form button{justify-self:start;font:inherit;font-weight:600;min-height:44px;padding:0 24px;border:0;border-radius:6px;background:var(--color-primary,#1f2933);color:var(--color-on-primary,#fff);cursor:pointer}
+.cms-form button:focus-visible,.cms-form input:focus-visible,.cms-form textarea:focus-visible{outline:3px solid #2f80ed;outline-offset:2px}
+.cms-form button[disabled]{opacity:.6;cursor:default}
+.cms-error{color:#c62828;font-weight:400;font-size:.875em}
+.cms-trap{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+.cms-form [hidden]{display:none}
+@media (max-width:640px){
+.cms-columns,.cms-columns.cms-wide-left,.cms-columns.cms-wide-right,.cms-cards:not(.cms-slider){grid-template-columns:minmax(0,1fr)}
+.cms-cards.cms-rows>.cms-card{flex-direction:column}
+.cms-hide-phone{display:none}
+}
+@media (min-width:641px){.cms-only-phone{display:none}}

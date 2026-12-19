@@ -3,10 +3,10 @@ import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { FaqSubmissions } from './FaqSubmissions.tsx';
-import { agent, API, M, page } from './fixtures.ts';
+import { definition, agent, API, M, page } from './fixtures.ts';
 
 const asked = record({ question: 'How do refunds work?', email: 'asha@example.com', page: 'pricing', status: 'new' }, { id: 'q1' });
-const render = () => renderPage(<FaqSubmissions title="FAQ submissions" />, { session: agent });
+const render = () => renderPage(<FaqSubmissions title="FAQ submissions" />, { definition, session: agent });
 
 describe('FAQ submissions', () => {
   it('lists new questions', async () => {

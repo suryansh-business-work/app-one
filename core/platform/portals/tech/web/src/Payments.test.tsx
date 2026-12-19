@@ -63,17 +63,21 @@ describe('Payments', () => {
 });
 
 describe('Payments: every state', () => {
-  it('shows the field errors the server gives', async () => {
-    mockApi({
+  it('checks the form, then shows the field errors the server gives', async () => {
+    const api = mockApi({
       [`GET ${TECH}/payments`]: empty,
       [`PUT ${TECH}/payments`]: { status: 422, body: { error: 'Check the form', fields: { keyId: 'Paste the Key Id from Razorpay.' } } },
     });
     renderPage(<Payments title="Payments" />, { session: root, definition });
     await userEvent.click(await screen.findByRole('button', { name: 'Save' }));
+    for (const text of [/^Paste the Key Id from Razorpay →/, /^Paste the Key Secret shown/, /^Set a webhook secret in Razorpay/]) expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(api.to(`PUT ${TECH}/payments`)).toHaveLength(0);
+    await userEvent.type(screen.getByLabelText('Key Id'), 'rzp_test_1');
+    await userEvent.type(screen.getByLabelText('Key Secret'), 'secret-1');
+    await userEvent.type(screen.getByLabelText('Webhook secret'), 'hook-1');
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('Paste the Key Id from Razorpay.')).toBeInTheDocument();
     expect(screen.getByText('Check the form')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
-    expect(screen.queryByText('Check the form')).not.toBeInTheDocument();
   });
 
   it('shows a plain failure without field errors', async () => {

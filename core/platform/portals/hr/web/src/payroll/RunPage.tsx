@@ -1,5 +1,5 @@
 /** One payroll run: its summary and steps, the salaries with their issues, and the actions its status allows. */
-import { Card, FormDialog, KeyValues, StatusChip, check, dates, errorMessage, formatDate, formatDateTime, formatMoney, useApi } from '@dashapp/platform-ui';
+import { Card, KeyValues, StatusChip, dates, errorMessage, formatDate, formatDateTime, formatMoney, OpenRow, ScrollBox, useApi } from '@dashapp/platform-ui';
 import ArrowBack from '@mui/icons-material/ArrowBack';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -11,14 +11,15 @@ import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
+import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { hrApi, hrDelete, hrPost, num, parseJson, text, type Rec, type RunAnswer, type RunEvent } from '../api.ts';
-import { Field, Loaded } from '../common.tsx';
-import { RUN_EVENT, RUN_STATUS, RUN_TONE, label } from '../labels.ts';
+import { Choice, Loaded, someNames } from '../common.tsx';
+import { RUN_EVENT, RUN_STATUS, RUN_TONE, label, picks } from '../labels.ts';
+import { NoteDialog } from '../NoteDialog.tsx';
 import { LineDrawer } from './LineDrawer.tsx';
-import { IssueChips, blockingLines } from './parts.tsx';
-import { returnSchema } from './schemas.ts';
+import { IssueChips, SHOW, blockingLines, matching } from './parts.tsx';
 
 type Props = Readonly<{ org: string; id: string; onBack: () => void }>;
 
@@ -33,13 +34,16 @@ export function RunPage({ org, id, onBack }: Props) {
 }
 
 function RunBody({ org, data, reload, onDeleted }: Readonly<{ org: string; data: RunAnswer; reload: () => void; onDeleted: () => void }>) {
-  const { run, lines } = data;
+  const { run, lines, stale = [] } = data;
   const status = text(run, 'status');
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [returning, setReturning] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
+  const [q, setQ] = useState('');
+  const [show, setShow] = useState('');
   const blocking = blockingLines(lines);
+  const shown = matching(lines, q, show);
   const history = parseJson<RunEvent[]>(run.values.history, []);
   const base = `payroll/runs/${encodeURIComponent(run.id)}`;
 
@@ -67,15 +71,18 @@ function RunBody({ org, data, reload, onDeleted }: Readonly<{ org: string; data:
         <StatusChip label={label(RUN_STATUS, status)} tone={RUN_TONE[status]} />
       </Stack>
       {status === 'approved' && <Alert severity="info">Approved. Release it to pay the salaries and publish the payslips, or send it back to draft to change anything.</Alert>}
-      {status === 'released' && <Alert severity="success">Released: the payslips are on the Employee portal. This run is read-only.</Alert>}
+      {status === 'released' && <Alert severity="success">Released: the payslips are on the Employee portal. {text(run, 'paidAt') ? 'Finance paid every salary.' : 'This run is read-only.'}</Alert>}
       {status === 'draft' && blocking.length > 0 && (
         <Alert severity="warning">{blocking.length} {blocking.length === 1 ? 'salary has' : 'salaries have'} an issue that blocks payment. Fix or hold {blocking.length === 1 ? 'it' : 'them'} before approving.</Alert>
+      )}
+      {stale.length > 0 && (
+        <Alert severity="warning">Pay, leave, targets or bank details changed since this run was worked out, for {someNames(stale, 5)}. Recompute it before approving.</Alert>
       )}
       {problem && <Alert severity="error">{problem}</Alert>}
       <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap' }}>
         {status === 'draft' && <>
           <Button variant="outlined" color="inherit" disabled={busy} onClick={() => void act(() => hrPost(org, `${base}/recompute`))}>Recompute</Button>
-          <Button variant="contained" color="inherit" disabled={busy || blocking.length > 0} onClick={() => void act(() => hrPost(org, `${base}/approve`))}>Approve</Button>
+          <Button variant="contained" color="inherit" disabled={busy || blocking.length > 0 || stale.length > 0} onClick={() => void act(() => hrPost(org, `${base}/approve`))}>Approve</Button>
           <Button variant="outlined" color="error" disabled={busy} onClick={remove}>Delete</Button>
         </>}
         {status === 'approved' && <>
@@ -89,31 +96,42 @@ function RunBody({ org, data, reload, onDeleted }: Readonly<{ org: string; data:
           ['Deductions', formatMoney(num(run, 'deductions'))], ['Net pay', formatMoney(num(run, 'net'))], ['Employer cost', formatMoney(num(run, 'employer'))],
           ['Pay date', text(run, 'payOn') && formatDate(text(run, 'payOn'))], ['Approved by', text(run, 'approvedBy')],
           ['Returned with', text(run, 'returnNote')],
+          ['All paid', [text(run, 'paidAt') && formatDateTime(text(run, 'paidAt')), text(run, 'payReference')].filter(Boolean).join(' · ')],
         ]} />
       </Card>
       <Card title="Salaries">
         <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>Open a salary to see its breakdown, adjust it, hold it or preview its payslip.</Typography>
         {lines.length === 0 ? <Typography color="text.secondary">Nobody is in this run.</Typography> : (
-          <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
-            <Table size="small">
-              <TableHead><TableRow>{['Employee', 'Paid days', 'Unpaid days', 'Gross', 'Deductions', 'Net pay', 'Issues'].map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead>
-              <TableBody>
-                {lines.map((l) => (
-                  <TableRow key={l.id} hover sx={{ cursor: 'pointer' }} onClick={() => setOpen(l.id)}>
-                    <TableCell>
-                      <Typography variant="body2" sx={{ fontWeight: 600 }}>{text(l, 'employeeName')}</Typography>
-                      <Typography variant="caption" color="text.secondary">{text(l, 'employeeCode')}</Typography>
-                    </TableCell>
-                    <TableCell>{num(l, 'payableDays') ?? ''}</TableCell>
-                    <TableCell>{num(l, 'lopDays') ?? ''}</TableCell>
-                    <TableCell>{formatMoney(num(l, 'gross'))}</TableCell>
-                    <TableCell>{formatMoney(num(l, 'deductions'))}</TableCell>
-                    <TableCell>{formatMoney(num(l, 'net'))}</TableCell>
-                    <TableCell><IssueChips line={l} /></TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ mb: 1 }}>
+            <TextField size="small" label="Search by name, code or department" value={q} onChange={(e) => setQ(e.target.value)} sx={{ flexGrow: 1 }} />
+            <Choice label="Show" value={show} onChange={setShow} options={picks(SHOW)} none="Everyone" />
+          </Stack>
+        )}
+        {lines.length > 0 && shown.length === 0 && <Typography color="text.secondary">No salary matches.</Typography>}
+        {shown.length > 0 && (
+          <Paper variant="outlined">
+            <ScrollBox label="Salaries">
+              <Table size="small" aria-label="Salaries">
+                <TableHead><TableRow>{['Employee', 'Department', 'Paid days', 'Unpaid days', 'Gross', 'Deductions', 'Net pay', 'Status'].map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead>
+                <TableBody>
+                  {shown.map((l) => (
+                    <OpenRow key={l.id} onOpen={() => setOpen(l.id)}>
+                      <TableCell>
+                        <Typography variant="body2" sx={{ fontWeight: 600 }}>{text(l, 'employeeName')}</Typography>
+                        <Typography variant="caption" color="text.secondary">{text(l, 'employeeCode')}</Typography>
+                      </TableCell>
+                      <TableCell>{text(l, 'department')}</TableCell>
+                      <TableCell>{num(l, 'payableDays') ?? ''}</TableCell>
+                      <TableCell>{num(l, 'lopDays') ?? ''}</TableCell>
+                      <TableCell>{formatMoney(num(l, 'gross'))}</TableCell>
+                      <TableCell>{formatMoney(num(l, 'deductions'))}</TableCell>
+                      <TableCell>{formatMoney(num(l, 'net'))}</TableCell>
+                      <TableCell><IssueChips line={l} /></TableCell>
+                    </OpenRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </ScrollBox>
           </Paper>
         )}
       </Card>
@@ -136,20 +154,12 @@ function RunBody({ org, data, reload, onDeleted }: Readonly<{ org: string; data:
   );
 }
 
-export function ReturnDialog({ org, run, onClose, onDone }: Readonly<{ org: string; run: Rec; onClose: () => void; onDone: () => void }>) {
-  const [note, setNote] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const save = async () => {
-    const r = check(returnSchema, { note });
-    setErrors(r.errors);
-    if (!r.ok) return;
-    await hrPost(org, `payroll/runs/${encodeURIComponent(run.id)}/return`, r.value);
-    onDone();
-  };
+export function ReturnDialog({ org, run, ...dialog }: Readonly<{ org: string; run: Rec; onClose: () => void; onDone: () => void }>) {
   return (
-    <FormDialog title={`Send payroll for ${dates.formatMonth(text(run, 'month'))} back to draft`} description="It cannot be released until it is approved again."
-      submitLabel="Send back" onClose={onClose} onFieldErrors={setErrors} onSubmit={save}>
-      <Field label="What needs to change" value={note} onChange={setNote} error={errors.note} multiline />
-    </FormDialog>
+    <NoteDialog
+      {...dialog} title={`Send payroll for ${dates.formatMonth(text(run, 'month'))} back to draft`} description="It cannot be released until it is approved again."
+      submitLabel="Send back" label="What needs to change" why="Say what needs to change"
+      send={(note) => hrPost(org, `payroll/runs/${encodeURIComponent(run.id)}/return`, { note })}
+    />
   );
 }

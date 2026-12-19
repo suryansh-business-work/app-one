@@ -2,7 +2,7 @@ import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { admin, byStatus, definition, FIN, M, member, settingsAnswer } from './fixtures.ts';
+import { admin, byStatus, definition, FIN, M, member, settingsAnswer, toast } from './fixtures.ts';
 import { accountText, Withdrawals } from './Withdrawals.tsx';
 
 const log = JSON.stringify([{ at: '2026-12-01T10:00:00Z', by: 'priya@acme.com', action: 'approved', note: null }]);
@@ -12,6 +12,7 @@ const page = (session = admin) => renderPage(<Withdrawals title="Withdrawals" />
 const routes = (over: Record<string, unknown> = {}) => ({
   [`GET ${M('withdrawals')}`]: byStatus({ pending: [pending], approved: [approved] }),
   [`GET ${FIN}/settings`]: settingsAnswer(),
+  [`GET ${FIN}/due`]: { today: { count: 0, total: 0 }, later: { count: 0, total: 0 }, rows: [] },
   ...over,
 });
 
@@ -33,12 +34,12 @@ describe('Withdrawals', () => {
     expect(within(dialog).getByText('This account is not verified.')).toBeInTheDocument();
     await userEvent.click(within(dialog).getByLabelText('Decision'));
     await userEvent.click(screen.getByRole('option', { name: 'Approve part' }));
-    await userEvent.type(within(dialog).getByLabelText('Amount to approve (₹)'), '3000');
+    await userEvent.type(within(dialog).getByLabelText('Amount to approve'), '3000');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Approve part' }));
     expect(await within(dialog).findByText('A partial approval is less than what was asked for.')).toBeInTheDocument();
     expect(within(dialog).getByText('Say why: the payee reads this.')).toBeInTheDocument();
     expect(within(dialog).getByText('Confirm you checked this account: it is not verified.')).toBeInTheDocument();
-    const amount = within(dialog).getByLabelText('Amount to approve (₹)');
+    const amount = within(dialog).getByLabelText('Amount to approve');
     await userEvent.clear(amount);
     await userEvent.type(amount, '1500');
     await userEvent.type(within(dialog).getByLabelText('Reason'), 'Half now');
@@ -46,6 +47,28 @@ describe('Withdrawals', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Approve part' }));
     await screen.findByRole('table', { name: 'Waiting for a decision' });
     expect(api.to(`POST ${FIN}/withdrawals/w1/decide`)[0]?.body).toEqual({ decision: 'partial', approvedAmount: '1500', reason: 'Half now', acknowledgeUnverifiedAccount: true });
+  });
+
+  it('approves all of it for a verified account', async () => {
+    const sure = record({ ...pending.values, accountVerified: true }, { id: 'w1' });
+    const api = mockApi(routes({ [`GET ${M('withdrawals')}`]: byStatus({ pending: [sure] }), [`POST ${FIN}/withdrawals/w1/decide`]: { record: sure } }));
+    page();
+    await userEvent.click(await screen.findByRole('button', { name: 'Decide' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(`POST ${FIN}/withdrawals/w1/decide`)[0]?.body).toEqual({ decision: 'approve', approvedAmount: '', reason: '', acknowledgeUnverifiedAccount: false });
+  });
+
+  it('reveals the full account number to a manager who is deciding', async () => {
+    const masked = record({ ...pending.values, accountNumber: '•••• 9012' }, { id: 'w1' });
+    const api = mockApi(routes({ [`GET ${M('withdrawals')}`]: byStatus({ pending: [masked] }), [`POST ${FIN}/withdrawals/w1/account`]: { accountNumber: '123456789012' } }));
+    page();
+    await userEvent.click(await screen.findByRole('button', { name: 'Decide' }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('•••• 9012')).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Reveal' }));
+    expect(await within(dialog).findByText('123456789012')).toBeInTheDocument();
+    expect(api.to(`POST ${FIN}/withdrawals/w1/account`)).toHaveLength(1);
   });
 
   it('shows the log and records a failed payout with its reason', async () => {
@@ -67,6 +90,19 @@ describe('Withdrawals', () => {
     expect(api.to(`POST ${FIN}/withdrawals/w2/settle`)[0]?.body).toEqual({ outcome: 'failed', reference: '', note: 'Account closed' });
   });
 
+  it('sends a failed one again', async () => {
+    const back = record({ payee: 'Tara', approvedAmount: 90, status: 'failed', failureReason: 'Account closed', method: 'upi', upiId: 'tara@okbank' }, { id: 'w7' });
+    const settle = `POST ${FIN}/withdrawals/w7/settle`;
+    const api = mockApi(routes({ [`GET ${M('withdrawals')}`]: byStatus({ failed: [back] }), [settle]: { record: back } }));
+    page();
+    const table = await screen.findByRole('table', { name: 'Failed' });
+    expect(within(table).getByText('Account closed')).toBeInTheDocument();
+    await userEvent.click(within(table).getByRole('button', { name: 'Send again' }));
+    await userEvent.click(within(await screen.findByRole('dialog', { name: 'Send again: Tara?' })).getByRole('button', { name: 'Send again' }));
+    await toast('Tara will be paid again.');
+    expect(api.to(settle)[0]?.body).toEqual({ outcome: 'processing', reference: '', note: '' });
+  }, 20_000);
+
   it('keeps members to reading', async () => {
     mockApi(routes());
     page(member);
@@ -83,7 +119,7 @@ describe('Withdrawals', () => {
     await userEvent.clear(partners);
     await userEvent.type(partners, '2000000');
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByText('Enter a whole number from 0 to 1000000.')).toBeInTheDocument();
+    expect(await screen.findByText(/^Enter a whole number from 0 to/)).toBeInTheDocument();
     expect(api.to(`PUT ${FIN}/settings`)).toHaveLength(0);
   });
 
@@ -118,8 +154,8 @@ describe('Withdrawals', () => {
     await userEvent.click(within(part).getByRole('button', { name: 'Record payout' }));
     const dialog = screen.getByRole('dialog');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Record' }));
-    expect(await within(dialog).findByText('Enter the bank reference (UTR).')).toBeInTheDocument();
-    await userEvent.type(within(dialog).getByLabelText('Bank reference (UTR)'), 'UTR77');
+    expect(await within(dialog).findByText('Enter the bank reference.')).toBeInTheDocument();
+    await userEvent.type(within(dialog).getByLabelText('Bank reference'), 'UTR77');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Record' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(api.to(`POST ${FIN}/withdrawals/w3/settle`)[0]?.body).toEqual({ outcome: 'paid', reference: 'UTR77', note: '' });

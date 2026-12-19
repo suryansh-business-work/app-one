@@ -43,7 +43,7 @@ export function FieldEditorDialog({ field, builtIn, takenKeys, onSave, onClose }
     <Dialog open onClose={onClose} fullWidth maxWidth="sm" aria-labelledby="field-editor-title">
       <DialogTitle id="field-editor-title">{builtIn ? `${draft.label} options` : field ? `Edit ${field.label}` : 'Add a field'}</DialogTitle>
       <DialogContent dividers>
-        <Stack spacing={1.5}>
+        <Stack spacing={2.5}>
           {!builtIn && (
             <>
               <TextField label="Label" value={draft.label} autoFocus onChange={(event) => set({ label: event.target.value, ...(keyEdited ? {} : { key: keyFrom(event.target.value) }) })} />

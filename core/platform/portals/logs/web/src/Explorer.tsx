@@ -1,11 +1,11 @@
 /**
- * The logs explorer and the error logs: every telemetry log by level, filtered by environment and platform, each one
- * opening on its own page (`?log=<id>`, so it can be linked). Owners and admins can load a logs file; anyone can save
- * the logs shown as one.
+ * The logs explorer and the error logs: every telemetry log by level, searched and filtered by any field, each one
+ * opening on its own page (`?log=<id>`, so it can be linked). New logs say so as they arrive. Owners and admins can
+ * load a logs file and delete logs; anyone can save the logs found as a file.
  */
 import {
-  canManage, CodeBlock, displayValue, errorMessage, formatDateTime, KeyValues, listQuery, LogView, moduleApi, recordApi, request, SectionHeader,
-  StatusChip, useApi, usePortal, withQuery, type Module, type PortalRecord, type RecordPage,
+  canManage, CodeBlock, displayValue, downloadBlob, errorMessage, fetchAllRows, formatDateTime, KeyValues, recordApi, SectionHeader, sectionPath, StatusChip,
+  useApi, useOrgStream, usePortal, withQuery, type ColumnFilter, type DataColumn, type Module, type PortalRecord, type TableQuery,
 } from '@dashapp/platform-ui';
 import ArrowBack from '@mui/icons-material/ArrowBack';
 import Download from '@mui/icons-material/Download';
@@ -14,14 +14,20 @@ import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
+import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import { useRef, useState, type ReactNode } from 'react';
-import { importLogs, openLogId, str, tone } from './api.ts';
-import { batches, buildLogExport, logExportFilename, parseIssueData, parseLogImport } from './logFile.ts';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { importLogs, openLogId, searchLogs, str, tone } from './api.ts';
+import { batches, buildLogExport, logExportFilename, parseIssueData, parseLogImport, type IssueData } from './logFile.ts';
+import { EXPORT_LIMIT, LogsTable } from './LogsTable.tsx';
 
-/** The most logs one export saves. */
-export const EXPORT_LIMIT = 2000;
+const COLUMNS = ['summary', 'level', 'environment', 'app', 'page', 'occurredAt'];
+/** What the app said about the issue, as columns of the error logs. */
+const ISSUE: DataColumn<PortalRecord>[] = ([['kind', 'Kind'], ['code', 'Code'], ['operation', 'Operation']] as Array<[keyof IssueData, string]>).map(([key, header]) => ({
+  field: key, header, sortable: false, filterable: false, value: (log) => parseIssueData(log.values.data)[key] ?? '',
+}));
+const ERROR_COLUMNS = ['summary', 'environment', 'app', 'errorName', 'occurredAt'];
 
 const GROUPS: Array<{ title: string; keys: string[] }> = [
   { title: 'What happened', keys: ['app', 'page', 'component', 'errorName', 'message', 'url', 'host', 'occurredAt'] },
@@ -82,6 +88,7 @@ export function LogPage({ module, id, onBack }: Readonly<{ module: Module; id: s
         <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
           {chip('level')}{chip('environment')}{chip('platform')}
           <Typography variant="body2" color="text.secondary">{formatDateTime(str(v.occurredAt) || record.createdAt)}</Typography>
+          {str(v.group) && <Link variant="body2" href={withQuery(sectionPath(org.slug, 'error-groups'), `error=${str(v.group)}`)}>All errors of this kind</Link>}
         </Stack>
       </Stack>
       {GROUPS.map((g) => <Group key={g.title} title={g.title} items={rows(g.keys)} />)}
@@ -93,16 +100,6 @@ export function LogPage({ module, id, onBack }: Readonly<{ module: Module; id: s
   );
 }
 
-/** Saves a file through the browser. */
-function download(name: string, text: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
 type Props = Readonly<{ title: string; level?: string; description?: string }>;
 
 /** The explorer (every level, as tabs) or one level's slice of it (the error logs). */
@@ -110,11 +107,19 @@ export function LogsExplorer({ title, level, description }: Props) {
   const { org, session, definition } = usePortal();
   const module = definition.modules.find((m) => m.id === 'telemetry')!;
   const [openId, setOpenId] = useState<string | null>(() => openLogId());
-  const [reloadKey, setReloadKey] = useState(0);
+  const [arrived, setArrived] = useState(0);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ severity: 'success' | 'error'; text: string } | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const manager = canManage(session, org);
+  const reload = useRef<(() => void) | null>(null);
+  const query = useRef<TableQuery | null>(null);
+  const pinned = useMemo<ColumnFilter[]>(() => (level ? [{ field: 'level', op: 'eq', value: level }] : []), [level]);
+  useOrgStream({ 'logs.arrived': (data) => setArrived((n) => n + (data as { saved: number }).saved) });
+  const showNew = () => {
+    setArrived(0);
+    reload.current?.();
+  };
 
   const open = (id: string | null) => {
     setLogInAddress(id);
@@ -127,16 +132,15 @@ export function LogsExplorer({ title, level, description }: Props) {
     setBusy(true);
     setNote(null);
     try {
-      const rows: PortalRecord[] = [];
-      for (let page = 1; rows.length < EXPORT_LIMIT; page += 1) {
-        const query = listQuery({ filters: level ? { level } : {}, sort: module.defaultSort, page, pageSize: 100 });
-        const part = await request<RecordPage>(withQuery(moduleApi(org.slug, module.id), query));
-        rows.push(...part.items);
-        if (part.items.length < 100 || rows.length >= part.total) break;
-      }
+      const read = async (q: TableQuery, signal: AbortSignal) => {
+        const found = await searchLogs(org.slug, module.id, q, signal);
+        return { rows: found.items, total: found.total };
+      };
+      const { rows, truncated } = await fetchAllRows(read, query.current!, EXPORT_LIMIT, new AbortController().signal);
       const now = new Date().toISOString();
-      download(logExportFilename(level ?? 'all', now), JSON.stringify(buildLogExport(rows.slice(0, EXPORT_LIMIT), level ?? 'all', now), null, 2));
-      setNote({ severity: 'success', text: rows.length === 0 ? 'There are no logs to save.' : `Saved ${rows.length} logs.` });
+      const shown = query.current!.filters.find((f) => f.field === 'level' && f.op === 'eq')?.value ?? 'all';
+      if (rows.length) downloadBlob(new Blob([JSON.stringify(buildLogExport(rows, shown, now), null, 2)], { type: 'application/json' }), logExportFilename(shown, now));
+      setNote({ severity: 'success', text: rows.length === 0 ? 'There are no logs to save.' : `Saved ${truncated ? 'the first ' : ''}${rows.length} logs.` });
     } catch (e) {
       setNote({ severity: 'error', text: errorMessage(e) });
     } finally {
@@ -161,7 +165,7 @@ export function LogsExplorer({ title, level, description }: Props) {
         skipped += answer.skipped;
       }
       setNote({ severity: 'success', text: `Imported ${created} logs${skipped ? `; ${skipped} were already here` : ''}.` });
-      setReloadKey((k) => k + 1);
+      showNew();
     } catch (e) {
       setNote({ severity: 'error', text: errorMessage(e) });
     } finally {
@@ -170,8 +174,8 @@ export function LogsExplorer({ title, level, description }: Props) {
   };
 
   const actions = (
-    <Stack direction="row" spacing={1}>
-      <Button variant="outlined" startIcon={<Download />} disabled={busy} onClick={() => void exportLogs()}>Export</Button>
+    <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap' }}>
+      <Button variant="outlined" startIcon={<Download />} disabled={busy} onClick={() => void exportLogs()}>Save logs file</Button>
       {manager && (
         <>
           <Button variant="outlined" startIcon={<Upload />} disabled={busy} onClick={() => picker.current?.click()}>Import</Button>
@@ -195,18 +199,15 @@ export function LogsExplorer({ title, level, description }: Props) {
   return (
     <Stack spacing={2}>
       <SectionHeader title={title} description={description ?? module.description} />
+      {arrived > 0 && (
+        <Alert severity="info" action={<Button color="inherit" onClick={showNew}>Show them</Button>}>{arrived === 1 ? '1 new log' : `${arrived} new logs`}</Alert>
+      )}
       {note && <Alert severity={note.severity} onClose={() => setNote(null)}>{note.text}</Alert>}
-      <LogView
-        module={module}
-        pinned={level ? { level } : undefined}
-        tabs={level ? undefined : { field: 'level' }}
-        filters={['environment', 'platform']}
-        columns={['summary', 'level', 'environment', 'platform', 'app', 'page', 'occurredAt']}
-        tone={tone}
-        onOpen={(record) => open(record.id)}
-        actions={actions}
-        reloadKey={reloadKey}
-        empty={level ? 'No error logs. Good.' : 'No logs yet. Apps send them here, or import a logs file.'}
+      <LogsTable
+        module={module} pinned={pinned} tabs={level ? undefined : { field: 'level', all: 'All' }}
+        columns={level ? ERROR_COLUMNS : COLUMNS} extra={level ? ISSUE : undefined}
+        onOpen={(record) => open(record.id)} actions={actions} refetchRef={reload} onQuery={(q) => { query.current = q; }}
+        empty={level ? 'No error logs. Good.' : 'No logs yet. Apps send them with a key, or import a logs file.'}
       />
     </Stack>
   );

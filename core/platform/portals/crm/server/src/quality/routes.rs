@@ -1,5 +1,5 @@
-//! The lead-quality API under `/api/o/{org}/crm/…`: the scoring model (one for every lead; the older
-//! `quality/{leadType}` paths read and write the same one), each lead's quality (details, history, diagnostics,
+//! The lead-quality API under `/api/o/{org}/crm/…`: the scoring models (`quality/model` is the
+//! shared one, `quality/{leadType}` a lead type's own), each lead's quality (details, history, diagnostics,
 //! evidence, recalculate, reverify, preview), search by quality, bulk preview and recalculation, and the analytics.
 //! Members of the organization score and decide evidence; the model and bulk recalculation need an owner or admin.
 
@@ -35,6 +35,7 @@ pub fn router(ext: Arc<Crm>) -> Router<AppState> {
             axum::routing::put(save_draft).delete(discard_draft),
         )
         .route("/o/{org}/crm/quality/{kind}/publish", post(publish))
+        .route("/o/{org}/crm/quality/{kind}/share", post(share))
         .route("/o/{org}/crm/quality/{kind}/changes", get(change_log))
         .route(
             "/o/{org}/crm/quality/{kind}/versions/{version}/draft",
@@ -86,21 +87,9 @@ async fn manager(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<
     Ok(w)
 }
 
-/// `quality/{kind}`: the model's own name, or any lead type (they all share the one model).
-fn check_kind(state: &AppState, kind: &str) -> ApiResult<()> {
-    let known = kind == model::ONE
-        || kind == "model"
-        || state
-            .records
-            .def
-            .module("leads")
-            .and_then(|m| m.field("leadType"))
-            .is_some_and(|f| f.options.iter().any(|o| o.value == kind));
-    if known {
-        Ok(())
-    } else {
-        Err(ApiError::not_found("No such lead type."))
-    }
+/// `quality/{kind}`: `model` for the shared one, or a lead type.
+async fn scope_of(state: &AppState, org: &str, kind: &str) -> ApiResult<Option<String>> {
+    model::scope_of(&state.records, org, Some(kind)).await
 }
 
 // ---- Model ----
@@ -111,9 +100,9 @@ async fn get_model(
     Path((org, kind)): Path<(String, String)>,
 ) -> Res {
     let w = who(&state, &headers, &org).await?;
-    check_kind(&state, &kind)?;
+    let scope = scope_of(&state, &org, &kind).await?;
     Ok(Json(
-        model::settings(&state.records.db, &org, w.manager).await?,
+        model::settings(&state.records, &org, scope.as_deref(), w.manager).await?,
     ))
 }
 
@@ -162,11 +151,12 @@ async fn save_draft(
     Json(b): Json<DraftBody>,
 ) -> Res {
     let w = manager(&state, &headers, &org).await?;
-    check_kind(&state, &kind)?;
+    let scope = scope_of(&state, &org, &kind).await?;
     Ok(Json(
         model::save_draft(
             &state.records.db,
             &org,
+            scope.as_deref(),
             &b.config,
             b.revision,
             &b.change_note,
@@ -183,9 +173,16 @@ async fn discard_draft(
     Path((org, kind)): Path<(String, String)>,
 ) -> Res {
     let w = manager(&state, &headers, &org).await?;
-    check_kind(&state, &kind)?;
+    let scope = scope_of(&state, &org, &kind).await?;
     Ok(Json(
-        model::discard(&state.records.db, &org, &w.email, Via::Manual).await?,
+        model::discard(
+            &state.records.db,
+            &org,
+            scope.as_deref(),
+            &w.email,
+            Via::Manual,
+        )
+        .await?,
     ))
 }
 
@@ -203,14 +200,35 @@ async fn publish(
     body: Option<Json<PublishBody>>,
 ) -> Res {
     let w = manager(&state, &headers, &org).await?;
-    check_kind(&state, &kind)?;
+    let scope = scope_of(&state, &org, &kind).await?;
     let b = body.map(|Json(b)| b).unwrap_or_default();
     Ok(Json(
         model::publish(
             &state.records,
             &org,
+            scope.as_deref(),
             b.revision,
             b.change_note.as_deref(),
+            &w.email,
+            Via::Manual,
+        )
+        .await?,
+    ))
+}
+
+/// A lead type goes back to the shared model.
+async fn share(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((org, kind)): Path<(String, String)>,
+) -> Res {
+    let w = manager(&state, &headers, &org).await?;
+    let scope = scope_of(&state, &org, &kind).await?;
+    Ok(Json(
+        model::share(
+            &state.records,
+            &org,
+            scope.as_deref(),
             &w.email,
             Via::Manual,
         )
@@ -230,21 +248,38 @@ async fn change_log(
     Query(q): Query<LimitQuery>,
 ) -> Res {
     who(&state, &headers, &org).await?;
-    check_kind(&state, &kind)?;
+    let scope = scope_of(&state, &org, &kind).await?;
     Ok(Json(
-        json!({ "events": events::change_log(&state.records.db, &org, q.limit).await? }),
+        json!({ "events": events::change_log(&state.records.db, &org, scope.as_deref(), q.limit).await? }),
     ))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct FromVersionQuery {
+    /// The version is one of the shared model's.
+    shared: bool,
 }
 
 async fn draft_from_version(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((org, kind, version)): Path<(String, String, i64)>,
+    Query(q): Query<FromVersionQuery>,
 ) -> Res {
     let w = manager(&state, &headers, &org).await?;
-    check_kind(&state, &kind)?;
+    let scope = scope_of(&state, &org, &kind).await?;
     Ok(Json(
-        model::draft_from_version(&state.records.db, &org, version, &w.email, Via::Manual).await?,
+        model::draft_from_version(
+            &state.records.db,
+            &org,
+            scope.as_deref(),
+            version,
+            q.shared,
+            &w.email,
+            Via::Manual,
+        )
+        .await?,
     ))
 }
 
@@ -277,6 +312,8 @@ async fn get_analytics(
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 struct PreviewBody {
+    /// Only the leads this type's model scores (and, with `useDraft`, its draft).
+    lead_type: Option<String>,
     limit: Option<usize>,
     use_draft: bool,
 }
@@ -288,8 +325,9 @@ async fn preview_many(
     Json(b): Json<PreviewBody>,
 ) -> Res {
     who(&state, &headers, &org).await?;
+    let scope = model::scope_of(&state.records, &org, b.lead_type.as_deref()).await?;
     Ok(Json(
-        preview::bulk(&state.records, &org, b.limit, b.use_draft).await?,
+        preview::bulk(&state.records, &org, scope.as_deref(), b.limit, b.use_draft).await?,
     ))
 }
 
@@ -393,7 +431,7 @@ async fn recalculate_one(
     let w = who(&state, &headers, &org).await?;
     let b = body.map(|Json(b)| b).unwrap_or_default();
     let l = engine::lead(&state.records, &org, &id).await?;
-    let outside = (b.external || b.deep).then(|| Outside::of(&crm));
+    let outside = Outside::when(b.external || b.deep, &crm, &state.records, &org).await;
     let mut run = Run::new(Trigger::Recalculate, Via::Manual, &w.email);
     run.outside = outside.as_ref();
     run.deep = b.deep;
@@ -443,10 +481,10 @@ pub async fn decide_as(
     via: Via,
 ) -> ApiResult<Value> {
     let l = engine::lead(&state.records, org, id).await?;
-    let (cfg, _) = model::current(&state.records.db, org).await?;
-    let clean = engine::check_decisions(&quality::enabled_items(&cfg), decisions, via)
+    let m = model::current(&state.records.db, org, &engine::lead_type(&l)).await?;
+    let clean = engine::check_decisions(&quality::enabled_items(&m.config), decisions, via)
         .map_err(engine::refuse_problems)?;
-    let outside = external.then(|| Outside::of(crm));
+    let outside = Outside::when(external, crm, &state.records, org).await;
     let mut run = Run::new(Trigger::Evidence, via, by);
     run.decisions = clean;
     run.outside = outside.as_ref();
@@ -567,7 +605,7 @@ async fn run_checks(
 ) -> Res {
     let w = who(&state, &headers, &org).await?;
     let l = engine::lead(&state.records, &org, &id).await?;
-    let outside = Outside::of(&crm);
+    let outside = Outside::of(&crm, &state.records, &org).await;
     let mut run = Run::new(Trigger::Recalculate, Via::Manual, &w.email);
     run.outside = Some(&outside);
     Ok(Json(

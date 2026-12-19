@@ -77,6 +77,16 @@ pub struct LocationsArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LeadFormArgs {
+    /// The groups to change, by id (crm_get_lead_form): `{ "creator": { "every": false, "leadTypes": ["creator"] } }`.
+    /// Groups left out stay as they are.
+    pub groups: super::form::Groups,
+    /// The revision read with crm_get_lead_form; a stale one is refused.
+    pub revision: i64,
+}
+
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct TitlesArgs {
     /// The lead type (crm_get_lead options.leadTypes), or "" for any.
@@ -182,7 +192,31 @@ pub struct JobArgs {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct StagesArgs {
+    /// A lead type, for its own pipeline (or the shared one it uses); leave empty for the shared pipeline.
+    #[serde(default, rename = "leadType")]
+    pub lead_type: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ShareStagesArgs {
+    /// The lead type that goes back to the shared pipeline.
+    #[serde(rename = "leadType")]
+    pub lead_type: String,
+    /// The revision read with its stages.
+    pub revision: i64,
+    /// A stage the shared pipeline does not have → the stage key its leads move to.
+    #[serde(default)]
+    pub reassign: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct SaveStagesArgs {
+    /// The lead type to give (or change) its own pipeline; leave empty for the shared pipeline.
+    #[serde(default, rename = "leadType")]
+    pub lead_type: String,
     /// The whole new list (crm_list_stages shows the current one): name, description, exitCriteria, phase, outcome,
     /// probability, targetDays, tone, and the key of a kept stage.
     pub stages: Value,
@@ -196,6 +230,9 @@ pub struct SaveStagesArgs {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SuggestArgs {
+    /// The lead type the stages are for; leave empty for the shared pipeline.
+    #[serde(default, rename = "leadType")]
+    pub lead_type: String,
     /// What the team wants from the pipeline, at most 600 characters.
     #[serde(default)]
     pub goal: String,
@@ -381,18 +418,28 @@ pub fn tools() -> Vec<McpTool> {
         ),
         McpTool::read(
             "crm_list_stages",
-            "The lead stages in order with how many leads sit in each, and the revision to save with.",
-            |call: ToolCall, _a: NoArgs| async move {
-                settings::list_stages(&call.state.records, &call.org).await
+            "The stages of the shared pipeline, or of one lead type, in order with how many leads sit in each, the revision to save with, and which lead types have their own pipeline.",
+            |call: ToolCall, a: StagesArgs| async move {
+                settings::list_stages(&call.state.records, &call.org, &a.lead_type).await
             },
         ),
         McpTool::write(
             "crm_save_stages",
-            "Replaces the whole pipeline. Show the user the old and new list and where the leads of removed stages go (reassign), and ask first.",
+            "Replaces the whole shared pipeline, or one lead type's own (a first save gives the type its own). Show the user the old and new list and where the leads of removed stages go (reassign), and ask first.",
             |call: ToolCall, a: SaveStagesArgs| async move {
                 let sent = stages::from_value(&a.stages)
                     .ok_or_else(|| ApiError::bad_request("Send the stages as a list."))?;
-                settings::save_stages(&call.state.records, &call.org, &sent, a.revision, &a.reassign, &by(&call)).await
+                let save = settings::StageSave { lead_type: &a.lead_type, revision: a.revision, reassign: &a.reassign };
+                settings::save_stages(&call.state.records, &call.org, &sent, &save, &by(&call)).await
+            },
+        )
+        .confirmed(),
+        McpTool::write(
+            "crm_share_stages",
+            "Removes a lead type's own pipeline, so it uses the shared one again. Show the user both lists and where the leads of the other stages go (reassign), and ask first.",
+            |call: ToolCall, a: ShareStagesArgs| async move {
+                let save = settings::StageSave { lead_type: &a.lead_type, revision: a.revision, reassign: &a.reassign };
+                settings::share_stages(&call.state.records, &call.org, &save, &by(&call)).await
             },
         )
         .confirmed(),
@@ -400,15 +447,44 @@ pub fn tools() -> Vec<McpTool> {
             "crm_suggest_stages",
             "Asks the AI for a pipeline from the team's goal. Nothing is saved; save it with crm_save_stages after the user approves.",
             |call: ToolCall, a: SuggestArgs| async move {
-                settings::suggest_stages(&call.state.records, &call.org, &a.goal, &by(&call)).await
+                settings::suggest_stages(&call.state.records, &call.org, &a.lead_type, &a.goal, &by(&call)).await
             },
         ),
         McpTool::read(
             "crm_list_custom_fields",
-            "The dynamic lead fields in order (key, label, kind, options, required, lead types, active) and the revision.",
+            "The dynamic lead fields in order (key, label, kind, options, the option list they come from, required, lead types, active) and the revision.",
             |call: ToolCall, _a: NoArgs| async move {
-                let (fields, revision) = store::fields_of(&call.state.records.db, &call.org).await?;
+                let (fields, revision) = settings::fields(&call.state.records, &call.org).await?;
                 Ok(json!({ "fields": fields, "revision": revision }))
+            },
+        ),
+        McpTool::read(
+            "crm_get_lead_form",
+            "Which of the lead form's built-in details (platform and handle, reach and collaboration, community, services offered) show for which lead types, and the revision.",
+            |call: ToolCall, _a: NoArgs| async move {
+                super::form::read(&call.state.records, &call.org).await
+            },
+        ),
+        McpTool::read(
+            "crm_lead_choices",
+            "What leads pick from lists (source, lost reason, platform, category, community and collaboration entries, dynamic select fields): the options offered now and how many leads hold each value, the ones no longer offered too.",
+            |call: ToolCall, _: NoArgs| async move {
+                super::choices::view(&call.state.records, &call.org).await
+            },
+        ),
+        McpTool::write(
+            "crm_replace_lead_choice",
+            "Changes one value for another on every lead that has it, e.g. every \"Walk-in\" source to \"Event\", in the background; answers the job. Do it before taking an option away that leads still have. Show the user how many leads change and ask first.",
+            |call: ToolCall, a: super::choices::Move| async move {
+                super::choices::start_replace(&call.state.records, &call.org, a, &by(&call)).await
+            },
+        )
+        .confirmed(),
+        McpTool::write(
+            "crm_save_lead_form",
+            "Sets for which lead types groups of the lead form's built-in details show. A lead that already has something in a group keeps showing it.",
+            |call: ToolCall, a: LeadFormArgs| async move {
+                super::form::save(&call.state.records, &call.org, &a.groups, a.revision, &by(&call)).await
             },
         ),
         McpTool::write(
@@ -451,7 +527,7 @@ pub fn tools() -> Vec<McpTool> {
             "crm_list_locations",
             "Lists the location list leads are placed from (cities with their centre and areas), with its revision. A lead sits on its map-link pin, else its area's centre, else its city's.",
             |call: ToolCall, _a: NoArgs| async move {
-                let (cities, revision) = store::locations_of(&call.state.records.db, &call.org).await?;
+                let (cities, revision) = store::locations_of(&call.state.records, &call.org).await?;
                 Ok(json!({ "cities": cities, "revision": revision }))
             },
         ),
@@ -461,6 +537,24 @@ pub fn tools() -> Vec<McpTool> {
             |call: ToolCall, a: LocationsArgs| async move {
                 let (cities, revision, job) = super::save_locations(&call.state.records, &call.org, &a.cities, a.revision, &by(&call)).await?;
                 Ok(json!({ "cities": cities, "revision": revision, "job": job }))
+            },
+        )
+        .confirmed(),
+        McpTool::read(
+            "crm_get_incoming_mail",
+            "Which connected inboxes make leads of senders the CRM does not know (none unless somebody chose), the inboxes emails have come from, and the revision. Emails of known people always go to their lead's communication log.",
+            |call: ToolCall, _a: NoArgs| async move {
+                super::inbound::view(&call.state.records, &call.org).await
+            },
+        ),
+        McpTool::write(
+            "crm_save_incoming_mail",
+            "Chooses the connected inboxes whose unknown senders become leads; an empty list switches it off. Every new person who writes there is then a lead, so ask first. Owners and admins only.",
+            |call: ToolCall, a: super::inbound::Choice| async move {
+                if call.person.as_ref().is_some_and(|p| !p.manages()) {
+                    return Err(ApiError::forbidden("Only the organization's owners and admins can change CRM settings."));
+                }
+                super::inbound::save(&call.state.records, &call.org, &a, &by(&call)).await
             },
         )
         .confirmed(),

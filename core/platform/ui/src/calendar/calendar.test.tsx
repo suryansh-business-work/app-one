@@ -63,11 +63,11 @@ describe('EventCalendar', () => {
     expect(onRangeChange).toHaveBeenLastCalledWith({ from: new Date(2026, 10, 30), to: new Date(2027, 0, 3, 23, 59, 59, 999) });
     const grid = screen.getByRole('grid', { name: 'December 2026' });
     expect(within(grid).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']);
-    const day = within(grid).getByRole('gridcell', { name: '13 December 2026' });
+    const day = grid.querySelector<HTMLElement>('[data-day="2026-12-13"]')!;
     expect(within(day).getByRole('button', { name: 'Renewal, All day, Due within a day' })).toBeInTheDocument();
     expect(within(day).queryByRole('button', { name: /Send deck/ })).not.toBeInTheDocument();
     expect(within(grid).getByRole('button', { name: 'Old task, 10:00, Done' })).toBeInTheDocument();
-    expect(within(grid).getByRole('gridcell', { name: '3 January 2027' })).toBeInTheDocument();
+    expect(within(within(grid).getAllByRole('row').at(-1)!).getByRole('button', { name: 'Open 3 January' })).toBeInTheDocument();
 
     await userEvent.click(within(day).getByRole('button', { name: 'Call Asha, 09:00, Overdue' }));
     let drawer = screen.getByRole('dialog', { name: 'Call Asha' });

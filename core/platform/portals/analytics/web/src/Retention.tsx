@@ -1,5 +1,4 @@
-import { Card, SectionHeader, usePortal, useApi } from '@dashapp/platform-ui';
-import Box from '@mui/material/Box';
+import { Card, ScrollBox, SectionHeader, usePortal, useApi } from '@dashapp/platform-ui';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
@@ -50,8 +49,8 @@ export function Retention({ title }: Readonly<{ title: string }>) {
               {d.retention.rows.length === 0 ? (
                 <Typography variant="body2" color="text.secondary">Nobody started in this period.</Typography>
               ) : (
-                <Box sx={{ overflowX: 'auto' }}>
-                  <Table size="small">
+                <ScrollBox label="Cohorts">
+                  <Table size="small" aria-label="Cohorts">
                     <TableHead>
                       <TableRow>
                         <TableCell>Cohort</TableCell>
@@ -76,7 +75,7 @@ export function Retention({ title }: Readonly<{ title: string }>) {
                       </TableRow>
                     </TableBody>
                   </Table>
-                </Box>
+                </ScrollBox>
               )}
             </Card>
           </Stack>

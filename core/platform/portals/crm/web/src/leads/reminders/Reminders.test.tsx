@@ -1,4 +1,4 @@
-import { record, mockApi, renderPage } from '@dashapp/platform-ui/testing';
+import { checkForm, mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,7 +6,8 @@ import { CRM, definition, member, pick } from '../../fixtures.ts';
 import { RemindersTab, reminderUrgency } from '../detail/ActivityTabs.tsx';
 import type { CalendarItem, Reminder } from '../detail/tabsApi.ts';
 import { leadPath, Reminders, toEvents, urgency } from '../../Reminders.tsx';
-import { checkReminder, localInput } from './ReminderForm.tsx';
+import { reminderSchema } from '../../schemas.ts';
+import { localInput } from './ReminderForm.tsx';
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -23,7 +24,7 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe('reminder rules', () => {
-  it('colours by urgency and checks the form like Duncit', () => {
+  it('colours by urgency and checks the form', () => {
     const now = Date.parse('2026-12-12T10:00:00Z');
     expect(urgency(record({ status: 'pending', dueAt: '2026-12-12T09:00:00Z' }), now).label).toBe('Overdue');
     expect(urgency(record({ status: 'pending', dueAt: '2026-12-13T09:00:00Z' }), now).label).toBe('Due soon');
@@ -31,8 +32,8 @@ describe('reminder rules', () => {
     expect(urgency(record({ status: 'done' }), now).label).toBe('Done');
     expect(urgency(record({ status: 'pending' }), now).label).toBe('No date');
     expect(reminderUrgency({ status: 'pending', dueAt: '2026-12-11T09:00:00Z' }, now).tone).toBe('bad');
-    expect(checkReminder({ title: ' ', dueAt: '', notes: '' })).toEqual({ title: 'Title is required', dueAt: 'Due date is required' });
-    expect(checkReminder({ title: 'x'.repeat(201), dueAt: 'nope', notes: 'y'.repeat(2001) })).toEqual({
+    expect(checkForm(reminderSchema, { title: ' ', dueAt: '', notes: '' }).errors).toEqual({ title: 'Title is required', dueAt: 'Due date is required' });
+    expect(checkForm(reminderSchema, { title: 'x'.repeat(201), dueAt: 'nope', notes: 'y'.repeat(2001) }).errors).toEqual({
       title: 'Keep the title under 200 characters', dueAt: 'Pick a valid due date & time.', notes: 'Keep the notes under 2000 characters',
     });
     expect(localInput(new Date(2026, 0, 5, 7, 3))).toBe('2026-01-05T07:03');

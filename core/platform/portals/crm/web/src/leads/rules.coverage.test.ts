@@ -1,13 +1,15 @@
-import { mockApi } from '@dashapp/platform-ui/testing';
+import { checkForm, mockApi } from '@dashapp/platform-ui/testing';
 import { describe, expect, it } from 'vitest';
 import type { CustomField } from '../api.ts';
 import { CRM } from '../fixtures.ts';
 import {
   deleteField, deleteLead, leadStatus, reorderFields, saveField, setLeadStatus, suggestStages, tableQuery,
 } from './api.ts';
-import { blankContact, blankLead, errorLabel, leadErrors } from './model.ts';
+import { blankContact, blankLead, errorLabel, formOf, leadSchema } from './model.ts';
 
 const long = (n: number) => 'x'.repeat(n);
+
+const leadErrors = (v: ReturnType<typeof blankLead>) => checkForm(leadSchema(), formOf(v)).errors;
 
 describe('Lead form limits', () => {
   it('refuses text over the server limits', () => {
@@ -66,7 +68,7 @@ describe('Lead form limits', () => {
 });
 
 describe('Leads API calls', () => {
-  const field: CustomField = { key: '', label: 'Seats', kind: 'number', options: [], multi: false, placeholder: '', defaultValue: '', hint: '', leadTypes: [], required: false, active: true };
+  const field: CustomField = { key: '', label: 'Seats', kind: 'number', options: [], optionList: '', multi: false, placeholder: '', defaultValue: '', hint: '', leadTypes: [], required: false, active: true };
 
   it('builds the table query with search and filters', () => {
     const q = new URLSearchParams(tableQuery({ search: ' blue ', page: 2, pageSize: 25, sort: null, filters: [{ field: 'city', op: 'eq', value: 'Pune' } as never] }, null).slice(1));
@@ -91,7 +93,7 @@ describe('Leads API calls', () => {
     expect((await leadStatus('acme', 'l 1')).pipelineStage).toBe('new');
     await setLeadStatus('acme', 'l1', 'lost', 3, 'Too far');
     expect(api.to(`POST ${CRM}/leads/l1/status`)[0]!.body).toEqual({ stage: 'lost', version: 3, lostReason: 'Too far' });
-    expect((await suggestStages('acme', 'More venues')).reason).toBe('ok');
+    expect((await suggestStages('acme', '', 'More venues')).reason).toBe('ok');
     expect((await saveField('acme', field)).revision).toBe(1);
     expect((await saveField('acme', { ...field, key: 'seats' })).revision).toBe(2);
     await deleteField('acme', 'seats');

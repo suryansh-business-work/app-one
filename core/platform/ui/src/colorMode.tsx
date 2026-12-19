@@ -3,16 +3,20 @@
  * `light` or `dark` (absent for System, as core/dashapp/website/public/boot.js reads it), and the cookie
  * `dashapp_theme` on `.dashapp.cloud` carries it across the website and every portal (localStorage is per host).
  * The cookie is read first.
+ *
+ * The density (Comfortable, the default, or Compact for people who want dense tables) is kept the same way, under
+ * `dashapp_density`.
  */
 import CssBaseline from '@mui/material/CssBaseline';
 import { ThemeProvider } from '@mui/material/styles';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { palettes, themes, type Mode } from './theme.ts';
+import { allThemes, palettes, type Density, type Mode } from './theme.ts';
 
 export type ColorChoice = 'system' | Mode;
 
 export const STORAGE_KEY = 'theme';
 export const COOKIE = 'dashapp_theme';
+export const DENSITY_KEY = 'dashapp_density';
 const YEAR = 60 * 60 * 24 * 365;
 const DARK_QUERY = '(prefers-color-scheme: dark)';
 
@@ -41,9 +45,9 @@ export function resolveMode(choice: ColorChoice, prefersDark: boolean): Mode {
 }
 
 /** The cookie that shares `choice`: on `.dashapp.cloud` for its hosts, else this host only. */
-export function choiceCookie(choice: ColorChoice, hostname: string, secure: boolean): string {
+export function choiceCookie(choice: ColorChoice | Density, hostname: string, secure: boolean, name = COOKIE): string {
   const shared = hostname === 'dashapp.cloud' || hostname.endsWith('.dashapp.cloud');
-  return [`${COOKIE}=${choice}`, 'Path=/', `Max-Age=${YEAR}`, 'SameSite=Lax', shared ? 'Domain=.dashapp.cloud' : '', secure ? 'Secure' : '']
+  return [`${name}=${choice}`, 'Path=/', `Max-Age=${YEAR}`, 'SameSite=Lax', shared ? 'Domain=.dashapp.cloud' : '', secure ? 'Secure' : '']
     .filter(Boolean)
     .join('; ');
 }
@@ -56,13 +60,22 @@ function storage(): Storage | null {
   }
 }
 
+/** The value saved under `key` in this host's storage, or null when there is none or the browser blocks it. */
+function stored(key: string): string | null {
+  try {
+    return storage()?.getItem(key) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 function prefersDark(): boolean {
   return typeof window.matchMedia === 'function' && window.matchMedia(DARK_QUERY).matches;
 }
 
 /** The choice saved in this browser. */
 export function storedChoice(): ColorChoice {
-  return readChoice(document.cookie, storage()?.getItem(STORAGE_KEY) ?? null);
+  return readChoice(document.cookie, stored(STORAGE_KEY));
 }
 
 /** Saves `choice` in this host's storage (the website's format) and the shared cookie. */
@@ -77,6 +90,20 @@ export function saveChoice(choice: ColorChoice): void {
   document.cookie = choiceCookie(choice, window.location.hostname, window.location.protocol === 'https:');
 }
 
+/** The density saved in this browser. */
+export function storedDensity(): Density {
+  return (cookieValue(document.cookie, DENSITY_KEY) ?? stored(DENSITY_KEY)) === 'compact' ? 'compact' : 'comfortable';
+}
+
+export function saveDensity(density: Density): void {
+  try {
+    storage()?.setItem(DENSITY_KEY, density);
+  } catch {
+    // storage full or blocked: the cookie still carries the choice
+  }
+  document.cookie = choiceCookie(density, window.location.hostname, window.location.protocol === 'https:', DENSITY_KEY);
+}
+
 /** Marks the page with the mode (data-theme, color-scheme, the browser's theme colour), as the website does. */
 export function applyMode(mode: Mode): void {
   const root = document.documentElement;
@@ -87,17 +114,21 @@ export function applyMode(mode: Mode): void {
   }
 }
 
-type ColorModeValue = { choice: ColorChoice; mode: Mode; setChoice: (choice: ColorChoice) => void };
+type ColorModeValue = {
+  choice: ColorChoice; mode: Mode; setChoice: (choice: ColorChoice) => void;
+  density: Density; setDensity: (density: Density) => void;
+};
 
-const ColorModeContext = createContext<ColorModeValue>({ choice: 'light', mode: 'light', setChoice: () => {} });
+const ColorModeContext = createContext<ColorModeValue>({ choice: 'light', mode: 'light', setChoice: () => {}, density: 'comfortable', setDensity: () => {} });
 
 export function useColorMode(): ColorModeValue {
   return useContext(ColorModeContext);
 }
 
-/** The MUI theme of the saved choice (following the device while it is System), with CssBaseline. */
+/** The MUI theme of the saved choice (following the device while it is System) and density, with CssBaseline. */
 export function ColorModeProvider({ children, initial }: Readonly<{ children: ReactNode; initial?: ColorChoice }>) {
   const [choice, setState] = useState<ColorChoice>(() => initial ?? storedChoice());
+  const [density, setDensityState] = useState<Density>(storedDensity);
   const [dark, setDark] = useState(prefersDark);
   const mode = resolveMode(choice, dark);
 
@@ -116,10 +147,15 @@ export function ColorModeProvider({ children, initial }: Readonly<{ children: Re
     setState(next);
   }, []);
 
-  const value = useMemo(() => ({ choice, mode, setChoice }), [choice, mode, setChoice]);
+  const setDensity = useCallback((next: Density) => {
+    saveDensity(next);
+    setDensityState(next);
+  }, []);
+
+  const value = useMemo(() => ({ choice, mode, setChoice, density, setDensity }), [choice, mode, setChoice, density, setDensity]);
   return (
     <ColorModeContext.Provider value={value}>
-      <ThemeProvider theme={themes[mode]}>
+      <ThemeProvider theme={allThemes[density][mode]}>
         <CssBaseline />
         {children}
       </ThemeProvider>

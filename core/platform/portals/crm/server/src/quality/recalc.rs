@@ -25,6 +25,10 @@ pub struct Params {
     pub trigger: String,
     /// Only these leads (at most 500); empty: every lead.
     pub ids: Vec<String>,
+    /// Only leads of these types; empty: every type.
+    pub types: Vec<String>,
+    /// Not the leads of these types.
+    pub except_types: Vec<String>,
     /// Run the checks that call out (website, maps, social).
     pub external: bool,
     /// Also check email servers live.
@@ -53,6 +57,12 @@ async fn targets(records: &Records, org: &str, p: &Params) -> ApiResult<Vec<Reco
         .collect();
     if !p.ids.is_empty() {
         all.retain(|r| p.ids.contains(&r.id));
+    }
+    if !p.types.is_empty() || !p.except_types.is_empty() {
+        all.retain(|r| {
+            let t = engine::lead_type(r);
+            (p.types.is_empty() || p.types.contains(&t)) && !p.except_types.contains(&t)
+        });
     }
     if p.only_unscored {
         let scored = engine::summaries(&records.db, org).await?;
@@ -136,7 +146,7 @@ async fn step(crm: Arc<Crm>, ctx: JobCtx) -> Result<Step, String> {
         "ai" => Via::Ai,
         _ => Via::System,
     };
-    let outside = (p.external || p.deep).then(|| Outside::of(&crm));
+    let outside = Outside::when(p.external || p.deep, &crm, &ctx.records, &ctx.org).await;
     let mut ok = 0;
     let mut failures: Vec<(String, String)> = Vec::new();
     let mut last = after.clone();

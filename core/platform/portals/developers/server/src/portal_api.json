@@ -1,0 +1,439 @@
+[
+  {
+    "id": "session",
+    "group": "Portal",
+    "method": "GET",
+    "path": "/api/session",
+    "auth": "session",
+    "tryable": true,
+    "title": "Who is signed in",
+    "description": "The signed-in person, this portal, the organizations they may open it in and the other apps. 401 with a sign-in link when not signed in.",
+    "params": [],
+    "sampleResponse": "{\n  \"user\": { \"email\": \"asha@acme.com\", \"name\": \"Asha Rao\", \"admin\": false },\n  \"portal\": { \"id\": \"developers\", \"name\": \"Developers\" },\n  \"orgs\": [{ \"slug\": \"acme\", \"name\": \"Acme Corp\", \"logo\": null, \"role\": \"owner\", \"portals\": [\"developers\"] }]\n}",
+    "scope": null,
+    "safe": false
+  },
+  {
+    "id": "health",
+    "group": "Portal",
+    "method": "GET",
+    "path": "/health",
+    "auth": "none",
+    "tryable": true,
+    "title": "Health",
+    "description": "Whether the portal, its database and its event connection work.",
+    "params": [],
+    "sampleResponse": "{ \"status\": \"ok\", \"database\": \"ok\", \"events\": \"ok\" }",
+    "scope": null,
+    "safe": false
+  },
+  {
+    "id": "summary",
+    "group": "Portal",
+    "method": "GET",
+    "path": "/api/o/{org}/summary",
+    "auth": "session",
+    "tryable": true,
+    "title": "Overview figures",
+    "description": "The KPIs and charts of the overview. Percent values are fractions from 0 to 1.",
+    "params": [
+      {
+        "name": "org",
+        "where": "path",
+        "required": true,
+        "description": "The organization slug (in the address bar after /o/).",
+        "example": ""
+      },
+      {
+        "name": "today",
+        "where": "query",
+        "required": false,
+        "description": "The viewer's date (YYYY-MM-DD), for \"$today\" filters.",
+        "example": ""
+      }
+    ],
+    "sampleResponse": "{ \"kpis\": [{ \"id\": \"active-keys\", \"label\": \"Active API keys\", \"value\": 3, \"format\": \"number\", \"hint\": \"Keys that can call the API now\" }], \"charts\": [] }",
+    "scope": null,
+    "safe": false
+  },
+  {
+    "id": "list",
+    "group": "Records",
+    "method": "GET",
+    "path": "/api/o/{org}/m/{module}",
+    "auth": "session",
+    "tryable": true,
+    "title": "List records",
+    "description": "One page of a module's records, with search, filters (f.<field>=value) and sorting. pageSize is 10, 25, 50 or 100.",
+    "params": [
+      {
+        "name": "org",
+        "where": "path",
+        "required": true,
+        "description": "The organization slug (in the address bar after /o/).",
+        "example": ""
+      },
+      {
+        "name": "module",
+        "where": "path",
+        "required": true,
+        "description": "A module id of the portal, such as integrations.",
+        "example": "integrations"
+      },
+      {
+        "name": "q",
+        "where": "query",
+        "required": false,
+        "description": "Search text, matched against the searchable fields.",
+        "example": ""
+      },
+      {
+        "name": "page",
+        "where": "query",
+        "required": false,
+        "description": "Page number, from 1.",
+        "example": ""
+      },
+      {
+        "name": "pageSize",
+        "where": "query",
+        "required": false,
+        "description": "10, 25, 50 or 100.",
+        "example": ""
+      },
+      {
+        "name": "sort",
+        "where": "query",
+        "required": false,
+        "description": "A field key, createdAt or updatedAt.",
+        "example": ""
+      },
+      {
+        "name": "dir",
+        "where": "query",
+        "required": false,
+        "description": "asc or desc.",
+        "example": ""
+      }
+    ],
+    "sampleResponse": "{ \"items\": [{\n    \"id\": \"4f1c…\",\n    \"values\": { \"name\": \"Accounting\", \"provider\": \"tally\", \"status\": \"connected\" },\n    \"createdAt\": \"2026-12-12T10:00:00Z\", \"updatedAt\": \"2026-12-12T10:00:00Z\",\n    \"createdBy\": \"asha@acme.com\", \"updatedBy\": \"asha@acme.com\",\n    \"version\": 1, \"deletedAt\": null, \"source\": null, \"refs\": {}\n  }], \"total\": 1, \"page\": 1, \"pageSize\": 25 }",
+    "scope": null,
+    "safe": false
+  },
+  {
+    "id": "board",
+    "group": "Records",
+    "method": "GET",
+    "path": "/api/o/{org}/m/{module}/board",
+    "auth": "session",
+    "tryable": true,
+    "title": "Board columns",
+    "description": "Records grouped by the module's board field, at most 50 per column; the last column (\"Other\") holds the rest.",
+    "params": [
+      {
+        "name": "org",
+        "where": "path",
+        "required": true,
+        "description": "The organization slug (in the address bar after /o/).",
+        "example": ""
+      },
+      {
+        "name": "module",
+        "where": "path",
+        "required": true,
+        "description": "A module id of the portal, such as integrations.",
+        "example": "integrations"
+      },
+      {
+        "name": "q",
+        "where": "query",
+        "required": false,
+        "description": "Search text.",
+        "example": ""
+      }
+    ],
+    "sampleResponse": "{ \"columns\": [{ \"value\": \"active\", \"label\": \"Active\", \"total\": 1, \"items\": [] }] }",
+    "scope": null,
+    "safe": false
+  },
+  {
+    "id": "create",
+    "group": "Records",
+    "method": "POST",
+    "path": "/api/o/{org}/m/{module}",
+    "auth": "session",
+    "tryable": true,
+    "title": "Create a record",
+    "description": "Checks every value against its field (required, type, pattern, links, unique sets). 422 names the fields that are wrong.",
+    "params": [
+      {
+        "name": "org",
+        "where": "path",
+        "required": true,
+        "description": "The organization slug (in the address bar after /o/).",
+        "example": ""
+      },
+      {
+        "name": "module",
+        "where": "path",
+        "required": true,
+        "description": "A module id of the portal, such as integrations.",
+        "example": "integrations"
+      },
+      {
+        "name": "values",
+        "where": "body",
+        "required": true,
+        "description": "The record's values by field key (JSON).",
+        "example": "{ \"name\": \"Accounting\", \"provider\": \"tally\", \"status\": \"connected\" }"
+      }
+    ],
+    "sampleResponse": "{\n  \"id\": \"4f1c…\",\n  \"values\": { \"name\": \"Accounting\", \"provider\": \"tally\", \"status\": \"connected\" },\n  \"createdAt\": \"2026-12-12T10:00:00Z\", \"updatedAt\": \"2026-12-12T10:00:00Z\",\n  \"createdBy\": \"asha@acme.com\", \"updatedBy\": \"asha@acme.com\",\n  \"version\": 1, \"deletedAt\": null, \"source\": null, \"refs\": {}\n}",
+    "scope": null,
+    "safe": false
+  },
+  {
+    "id": "read",
+    "group": "Records",
+    "method": "GET",
+    "path": "/api/o/{org}/m/{module}/{id}",
+    "auth": "session",
+    "tryable": true,
+    "title": "Read a record",
+    "description": "One record, with the titles of the records it links to in refs.",
+    "params": [
+      {
+        "name": "org",
+        "where": "path",
+        "required": true,
+        "description": "The organization slug (in the address bar after /o/).",
+        "example": ""
+      },
+      {
+        "name": "module",
+        "where": "path",
+        "required": true,
+        "description": "A module id of the portal, such as integrations.",
+        "example": "integrations"
+      },
+      {
+        "name": "id",
+        "where": "path",
+        "required": true,
+        "description": "The record id (from a list or a create answer).",
+        "example": ""
+      }
+    ],
+    "sampleResponse": "{\n  \"id\": \"4f1c…\",\n  \"values\": { \"name\": \"Accounting\", \"provider\": \"tally\", \"status\": \"connected\" },\n  \"createdAt\": \"2026-12-12T10:00:00Z\", \"updatedAt\": \"2026-12-12T10:00:00Z\",\n  \"createdBy\": \"asha@acme.com\", \"updatedBy\": \"asha@acme.com\",\n  \"version\": 1, \"deletedAt\": null, \"source\": null, \"refs\": {}\n}",
+    "scope": null,
+    "safe": false
+  },
+  {
+    "id": "update",
+    "group": "Records",
+    "method": "PUT",
+    "path": "/api/o/{org}/m/{module}/{id}",
+    "auth": "session",
+    "tryable": true,
+    "title": "Update a record",
+    "description": "Send every value and the version you read. A stale version answers 409 with the current record.",
+    "params": [
+      {
+        "name": "org",
+        "where": "path",
+        "required": true,
+        "description": "The organization slug (in the address bar after /o/).",
+        "example": ""
+      },
+      {
+        "name": "module",
+        "where": "path",
+        "required": true,
+        "description": "A module id of the portal, such as integrations.",
+        "example": "integrations"
+      },
+      {
+        "name": "id",
+        "where": "path",
+        "required": true,
+        "description": "The record id (from a list or a create answer).",
+        "example": ""
+      },
+      {
+        "name": "values",
+        "where": "body",
+        "required": true,
+        "description": "All of the record's values (JSON).",
+        "example": ""
+      },
+      {
+        "name": "version",
+        "where": "body",
+        "required": true,
+        "description": "The version you read.",
+        "example": "1"
+      }
+    ],
+    "sampleResponse": "{\n  \"id\": \"4f1c…\",\n  \"values\": { \"name\": \"Accounting\", \"provider\": \"tally\", \"status\": \"connected\" },\n  \"createdAt\": \"2026-12-12T10:00:00Z\", \"updatedAt\": \"2026-12-12T10:00:00Z\",\n  \"createdBy\": \"asha@acme.com\", \"updatedBy\": \"asha@acme.com\",\n  \"version\": 2, \"deletedAt\": null, \"source\": null, \"refs\": {}\n}",
+    "scope": null,
+    "safe": false
+  },
+  {
+    "id": "delete",
+    "group": "Records",
+    "method": "DELETE",
+    "path": "/api/o/{org}/m/{module}/{id}",
+    "auth": "session",
+    "tryable": true,
+    "title": "Delete a record",
+    "description": "A soft delete: the record can be restored. 204 when done.",
+    "params": [
+      {
+        "name": "org",
+        "where": "path",
+        "required": true,
+        "description": "The organization slug (in the address bar after /o/).",
+        "example": ""
+      },
+      {
+        "name": "module",
+        "where": "path",
+        "required": true,
+        "description": "A module id of the portal, such as integrations.",
+        "example": "integrations"
+      },
+      {
+        "name": "id",
+        "where": "path",
+        "required": true,
+        "description": "The record id (from a list or a create answer).",
+        "example": ""
+      },
+      {
+        "name": "version",
+        "where": "query",
+        "required": false,
+        "description": "The version you read; refused when it changed since.",
+        "example": ""
+      }
+    ],
+    "sampleResponse": "(204 No Content)",
+    "scope": null,
+    "safe": false
+  },
+  {
+    "id": "restore",
+    "group": "Records",
+    "method": "POST",
+    "path": "/api/o/{org}/m/{module}/{id}/restore",
+    "auth": "session",
+    "tryable": true,
+    "title": "Restore a record",
+    "description": "Brings a deleted record back.",
+    "params": [
+      {
+        "name": "org",
+        "where": "path",
+        "required": true,
+        "description": "The organization slug (in the address bar after /o/).",
+        "example": ""
+      },
+      {
+        "name": "module",
+        "where": "path",
+        "required": true,
+        "description": "A module id of the portal, such as integrations.",
+        "example": "integrations"
+      },
+      {
+        "name": "id",
+        "where": "path",
+        "required": true,
+        "description": "The record id (from a list or a create answer).",
+        "example": ""
+      }
+    ],
+    "sampleResponse": "{\n  \"id\": \"4f1c…\",\n  \"values\": { \"name\": \"Accounting\", \"provider\": \"tally\", \"status\": \"connected\" },\n  \"createdAt\": \"2026-12-12T10:00:00Z\", \"updatedAt\": \"2026-12-12T10:00:00Z\",\n  \"createdBy\": \"asha@acme.com\", \"updatedBy\": \"asha@acme.com\",\n  \"version\": 3, \"deletedAt\": null, \"source\": null, \"refs\": {}\n}",
+    "scope": null,
+    "safe": false
+  },
+  {
+    "id": "upload",
+    "group": "Files",
+    "method": "POST",
+    "path": "/api/o/{org}/files",
+    "auth": "session",
+    "tryable": false,
+    "title": "Upload a file",
+    "description": "Multipart, one part named file (at most 25 MB). Then save { \"id\": … } in a file field. The type is read from the file's bytes.",
+    "params": [
+      {
+        "name": "org",
+        "where": "path",
+        "required": true,
+        "description": "The organization slug (in the address bar after /o/).",
+        "example": ""
+      },
+      {
+        "name": "module",
+        "where": "query",
+        "required": false,
+        "description": "The module of the file field, to check its types and size.",
+        "example": ""
+      },
+      {
+        "name": "field",
+        "where": "query",
+        "required": false,
+        "description": "The file field.",
+        "example": ""
+      }
+    ],
+    "sampleResponse": "{ \"id\": \"f81d…\", \"name\": \"contract.pdf\", \"mime\": \"application/pdf\", \"size\": 48213 }",
+    "scope": null,
+    "safe": false
+  },
+  {
+    "id": "download",
+    "group": "Files",
+    "method": "GET",
+    "path": "/api/o/{org}/files/{id}",
+    "auth": "session",
+    "tryable": false,
+    "title": "Download a file",
+    "description": "The stored file. Images and PDFs open in the browser, other types download.",
+    "params": [
+      {
+        "name": "org",
+        "where": "path",
+        "required": true,
+        "description": "The organization slug (in the address bar after /o/).",
+        "example": ""
+      },
+      {
+        "name": "id",
+        "where": "path",
+        "required": true,
+        "description": "The record id (from a list or a create answer).",
+        "example": ""
+      }
+    ],
+    "sampleResponse": "(the file)",
+    "scope": null,
+    "safe": false
+  },
+  {
+    "id": "mcp",
+    "group": "MCP",
+    "method": "POST",
+    "path": "/mcp",
+    "auth": "mcp",
+    "tryable": false,
+    "title": "MCP",
+    "description": "The portal's records as MCP tools (streamable HTTP) for AI assistants. Send Authorization: Bearer <MCP_TOKEN>.",
+    "params": [],
+    "sampleResponse": "{ \"jsonrpc\": \"2.0\", \"id\": 1, \"result\": { \"tools\": [] } }",
+    "scope": null,
+    "safe": false
+  }
+]

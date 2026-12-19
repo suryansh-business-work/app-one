@@ -1,21 +1,20 @@
 import assert from 'node:assert/strict';
-import { createPrivateKey, randomUUID } from 'node:crypto';
+import { createPrivateKey } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import test from 'node:test';
+import { connectTestDb, testDbUri, TEST_KEY } from '../testing.ts';
 
-// A throwaway database on the local MongoDB (npm run db:start); the database tests skip when it is not running.
-process.env.PORTAL_MONGODB_URI ??= `mongodb://127.0.0.1:27017/portal_test_${randomUUID().slice(0, 8)}?replicaSet=rs0&directConnection=true`;
+process.env.PORTAL_MONGODB_URI = testDbUri('access');
 
-const { connectDb, dbStatus, getDb, getClient } = await import('../db.ts');
 const { temporaryPassword, grantAccess, portalsFor, signInUrl } = await import('./access.ts');
 const { renderCredentialsEmail, credentialsText, escapeHtml, credentialsSubject } = await import('./credentialsEmail.ts');
 const { mailConfigured, setSender, sender } = await import('../mailer.ts');
-const { issueAppToken, sessions, users } = await import('../auth.ts');
+const { sessions, users } = await import('../auth.ts');
+const { issueAppToken } = await import('../account/signIn.ts');
 const { createOrg, members } = await import('./tenants.ts');
 const { setSsoKey } = await import('./sso.ts');
 const { verifyPassword } = await import('../password.ts');
 
-const PRIVATE = '-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIAMX1HJTrm16I7I3LRxumyR4tRs9rv8kjp+PY1FZQF58\n-----END PRIVATE KEY-----\n';
 const req = { headers: { 'user-agent': 'DashAppClient/1.0' }, socket: { remoteAddress: '10.0.0.9' } } as unknown as IncomingMessage;
 
 test('temporary passwords are four readable groups from a fair alphabet', () => {
@@ -61,29 +60,11 @@ test('mail is off until a relay is set', () => {
   assert.ok(Array.isArray(portalsFor('acme')));
 });
 
-async function database(): Promise<boolean> {
-  // A quick probe first: connectDb retries forever, which would keep the test process alive without MongoDB.
-  const { MongoClient } = await import('mongodb');
-  const probe = new MongoClient(process.env.PORTAL_MONGODB_URI ?? '', { serverSelectionTimeoutMS: 1500 });
-  try {
-    await probe.db().command({ ping: 1 });
-  } catch {
-    return false;
-  } finally {
-    await probe.close().catch(() => undefined);
-  }
-  connectDb();
-  for (let i = 0; i < 50 && !dbStatus().connected; i++) await new Promise((r) => setTimeout(r, 100));
-  return dbStatus().connected;
-}
-
 test('platform admins give an organization its owner, who gets an account and the details by email', async (t) => {
-  if (!(await database())) return t.skip('MongoDB is not running (npm run db:start)');
-  setSsoKey(createPrivateKey(PRIVATE));
+  if (!(await connectTestDb(t))) return;
+  setSsoKey(createPrivateKey(TEST_KEY));
   t.after(async () => {
     setSsoKey(null);
-    await getDb().dropDatabase();
-    await getClient().close();
   });
   await createOrg({ name: 'Acme', slug: 'acme' }, 'root@dashapp.cloud');
   const sent: Array<{ to: string; subject: string; html: string; text: string }> = [];

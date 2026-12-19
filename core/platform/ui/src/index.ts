@@ -1,24 +1,36 @@
 export { PortalApp, type CustomSections } from './PortalApp.tsx';
-export { ApiError, errorMessage, fileUrl, listQuery, moduleApi, orgApi, recordApi, request, uploadFile, useApi, withQuery } from './api.ts';
+export { ApiError, errorMessage, fileUrl, listQuery, moduleApi, orgApi, recordApi, request, requestFile, uploadFile, useApi, withQuery } from './api.ts';
 export { canManage, sectionPath, usePortal } from './context.ts';
 export * as dates from './dates.ts';
-export { displayValue, formatDate, formatDateTime, formatValue } from './format.ts';
-export { useDebounced } from './hooks.ts';
+export { currencySymbol, displayValue, formatDate, formatDateTime, formatValue, moneyLabel, orgCurrency } from './format.ts';
+// Language (README, "Languages"): `t()` for the texts of a page, and dates and numbers as the organization writes them.
+export { msg, t, tn, uiLanguage, uiLocale, type Translated, type UiLanguage, type Vars } from './i18n/texts.ts';
+export { countryName, dateText, dateTimeText, formatPattern, numberText, relativeText } from './i18n/formats.ts';
+export { offered, useChoices, withSetup, type Choices } from './setup.ts';
+export { useDebounced, useParam } from './hooks.ts';
 export { Card, Empty, formatMoney, KeyValues, Loading, Problem, Stat, StatusChip, type Tone } from './kit/display.tsx';
 export { ChartGrid, SpecChart } from './charts/SpecChart.tsx';
 export { FormDialog, type SubmitResult } from './kit/FormDialog.tsx';
+export { RevealNumber } from './kit/RevealNumber.tsx';
 export { MonthCalendar, type CalendarEvent } from './kit/MonthCalendar.tsx';
 export { canMove, descendants, TreeEditor, type TreeNode } from './kit/TreeEditor.tsx';
 export { check, zodErrors, type Checked } from './kit/validation.ts';
+export { OpenRow } from './kit/OpenRow.tsx';
+export { DownloadButton } from './kit/DownloadButton.tsx';
+export { DayBars, type DayBar } from './kit/DayBars.tsx';
+export { ScrollBox } from './kit/ScrollBox.tsx';
 export { Wizard, type WizardStep } from './kit/Wizard.tsx';
 export { FieldInput } from './records/FieldInput.tsx';
 export { ModuleSection } from './sections/ModuleSection.tsx';
 export { SectionHeader } from './sections/SectionHeader.tsx';
-export { makeTheme, palettes, paletteOf, theme, themes, tokens, type Mode, type Palette } from './theme.ts';
+export { hiddenText, makeTheme, palettes, paletteOf, theme, themes, tokens, type Density, type Mode, type Palette } from './theme.ts';
 export { applyMode, ColorModeProvider, readChoice, resolveMode, useColorMode, type ColorChoice } from './colorMode.tsx';
 export { ThemeToggle } from './shell/ThemeToggle.tsx';
+export { NoticeBell, noticesChanged, useNoticesChanged, type Notice, type NoticeFeed } from './shell/NoticeBell.tsx';
 export type * from './types.ts';
-export { z } from 'zod';
+export { z } from './zod.ts';
+export { rules, y } from './yup.ts';
+export type { AnySchema, InferType } from 'yup';
 export { CodeBlock, LogDetail, LogView, prettyJson, type LogTabs } from './kit/LogView.tsx';
 export { addFlowNode, configureFlowNode, connectFlow, FlowEditor, moveFlowNode, removeFlowNode, type FlowEdge, type FlowExit, type FlowGraph, type FlowIssue, type FlowKind, type FlowNode } from './kit/FlowEditor.tsx';
 export { TrendChart, type TrendSeries } from './kit/TrendChart.tsx';
@@ -56,9 +68,17 @@ export { TAB_PARAM, UrlTabs, useTabParam, type TabItem } from './layout/UrlTabs.
 export { ActionButton, DetailHero, DetailPage, initials, StatTile, type DetailHeroProps, type DetailPageProps } from './layout/DetailPage.tsx';
 export { DetailDrawer, PanelBoundary, PanelSection, ShiftingDrawer, type DetailDrawerProps, type ShiftingDrawerProps } from './layout/SideDrawer.tsx';
 export { clampRect, FloatingWindow, initialRect, useFloatingFrame, type FloatingWindowProps, type FrameMode, type FrameRect } from './layout/FloatingWindow.tsx';
-// Forms.
-export { coversKey, SectionedForm, sectionErrorCount, type FormSection, type SectionedFormProps, type SubmitIntent } from './forms/SectionedForm.tsx';
-export { duplicateRowErrors, RepeatingRows, rowErrorsOf, validateRows, type RepeatingRowsProps, type RowHelpers } from './forms/RepeatingRows.tsx';
+// Forms (README, "Forms"): React Hook Form with a Yup schema.
+export { useWatch } from 'react-hook-form';
+export { useSchemaForm, type AnyForm, type FormErrors, type SchemaForm, type SubmitIntent } from './forms/useSchemaForm.ts';
+export { Form, FormField, FormProblem, FormScope, FormSubmit, useFormField, useFormScope, type FormFieldState } from './forms/Form.tsx';
+export {
+  FormAutocomplete, FormCheckbox, FormCheckboxes, FormColor, FormDate, FormDateTime, FormFile, FormMoney, FormNumber, FormPassword, FormPhone, FormRadio,
+  FormRecordInput, FormSelect, FormStaff, FormSwitch, FormTags, FormText, FormTime, type FormOption, type FormTextProps,
+} from './forms/FormFields.tsx';
+export { recordSchema } from './records/recordSchema.ts';
+export { coversKey, SectionedForm, sectionErrorCount, type FormSection, type SectionedFormProps } from './forms/SectionedForm.tsx';
+export { duplicateRowErrors, FormRows, RepeatingRows, rowErrorsOf, validateRows, type RepeatingRowsProps, type RowHelpers } from './forms/RepeatingRows.tsx';
 export { COUNTRY_DIALS, DEFAULT_DIAL, joinPhone, PhoneInput, phoneKey, splitPhone, type PhoneInputProps } from './forms/PhoneInput.tsx';
 export { StaffPicker, type StaffPickerProps } from './forms/StaffPicker.tsx';
 export {
@@ -86,3 +106,8 @@ export {
   createEmailStatusStore, EMAIL_STATUS_LABEL, EmailStatusBadge, EmailStatusProvider, useEmailStatus, type EmailState, type EmailStatus, type EmailStatusStore,
 } from './email/EmailStatus.tsx';
 export { JobProgressCard, JobsDrawer, jobCounts, jobStats } from './jobs/JobsDrawer.tsx';
+// Deleting many records and the change log (core/platform/README.md).
+export { canUndo, undoBulkDelete, useBulkDelete, whichRecords } from './engine/bulk.ts';
+export { playTour } from './tours/tours.ts';
+export { jobStarted, onRecordsChanged, recordsChanged } from './engine/happened.ts';
+export { ChangeLogButton, ChangeLogDrawer, type FieldChange, type RecordChange } from './records/ChangeLog.tsx';

@@ -2,7 +2,9 @@ import ArrowBack from '@mui/icons-material/ArrowBack';
 import { Alert, Box, Button, Link as MuiLink, Skeleton, Stack, Typography } from '@mui/material';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useApi } from '../api.ts';
+import { CardGrid, Page } from '../components/Page.tsx';
 import { DeleteOrgCard } from '../components/platform/DeleteOrgCard.tsx';
+import { LoginPageCard, SecurityCard } from '../components/platform/LoginPageCard.tsx';
 import { LogoCard } from '../components/platform/LogoCard.tsx';
 import { MembersCard } from '../components/platform/MembersCard.tsx';
 import { OrgSettingsCard } from '../components/platform/OrgSettingsCard.tsx';
@@ -17,39 +19,31 @@ export function OrganizationDetailPage() {
   const { data: org, error, reload } = useApi<OrgDetail>(`/platform/orgs/${encodeURIComponent(slug)}`);
   const { data: catalog } = useApi<Catalog>('/platform/catalog');
 
-  const back = <MuiLink component={Link} to="/organizations" variant="body2" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5 }}><ArrowBack sx={{ fontSize: 16 }} />Organizations</MuiLink>;
+  const back = <MuiLink component={Link} to="/organizations" variant="body2" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, minHeight: 32 }}><ArrowBack sx={{ fontSize: 18 }} />Organizations</MuiLink>;
 
   if (error) {
     return (
-      <Stack spacing={1.5}>
+      <Stack spacing={2.5}>
         {back}
         <Alert severity="error" action={<Button onClick={() => void reload()}>Retry</Button>}>{error}</Alert>
       </Stack>
     );
   }
-  if (!org) return <Stack spacing={1.5}>{back}<Skeleton variant="rounded" height={240} /></Stack>;
+  if (!org) return <Stack spacing={2.5}>{back}<Skeleton variant="rounded" height={240} /></Stack>;
 
   return (
-    <Stack spacing={1.5} sx={{ maxWidth: 1100 }}>
-      {back}
-      <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', minWidth: 0 }}>
-        <OrgLogo name={org.name} logoUrl={org.logoUrl} size={44} />
-        <Box sx={{ minWidth: 0, flexGrow: 1 }}>
-          <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap', rowGap: 0.5 }}>
-            <Typography variant="h4" component="h2" sx={{ wordBreak: 'break-word' }}>{org.name}</Typography>
-            <OrgStatusChip status={org.status} />
-          </Stack>
-          <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
-            <Box component="span" sx={{ fontFamily: monoFont }}>{org.slug}</Box> · updated {formatDateTime(org.updatedAt)}
-          </Typography>
-        </Box>
-      </Stack>
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(0, 1fr) minmax(0, 1fr)' }, gap: 1.5, alignItems: 'start' }}>
+    <Page
+      back={back} title={org.name} icon={<OrgLogo name={org.name} logoUrl={org.logoUrl} size={52} />} badge={<OrgStatusChip status={org.status} />}
+      description={<Typography component="span" variant="body2"><Box component="span" sx={{ fontFamily: monoFont }}>{org.slug}</Box> · updated {formatDateTime(org.updatedAt)}</Typography>}
+    >
+      <CardGrid sx={{ alignItems: 'start' }}>
         <OrgSettingsCard key={org.version} org={org} onSaved={() => void reload()} onReload={() => void reload()} />
         <LogoCard org={org} onChanged={() => void reload()} />
-      </Box>
+      </CardGrid>
+      <LoginPageCard org={org} />
+      <SecurityCard org={org} />
       <MembersCard org={org} catalog={catalog} onChanged={() => void reload()} />
       <DeleteOrgCard org={org} onDeleted={() => void navigate('/organizations', { replace: true })} />
-    </Stack>
+    </Page>
   );
 }

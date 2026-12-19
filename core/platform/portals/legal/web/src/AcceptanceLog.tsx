@@ -3,7 +3,10 @@
  * the wording that was accepted against every wording since, the person's other acceptances and what they still
  * have to accept.
  */
-import { Card, check, FormDialog, formatDateTime, KeyValues, listQuery, LogView, moduleApi, StatusChip, useApi, usePortal, withQuery, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
+import {
+  Card, formatDateTime, FormDialog, FormSelect, FormText, KeyValues, listQuery, LogView, moduleApi, type PortalRecord, type RecordPage, StatusChip, useApi, usePortal,
+  useSchemaForm, withQuery,
+} from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -11,14 +14,13 @@ import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
-import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { api, str, type AcceptanceDetail } from './api.ts';
 import { Empty, Loading, OptionField, Problem, useLabel, useModule } from './common.tsx';
 import { acceptanceSchema } from './schemas.ts';
+import { WordingView } from './wording.tsx';
 
 export function AcceptanceLog({ title }: Readonly<{ title: string }>) {
   const module = useModule('acceptances');
@@ -44,19 +46,18 @@ export function AcceptanceLog({ title }: Readonly<{ title: string }>) {
   );
 }
 
-type Draft = { email: string; name: string; policyIds: string[]; method: string; surface: string; signedName: string; organization: string };
-
 /** Someone accepted policies outside the product (on paper, by email): recorded against each one's current wording. */
 export function AcceptanceForm({ consent = false, onClose, onSaved }: Readonly<{ consent?: boolean; onClose: () => void; onSaved: () => void }>) {
   const { org } = usePortal();
   const filters: Record<string, string> = consent ? { status: 'published', category: 'consent' } : { status: 'published' };
   const published = useApi<RecordPage>(withQuery(moduleApi(org.slug, 'policies'), listQuery({ filters, pageSize: 100 })));
-  const [draft, setDraft] = useState<Draft>({ email: '', name: '', policyIds: [], method: consent ? 'consent' : 'manual', surface: 'portal', signedName: '', organization: '' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const set = (key: keyof Draft) => (e: { target: { value: string } }) => setDraft((d) => ({ ...d, [key]: e.target.value }));
-  const text = (key: keyof Draft, label: string, extra: object = {}) => (
-    <TextField label={label} value={draft[key] as string} onChange={set(key)} error={Boolean(errors[key])} helperText={errors[key]} size="small" fullWidth {...extra} />
-  );
+  const form = useSchemaForm(acceptanceSchema, {
+    defaultValues: { email: '', name: '', policyIds: [], method: consent ? 'consent' : 'manual', surface: 'portal', signedName: '', organization: '' },
+    onSubmit: async (values) => {
+      await api.accept(org.slug, values);
+      onSaved();
+    },
+  });
   const options = published.data?.items ?? [];
 
   return (
@@ -65,35 +66,19 @@ export function AcceptanceForm({ consent = false, onClose, onSaved }: Readonly<{
       description="Recorded against the wording each policy has now."
       submitLabel="Record"
       onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(acceptanceSchema, draft);
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        await api.accept(org.slug, checked.value);
-        onSaved();
-      }}
+      form={form}
     >
-      {text('email', 'Email')}
-      {text('name', 'Name')}
+      <FormText name="email" label="Email" />
+      <FormText name="name" label="Name" />
       {published.error && <Problem error={published.error} retry={published.reload} />}
-      <TextField
-        select label={consent ? 'Consent forms' : 'Policies'} size="small" fullWidth value={draft.policyIds}
-        slotProps={{ select: { multiple: true } }}
-        onChange={(e) => {
-          // A multiple select always hands over the list of ids, browser autofill included.
-          const ids = e.target.value as unknown as string[];
-          setDraft((d) => ({ ...d, policyIds: ids }));
-        }}
-        error={Boolean(errors.policyIds)}
-        helperText={errors.policyIds ?? (published.data && options.length === 0 ? 'Nothing is published yet.' : undefined)}
-      >
-        {options.map((p) => <MenuItem key={p.id} value={p.id}>{str(p.values.title)}</MenuItem>)}
-      </TextField>
-      {!consent && <OptionField module="acceptances" field="method" value={draft.method} onChange={(v) => setDraft((d) => ({ ...d, method: v }))} />}
-      <OptionField module="acceptances" field="surface" value={draft.surface} onChange={(v) => setDraft((d) => ({ ...d, surface: v }))} />
-      {(consent || draft.method === 'consent') && text('signedName', 'Signed as', { helperText: errors.signedName ?? 'The name the consent was signed with.' })}
-      {text('organization', 'Organization')}
+      <FormSelect
+        name="policyIds" label={consent ? 'Consent forms' : 'Policies'} slotProps={{ select: { multiple: true } }}
+        options={options.map((p) => ({ value: p.id, label: str(p.values.title) }))} hint={published.data && options.length === 0 ? 'Nothing is published yet.' : undefined}
+      />
+      {!consent && <OptionField module="acceptances" field="method" />}
+      <OptionField module="acceptances" field="surface" />
+      {form.watch('method') === 'consent' && <FormText name="signedName" label="Signed as" hint="The name the consent was signed with." />}
+      <FormText name="organization" label="Organization" />
     </FormDialog>
   );
 }
@@ -120,11 +105,12 @@ export function AcceptanceDetailDialog({ acceptance, onClose }: Readonly<{ accep
               ['Signed as', str(a.values.signedName) || '—'],
               ['Organization', str(a.values.organization) || '—'],
               ['Policy number', str(a.values.policyNo) || '—'],
-              ['Wording fingerprint', <Box key="h" component="span" sx={{ fontFamily: 'monospace', fontSize: 12 }}>{str(a.values.contentHash).slice(0, 16) || '—'}</Box>],
+              ['Wording fingerprint', <Box key="h" component="span" sx={{ fontFamily: 'monospace', fontSize: '0.8125rem' }}>{str(a.values.contentHash).slice(0, 16) || '—'}</Box>],
             ]}
           />
           {detail.loading && !d && <Loading />}
           {detail.error && <Problem error={detail.error} retry={detail.reload} />}
+          {str(a.values.accountDeletedAt) && <Alert severity="info">This person deleted their account on {formatDateTime(str(a.values.accountDeletedAt))}. What they accepted is kept as evidence.</Alert>}
           {d && !d.policy && <Alert severity="warning">This policy has been deleted.</Alert>}
           {d?.policy && (
             d.acceptedVersion
@@ -135,7 +121,7 @@ export function AcceptanceDetailDialog({ acceptance, onClose }: Readonly<{ accep
           )}
           {d?.acceptedVersion && (
             <Card title={`Accepted wording (version ${d.acceptedVersion.versionNo})`}>
-              <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', maxHeight: 220, overflow: 'auto' }}>{d.acceptedVersion.content || '—'}</Typography>
+              <Box tabIndex={0} role="group" aria-label="Wording accepted" sx={{ maxHeight: 220, overflow: 'auto' }}><WordingView content={d.acceptedVersion.content} empty="—" /></Box>
             </Card>
           )}
           {d && d.policyHistory.length > 0 && (
@@ -153,6 +139,16 @@ export function AcceptanceDetailDialog({ acceptance, onClose }: Readonly<{ accep
               {d.outstanding.length === 0
                 ? <Empty>Nothing: every published policy is accepted in its current wording.</Empty>
                 : d.outstanding.map((p) => <Typography key={p.id} variant="body2">{str(p.values.title)}</Typography>)}
+            </Card>
+          )}
+          {d && (
+            <Card title={`Others who accepted this wording (${d.sameWordingCount})`}>
+              {d.sameWording.length === 0
+                ? <Empty>Nobody else has accepted this wording.</Empty>
+                : d.sameWording.map((p) => (
+                  <Typography key={p.id} variant="body2" sx={{ overflowWrap: 'anywhere' }}>{[str(p.values.name), str(p.values.email), formatDateTime(str(p.values.acceptedAt))].filter(Boolean).join(' · ')}</Typography>
+                ))}
+              {d.sameWordingCount > d.sameWording.length && <Typography variant="caption" color="text.secondary">The latest {d.sameWording.length} are shown.</Typography>}
             </Card>
           )}
           {d && (

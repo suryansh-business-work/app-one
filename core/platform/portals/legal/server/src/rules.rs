@@ -3,6 +3,7 @@
 //! and appeals, and the version history of a policy. Every message is the one a person reads.
 
 use portal_engine::calendar::add_days;
+use portal_engine::mcp::schemars;
 use portal_engine::values::{FieldErrors, is_date};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -20,32 +21,22 @@ pub const RESOLUTION_MAX: usize = 5000;
 /// How many other acceptances of the same person the acceptance detail shows.
 pub const PERSON_ACCEPTANCES: usize = 50;
 
-pub const DOCUMENT_CATEGORIES: &[&str] = &[
-    "business",
-    "website",
-    "employment",
-    "finance",
-    "ip",
-    "community",
-    "compliance",
-    "internal",
-    "other",
-];
-pub const POLICY_CATEGORIES: &[&str] = &[
-    "privacy",
-    "terms",
-    "cookies",
-    "acceptable-use",
-    "payments",
-    "refunds",
-    "community",
-    "partners",
-    "data",
-    "security",
-    "compliance",
-    "consent",
-    "other",
-];
+/// `(value, label)` choices of a field, as the organization has them (`Records::choices`).
+pub type Choices = [(String, String)];
+
+fn has(choices: &Choices, value: &str) -> bool {
+    choices.iter().any(|(v, _)| v == value)
+}
+
+/// The category sent when the organization has it, else "other".
+fn category_of(value: Option<&String>, categories: &Choices) -> String {
+    value
+        .map(|v| v.trim())
+        .filter(|v| has(categories, v))
+        .unwrap_or("other")
+        .to_owned()
+}
+
 pub const POLICY_STATUSES: &[&str] = &["draft", "in-review", "published", "retired"];
 pub const CONTRACT_STATUSES: &[&str] = &[
     "draft",
@@ -55,15 +46,6 @@ pub const CONTRACT_STATUSES: &[&str] = &[
     "expired",
     "terminated",
     "archived",
-];
-pub const CONTRACT_TYPES: &[&str] = &[
-    "customer",
-    "vendor",
-    "nda",
-    "employment",
-    "partnership",
-    "lease",
-    "other",
 ];
 pub const GRIEVANCE_STATUSES: &[&str] = &["received", "in-review", "resolved", "rejected"];
 pub const GRIEVANCE_CHANNELS: &[&str] = &["app", "website", "portal", "email"];
@@ -223,7 +205,8 @@ fn one_of(value: Option<&String>, options: &[&str]) -> Option<String> {
 
 // ---- Documents ----
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "portal_engine::mcp::schemars")]
 #[serde(rename_all = "camelCase")]
 pub struct DocumentInput {
     pub title: Option<String>,
@@ -237,7 +220,10 @@ pub struct DocumentInput {
 pub const DESCRIPTION_MAX: usize = 1000;
 
 /// A new document's values: a name and a type are required; an unknown category files it under "other".
-pub fn check_new_document(input: &DocumentInput) -> Result<Map<String, Value>, FieldErrors> {
+pub fn check_new_document(
+    input: &DocumentInput,
+    categories: &Choices,
+) -> Result<Map<String, Value>, FieldErrors> {
     let mut e = FieldErrors::new();
     let title = trimmed(input.title.as_ref());
     let kind = trimmed(input.document_type.as_ref());
@@ -261,10 +247,7 @@ pub fn check_new_document(input: &DocumentInput) -> Result<Map<String, Value>, F
         ("documentType".into(), json!(kind)),
         (
             "category".into(),
-            json!(
-                one_of(input.category.as_ref(), DOCUMENT_CATEGORIES)
-                    .unwrap_or_else(|| "other".into())
-            ),
+            json!(category_of(input.category.as_ref(), categories)),
         ),
         ("description".into(), json!(description)),
         (
@@ -275,7 +258,10 @@ pub fn check_new_document(input: &DocumentInput) -> Result<Map<String, Value>, F
 }
 
 /// An edit's changes: only the fields sent; a blank name is refused before anything is written.
-pub fn check_document_edit(input: &DocumentInput) -> Result<Map<String, Value>, FieldErrors> {
+pub fn check_document_edit(
+    input: &DocumentInput,
+    categories: &Choices,
+) -> Result<Map<String, Value>, FieldErrors> {
     let mut e = FieldErrors::new();
     let mut out = Map::new();
     if let Some(t) = &input.title {
@@ -296,10 +282,7 @@ pub fn check_document_edit(input: &DocumentInput) -> Result<Map<String, Value>, 
     if input.category.is_some() {
         out.insert(
             "category".into(),
-            json!(
-                one_of(input.category.as_ref(), DOCUMENT_CATEGORIES)
-                    .unwrap_or_else(|| "other".into())
-            ),
+            json!(category_of(input.category.as_ref(), categories)),
         );
     }
     if let Some(d) = &input.description {
@@ -342,7 +325,8 @@ pub fn clone_values(values: &Map<String, Value>) -> Map<String, Value> {
 
 // ---- Contracts ----
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "portal_engine::mcp::schemars")]
 #[serde(rename_all = "camelCase")]
 pub struct ContractInput {
     pub title: Option<String>,
@@ -358,6 +342,8 @@ pub struct ContractInput {
     pub description: Option<String>,
     pub content: Option<String>,
     pub document_url: Option<String>,
+    /// Who is emailed before the contract ends.
+    pub owner_email: Option<String>,
     pub version: Option<i64>,
 }
 
@@ -365,6 +351,7 @@ pub struct ContractInput {
 pub fn check_contract(
     input: &ContractInput,
     creating: bool,
+    types: &Choices,
 ) -> Result<Map<String, Value>, FieldErrors> {
     let mut e = FieldErrors::new();
     let mut out = Map::new();
@@ -402,7 +389,7 @@ pub fn check_contract(
         None => {}
     }
     match &input.kind {
-        Some(k) if !CONTRACT_TYPES.contains(&k.as_str()) => {
+        Some(k) if !has(types, k) => {
             e.insert("type".into(), "Unknown contract type".into());
         }
         Some(k) => {
@@ -448,6 +435,13 @@ pub fn check_contract(
             out.insert(key.into(), json!(v.trim()));
         }
     }
+    if let Some(v) = &input.owner_email {
+        let v = v.trim().to_lowercase();
+        if !v.is_empty() && !is_grievance_email(&v) {
+            e.insert("ownerEmail".into(), "Enter a valid email address".into());
+        }
+        out.insert("ownerEmail".into(), json!(v));
+    }
     if let Some(c) = &input.content {
         out.insert("content".into(), json!(c));
     }
@@ -457,9 +451,14 @@ pub fn check_contract(
     if e.is_empty() { Ok(out) } else { Err(e) }
 }
 
+/// A contract still being agreed on.
+pub fn is_pending(status: &str) -> bool {
+    matches!(status, "draft" | "in-review" | "sent-for-signature")
+}
+
 /// A signed contract is in force, so it stops being a draft; an archived or expired one keeps its status.
 pub fn status_after_signing(status: &str) -> &str {
-    if status == "draft" { "active" } else { status }
+    if is_pending(status) { "active" } else { status }
 }
 
 // ---- Signing (documents and contracts alike) ----
@@ -581,7 +580,8 @@ pub fn apply_signature(
 
 // ---- Policies ----
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "portal_engine::mcp::schemars")]
 #[serde(rename_all = "camelCase")]
 pub struct PolicyInput {
     pub title: Option<String>,
@@ -608,6 +608,7 @@ pub struct PolicyInput {
 pub fn check_policy(
     input: &PolicyInput,
     creating: bool,
+    categories: &Choices,
 ) -> Result<Map<String, Value>, FieldErrors> {
     let mut e = FieldErrors::new();
     let mut out = Map::new();
@@ -640,7 +641,7 @@ pub fn check_policy(
         e.insert("slug".into(), SLUG_MESSAGE.into());
     }
     match &input.category {
-        Some(c) if POLICY_CATEGORIES.contains(&c.as_str()) => {
+        Some(c) if has(categories, c) => {
             out.insert("category".into(), json!(c));
         }
         Some(_) => {
@@ -777,7 +778,8 @@ pub fn recipients(rows: &[(String, String)]) -> Vec<(String, String)> {
 
 // ---- Acceptances ----
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "portal_engine::mcp::schemars")]
 #[serde(rename_all = "camelCase")]
 pub struct AcceptanceInput {
     pub email: Option<String>,
@@ -869,7 +871,7 @@ pub fn check_consent(title: &str, content: &str) -> FieldErrors {
             "Title must be 160 characters or fewer".into(),
         );
     }
-    let length = chars(content.trim());
+    let length = chars(crate::html::plain(content).trim());
     if length == 0 {
         e.insert("content".into(), "Consent text is required".into());
     } else if length < CONSENT_CONTENT_MIN {
@@ -883,7 +885,8 @@ pub fn check_consent(title: &str, content: &str) -> FieldErrors {
 
 // ---- Grievances ----
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "portal_engine::mcp::schemars")]
 #[serde(rename_all = "camelCase")]
 pub struct GrievanceInput {
     pub name: Option<String>,
@@ -1033,7 +1036,8 @@ pub fn check_officer(input: &OfficerInput) -> Result<Map<String, Value>, FieldEr
 
 // ---- Appeals ----
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "portal_engine::mcp::schemars")]
 #[serde(rename_all = "camelCase")]
 pub struct AppealInput {
     pub subject: Option<String>,
@@ -1045,6 +1049,8 @@ pub struct AppealInput {
     pub points: Option<f64>,
     pub remark: Option<String>,
     pub action_date: Option<String>,
+    /// The MCP tool calls it `appealReason`: `reason` is the engine's own argument.
+    #[schemars(skip)]
     pub reason: Option<String>,
     pub message: Option<String>,
 }
@@ -1150,6 +1156,13 @@ pub fn check_decision(
 mod tests {
     use super::*;
 
+    fn list(values: &[&str]) -> Vec<(String, String)> {
+        values
+            .iter()
+            .map(|v| ((*v).to_owned(), (*v).to_owned()))
+            .collect()
+    }
+
     fn wording(id: &str, created: &str, content: &str) -> Wording {
         Wording {
             id: id.into(),
@@ -1220,38 +1233,53 @@ mod tests {
 
     #[test]
     fn a_document_needs_a_name_and_a_type() {
-        let e = check_new_document(&DocumentInput {
-            title: Some("  ".into()),
-            ..Default::default()
-        })
+        let e = check_new_document(
+            &DocumentInput {
+                title: Some("  ".into()),
+                ..Default::default()
+            },
+            &list(&["website", "other"]),
+        )
         .unwrap_err();
         assert_eq!(e["title"], "Document name is required");
-        let e = check_new_document(&DocumentInput {
-            title: Some("NDA".into()),
-            document_type: Some(String::new()),
-            ..Default::default()
-        })
+        let e = check_new_document(
+            &DocumentInput {
+                title: Some("NDA".into()),
+                document_type: Some(String::new()),
+                ..Default::default()
+            },
+            &list(&["website", "other"]),
+        )
         .unwrap_err();
         assert_eq!(e["documentType"], "Document type is required");
-        let ok = check_new_document(&DocumentInput {
-            title: Some(" Mutual NDA ".into()),
-            document_type: Some("Non-Disclosure Agreement (NDA)".into()),
-            category: Some("nope".into()),
-            ..Default::default()
-        })
+        let ok = check_new_document(
+            &DocumentInput {
+                title: Some(" Mutual NDA ".into()),
+                document_type: Some("Non-Disclosure Agreement (NDA)".into()),
+                category: Some("nope".into()),
+                ..Default::default()
+            },
+            &list(&["website", "other"]),
+        )
         .unwrap();
         assert_eq!(ok["title"], "Mutual NDA");
         assert_eq!(ok["category"], "other");
-        let e = check_document_edit(&DocumentInput {
-            title: Some(" ".into()),
-            ..Default::default()
-        })
+        let e = check_document_edit(
+            &DocumentInput {
+                title: Some(" ".into()),
+                ..Default::default()
+            },
+            &list(&["website", "other"]),
+        )
         .unwrap_err();
         assert_eq!(e["title"], "Title is required");
-        let edit = check_document_edit(&DocumentInput {
-            content: Some("New words".into()),
-            ..Default::default()
-        })
+        let edit = check_document_edit(
+            &DocumentInput {
+                content: Some("New words".into()),
+                ..Default::default()
+            },
+            &list(&["website", "other"]),
+        )
         .unwrap();
         assert_eq!(edit.len(), 1);
     }
@@ -1274,7 +1302,12 @@ mod tests {
 
     #[test]
     fn contracts_check_their_status_and_dates() {
-        let e = check_contract(&ContractInput::default(), true).unwrap_err();
+        let e = check_contract(
+            &ContractInput::default(),
+            true,
+            &list(&["nda", "vendor", "customer", "other"]),
+        )
+        .unwrap_err();
         assert_eq!(e["title"], "Title is required");
         let e = check_contract(
             &ContractInput {
@@ -1284,6 +1317,7 @@ mod tests {
                 ..Default::default()
             },
             true,
+            &list(&["nda", "vendor", "customer", "other"]),
         )
         .unwrap_err();
         assert_eq!(e["status"], "Unknown contract status");
@@ -1294,6 +1328,7 @@ mod tests {
                 ..Default::default()
             },
             true,
+            &list(&["nda", "vendor", "customer", "other"]),
         )
         .unwrap();
         assert_eq!(ok["status"], "draft");
@@ -1304,10 +1339,12 @@ mod tests {
                 ..Default::default()
             },
             false,
+            &list(&["nda", "vendor", "customer", "other"]),
         )
         .unwrap();
         assert_eq!(edit["endDate"], Value::Null);
         assert_eq!(status_after_signing("draft"), "active");
+        assert_eq!(status_after_signing("sent-for-signature"), "active");
         assert_eq!(status_after_signing("archived"), "archived");
         assert_eq!(status_after_signing("expired"), "expired");
     }
@@ -1403,6 +1440,7 @@ mod tests {
                 ..Default::default()
             },
             true,
+            &list(&["privacy", "other"]),
         )
         .unwrap_err();
         assert_eq!(e["title"], "Title is required");
@@ -1413,6 +1451,7 @@ mod tests {
                 ..Default::default()
             },
             true,
+            &list(&["privacy", "other"]),
         )
         .unwrap_err();
         assert_eq!(e["slug"], SLUG_MESSAGE);
@@ -1423,6 +1462,7 @@ mod tests {
                 ..Default::default()
             },
             true,
+            &list(&["privacy", "other"]),
         )
         .unwrap();
         assert_eq!(ok["slug"], "privacy-policy");
@@ -1434,6 +1474,7 @@ mod tests {
                 ..Default::default()
             },
             false,
+            &list(&["privacy", "other"]),
         )
         .unwrap();
         assert_eq!(edit["sortOrder"], 0.0);

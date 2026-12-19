@@ -1,17 +1,19 @@
 //! Social chats and form responses on a lead, read only. The CRM keeps its own copy of two other portals' records
 //! from their events (no call into them): Marketing's social inbox (`marketing.inbox.*`, direct messages and their
-//! replies) and Website's form submissions (`website.submissions.*`).
+//! replies) and Website's form submissions (`website.submissions.*`) and the forms of Marketing's website campaigns
+//! (`marketing.website-leads.*`).
 //!
 //! - A social thread is one participant on one network and account. It matches a lead by HANDLE (the lead's handle or
 //!   a social link ends in the participant's handle), PHONE or EMAIL (one of the lead's contacts appears in a message)
 //!   or MARKETING_LEAD (the inbox item links to the lead).
-//! - The AI reads each chat (Duncit `social.chat.score`): a score from 0 to 100 for how much it is worth acting on,
+//! - The AI reads each chat: a score from 0 to 100 for how much it is worth acting on,
 //!   a label (HOT_LEAD, INTERESTED, SUPPORT, COMPLAINT, GENERAL, SPAM), a reason, the sentiment and whether a person
 //!   must look at it. A chat with a newer message than its score waits for "Score chats" (`aiStatus` PENDING);
 //!   until it is first read, its label comes from the inbox: spam is SPAM, a negative message COMPLAINT, a flagged
 //!   one SUPPORT, a positive one from a linked lead HOT_LEAD, a positive one INTERESTED, else GENERAL.
 //! - A form response matches a lead when its email is one of the lead's contact emails.
 
+use crate::leads::comms::{iso, s};
 use crate::leads::{model, service};
 use crate::store;
 use futures::TryStreamExt;
@@ -34,8 +36,7 @@ pub const LABELS: [&str; 6] = [
     "GENERAL",
     "SPAM",
 ];
-/// Chats read in one pass, messages read per chat and characters per chat (Duncit `MAX_PER_PASS`, `MESSAGES_READ`,
-/// `CHARS_READ`).
+/// Chats read in one pass, messages read per chat and characters per chat.
 const SCORE_MAX: usize = 50;
 const MESSAGES_READ: usize = 30;
 const CHARS_READ: usize = 3000;
@@ -82,7 +83,7 @@ pub struct RawScore {
     pub severity: Option<String>,
 }
 
-/// One chat's verdict, or None when it carries no readable score or label (Duncit `verdictOf`).
+/// One chat's verdict, or None when it carries no readable score or label.
 pub fn verdict_of(raw: &RawScore) -> Option<Value> {
     let score = raw.score.filter(|s| s.is_finite())?;
     let label = LABELS.iter().find(|l| **l == raw.label)?;
@@ -141,7 +142,7 @@ pub async fn ensure_indexes(db: &mongodb::Database) -> Result<(), mongodb::error
     Ok(())
 }
 
-fn vs(values: &Map<String, Value>, k: &str) -> String {
+pub(super) fn vs(values: &Map<String, Value>, k: &str) -> String {
     match values.get(k) {
         Some(Value::String(s)) => s.trim().to_owned(),
         Some(Value::Bool(b)) => b.to_string(),
@@ -160,7 +161,8 @@ pub async fn on_event(records: &Records, ev: &Envelope) -> Result<(), String> {
         "marketing.inbox.created" | "marketing.inbox.updated" => (MESSAGES, false),
         "marketing.inbox.deleted" => (MESSAGES, true),
         "website.submissions.created" | "website.submissions.updated" => (RESPONSES, false),
-        "website.submissions.deleted" => (RESPONSES, true),
+        "marketing.website-leads.created" | "marketing.website-leads.updated" => (RESPONSES, false),
+        "website.submissions.deleted" | "marketing.website-leads.deleted" => (RESPONSES, true),
         _ => return Ok(()),
     };
     let Some(id) = ev.data.get("id").and_then(Value::as_str) else {
@@ -194,6 +196,13 @@ pub async fn on_event(records: &Records, ev: &Envelope) -> Result<(), String> {
             "repliedAt": vs(v, "repliedAt"), "lead": vs(v, "lead"),
             "receivedAt": when(&{ let r = vs(v, "receivedAt"); if r.is_empty() { at.clone() } else { r } }),
             "updatedAt": DateTime::now(),
+        }
+    } else if ev.source == "marketing" {
+        doc! {
+            "org": &ev.org_id, "source": id, "name": vs(v, "name"), "email": vs(v, "email").to_lowercase(),
+            "phone": vs(v, "phone"), "company": "", "subject": vs(v, "campaignName"), "formType": "campaign",
+            "message": vs(v, "message"), "pageUrl": vs(v, "page"), "status": "", "attachments": "",
+            "receivedAt": when(&at), "updatedAt": DateTime::now(),
         }
     } else {
         doc! {
@@ -236,6 +245,12 @@ fn digits(s: &str) -> String {
     s.chars().filter(char::is_ascii_digit).collect()
 }
 
+/// The last ten digits of a number, which say the same with and without a country code; none when it is too short.
+pub(super) fn phone_tail(phone: &str) -> Option<String> {
+    let d = digits(phone);
+    (d.len() >= 8).then(|| d[d.len().saturating_sub(10)..].to_owned())
+}
+
 pub fn keys_of(id: &str, values: &Map<String, Value>) -> Keys {
     let p = model::profile_of(values);
     let mut handles: Vec<String> = Vec::new();
@@ -251,12 +266,8 @@ pub fn keys_of(id: &str, values: &Map<String, Value>) -> Keys {
     let mut emails = Vec::new();
     for c in model::contacts_of(values) {
         for ph in [&c.phone, &c.whatsapp] {
-            let d = digits(ph);
-            if d.len() >= 8 {
-                let tail = d[d.len().saturating_sub(10)..].to_owned();
-                if !phones.contains(&tail) {
-                    phones.push(tail);
-                }
+            if let Some(tail) = phone_tail(ph).filter(|t| !phones.contains(t)) {
+                phones.push(tail);
             }
         }
         let e = c.email.trim().to_lowercase();
@@ -316,17 +327,6 @@ pub fn label_of(d: &Document) -> &'static str {
         "INTERESTED"
     } else {
         "GENERAL"
-    }
-}
-
-fn s(d: &Document, k: &str) -> String {
-    d.get_str(k).unwrap_or_default().to_owned()
-}
-
-fn iso(d: &Document, k: &str) -> Value {
-    match d.get(k) {
-        Some(Bson::DateTime(t)) => json!(t.try_to_rfc3339_string().unwrap_or_default()),
-        _ => Value::Null,
     }
 }
 
@@ -439,7 +439,7 @@ fn chat_lines(threads: &BTreeMap<String, Vec<Document>>) -> String {
         .join("\n")
 }
 
-/// "Score chats" (Duncit `social.chat.score`): the AI reads the lead's chats that have no score or a newer message
+/// "Score chats": the AI reads the lead's chats that have no score or a newer message
 /// than their score (every chat with `force`), at most 50 in a pass, and stores each verdict. An answer without a
 /// readable score or label for a chat leaves it waiting. Answers the threads as `threads` shows them, and how many
 /// were scored.

@@ -6,26 +6,60 @@
 //! schedule, runtime health, package grading, settings, the personal table API token, and the server's keys for
 //! platform admins (Secrets), and the Razorpay account clients pay with (Payments).
 
+mod accounts;
 mod clock;
 mod deletions;
+mod desk;
 mod dns;
+mod domains;
+mod errors;
 mod flags;
+mod incidents;
+mod keys;
+#[cfg(test)]
+mod limit_tests;
+mod limits;
+mod lookups;
+mod manifest;
+mod mcp;
+mod monitors;
 mod packages;
 mod payments;
+#[cfg(test)]
+mod people_tests;
+mod portals;
+mod probe;
 mod ratelimit;
+#[cfg(test)]
+mod report_tests;
+mod reports;
 mod routes;
 mod runtime;
 mod schedule;
 mod secrets;
+mod server;
 mod settings;
+mod signins;
+mod status;
+#[cfg(test)]
+mod status_tests;
 mod store;
 #[cfg(test)]
 mod tests;
+mod traces;
+mod trail;
+mod upkeep;
 
-use portal_engine::extension::{BoxFuture, Extension};
+use portal_engine::error::ApiResult;
+use portal_engine::events::Envelope;
+use portal_engine::extension::{BoxFuture, Draft, Extension};
+use portal_engine::links::PublicPage;
+use portal_engine::mcp::McpTool;
 use portal_engine::records::Records;
+use portal_engine::schedule::Schedule;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// `secrets`: the server's keys file (`TECH_SECRETS_FILE`), when the deployment mounts one.
 #[derive(Default)]
@@ -33,19 +67,148 @@ pub struct Tech {
     pub secrets: secrets::SecretsFile,
     /// `PAYMENTS_KEY`: seals the Razorpay secrets for the Client portal.
     pub payments: payments::Payments,
+    /// How monitors and domain checks reach the internet.
+    pub net: probe::Net,
+    /// The rate limiter of this process.
+    pub limits: limits::Live,
+    /// The machine this runs on.
+    pub machine: server::Machine,
 }
 
 impl Extension for Tech {
     fn init<'a>(&'a self, records: &'a Records) -> BoxFuture<'a, Result<(), String>> {
-        Box::pin(store::ensure_indexes(&records.db))
+        Box::pin(async {
+            let db = &records.db;
+            store::ensure_indexes(db).await?;
+            let said = |e: mongodb::error::Error| e.to_string();
+            monitors::ensure_indexes(db).await.map_err(said)?;
+            incidents::ensure_indexes(db).await.map_err(said)?;
+            errors::ensure_indexes(db).await.map_err(said)?;
+            keys::ensure_indexes(db).await.map_err(said)?;
+            limits::ensure_indexes(db).await.map_err(said)?;
+            server::ensure_indexes(db).await.map_err(said)?;
+            trail::ensure_indexes(db).await.map_err(said)?;
+            signins::ensure_indexes(db).await.map_err(said)
+        })
+    }
+
+    fn bindings(&self) -> Vec<String> {
+        let any = |what: &str| format!("*.{what}");
+        vec![
+            errors::HEARD.to_owned(),
+            portal_engine::setup::SNAPSHOT_REQUEST.to_owned(),
+            any(&format!("{}.created", portal_engine::limits::BLOCKED)),
+            any(portal_engine::limits::COUNTS),
+        ]
+    }
+
+    fn on_event<'a>(
+        &'a self,
+        records: &'a Records,
+        ev: &'a Envelope,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            if ev.kind == errors::HEARD {
+                errors::heard(records, ev).await.map_err(|e| e.message)?;
+            }
+            limits::on_event(records, ev).await.map_err(|e| e.message)?;
+            Ok(())
+        })
+    }
+
+    fn before_write<'a>(
+        &'a self,
+        records: &'a Records,
+        draft: &'a mut Draft,
+    ) -> BoxFuture<'a, ApiResult<()>> {
+        Box::pin(async move {
+            match draft.module.as_str() {
+                monitors::MONITORS => monitors::before_write(records, draft).await,
+                incidents::INCIDENTS | incidents::MAINTENANCE => {
+                    incidents::before_write(records, draft).await
+                }
+                reports::REPORTS => reports::before_write(draft),
+                _ => Ok(()),
+            }
+        })
+    }
+
+    fn schedules(self: Arc<Self>) -> Vec<Schedule> {
+        let (checks, domains) = (self.net.clone(), self.net.clone());
+        let day = Duration::from_secs(86_400);
+        let limits = self.limits.clone();
+        let (lists, machine) = (self.net.clone(), self.machine.clone());
+        vec![
+            Schedule::every("tech.monitors", Duration::from_secs(60), move |records| {
+                let net = checks.clone();
+                async move {
+                    incidents::keep_time(&records).await?;
+                    monitors::sweep(&records, &net).await
+                }
+            }),
+            Schedule::every("tech.limits", Duration::from_secs(60), move |records| {
+                let live = limits.clone();
+                async move { limits::sweep(&records, &live).await }
+            }),
+            Schedule::every("tech.server", server::EVERY, move |records| {
+                let machine = machine.clone();
+                async move { server::keep(&records, &machine).await }
+            }),
+            Schedule::every("tech.upkeep", day, move |records| {
+                let net = lists.clone();
+                async move { upkeep::sweep(&records, &net).await }
+            })
+            .lease(Duration::from_secs(3600)),
+            Schedule::every("tech.domains", day, move |records| {
+                let net = domains.clone();
+                async move {
+                    domains::sweep(&records, &net).await?;
+                    lookups::sweep(&records, &net).await
+                }
+            })
+            .lease(Duration::from_secs(3600)),
+            Schedule::every(
+                "tech.deletions",
+                Duration::from_secs(3600),
+                |records| async move { accounts::sweep(&records).await },
+            ),
+            Schedule::every("tech.sign-ins", day, |records| async move {
+                signins::sweep(&records).await
+            })
+            .lease(Duration::from_secs(3600)),
+        ]
+    }
+
+    fn public_pages(self: Arc<Self>) -> Vec<PublicPage> {
+        vec![status::page()]
+    }
+
+    fn mcp_tools(self: Arc<Self>) -> Vec<McpTool> {
+        mcp::tools(&self.net)
+    }
+
+    fn public_routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
+        keys::public_router()
+            .merge(limits::public_router(self.limits.clone()))
+            .merge(signins::public_router())
+            .merge(reports::public_router())
     }
 
     fn routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
         let secrets = self.secrets.clone();
         let payments = self.payments.clone();
-        routes::router(self)
+        let net = self.net.clone();
+        routes::router(self.limits.clone())
+            .merge(limits::router(self.limits.clone()))
+            .merge(upkeep::router(net.clone(), secrets.clone()))
+            .merge(server::router(self.machine.clone()))
             .merge(secrets::router(secrets))
             .merge(payments::router(payments))
+            .merge(lookups::router(net.clone()))
+            .merge(desk::router(net))
+            .merge(accounts::router())
+            .merge(signins::router())
+            .merge(reports::router())
     }
 }
 
@@ -55,6 +218,9 @@ fn main() -> ExitCode {
     let tech = Tech {
         secrets: secrets::SecretsFile(std::env::var_os("TECH_SECRETS_FILE").map(Into::into)),
         payments: payments::Payments::from_env(),
+        net: probe::Net::default(),
+        limits: limits::Live::default(),
+        machine: server::Machine::default(),
     };
     portal_engine::run_with(DEFINITION, Some(Arc::new(tech)))
 }

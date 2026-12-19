@@ -1,3 +1,4 @@
+import { msg, t } from '../i18n/texts.ts';
 /**
  * The advanced filter of a list (audiences, contacts): rules in an ALL/ANY group, plus nested groups. The same JSON
  * goes to the server (`FilterTree`), so the server reads exactly what the person built.
@@ -28,39 +29,39 @@ export const FILTER_LIMITS = { rules: 20, groups: 5, values: 100 } as const;
 type OpDef = { op: FilterOperator; label: string; input: OperatorInput };
 
 const TEXT_OPS: readonly OpDef[] = [
-  { op: 'in', label: 'is any of', input: 'many' },
-  { op: 'not_in', label: 'is none of', input: 'many' },
-  { op: 'contains', label: 'contains', input: 'one' },
-  { op: 'is_empty', label: 'is empty', input: 'none' },
-  { op: 'is_not_empty', label: 'is not empty', input: 'none' },
+  { op: 'in', label: msg('is any of'), input: 'many' },
+  { op: 'not_in', label: msg('is none of'), input: 'many' },
+  { op: 'contains', label: msg('contains'), input: 'one' },
+  { op: 'is_empty', label: msg('is empty'), input: 'none' },
+  { op: 'is_not_empty', label: msg('is not empty'), input: 'none' },
 ];
 const OPS: Readonly<Record<FilterFieldKind, readonly OpDef[]>> = {
   text: TEXT_OPS,
   list: TEXT_OPS,
   number: [
-    { op: 'gte', label: 'at least', input: 'one' },
-    { op: 'lte', label: 'at most', input: 'one' },
-    { op: 'eq', label: 'equals', input: 'one' },
-    { op: 'between', label: 'between', input: 'range' },
+    { op: 'gte', label: msg('at least'), input: 'one' },
+    { op: 'lte', label: msg('at most'), input: 'one' },
+    { op: 'eq', label: msg('equals'), input: 'one' },
+    { op: 'between', label: msg('between'), input: 'range' },
   ],
   date: [
-    { op: 'last_days', label: 'in the last … days', input: 'days' },
-    { op: 'older_days', label: 'more than … days ago', input: 'days' },
-    { op: 'gte', label: 'on or after', input: 'one' },
-    { op: 'lte', label: 'on or before', input: 'one' },
-    { op: 'between', label: 'between', input: 'range' },
-    { op: 'is_empty', label: 'is empty', input: 'none' },
-    { op: 'is_not_empty', label: 'is not empty', input: 'none' },
+    { op: 'last_days', label: msg('in the last … days'), input: 'days' },
+    { op: 'older_days', label: msg('more than … days ago'), input: 'days' },
+    { op: 'gte', label: msg('on or after'), input: 'one' },
+    { op: 'lte', label: msg('on or before'), input: 'one' },
+    { op: 'between', label: msg('between'), input: 'range' },
+    { op: 'is_empty', label: msg('is empty'), input: 'none' },
+    { op: 'is_not_empty', label: msg('is not empty'), input: 'none' },
   ],
   boolean: [
-    { op: 'is_true', label: 'is yes', input: 'none' },
-    { op: 'is_false', label: 'is no', input: 'none' },
+    { op: 'is_true', label: msg('is yes'), input: 'none' },
+    { op: 'is_false', label: msg('is no'), input: 'none' },
   ],
 };
 /** Operators an old saved filter or an AI answer may hold, offered while a rule uses them. */
 const EXTRA_OPS: readonly OpDef[] = [
-  { op: 'eq', label: 'equals', input: 'one' },
-  { op: 'ne', label: 'is not', input: 'one' },
+  { op: 'eq', label: msg('equals'), input: 'one' },
+  { op: 'ne', label: msg('is not'), input: 'one' },
 ];
 
 export const operatorsFor = (kind: FilterFieldKind): readonly OpDef[] => OPS[kind];
@@ -116,11 +117,11 @@ export function describeRule(rule: FilterRule, fields: readonly FilterFieldDef[]
   if (!field) return rule.field;
   const def = operatorDef(field.kind, rule.op);
   const show = (v: string) => field.options?.find((o) => o.value === v)?.label ?? v;
-  const label = def?.label ?? rule.op;
+  const label = def ? t(def.label) : rule.op;
   switch (def?.input) {
     case 'none': return `${field.label} ${label}`;
     case 'many': return `${field.label} ${label} ${(rule.values ?? []).map(show).join(', ')}`;
-    case 'range': return `${field.label} between ${(rule.values ?? [])[0] ?? '…'} and ${(rule.values ?? [])[1] ?? '…'}`;
+    case 'range': return t('{{field}} between {{from}} and {{to}}', { field: field.label, from: (rule.values ?? [])[0] ?? '…', to: (rule.values ?? [])[1] ?? '…' });
     case 'days': return `${field.label} ${label.replace('…', String(rule.value ?? '…'))}`;
     default: return `${field.label} ${label} ${show(rule.value ?? '')}`;
   }
@@ -128,8 +129,9 @@ export function describeRule(rule: FilterRule, fields: readonly FilterFieldDef[]
 
 /** The whole filter in words: rules joined by "and"/"or", groups in brackets. */
 export function describeFilterTree(tree: FilterTree | null, fields: readonly FilterFieldDef[]): string {
-  if (!tree) return 'Everyone';
-  const group = (g: FilterGroup) => g.rules.map((r) => describeRule(r, fields)).join(g.match === 'ALL' ? ' and ' : ' or ');
+  if (!tree) return t('Everyone');
+  const joint = (match: FilterGroup['match']) => ` ${match === 'ALL' ? t('and') : t('or')} `;
+  const group = (g: FilterGroup) => g.rules.map((r) => describeRule(r, fields)).join(joint(g.match));
   const parts = [group(tree), ...tree.groups.map(group).filter(Boolean).map((text) => `(${text})`)].filter(Boolean);
-  return parts.join(tree.match === 'ALL' ? ' and ' : ' or ') || 'Everyone';
+  return parts.join(joint(tree.match)) || t('Everyone');
 }

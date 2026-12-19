@@ -207,6 +207,18 @@ impl Step {
         }
     }
 
+    /// These counts, and it goes on from `cursor`.
+    pub(crate) fn go_on(mut self, cursor: Value) -> Self {
+        self.cursor = Some(cursor);
+        self
+    }
+
+    /// These counts, and the job is finished.
+    pub(crate) fn finished(mut self) -> Self {
+        self.done = true;
+        self
+    }
+
     /// `n` more items worked.
     pub fn succeeded(mut self, n: u64) -> Self {
         self.succeeded += n;
@@ -736,6 +748,20 @@ impl Jobs<'_> {
         self.finish(org, id, FAILED, Some(message)).await
     }
 
+    /// Changes the answer of a finished job.
+    pub(crate) async fn answer(&self, org: &str, id: &str, result: &Value) -> ApiResult<()> {
+        let set = doc! { "$set": { "result": to_text(result), "updatedAt": DateTime::now() } };
+        let after = self
+            .coll()
+            .find_one_and_update(doc! { "_id": id, "orgId": org }, set)
+            .return_document(ReturnDocument::After)
+            .await?;
+        if let Some(d) = &after {
+            self.push(org, &Job::from_doc(d)).await;
+        }
+        Ok(())
+    }
+
     async fn finish(
         &self,
         org: &str,
@@ -853,8 +879,7 @@ impl Jobs<'_> {
         let kinds: Vec<String> = self
             .records
             .hooks
-            .jobs
-            .iter()
+            .all_jobs()
             .filter(|k| k.step.is_some())
             .map(|k| k.kind.clone())
             .collect();
@@ -890,6 +915,8 @@ impl Jobs<'_> {
             Ok(Ok(Err(why))) => Err(why),
             Ok(Err(panic)) => {
                 tracing::error!(error = %panic, job = %job.id, kind = %job.kind, "a job step panicked");
+                let why = panic.to_string();
+                crate::screen_errors::server(self.records, "JobError", &job.kind, &why).await;
                 Err("The job stopped because of an error on our side.".to_owned())
             }
             Err(_) => Err(format!(
@@ -928,9 +955,6 @@ pub async fn run_pending(records: &Records) -> usize {
 
 /// The job workers of `serve`: each takes a step of the oldest waiting job, again and again.
 pub async fn run(records: Records) {
-    if !records.hooks.jobs.iter().any(|k| k.step.is_some()) {
-        return;
-    }
     for _ in 0..WORKERS {
         let records = records.clone();
         tokio::spawn(async move {
@@ -1048,7 +1072,7 @@ async fn dismiss_finished(
     Ok(Json(json!({ "dismissed": n })))
 }
 
-// MCP tools (added next to the engine's when the portal has job kinds)
+// MCP tools (every portal has them: deleting many records is a job)
 
 /// Names of the engine's job tools; an extension may not use them.
 pub const MCP_TOOLS: [&str; 4] = ["list_jobs", "get_job_status", "cancel_job", "retry_job"];
@@ -1071,8 +1095,13 @@ struct JobArgs {
     id: String,
 }
 
-/// The MCP actor sees every job, like an admin.
-const MCP_VIEWER: &str = "mcp";
+/// Who looks at jobs over MCP: the operator sees every job, like an admin; a person what they see in the portal.
+fn mcp_viewer(call: &crate::mcp::ToolCall) -> (String, bool) {
+    match &call.person {
+        Some(p) => (p.user.email.clone(), p.manages()),
+        None => ("mcp".into(), true),
+    }
+}
 
 pub(crate) fn mcp_tools() -> Vec<McpTool> {
     vec![
@@ -1088,50 +1117,57 @@ pub(crate) fn mcp_tools() -> Vec<McpTool> {
                     page: a.page.unwrap_or(1),
                     page_size: 25,
                 };
+                let (email, admin) = mcp_viewer(&call);
                 let (items, total) = call
                     .state
                     .records
                     .jobs()
-                    .list(&call.org, MCP_VIEWER, true, &q)
+                    .list(&call.org, &email, admin, &q)
                     .await?;
                 Ok(json!({ "items": items, "total": total }))
             },
-        ),
+        )
+        .for_members(),
         McpTool::read(
             "get_job_status",
             "A background job's status and progress: counts, the latest failures and its result when done.",
             |call, a: JobArgs| async move {
+                let (email, admin) = mcp_viewer(&call);
                 call.state
                     .records
                     .jobs()
-                    .get(&call.org, &a.id)
-                    .await?
-                    .ok_or_else(|| ApiError::not_found("This job does not exist."))
+                    .seen(&call.org, &a.id, &email, admin)
+                    .await
             },
-        ),
+        )
+        .for_members(),
         McpTool::write(
             "cancel_job",
             "Cancel a running background job. Ask the user first.",
             |call, a: JobArgs| async move {
+                let (email, admin) = mcp_viewer(&call);
                 call.state
                     .records
                     .jobs()
-                    .cancel(&call.org, &a.id, MCP_VIEWER, true)
+                    .cancel(&call.org, &a.id, &email, admin)
                     .await
             },
         )
+        .for_members()
         .confirmed(),
         McpTool::write(
             "retry_job",
             "Run a finished background job again with the same parameters (a new job). Ask the user first.",
             |call, a: JobArgs| async move {
+                let (_, admin) = mcp_viewer(&call);
                 call.state
                     .records
                     .jobs()
-                    .retry(&call.org, &a.id, &call.actor.email, true)
+                    .retry(&call.org, &a.id, &call.actor.email, admin)
                     .await
             },
         )
+        .for_members()
         .confirmed(),
     ]
 }

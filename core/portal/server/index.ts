@@ -1,11 +1,15 @@
 import fs from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import path from 'node:path';
-import { currentUserDoc, refreshSso, requireUser, signOut } from './auth.ts';
+import { startDeletions } from './account/deletion.ts';
+import { setupNeeded } from './account/orgSecurity.ts';
+import { currentSession, refreshSso, requireUserDoc, signOut } from './auth.ts';
 import { DEV_PORT, DIST_DIR, HOST, PORT } from './config.ts';
 import { connectDb } from './db.ts';
 import { importExistingApps, loadJobs } from './jobs.ts';
 import { startEvents } from './platform/events.ts';
+import { startMemberChanges } from './platform/memberChanges.ts';
+import { loginPageFor } from './platform/portalLooks.ts';
 import { safeReturn } from './platform/sso.ts';
 import { startSuperAdminSync } from './platform/superAdmins.ts';
 import { requirePlatformAdmin } from './platform/tenants.ts';
@@ -87,14 +91,12 @@ function serveStatic(res: ServerResponse, pathname: string): void {
  */
 async function ssoRedirect(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
   const back = safeReturn(url.searchParams.get('return'), PUBLIC_MODE.origin !== null);
-  const user = await currentUserDoc(req);
-  let location = '/';
-  if (user) {
-    refreshSso(res, user);
-    location = back ?? '/';
-  } else {
-    location = `/signin?next=${encodeURIComponent(`/sso${back ? `?return=${encodeURIComponent(back)}` : ''}`)}`;
-  }
+  const open = await currentSession(req);
+  const again = encodeURIComponent(`/sso${back ? `?return=${encodeURIComponent(back)}` : ''}`);
+  let location = `/signin?next=${again}`;
+  if (!open && back) location = await loginPageFor(back).then((page) => (page ? `${page}&next=${again}` : location), () => location);
+  // Their organization waits for a second step: set it up, then come back here.
+  if (open) location = (await refreshSso(res, open.user, open.session._id)) ? `/?next=${again}` : back ?? '/';
   res.writeHead(302, { ...SECURITY_HEADERS, location, 'cache-control': 'no-store' });
   res.end();
 }
@@ -122,8 +124,9 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       .find(({ route, result }) => result && route.method === req.method);
     if (!match?.result) throw new HttpError(404, 'Not found');
     if (!match.route.public) {
-      const user = await requireUser(req);
+      const user = await requireUserDoc(req);
       if (!match.route.member) requirePlatformAdmin(user.email);
+      if (!match.route.setup && (await setupNeeded(user))) throw new HttpError(403, 'Set up two-step sign-in first');
     }
     const body = await readBody(req);
     const data = await match.route.handler({ req, res, url, params: match.result.slice(1), body });
@@ -147,6 +150,8 @@ const imported = importExistingApps();
 if (imported.length > 0) console.log(`Imported ${imported.length} app(s) from apps/: ${imported.map((job) => job.slug).join(', ')}`);
 startSuperAdminSync();
 connectDb();
+startMemberChanges();
+startDeletions();
 startEvents();
 http.createServer((req, res) => void handle(req, res)).listen(PORT, HOST, () => {
   console.log(`Standards portal running at ${PUBLIC_MODE.origin ?? `http://localhost:${PORT}`} (listening on ${HOST}:${PORT})`);

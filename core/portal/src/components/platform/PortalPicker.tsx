@@ -21,7 +21,7 @@ export function PortalPicker({ catalog, value, onChange, error }: Props) {
           if (apps.length === 0) return null;
           return (
             <Box key={group.id}>
-              <Typography variant="overline" color="text.secondary" sx={{ lineHeight: 1.8, fontSize: 10.5 }}>{group.name}</Typography>
+              <Typography variant="overline" color="text.secondary" sx={{ lineHeight: 1.8, fontSize: 12 }}>{group.name}</Typography>
               <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(124px, 1fr))', columnGap: 1 }}>
                 {apps.map((app) => (
                   <FormControlLabel

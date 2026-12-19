@@ -19,7 +19,8 @@ import TableRow from '@mui/material/TableRow';
 import Tabs from '@mui/material/Tabs';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
+import { t } from '../i18n/texts.ts';
 import { listQuery, moduleApi, useApi, withQuery } from '../api.ts';
 import { usePortal } from '../context.ts';
 import { recordTitle } from '../fields.ts';
@@ -28,6 +29,8 @@ import { useDebounced } from '../hooks.ts';
 import { FieldValue } from '../records/FieldValue.tsx';
 import { PAGE_SIZES, type Field, type Module, type PortalRecord, type RecordPage } from '../types.ts';
 import { KeyValues, StatusChip, type Tone } from './display.tsx';
+import { OpenRow } from './OpenRow.tsx';
+import { ScrollBox } from './ScrollBox.tsx';
 
 /** Pretty-prints JSON text for a code block; text that is not JSON shows as it is. */
 export function prettyJson(text: string | null | undefined): string {
@@ -41,12 +44,13 @@ export function prettyJson(text: string | null | undefined): string {
 
 /** A labelled monospaced block (a stack trace, a request body), JSON pretty-printed. */
 export function CodeBlock({ label, text }: Readonly<{ label: string; text: string }>) {
+  const id = useId();
   return (
-    <Box>
-      <Typography variant="caption" color="text.secondary" component="div" sx={{ fontWeight: 600, mb: 0.5 }}>{label}</Typography>
-      <Box component="pre" aria-label={label} sx={{ m: 0, p: 1.25, borderRadius: 1, bgcolor: 'action.hover', fontSize: 12, overflowX: 'auto', maxHeight: 360, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+    <Box component="figure" aria-labelledby={id} sx={{ m: 0 }}>
+      <Typography id={id} variant="caption" color="text.secondary" component="figcaption" sx={{ fontWeight: 600, mb: 0.5 }}>{label}</Typography>
+      <ScrollBox component="pre" label={label} sx={{ m: 0, p: 1.25, borderRadius: 1, bgcolor: 'action.hover', fontSize: '0.8125rem', lineHeight: 1.6, maxHeight: 360, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
         {prettyJson(text)}
-      </Box>
+      </ScrollBox>
     </Box>
   );
 }
@@ -63,8 +67,8 @@ export function LogDetail({ module, record }: Readonly<{ module: Module; record:
       <KeyValues
         items={[
           ...short.map((f): [string, ReactNode] => [f.label, <FieldValue key={f.key} field={f} value={record.values[f.key]} link={record.refs?.[f.key]} />]),
-          ['Logged', formatDateTime(record.createdAt)],
-          ['Log id', <Typography key="id" component="span" variant="body2" sx={{ fontFamily: 'monospace' }}>{record.id}</Typography>],
+          [t('Logged'), formatDateTime(record.createdAt)],
+          [t('Log id'), <Typography key="id" component="span" variant="body2" sx={{ fontFamily: 'monospace' }}>{record.id}</Typography>],
         ]}
       />
       {long.map((f) => <CodeBlock key={f.key} label={f.label} text={String(record.values[f.key])} />)}
@@ -90,6 +94,11 @@ type Props = Readonly<{
   onOpen?: (record: PortalRecord) => void;
   /** More of the side panel, under the values (actions, a related view). */
   detailExtra?: (record: PortalRecord) => ReactNode;
+  /**
+   * Buttons at the end of each row (edit, sign, switch off). A press on one never opens the row. Name the record in each
+   * button's `aria-label` ("Edit Vendor NDA"), as the same words stand in every row.
+   */
+  rowActions?: (record: PortalRecord) => ReactNode;
   /** Buttons at the right of the search box. */
   actions?: ReactNode;
   /** Changing it reloads the list (after an import). */
@@ -107,7 +116,7 @@ function defaultColumns(module: Module): Field[] {
  * A read-mostly log of one module: search, tabs over a status-like field, filter menus, newest first, paged, and a
  * side panel with every value of the row (long text as code). For audit and delivery logs that are read, not edited.
  */
-export function LogView({ module, pinned = {}, tabs, filters = [], columns, tone, onOpen, detailExtra, actions, reloadKey = 0, empty = 'Nothing logged yet.' }: Props) {
+export function LogView({ module, pinned = {}, tabs, filters = [], columns, tone, onOpen, detailExtra, rowActions, actions, reloadKey = 0, empty = t('Nothing logged yet.') }: Props) {
   const { org } = usePortal();
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState('');
@@ -139,14 +148,14 @@ export function LogView({ module, pinned = {}, tabs, filters = [], columns, tone
     <Stack spacing={1.5}>
       {tabField && (
         <Tabs value={tab} onChange={(_, v: string) => { setTab(v); firstPage(); }} variant="scrollable" allowScrollButtonsMobile aria-label={tabField.label}>
-          <Tab value="" label={tabs?.all ?? 'All'} />
+          <Tab value="" label={tabs?.all ?? t('All')} />
           {tabOptions.map((o) => <Tab key={o.value} value={o.value} label={o.label} />)}
         </Tabs>
       )}
       <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap', alignItems: 'center' }}>
         <TextField
-          size="small" placeholder={`Search ${module.name.toLowerCase()}`} value={query} onChange={(e) => setQuery(e.target.value)}
-          slotProps={{ input: { startAdornment: <InputAdornment position="start"><Search fontSize="small" /></InputAdornment> }, htmlInput: { 'aria-label': 'Search' } }}
+          size="small" placeholder={t('Search {{name}}', { name: module.name.toLowerCase() })} value={query} onChange={(e) => setQuery(e.target.value)}
+          slotProps={{ input: { startAdornment: <InputAdornment position="start"><Search fontSize="small" /></InputAdornment> }, htmlInput: { 'aria-label': t('Search') } }}
           sx={{ minWidth: 220, flexGrow: 1, maxWidth: 420 }}
         />
         {filters.map((key) => {
@@ -157,7 +166,7 @@ export function LogView({ module, pinned = {}, tabs, filters = [], columns, tone
               key={key} select size="small" label={f.label} value={chosen[key] ?? ''} sx={{ minWidth: 150 }}
               onChange={(e) => { setChosen((c) => ({ ...c, [key]: e.target.value })); firstPage(); }}
             >
-              <MenuItem value="">Any</MenuItem>
+              <MenuItem value="">{t('Any')}</MenuItem>
               {f.options.map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
             </TextField>
           );
@@ -165,23 +174,29 @@ export function LogView({ module, pinned = {}, tabs, filters = [], columns, tone
         <Box sx={{ flexGrow: 1 }} />
         {actions}
       </Stack>
-      {list.loading && <LinearProgress aria-label="Loading" />}
-      {list.error && <Alert severity="error" action={<Button color="inherit" onClick={list.reload}>Retry</Button>}>{list.error.message}</Alert>}
+      {list.loading && <LinearProgress aria-label={t('Loading')} />}
+      {list.error && <Alert severity="error" action={<Button color="inherit" onClick={list.reload}>{t('Retry')}</Button>}>{list.error.message}</Alert>}
       {!list.loading && !list.error && items.length === 0 && <Typography color="text.secondary" sx={{ py: 3, textAlign: 'center' }}>{empty}</Typography>}
       {data && items.length > 0 && (
-        <Box sx={{ overflowX: 'auto' }}>
-          <Table size="small" aria-label={module.name}>
+        <Box>
+          <ScrollBox label={module.name}><Table size="small" aria-label={module.name}>
             <TableHead>
-              <TableRow>{fields.map((f) => <TableCell key={f.key}>{f.label}</TableCell>)}</TableRow>
+              <TableRow>
+                {fields.map((f) => <TableCell key={f.key}>{f.label}</TableCell>)}
+                {rowActions && <TableCell align="right">{t('Actions')}</TableCell>}
+              </TableRow>
             </TableHead>
             <TableBody>
               {items.map((r) => (
-                <TableRow key={r.id} hover tabIndex={0} sx={{ cursor: 'pointer' }} onClick={() => (onOpen ? onOpen(r) : setOpen(r))} onKeyDown={(e) => { if (e.key === 'Enter') (onOpen ? onOpen(r) : setOpen(r)); }}>
+                <OpenRow key={r.id} onOpen={() => (onOpen ? onOpen(r) : setOpen(r))}>
                   {fields.map((f) => <TableCell key={f.key} sx={{ maxWidth: 360 }}>{cell(f, r)}</TableCell>)}
-                </TableRow>
+                  {rowActions && (
+                    <TableCell align="right" onClick={(e) => e.stopPropagation()} sx={{ cursor: 'default', whiteSpace: 'nowrap' }}>{rowActions(r)}</TableCell>
+                  )}
+                </OpenRow>
               ))}
             </TableBody>
-          </Table>
+          </Table></ScrollBox>
           <TablePagination
             component="div" count={data.total} page={paging.page - 1} rowsPerPage={paging.pageSize} rowsPerPageOptions={[...PAGE_SIZES]}
             onPageChange={(_, page) => setPaging((p) => ({ ...p, page: page + 1 }))}
@@ -191,10 +206,10 @@ export function LogView({ module, pinned = {}, tabs, filters = [], columns, tone
       )}
       <Drawer anchor="right" open={open !== null} onClose={() => setOpen(null)} slotProps={{ paper: { sx: { width: { xs: '100%', sm: 560 }, p: 2 } } }}>
         {open && (
-          <Stack spacing={2} role="region" aria-label={`${module.singular} details`}>
+          <Stack spacing={2} role="region" aria-label={t('{{record}} details', { record: module.singular })}>
             <Stack direction="row" sx={{ alignItems: 'center', gap: 1 }}>
               <Typography variant="h2" sx={{ flexGrow: 1, overflowWrap: 'anywhere' }}>{recordTitle(module.titleField, open, module.singular)}</Typography>
-              <IconButton aria-label="Close" onClick={() => setOpen(null)}><Close /></IconButton>
+              <IconButton aria-label={t('Close')} onClick={() => setOpen(null)}><Close /></IconButton>
             </Stack>
             <LogDetail module={module} record={open} />
             {detailExtra?.(open)}

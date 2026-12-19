@@ -1,9 +1,8 @@
 /**
  * One managed option list, edited in place: search, "Add <entry>", rows with their place, name (an "Inactive" chip
- * when off), an active switch that saves at once, and inline edit and delete. Duncit's `ManagedOptionList`,
- * `useManagedOptions`, `ManagedOptionRow` and `ManagedOptionEditRow`.
+ * when off), an active switch that saves at once, and inline edit and delete.
  */
-import { useConfirm, usePortal } from '@dashapp/platform-ui';
+import { FormDialog, FormField, FormProblem, FormScope, FormSelect, FormText, notifySuccess, ScrollBox, useConfirm, usePortal, useSchemaForm } from '@dashapp/platform-ui';
 import AddIcon from '@mui/icons-material/Add';
 import CloseIcon from '@mui/icons-material/Close';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlineOutlined';
@@ -29,11 +28,14 @@ import TextField from '@mui/material/TextField';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { leadCount } from '../common.tsx';
+import { insteadSchema, optionSchema } from '../schemas.ts';
 import {
-  createOption, deleteOption, filterOptions, listOptions, nextOrder, parseOrder, sortOptions, updateOption, type ManagedOption, type OptionList,
+  createOption, deleteOption, filterOptions, listOptions, nextOrder, sortOptions, updateOption, type ManagedOption, type OptionList,
 } from './api.ts';
 
-export type EditRow = { id?: string; name: string; sortOrder: string; active: boolean };
+/** Every lead form offers it, in the list or not. */
+const OTHER = 'Other';
 
 /** The plural of an entry word for the empty text ("amenity" → "amenities"). */
 export function plural(word: string): string {
@@ -43,32 +45,34 @@ export function plural(word: string): string {
   return `${w}s`;
 }
 
-function EditRowView({ draft, setDraft, onSave, onCancel, busy, placeholder }: Readonly<{
-  draft: EditRow; setDraft: (r: EditRow) => void; onSave: () => void; onCancel: () => void; busy: boolean; placeholder: string;
+/** A new entry or the one being changed, in its place in the table. */
+function EditRow({ row, placeholder, onSave, onCancel }: Readonly<{
+  row: { name: string; sortOrder: number; active: boolean }; placeholder: string; onCancel: () => void;
+  onSave: (value: { name: string; sortOrder: number; active: boolean }) => Promise<void>;
 }>) {
+  const form = useSchemaForm(optionSchema, { defaultValues: { name: row.name, sortOrder: String(row.sortOrder), active: row.active }, onSubmit: onSave });
   return (
-    <TableRow>
-      <TableCell>
-        <TextField
-          size="small" value={draft.sortOrder} onChange={(e) => setDraft({ ...draft, sortOrder: e.target.value })} sx={{ width: 70 }}
-          slotProps={{ htmlInput: { inputMode: 'numeric', 'aria-label': 'Order' } }}
-        />
-      </TableCell>
-      <TableCell>
-        <TextField
-          size="small" fullWidth autoFocus placeholder={placeholder} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-          onKeyDown={(e) => { if (e.key === 'Enter') onSave(); if (e.key === 'Escape') onCancel(); }}
-          slotProps={{ htmlInput: { 'aria-label': 'Name' } }}
-        />
-      </TableCell>
-      <TableCell>
-        <Switch checked={draft.active} onChange={(e) => setDraft({ ...draft, active: e.target.checked })} slotProps={{ input: { 'aria-label': 'Active' } }} />
-      </TableCell>
-      <TableCell align="right">
-        <Tooltip title="Save"><span><IconButton size="small" color="primary" aria-label="Save" onClick={onSave} disabled={busy}><SaveOutlinedIcon fontSize="small" /></IconButton></span></Tooltip>
-        <Tooltip title="Cancel"><span><IconButton size="small" aria-label="Cancel" onClick={onCancel} disabled={busy}><CloseIcon fontSize="small" /></IconButton></span></Tooltip>
-      </TableCell>
-    </TableRow>
+    <FormScope value={form}>
+      <TableRow sx={{ '& > td': { verticalAlign: 'top' } }}>
+        <TableCell><FormText name="sortOrder" slotProps={{ htmlInput: { inputMode: 'numeric', 'aria-label': 'Order' } }} /></TableCell>
+        <TableCell>
+          <FormText
+            name="name" autoFocus placeholder={placeholder} slotProps={{ htmlInput: { 'aria-label': 'Name' } }}
+            onKeyDown={(e) => { if (e.key === 'Enter') void form.submit(); if (e.key === 'Escape') onCancel(); }}
+          />
+          <FormProblem problem={form.problem} />
+        </TableCell>
+        <TableCell>
+          <FormField<boolean> name="active">
+            {({ value, onChange }) => <Switch checked={value} onChange={(e) => onChange(e.target.checked)} slotProps={{ input: { 'aria-label': 'Active' } }} />}
+          </FormField>
+        </TableCell>
+        <TableCell align="right">
+          <Tooltip title="Save" describeChild><span><IconButton size="small" color="primary" aria-label="Save" onClick={() => void form.submit()} disabled={form.busy}><SaveOutlinedIcon fontSize="small" /></IconButton></span></Tooltip>
+          <Tooltip title="Cancel" describeChild><span><IconButton size="small" aria-label="Cancel" onClick={onCancel} disabled={form.busy}><CloseIcon fontSize="small" /></IconButton></span></Tooltip>
+        </TableCell>
+      </TableRow>
+    </FormScope>
   );
 }
 
@@ -82,16 +86,34 @@ function ReadRow({ row, busy, disableActions, onToggleActive, onEdit, onDelete }
         <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
           <Typography variant="body2" sx={{ fontWeight: 600 }}>{row.name}</Typography>
           {!row.active && <Chip size="small" label="Inactive" color="warning" />}
+          {Boolean(row.leads) && <Typography variant="caption" color="text.secondary">{leadCount(row.leads!)}</Typography>}
         </Stack>
       </TableCell>
       <TableCell>
         <Switch checked={row.active} onChange={onToggleActive} disabled={busy} slotProps={{ input: { 'aria-label': `Active: ${row.name}` } }} />
       </TableCell>
       <TableCell align="right">
-        <Tooltip title="Edit"><span><IconButton size="small" aria-label={`Edit ${row.name}`} onClick={onEdit} disabled={disableActions}><EditOutlinedIcon fontSize="small" /></IconButton></span></Tooltip>
-        <Tooltip title="Delete"><span><IconButton size="small" color="error" aria-label={`Delete ${row.name}`} onClick={onDelete} disabled={disableActions}><DeleteOutlineIcon fontSize="small" /></IconButton></span></Tooltip>
+        <Tooltip title="Edit" describeChild><span><IconButton size="small" aria-label={`Edit ${row.name}`} onClick={onEdit} disabled={disableActions}><EditOutlinedIcon fontSize="small" /></IconButton></span></Tooltip>
+        <Tooltip title="Delete" describeChild><span><IconButton size="small" color="error" aria-label={`Delete ${row.name}`} onClick={onDelete} disabled={disableActions}><DeleteOutlineIcon fontSize="small" /></IconButton></span></Tooltip>
       </TableCell>
     </TableRow>
+  );
+}
+
+/** Deletes an entry leads have: they get the entry picked here instead. */
+function DeleteUsed({ row, rows, onDelete, onClose }: Readonly<{
+  row: ManagedOption; rows: readonly ManagedOption[]; onDelete: (moveTo: string) => Promise<void>; onClose: () => void;
+}>) {
+  const form = useSchemaForm(insteadSchema, { defaultValues: { to: '' }, onSubmit: ({ to }) => onDelete(to) });
+  const names = rows.filter((r) => r.active && r.id !== row.id && r.name !== OTHER).map((r) => r.name);
+  if (row.name !== OTHER) names.push(OTHER);
+  return (
+    <FormDialog
+      title={`Delete "${row.name}"`} submitLabel="Delete" busyLabel="Deleting…" danger form={form} onClose={onClose}
+      description={`${leadCount(row.leads!)} ${row.leads === 1 ? 'has' : 'have'} it. Pick what they get instead, or cancel and switch it off: then they keep it and new picks lose it.`}
+    >
+      <FormSelect name="to" label="Change it on those leads to" options={names.map((n) => ({ value: n, label: n }))} />
+    </FormDialog>
   );
 }
 
@@ -101,10 +123,11 @@ export function ManagedOptionList({ list, onChanged }: Readonly<{ list: OptionLi
   const [rows, setRows] = useState<ManagedOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [draft, setDraft] = useState<EditRow | null>(null);
-  const [formError, setFormError] = useState<string | null>(null);
+  const [editing, setEditing] = useState<ManagedOption | 'new' | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [busy, setBusy] = useState(false);
+  const [deleting, setDeleting] = useState<ManagedOption | null>(null);
   const item = list.itemName || 'option';
   const addLabel = `Add ${item}`;
 
@@ -124,38 +147,40 @@ export function ManagedOptionList({ list, onChanged }: Readonly<{ list: OptionLi
 
   const visible = useMemo(() => filterOptions(rows, search), [rows, search]);
 
+  const changed = async () => {
+    setProblem(null);
+    await reload();
+    onChanged?.();
+  };
+
   const run = async (work: () => Promise<unknown>) => {
     setBusy(true);
     try {
       await work();
-      setFormError(null);
-      await reload();
-      onChanged?.();
-      return true;
+      await changed();
     } catch (e) {
-      setFormError(e instanceof Error ? e.message : 'Saving failed');
-      return false;
+      setProblem(e instanceof Error ? e.message : 'Saving failed');
     } finally {
       setBusy(false);
     }
   };
 
-  const startCreate = () => { setDraft({ name: '', sortOrder: String(nextOrder(rows)), active: true }); setFormError(null); };
-
-  const save = async () => {
-    const row = draft!;
-    const name = row.name.trim();
-    if (!name) { setFormError('Name is required.'); return; }
-    const sortOrder = parseOrder(row.sortOrder);
-    if (sortOrder === null) { setFormError('Use a whole number from 0 up.'); return; }
-    const value = { name, sortOrder, active: row.active };
-    const ok = await run(() => (row.id ? updateOption(org.slug, list.key, row.id, value) : createOption(org.slug, list.key, value)));
-    if (ok) setDraft(null);
-  };
+  const edit = (row: ManagedOption | 'new') => { setEditing(row); setProblem(null); };
+  const editRow = (id?: string, row = { name: '', sortOrder: nextOrder(rows), active: true }) => (
+    <EditRow
+      key={id} row={row} placeholder={`e.g. a new ${item}`} onCancel={() => setEditing(null)}
+      onSave={async (value) => {
+        await (id ? updateOption(org.slug, list.key, id, value) : createOption(org.slug, list.key, value));
+        await changed();
+        setEditing(null);
+      }}
+    />
+  );
 
   const remove = async (row: ManagedOption) => {
+    if (row.leads) { setDeleting(row); return; }
     const yes = await confirm({
-      title: `Delete "${row.name}"`, message: 'Existing leads keep their entries; only new picks lose this option.', confirmLabel: 'Delete', destructive: true,
+      title: `Delete "${row.name}"`, message: 'No lead has it. Forms stop offering it.', confirmLabel: 'Delete', destructive: true,
     });
     if (yes) await run(() => deleteOption(org.slug, list.key, row.id));
   };
@@ -171,48 +196,57 @@ export function ManagedOptionList({ list, onChanged }: Readonly<{ list: OptionLi
               htmlInput: { 'aria-label': `Search ${plural(item)}` },
             }}
           />
-          <Button variant="outlined" startIcon={<AddIcon />} onClick={startCreate} disabled={busy || Boolean(draft)}>{addLabel}</Button>
+          <Button variant="outlined" startIcon={<AddIcon />} onClick={() => edit('new')} disabled={busy || Boolean(editing)}>{addLabel}</Button>
         </Stack>
         {loadError && <Alert severity="error" sx={{ mb: 1 }}>{loadError}</Alert>}
-        {formError && <Alert severity="error" sx={{ mb: 1 }} onClose={() => setFormError(null)}>{formError}</Alert>}
+        {problem && <Alert severity="error" sx={{ mb: 1 }} onClose={() => setProblem(null)}>{problem}</Alert>}
         {loading && rows.length === 0 ? (
           <Stack sx={{ alignItems: 'center', py: 4 }}><CircularProgress aria-label="Loading" /></Stack>
         ) : (
-          <Table size="small" aria-label={list.name}>
-            <TableHead>
-              <TableRow>
-                <TableCell sx={{ width: 80 }}>Order</TableCell>
-                <TableCell>Name</TableCell>
-                <TableCell sx={{ width: 90 }}>Active</TableCell>
-                <TableCell sx={{ width: 110 }} align="right">Actions</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {draft && !draft.id && (
-                <EditRowView draft={draft} setDraft={setDraft} onSave={() => void save()} onCancel={() => setDraft(null)} busy={busy} placeholder={`e.g. a new ${item}`} />
-              )}
-              {rows.length === 0 && !draft && (
-                <TableRow><TableCell colSpan={4} align="center">
-                  <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>{`No ${plural(item)} yet. Add the first one with "${addLabel}".`}</Typography>
-                </TableCell></TableRow>
-              )}
-              {rows.length > 0 && visible.length === 0 && !draft && (
-                <TableRow><TableCell colSpan={4} align="center">
-                  <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>No matches for your search.</Typography>
-                </TableCell></TableRow>
-              )}
-              {visible.map((row) => (draft?.id === row.id ? (
-                <EditRowView key={row.id} draft={draft} setDraft={setDraft} onSave={() => void save()} onCancel={() => setDraft(null)} busy={busy} placeholder={`e.g. a new ${item}`} />
-              ) : (
-                <ReadRow
-                  key={row.id} row={row} busy={busy} disableActions={busy || Boolean(draft)}
-                  onToggleActive={() => void run(() => updateOption(org.slug, list.key, row.id, { active: !row.active }))}
-                  onEdit={() => { setDraft({ id: row.id, name: row.name, sortOrder: String(row.sortOrder), active: row.active }); setFormError(null); }}
-                  onDelete={() => void remove(row)}
-                />
-              )))}
-            </TableBody>
-          </Table>
+          <ScrollBox label={list.name}>
+            <Table size="small" aria-label={list.name}>
+              <TableHead>
+                <TableRow>
+                  <TableCell sx={{ width: 80 }}>Order</TableCell>
+                  <TableCell>Name</TableCell>
+                  <TableCell sx={{ width: 90 }}>Active</TableCell>
+                  <TableCell sx={{ width: 110 }} align="right">Actions</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {editing === 'new' && editRow()}
+                {rows.length === 0 && !editing && (
+                  <TableRow><TableCell colSpan={4} align="center">
+                    <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>{`No ${plural(item)} yet. Add the first one with "${addLabel}".`}</Typography>
+                  </TableCell></TableRow>
+                )}
+                {rows.length > 0 && visible.length === 0 && !editing && (
+                  <TableRow><TableCell colSpan={4} align="center">
+                    <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>No matches for your search.</Typography>
+                  </TableCell></TableRow>
+                )}
+                {visible.map((row) => (editing !== 'new' && editing?.id === row.id ? editRow(row.id, row) : (
+                  <ReadRow
+                    key={row.id} row={row} busy={busy} disableActions={busy || Boolean(editing)}
+                    onToggleActive={() => void run(() => updateOption(org.slug, list.key, row.id, { active: !row.active }))}
+                    onEdit={() => edit(row)}
+                    onDelete={() => void remove(row)}
+                  />
+                )))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
+        )}
+        {deleting && (
+          <DeleteUsed
+            row={deleting} rows={rows} onClose={() => setDeleting(null)}
+            onDelete={async (to) => {
+              await deleteOption(org.slug, list.key, deleting.id, to);
+              notifySuccess(`"${deleting.name}" is deleted. Its leads get "${to}" in the background.`);
+              setDeleting(null);
+              await changed();
+            }}
+          />
         )}
       </CardContent>
     </Card>

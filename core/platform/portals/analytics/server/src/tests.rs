@@ -3,9 +3,9 @@
 //! out on schedule, once.
 
 use crate::Analytics;
+use crate::intake::KEY_HEADER;
 use crate::mails;
 use crate::period::iso;
-use crate::routes::KEY_HEADER;
 use crate::store;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
@@ -17,6 +17,12 @@ use portal_engine::testing::{Harness, member_event, org_event, sso};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 use tower::ServiceExt;
+
+mod data;
+mod own;
+mod plan;
+mod saved;
+mod visitors;
 
 const DEFINITION: &str = include_str!("../../portal.json");
 const ORG: &str = "acme";
@@ -110,10 +116,15 @@ impl World {
 }
 
 async fn world() -> World {
+    world_with(false).await
+}
+
+/// With `events`, what the portal tells the others waits in its outbox.
+async fn world_with(events: bool) -> World {
     let h = Harness::with_ext(
         DEFINITION,
         true,
-        false,
+        events,
         Some(Arc::new(Analytics::new(
             "https://analytics.example.test".into(),
             false,
@@ -399,7 +410,22 @@ async fn the_business_dashboards_read_records() {
         ),
         (json!(400.0), json!(300.0))
     );
-    let (_, testing) = w.get("/analytics/board/testing?days=7&suite=unit").await;
+    assert_eq!(
+        w.get("/analytics/board/testing?days=7").await.0,
+        StatusCode::FORBIDDEN,
+        "test runs are the platform team's"
+    );
+    let root = sso("root@dashapp.cloud", true);
+    let board = async |q: &str| {
+        w.h.call(
+            Method::GET,
+            &format!("/api/o/{ORG}/analytics/board/testing?{q}"),
+            None,
+            Some(&root),
+        )
+        .await
+    };
+    let (_, testing) = board("days=7&suite=unit").await;
     assert_eq!(tile(&testing, "testing-run-pass-rate")["value"], 50.0);
     assert_eq!(tile(&testing, "testing-test-pass-rate")["value"], 90.0);
     assert_eq!(tile(&testing, "testing-coverage")["value"], 80.0);
@@ -407,10 +433,7 @@ async fn the_business_dashboards_read_records() {
         w.get("/analytics/board/pets?days=7").await.0,
         StatusCode::NOT_FOUND
     );
-    assert_eq!(
-        w.get("/analytics/board/testing?suite=load").await.0,
-        StatusCode::BAD_REQUEST
-    );
+    assert_eq!(board("suite=load").await.0, StatusCode::BAD_REQUEST);
     w.h.drop().await;
 }
 
@@ -487,12 +510,11 @@ async fn an_alert_trips_queues_a_notice_and_reminds_only_when_owed() {
     assert_eq!(state[&alert]["status"], "triggered");
 
     // The hourly check skips an alert checked within the hour, and does not repeat a notice inside the day.
-    assert_eq!(
-        crate::alerts::check_due(&w.h.records, store::now()).await,
-        0
-    );
+    let link = |org: &str| format!("https://analytics.example.test/o/{org}");
+    let checked = crate::alerts::check_due(&w.h.records, store::now(), link).await;
+    assert_eq!(checked, 0);
     let later = store::now() + 2 * 3_600_000;
-    assert_eq!(crate::alerts::check_due(&w.h.records, later).await, 1);
+    assert_eq!(crate::alerts::check_due(&w.h.records, later, link).await, 1);
     assert_eq!(w.deliveries().await.len(), 1);
     w.h.drop().await;
 }
@@ -552,7 +574,7 @@ async fn mails_go_out_on_schedule_once() {
         sent[0]["values"]["body"]
             .as_str()
             .unwrap()
-            .contains("REVENUE")
+            .contains(">Revenue</h2>")
     );
     assert_eq!(sent[0]["values"]["kind"], "report");
 

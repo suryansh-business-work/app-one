@@ -8,14 +8,13 @@ import { z } from 'zod';
 import { GROUPS } from '../catalog/index.ts';
 import { getDb } from '../db.ts';
 import { HttpError, parseInput } from '../validate.ts';
-import { queueEvent } from './events.ts';
+import { listen, parseRecordEvent, queueEvent } from './events.ts';
 
 export const REQUEST_EVENTS = ['integrations.requests.created', 'integrations.requests.updated', 'integrations.requests.deleted'] as const;
 export const ANSWER_EVENT = 'superadmin.integration-request.updated';
 export const STATUSES = ['requested', 'planned', 'in-progress', 'added', 'declined'] as const;
 export type RequestStatus = (typeof STATUSES)[number];
 const SOURCE = 'integrations';
-const ORG_SLUG = /^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$/;
 
 export type RequestDoc = {
   _id: string; orgId: string; recordId: string; title: string; group: string; website: string; details: string; status: RequestStatus;
@@ -32,7 +31,6 @@ export type RequestEvent = {
 };
 
 const requests = () => getDb().collection<RequestDoc>('integrationRequests');
-// Read directly, not through tenants.ts: tenants imports events.ts, which imports this module.
 const orgNames = () => getDb().collection<{ _id: string; name: string }>('platformOrgs');
 
 const str = (max: number) => z.preprocess((value) => (typeof value === 'string' ? value.trim() : value ?? ''), z.string().max(max)).catch('');
@@ -43,23 +41,11 @@ const valuesSchema = z.object({
 
 /** Checks an event from the queue. Throws (and the message goes to the dead-letter queue) when it is not a valid request event. */
 export function parseRequestEvent(routingKey: string, body: unknown): RequestEvent {
-  if (!body || typeof body !== 'object') throw new Error('not a JSON object');
-  const e = body as Record<string, unknown>;
-  const type = typeof e.type === 'string' ? e.type : '';
-  const source = typeof e.source === 'string' ? e.source : '';
-  if (type !== routingKey) throw new Error(`type ${type} does not match routing key ${routingKey}`);
-  if (source !== SOURCE || !type.startsWith(`${source}.`)) throw new Error(`unexpected source ${source}`);
+  const { type, values: raw, ...event } = parseRecordEvent(routingKey, body, SOURCE);
   if (!(REQUEST_EVENTS as readonly string[]).includes(type)) throw new Error(`not a request event: ${type}`);
-  const orgId = typeof e.orgId === 'string' ? e.orgId : '';
-  if (!ORG_SLUG.test(orgId)) throw new Error(`invalid orgId ${orgId}`);
-  const data = e.data && typeof e.data === 'object' ? (e.data as Record<string, unknown>) : {};
-  const recordId = typeof data.id === 'string' ? data.id : '';
-  if (!recordId || recordId.length > 200 || recordId.includes('/')) throw new Error('missing data.id');
-  const occurredAt = new Date(typeof e.occurredAt === 'string' ? e.occurredAt : '');
-  if (Number.isNaN(occurredAt.getTime())) throw new Error('invalid occurredAt');
-  const values = valuesSchema.parse(data.values && typeof data.values === 'object' ? data.values : {});
+  const values = valuesSchema.parse(raw);
   if (!values.title && type !== 'integrations.requests.deleted') throw new Error('request without a title');
-  return { kind: type.slice(type.lastIndexOf('.') + 1) as RequestEvent['kind'], orgId, recordId, occurredAt, actor: typeof e.actor === 'string' ? e.actor : '', values };
+  return { kind: type.slice(type.lastIndexOf('.') + 1) as RequestEvent['kind'], ...event, values };
 }
 
 /** Stores a portal event. Idempotent: replays and late, older events change nothing. */
@@ -86,6 +72,8 @@ export async function applyRequestEvent(event: RequestEvent): Promise<void> {
     { upsert: true },
   );
 }
+
+listen(REQUEST_EVENTS, parseRequestEvent, applyRequestEvent);
 
 export type RequestView = Omit<RequestDoc, '_id' | 'createdAt' | 'updatedAt' | 'deletedAt' | 'eventAt' | 'statusSetAt'> & { id: string; orgName: string; createdAt: number; updatedAt: number };
 

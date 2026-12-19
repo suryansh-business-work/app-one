@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ReactNode } from 'react';
 import { Route, Routes, useLocation } from 'react-router-dom';
 import { renderPage, sampleSessionValue as session } from '../testing.tsx';
 import { definition } from '../test/fixtures.ts';
@@ -96,9 +97,29 @@ describe('Shell', () => {
     expect(getComputedStyle(main).overflowY).toBe('auto');
     const frame = main.parentElement!.parentElement!;
     expect(getComputedStyle(frame).overflow).toBe('hidden');
-    expect(frame.firstElementChild).toBe(screen.getByRole('banner'));
+    const skip = screen.getByRole('link', { name: 'Skip to content' });
+    expect(frame.firstElementChild).toBe(skip);
+    expect(skip.nextElementSibling).toBe(screen.getByRole('banner'));
     expect(frame.lastElementChild).toBe(screen.getByRole('contentinfo'));
     expect(getComputedStyle(screen.getByRole('contentinfo')).flexShrink).toBe('0');
+  });
+
+  it('starts with a link that skips the header and the menu', async () => {
+    renderPage(<Shell definition={grouped} session={session} org={acme} section="overview"><p>Body</p></Shell>);
+    await userEvent.tab();
+    expect(screen.getByRole('link', { name: 'Skip to content' })).toHaveFocus();
+    await userEvent.keyboard('{Enter}');
+    expect(screen.getByRole('main')).toHaveFocus();
+  });
+
+  it('makes a long page with nothing to tab to a tab stop, so the arrow keys scroll it', () => {
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(900);
+    const page = (body: ReactNode) => <Shell definition={grouped} session={session} org={acme} section="overview">{body}</Shell>;
+    const { unmount } = renderPage(page(<p>Body</p>));
+    expect(screen.getByRole('main')).toHaveAttribute('tabindex', '0');
+    unmount();
+    renderPage(page(<a href="/more">More</a>));
+    expect(screen.getByRole('main')).toHaveAttribute('tabindex', '-1');
   });
 
   it('filters the menu by a search and says when nothing matches', async () => {
@@ -179,7 +200,7 @@ describe('sectionIcon', () => {
 describe('BareShell', () => {
   it('has a header without an organization when signed in', () => {
     renderPage(<BareShell session={session} portalName="CRM"><p>Message</p></BareShell>);
-    expect(screen.getByRole('button', { name: 'Switch organization' })).toHaveTextContent('Organizations');
+    expect(screen.getByRole('button', { name: 'Organizations' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Open apps' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'dashapp.cloud website' })).toHaveAttribute('href', 'https://dashapp.cloud/');
   });
@@ -258,14 +279,14 @@ describe('OrgAvatar', () => {
 describe('OrgSwitcher', () => {
   it('stays put when the current organization is picked, and says when nothing matches', async () => {
     renderPage(<><OrgSwitcher orgs={session.orgs} current={acme} section="deals">Acme Corp</OrgSwitcher><Routes><Route path="*" element={<Where />} /></Routes></>, { path: '/o/acme/deals' });
-    await userEvent.click(screen.getByRole('button', { name: 'Switch organization' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Acme Corp' }));
     const list = screen.getByRole('list', { name: 'Organizations' });
     expect(within(list).getAllByRole('button')[0]).toHaveClass('Mui-selected');
     await userEvent.click(within(list).getByText('Acme Corp'));
     expect(screen.getByTestId('where')).toHaveTextContent('/o/acme/deals');
     await waitFor(() => expect(screen.queryByRole('list', { name: 'Organizations' })).not.toBeInTheDocument());
 
-    await userEvent.click(screen.getByRole('button', { name: 'Switch organization' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Acme Corp' }));
     await userEvent.type(screen.getByRole('textbox', { name: 'Search organizations' }), 'umbrella');
     expect(screen.getByText('No organization matches.')).toBeInTheDocument();
     fireEvent.keyDown(screen.getByRole('textbox', { name: 'Search organizations' }), { key: 'Escape' });
@@ -273,8 +294,8 @@ describe('OrgSwitcher', () => {
   });
 
   it('offers a choice when no organization is open', async () => {
-    renderPage(<><OrgSwitcher orgs={session.orgs} current={null} label="Choose" /><Routes><Route path="*" element={<Where />} /></Routes></>, { path: '/o/umbrella' });
-    const button = screen.getByRole('button', { name: 'Choose' });
+    renderPage(<><OrgSwitcher orgs={session.orgs} current={null} /><Routes><Route path="*" element={<Where />} /></Routes></>, { path: '/o/umbrella' });
+    const button = screen.getByRole('button', { name: 'Choose an organization' });
     expect(button).toHaveTextContent('Choose an organization');
     await userEvent.click(button);
     await userEvent.click(screen.getByText('Globex'));
@@ -308,7 +329,7 @@ describe('ThemeToggle', () => {
 describe('UserMenu', () => {
   it('shows who is signed in and how to sign out', async () => {
     renderPage(<UserMenu session={session} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Account: Asha Rao' }));
+    await userEvent.click(screen.getByRole('button', { name: 'AR, Account: Asha Rao' }));
     const menu = screen.getByRole('menu');
     expect(within(menu).getByText('asha@acme.com')).toBeInTheDocument();
     expect(within(menu).getByRole('menuitem', { name: 'Sign out' })).toHaveAttribute('href', 'https://app.dashapp.cloud/logout');
@@ -319,13 +340,13 @@ describe('UserMenu', () => {
 
   it('links platform admins to the super-admin, and names people without a name by email', async () => {
     renderPage(<UserMenu session={{ ...admin, user: { ...admin.user, name: '' } }} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Account: asha@acme.com' }));
+    await userEvent.click(screen.getByRole('button', { name: /, Account: asha@acme.com$/ }));
     expect(screen.getByRole('menuitem', { name: 'Super-admin' })).toHaveAttribute('href', 'https://app.dashapp.cloud/');
   });
 
   it('calls an unnamed super-admin "Super-admin"', async () => {
     renderPage(<UserMenu session={{ ...admin, superadmin: { name: '', url: '/admin' } }} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Account: Asha Rao' }));
+    await userEvent.click(screen.getByRole('button', { name: 'AR, Account: Asha Rao' }));
     expect(screen.getByRole('menuitem', { name: 'Super-admin' })).toHaveAttribute('href', '/admin');
   });
 });
