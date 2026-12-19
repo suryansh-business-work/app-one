@@ -353,8 +353,11 @@ jobs:
       - name: Scan
         run: |
           mkdir -p "$REPORT_DIR" ~/.sonar-cache && chmod 777 ~/.sonar-cache
-          docker run --rm -u "$(id -u):$(id -g)" -e SONAR_HOST_URL -e SONAR_TOKEN -e SONAR_USER_HOME=/cache -v ~/.sonar-cache:/cache -v "$PWD:/usr/src" \
-            sonarsource/sonar-scanner-cli:11 -Dsonar.working.directory=/usr/src/.scannerwork -Dsonar.projectVersion="${GITHUB_SHA::12}"
+          scan() {
+            docker run --rm -u "$(id -u):$(id -g)" -e SONAR_HOST_URL -e SONAR_TOKEN -e SONAR_USER_HOME=/cache -v ~/.sonar-cache:/cache -v "$PWD:/usr/src" \
+              sonarsource/sonar-scanner-cli:11 -Dsonar.working.directory=/usr/src/.scannerwork -Dsonar.projectVersion="${GITHUB_SHA::12}"
+          }
+          scan || { sleep 20; scan; } || { sleep 40; scan; }
       - name: Quality gate and counts
         run: node core/ci/sonar.mjs
       - uses: actions/upload-artifact@v4
