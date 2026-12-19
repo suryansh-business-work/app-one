@@ -92,14 +92,14 @@ function Compare({ chart, show }: Readonly<{ chart: PlanChart; show: (v: number 
   const most = Math.max(...chart.lines.map((l) => Math.abs(l.points[0] ?? 0))) || 1;
   return (
     <Card title={chart.title}>
-      <Stack component="dl" spacing={1.5} sx={{ m: 0 }}>
+      <Stack component="ul" role="list" spacing={1.5} sx={{ m: 0, p: 0, listStyle: 'none' }}>
         {chart.lines.map((l) => {
           const value = l.points[0]!;
           return (
-            <Box key={l.key}>
+            <Box component="li" key={l.key}>
               <Stack direction="row" spacing={1} sx={{ justifyContent: 'space-between' }}>
-                <Typography component="dt" variant="body2" sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>{l.label}</Typography>
-                <Typography component="dd" variant="body2" sx={{ m: 0, fontVariantNumeric: 'tabular-nums', color: value !== null && value < 0 ? 'error.main' : undefined }}>{show(value)}</Typography>
+                <Typography component="span" variant="body2" sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>{l.label}</Typography>
+                <Typography component="span" variant="body2" sx={{ fontVariantNumeric: 'tabular-nums', color: value !== null && value < 0 ? 'error.main' : undefined }}>{show(value)}</Typography>
               </Stack>
               <Box aria-hidden sx={{ height: 10, borderRadius: 1, bgcolor: 'action.hover', mt: 0.5 }}>
                 <Box sx={{ height: '100%', borderRadius: 1, width: `${(Math.abs(value ?? 0) / most) * 100}%`, bgcolor: value !== null && value < 0 ? 'error.main' : 'primary.main' }} />
