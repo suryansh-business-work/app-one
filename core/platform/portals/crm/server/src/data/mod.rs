@@ -1,6 +1,4 @@
 //! CRM data catalogues: AI call prompts (static content), the services offered catalogue and managed option lists.
-//! Duncit's CRM › AI Call Prompts and CRM › Data (Services Offered, the generic part of Venues › Amenities and Event
-//! Suitability), ported.
 
 pub mod call_prompts;
 mod mcp;
@@ -49,13 +47,13 @@ pub fn invalid_one(field: &str, message: impl Into<String>) -> ApiError {
     invalid(f)
 }
 
-/// 409 with a sentence (Duncit's CONFLICT), not a stale version.
+/// 409 with a sentence, not a stale version.
 pub fn clash(message: &str) -> ApiError {
     ApiError::new(StatusCode::CONFLICT, message)
 }
 
 /// "Sound & Lighting!" becomes "sound-lighting": the key duplicates are checked by. Letters and digits of any
-/// script are kept (Duncit kept only a-z and 0-9, which dropped titles written in Hindi).
+/// script are kept.
 pub fn slugify(title: &str) -> String {
     let mut out = String::new();
     let mut dash = false;

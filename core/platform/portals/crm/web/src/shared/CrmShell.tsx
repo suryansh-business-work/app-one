@@ -1,13 +1,13 @@
 /**
- * What Duncit's CRM shell adds around every page, built inside the CRM because the shared shell is generic:
+ * What the CRM adds around every page, inside the shared shell:
  *
- * - Named colour themes (Duncit `colorThemes.ts`): DashApp's own accent, or one of nine more (Violet, Red,
+ * - Named colour themes: DashApp's own accent, or one of nine more (Violet, Red,
  *   Coral, Saffron, Emerald, Teal, Ocean, Indigo, Berry). Each person picks one in My profile; it is kept on their
  *   account (layout board `crm-appearance`) with a copy in the browser (`crm_color_theme`) so pages paint right at
  *   once, and the accent follows it in light and dark mode, in the menu and on every page.
- * - The call window for the whole portal (Duncit's `CallSessionProvider`): a call stays on screen on every page.
+ * - The call window for the whole portal: a call stays on screen on every page.
  * - "Page not found" for an address under a section that has no such page.
- * - My profile (Duncit's ProfilePage): who you are, your role, the colour theme, light or dark, and Sign out.
+ * - My profile: who you are, your role, the colour theme, light or dark, and Sign out.
  */
 import { createTheme, ThemeProvider, useTheme } from '@mui/material/styles';
 import Box from '@mui/material/Box';

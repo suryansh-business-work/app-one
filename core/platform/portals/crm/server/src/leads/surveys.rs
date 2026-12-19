@@ -1,4 +1,4 @@
-//! Lead surveys (Duncit's `leadSurvey`): the organization's surveys (Settings › Lead surveys: questions in sections,
+//! Lead surveys: the organization's surveys (Settings › Lead surveys: questions in sections,
 //! picked by lead type and category), and per lead every generation of one: filled by a teammate (MANUAL), sent as a
 //! public link (LINK) or filled in an app (APP).
 //!

@@ -155,5 +155,5 @@ export const scrapeWebsite = (org: string, id: string, limit: number) =>
 export const fetchPageContent = (org: string, page: string) => request<WebsitePage>(`${crmPath(org)}/website-pages/${enc(page)}/fetch`, { method: 'POST', body: {} });
 export const deleteWebsitePage = (org: string, page: string) => request<{ ok: boolean }>(`${crmPath(org)}/website-pages/${enc(page)}`, { method: 'DELETE' });
 
-/** Duncit's token estimate, for a size line ("{tokens} tokens · {size} KB"). */
+/** A token estimate, for a size line ("{tokens} tokens · {size} KB"). */
 export const kb = (bytes: number) => (bytes / 1024).toFixed(1);

@@ -219,7 +219,7 @@ pub async fn place_with(
     Ok(precision)
 }
 
-/// Duncit `placeUnplacedLeads`: places up to `limit` leads never placed, or whose map link, city or area (or the
+/// Places up to `limit` leads never placed, or whose map link, city or area (or the
 /// location list) changed since. A lead that cannot be placed is still marked, so it is not retried on every
 /// search. Answers how many leads were looked at.
 pub async fn place_unplaced(records: &Records, org: &str, limit: usize) -> ApiResult<usize> {
@@ -532,7 +532,7 @@ pub async fn table(
         }
     }
     if near.is_some() {
-        // Duncit's nearby search places the leads never placed yet first (1000 at a time).
+        // A nearby search places the leads never placed yet first (1000 at a time).
         place_unplaced(records, org, places::PLACE_BATCH).await?;
     }
     let all = records.all(org, MODULE, &Map::new()).await?;

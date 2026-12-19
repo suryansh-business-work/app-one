@@ -2,7 +2,7 @@
  * Logos & Images: the brand library's three shelves (logos, banners, images). The logo picked as the email logo
  * replaces the organization logo in the header of every CRM email; banners and images are handed to the AI writer.
  * Upload problems are listed in a warning and failed actions in an error alert; each change reloads the settings so
- * the page shows exactly what the server kept. Duncit's `BrandAssetsPanel`, `useBrandAssets` and `useImageDialogs`.
+ * the page shows exactly what the server kept.
  */
 import { Card, FormDialog, uploadFile, useConfirmOrNative, usePortal } from '@dashapp/platform-ui';
 import CloseIcon from '@mui/icons-material/Close';

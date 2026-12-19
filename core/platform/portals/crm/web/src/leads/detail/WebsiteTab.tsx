@@ -1,5 +1,5 @@
 /**
- * The lead page's Website tab (Duncit's website pages): "Scrape pages" discovers up to N pages of the lead's site
+ * The lead page's Website tab: "Scrape pages" discovers up to N pages of the lead's site
  * (1 to 200, its sitemap first, else the homepage's links, same site only); the table lists each page's URL, title
  * and state; "Fetch content" reads one page and "Fetch all" reads every unfetched page one after another; "View
  * content" shows the text saved for Ask AI; a page can be removed. The lead's location shows on a Google map.
@@ -34,7 +34,7 @@ const STATE: Record<WebsitePage['status'], { label: string; tone: Tone }> = {
   ERROR: { label: 'Error', tone: 'bad' },
 };
 
-/** Duncit's limit check: a whole number from min to max. */
+/** The limit check: a whole number from min to max. */
 export function checkLimit(raw: string, min: number, max: number): string | null {
   const n = Number(raw);
   return Number.isInteger(n) && n >= min && n <= max ? null : `Enter a number from ${min} to ${max}.`;

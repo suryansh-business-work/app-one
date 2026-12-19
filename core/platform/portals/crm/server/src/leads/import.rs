@@ -1,5 +1,5 @@
-//! Lead import, export and "Fill with AI" (Duncit ExcelImportDialog, ColumnMappingStep, ImportResultView,
-//! FillWithAiDialog, importFields). The file is read by the engine (`POST /api/o/{org}/sheets/inspect` answers its
+//! Lead import, export and "Fill with AI". The file is read by the engine (`POST /api/o/{org}/sheets/inspect` answers
+//! its
 //! headers and rows); the page matches columns to the import fields below (and lets the person change them), then
 //! sends the mapped rows here. Each row is created like the lead form creates one (same checks, duplicates refused
 //! per row). The AI reads pasted text into rows of the same shape.

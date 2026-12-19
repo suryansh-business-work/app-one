@@ -96,6 +96,9 @@ struct SaveValueArgs {
 struct ValueIdArgs {
     list: String,
     value_id: String,
+    /// The entry (by name) that the leads with the deleted one get instead; needed when leads have it.
+    #[serde(default)]
+    move_to: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -174,10 +177,14 @@ pub fn tools() -> Vec<McpTool> {
         ),
         McpTool::read(
             "list_option_list_values",
-            "One option list's entries in order (place, then name), and the names a lead form offers (active ones, \"Other\" last).",
+            "One option list's entries in order (place, then name), and the names a lead form offers (active ones, \"Other\" last). With include_inactive also the switched-off ones, and how many leads have each (leads).",
             |call: ToolCall, a: ListKeyArgs| async move {
                 let r = &call.state.records;
-                let items = options::values(r, &call.org, &a.list, a.include_inactive).await?;
+                let items = if a.include_inactive {
+                    options::values_in_use(r, &call.org, &a.list).await?
+                } else {
+                    options::values(r, &call.org, &a.list, false).await?
+                };
                 let names = options::names(r, &call.org, &a.list).await?;
                 Ok(json!({ "items": items, "names": names }))
             },
@@ -207,7 +214,7 @@ pub fn tools() -> Vec<McpTool> {
         .confirmed(),
         McpTool::write(
             "save_option_list_value",
-            "Adds an entry to an option list (with value_id omitted) or changes one: name (unique in the list), place (whole number from 0) and active switch.",
+            "Adds an entry to an option list (with value_id omitted) or changes one: name (unique in the list), place (whole number from 0) and active switch. A new name is also written on the leads that have the entry, in the background (job).",
             |call: ToolCall, a: SaveValueArgs| async move {
                 let r = &call.state.records;
                 match &a.value_id {
@@ -226,10 +233,11 @@ pub fn tools() -> Vec<McpTool> {
         ),
         McpTool::write(
             "delete_option_list_value",
-            "Deletes an entry of an option list: existing leads keep their entries, only new picks lose it. Ask the user first.",
+            "Deletes an entry of an option list. When leads have it (leads in list_option_list_values), move_to must name the entry they get instead; switching it off keeps it on them. Ask the user first.",
             |call: ToolCall, a: ValueIdArgs| async move {
-                options::delete_value(&call.state.records, &call.org, &a.list, &a.value_id, &call.actor.email).await?;
-                Ok(json!({ "deleted": a.value_id }))
+                let to = a.move_to.as_deref();
+                let job = options::delete_value(&call.state.records, &call.org, &a.list, &a.value_id, to, &call.actor.email).await?;
+                Ok(json!({ "deleted": a.value_id, "job": job }))
             },
         )
         .confirmed(),

@@ -1,11 +1,12 @@
 //! `/api/o/{org}/crm/call-prompts…`, `/services-offered…` and `/option-lists…`. Every member with CRM access
-//! works on them (Duncit's `CRM_RW`).
+//! works on them.
 
 use super::options::{self, ListChange, NewList, OptionInput};
 use super::services::{self, NewServices, ServiceChange, ServiceFilter};
 use super::{call_prompts, table::TableQuery};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use portal_engine::error::ApiResult;
@@ -227,8 +228,15 @@ async fn list_delete(
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct ValuesQuery {
-    /// `1`: the inactive entries too (the editor); otherwise only active ones.
+    /// `1`: the inactive entries too, with how many leads have each (the editor); otherwise only active ones.
     inactive: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+struct DeleteQuery {
+    /// The entry (by name) that the leads with the deleted one get instead.
+    move_to: Option<String>,
 }
 
 async fn values(
@@ -238,10 +246,12 @@ async fn values(
     Query(q): Query<ValuesQuery>,
 ) -> Res {
     who(&state, &headers, &org).await?;
-    let all = matches!(q.inactive.as_deref(), Some("1" | "true"));
-    Ok(Json(
-        json!({ "items": options::values(&state.records, &org, &key, all).await? }),
-    ))
+    let items = if matches!(q.inactive.as_deref(), Some("1" | "true")) {
+        options::values_in_use(&state.records, &org, &key).await?
+    } else {
+        options::values(&state.records, &org, &key, false).await?
+    };
+    Ok(Json(json!({ "items": items })))
 }
 
 async fn value_table(
@@ -308,8 +318,14 @@ async fn value_delete(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((org, key, id)): Path<(String, String, String)>,
-) -> ApiResult<StatusCode> {
+    Query(q): Query<DeleteQuery>,
+) -> ApiResult<Response> {
     let by = who(&state, &headers, &org).await?;
-    options::delete_value(&state.records, &org, &key, &id, &by).await?;
-    Ok(StatusCode::NO_CONTENT)
+    let to = q.move_to.as_deref();
+    let job = options::delete_value(&state.records, &org, &key, &id, to, &by).await?;
+    Ok(if job.is_null() {
+        StatusCode::NO_CONTENT.into_response()
+    } else {
+        Json(json!({ "job": job })).into_response()
+    })
 }

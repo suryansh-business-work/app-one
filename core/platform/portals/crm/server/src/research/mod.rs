@@ -1,4 +1,4 @@
-//! Lead research (Duncit `/lead-research`): the review queue of candidates (search, filters, sort, the candidate
+//! Lead research: the review queue of candidates (search, filters, sort, the candidate
 //! drawer, approving and rejecting in bulk) and the discoveries that fill it. Any CRM member may read, save, approve
 //! and reject candidates and start discoveries; only the person who started a discovery may cancel it.
 

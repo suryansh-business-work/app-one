@@ -1,4 +1,4 @@
-//! A lead's activity log (Duncit's `activity_log` and `manualLog` module): the team's manual logs (NOTE entries with
+//! A lead's activity log: the team's manual logs (NOTE entries with
 //! rich text and @mentions), their Created / Updated / Deleted history (NOTE_CREATED / NOTE_UPDATED / NOTE_DELETED
 //! audit entries) and an entry for every email and call sent from the lead page.
 //!
@@ -101,7 +101,7 @@ pub fn sanitize(html: &str) -> String {
         .to_string()
 }
 
-/// Checks and tidies a log: Duncit's limits and messages.
+/// Checks and tidies a log: its limits.
 pub fn clean(input: &NoteInput) -> ApiResult<(String, String, String)> {
     let html = input.body_html.trim();
     if html.is_empty()

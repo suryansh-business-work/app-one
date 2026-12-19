@@ -1,5 +1,5 @@
 /**
- * The CRM home dashboard (Duncit `pages/dashboard`): a range filter (today, week, month, year, all, custom), KPI
+ * The CRM home dashboard: a range filter (today, week, month, year, all, custom), KPI
  * cards (a count per lead type, total, won rate, services offered), leads per stage, priorities, categories and the
  * services offered, on a grid each person can arrange, reset and download as PNG; then your own recent activity.
  */

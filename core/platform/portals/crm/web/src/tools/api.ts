@@ -39,6 +39,17 @@ export const listMovable = (org: string, qs: string, signal?: AbortSignal) => re
 export const moveLeads = (org: string, body: { from: string; to: string; leadIds: string[]; reason: string }) =>
   request<MoveResult>(`${base(org)}/move/run`, { method: 'POST', body });
 
+/** What leads pick from a list: the options offered now, and the values leads hold with how many hold each. */
+export type Choice = {
+  id: string; label: string; list: string | null; options: { value: string; label: string }[];
+  held: { value: string; label: string; leads: number; offered: boolean }[];
+};
+export type Choices = { fields: Choice[]; canManage: boolean };
+export const choicesPath = (org: string) => `${crmPath(org)}/choices`;
+/** Changes `from` to `to` on every lead that has it, in the background. */
+export const replaceChoice = (org: string, body: { field: string; from: string; to: string }) =>
+  request<Job>(`${choicesPath(org)}/replace`, { method: 'POST', body });
+
 /** The verifier's status as the badge's ("valid" shows as Verified). */
 export const asBadge = (s: CheckResult['status']): EmailStatus => (s === 'valid' ? 'verified' : s);
 

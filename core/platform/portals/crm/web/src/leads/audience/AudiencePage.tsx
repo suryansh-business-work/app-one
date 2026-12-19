@@ -1,5 +1,5 @@
 /**
- * The audience (Duncit CRM › User leads, without its WhatsApp Web transport): every lead as a contact a bulk send can
+ * The audience: every lead as a contact a bulk send can
  * reach. Tabs: Leads (stats, quick chips, the advanced filter with a live count and AI filter, the table with a bulk
  * bar over ticked rows or "all matching", Clean data, a contact drawer with overview, AI insight and edit), Lists
  * (by hand, saved filters, AI suggestions), Bulk sends and Safety.

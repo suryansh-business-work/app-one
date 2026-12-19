@@ -1,4 +1,4 @@
-//! The lead page (Duncit's lead detail pages, one for every lead): the lead with its contacts, social links,
+//! The lead page: the lead with its contacts, social links,
 //! services, dynamic values, resolved assignee, stages and quality summary in one answer; the campaigns it was part
 //! of; and the email compose window (templates with their placeholders filled from the lead, rendering, sending).
 
@@ -78,7 +78,8 @@ pub async fn view(records: &Records, org: &str, id: &str) -> ApiResult<Value> {
     let stage_list = service::stages_for(&pipelines, &l);
     let (fields, _) = settings::fields(records, org).await?;
     let (groups, _) = form::groups(records, org).await?;
-    let kind = text(&l.values, "leadType").unwrap_or_else(|| "business".into());
+    let kind =
+        text(&l.values, "leadType").unwrap_or_else(|| crate::data::default_lead_type(records, org));
     let from = text(&l.values, "pipelineStage").unwrap_or_default();
     let allowed = stages::allowed(stage_list, &from);
     let contacts = contacts_of(&l.values);
@@ -160,182 +161,6 @@ pub async fn view(records: &Records, org: &str, id: &str) -> ApiResult<Value> {
     }))
 }
 
-/// What the lead page's Campaigns tab asks for: one channel (or every one) and a page.
-#[derive(Debug, Clone, Default, serde::Deserialize, schemars::JsonSchema)]
-#[serde(default, rename_all = "camelCase")]
-pub struct CampaignQuery {
-    /// email, whatsapp, sms, … or empty for every channel.
-    pub channel: String,
-    /// Page, from 1.
-    pub page: usize,
-    /// 1 to 50 (default 10).
-    pub page_size: usize,
-}
-
-/// The broadcasts the lead was part of (Duncit `@duncit/campaign-history`): a summary over every one (campaigns,
-/// sent, delivered, opened, failed, replied, unsubscribed, conversions and revenue, the last one's time and the count
-/// on each channel), then one page of them, newest first, optionally on one channel, each with its messages' events
-/// and the lead's reply or opt-out. A conversion is a campaign after which the lead reached a won stage; its revenue
-/// is the lead's value. Clicks are not tracked for broadcasts, so `clicked` is null.
-pub async fn campaigns(
-    records: &Records,
-    org: &str,
-    id: &str,
-    q: &CampaignQuery,
-) -> ApiResult<Value> {
-    let l = service::lead(records, org, id).await?;
-    let mut by_lead = Map::new();
-    by_lead.insert("lead".into(), json!(id));
-    let mut messages = records.all(org, "broadcast-messages", &by_lead).await?;
-    messages.retain(|m| {
-        m.values
-            .get("broadcast")
-            .and_then(Value::as_str)
-            .is_some_and(|b| !b.is_empty())
-    });
-    messages.reverse();
-    let mut order: Vec<String> = Vec::new();
-    let mut groups: BTreeMap<String, Vec<&RecordView>> = BTreeMap::new();
-    for m in &messages {
-        let b = text(&m.values, "broadcast").unwrap_or_default();
-        if !groups.contains_key(&b) {
-            order.push(b.clone());
-        }
-        groups.entry(b).or_default().push(m);
-    }
-    // The lead's reply or opt-out on each broadcast.
-    let outcomes: BTreeMap<String, String> =
-        futures::TryStreamExt::try_collect::<Vec<mongodb::bson::Document>>(
-            crate::store::coll(&records.db, crate::leads::broadcasts::OUTCOMES)
-                .find(mongodb::bson::doc! { "org": org, "lead": id })
-                .await?,
-        )
-        .await?
-        .iter()
-        .filter_map(|d| {
-            Some((
-                d.get_str("broadcast").ok()?.to_owned(),
-                d.get_str("outcome").ok()?.to_owned(),
-            ))
-        })
-        .collect();
-    // When the lead first reached a won stage (a conversion follows a campaign sent before it).
-    let pipelines = crate::store::pipelines_of(&records.db, org).await?;
-    let stage_list = service::stages_for(&pipelines, &l);
-    let won: Vec<&str> = stage_list
-        .iter()
-        .filter(|s| s.outcome == "won")
-        .map(|s| s.key.as_str())
-        .collect();
-    let won_at = crate::store::history(&records.db, org, Some(id))
-        .await?
-        .into_iter()
-        .find(|t| won.contains(&t.to.as_str()))
-        .map(|t| t.at);
-    let value = l.values.get("value").and_then(Value::as_f64).unwrap_or(0.0);
-    let mut totals: BTreeMap<&str, usize> = BTreeMap::new();
-    let mut by_channel: BTreeMap<String, usize> = BTreeMap::new();
-    let (mut conversions, mut revenue, mut last_at) = (0usize, 0.0f64, String::new());
-    let mut items = Vec::new();
-    for b in &order {
-        let list = &groups[b];
-        let campaign = records.get(org, "broadcasts", b).await?;
-        let channel = campaign
-            .as_ref()
-            .and_then(|c| text(&c.values, "channel"))
-            .or_else(|| list.first().and_then(|m| text(&m.values, "channel")))
-            .unwrap_or_else(|| "email".into());
-        *by_channel.entry(channel.clone()).or_default() += 1;
-        let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
-        let mut first_at = String::new();
-        let mut latest = String::new();
-        let events: Vec<Value> = list
-            .iter()
-            .map(|m| {
-                let status = text(&m.values, "status").unwrap_or_else(|| "queued".into());
-                let key = match status.as_str() {
-                    "sent" => "sent",
-                    "delivered" => "delivered",
-                    "read" => "opened",
-                    "failed" | "skipped" => "failed",
-                    _ => "queued",
-                };
-                *counts.entry(key).or_default() += 1;
-                *totals.entry(key).or_default() += 1;
-                let at = text(&m.values, "sentAt").unwrap_or_else(|| m.created_at.clone());
-                if first_at.is_empty() || at < first_at {
-                    first_at.clone_from(&at);
-                }
-                if at > latest {
-                    latest.clone_from(&at);
-                }
-                json!({
-                    "id": m.id, "event": key, "status": status, "channel": text(&m.values, "channel"), "recipient": text(&m.values, "recipient"),
-                    "subject": text(&m.values, "subject"), "error": text(&m.values, "error"), "at": at,
-                })
-            })
-            .collect();
-        if latest > last_at {
-            last_at.clone_from(&latest);
-        }
-        let converted = won_at.is_some_and(|w| crate::store::ms_of(&first_at) <= w);
-        if converted {
-            conversions += 1;
-            revenue = value;
-        }
-        let outcome = outcomes.get(b).cloned();
-        items.push(json!({
-            "id": b,
-            "name": campaign.as_ref().and_then(|c| text(&c.values, "name")).unwrap_or_else(|| "Deleted broadcast".into()),
-            "channel": channel,
-            "status": campaign.as_ref().and_then(|c| text(&c.values, "status")),
-            "deleted": campaign.as_ref().is_none_or(|c| c.deleted_at.is_some()),
-            "counts": counts,
-            "events": events,
-            "outcome": outcome,
-            "converted": converted,
-            "lastAt": if latest.is_empty() { Value::Null } else { json!(latest) },
-        }));
-    }
-    let get = |k: &str| totals.get(k).copied().unwrap_or(0);
-    let unsubscribed = outcomes
-        .values()
-        .filter(|o| o.as_str() == "opted-out")
-        .count();
-    let replied = outcomes
-        .values()
-        .filter(|o| o.as_str() == "replied")
-        .count();
-    let channel = q.channel.trim().to_lowercase();
-    let shown: Vec<Value> = items
-        .into_iter()
-        .filter(|i| channel.is_empty() || i["channel"].as_str() == Some(channel.as_str()))
-        .collect();
-    let size = if q.page_size == 0 {
-        10
-    } else {
-        q.page_size.clamp(1, 50)
-    };
-    let page = q.page.max(1);
-    let total = shown.len();
-    Ok(json!({
-        "items": shown.into_iter().skip((page - 1) * size).take(size).collect::<Vec<_>>(),
-        "total": total,
-        "page": page,
-        "pageSize": size,
-        "summary": {
-            "campaigns": order.len(), "messages": messages.len(),
-            "sent": get("sent") + get("delivered") + get("opened"),
-            "delivered": get("delivered") + get("opened"), "opened": get("opened"),
-            "failed": get("failed"), "queued": get("queued"),
-            "clicked": Value::Null, "replied": replied, "unsubscribed": unsubscribed,
-            "conversions": conversions, "revenue": revenue,
-            "lastAt": if last_at.is_empty() { Value::Null } else { json!(last_at) },
-            "byChannel": by_channel.into_iter().map(|(channel, count)| json!({ "channel": channel, "count": count })).collect::<Vec<_>>(),
-        },
-    }))
-}
-
 fn audience_fits(r: &RecordView, kind: &str) -> bool {
     let a = text(&r.values, "audience").unwrap_or_else(|| "any".into());
     r.values.get("active").and_then(Value::as_bool) != Some(false)
@@ -347,7 +172,8 @@ fn audience_fits(r: &RecordView, kind: &str) -> bool {
 pub async fn compose_options(state: &AppState, org: &str, id: &str) -> ApiResult<Value> {
     let records = &state.records;
     let l = service::lead(records, org, id).await?;
-    let kind = text(&l.values, "leadType").unwrap_or_else(|| "business".into());
+    let kind =
+        text(&l.values, "leadType").unwrap_or_else(|| crate::data::default_lead_type(records, org));
     let vars = variables(records, org, &l).await?;
     let list = records.all(org, tpl::TEMPLATES, &Map::new()).await?;
     let templates: Vec<Value> = list

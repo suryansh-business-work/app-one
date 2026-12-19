@@ -1,4 +1,4 @@
-//! The audience (Duncit CRM › User leads, without its WhatsApp Web transport): every lead is a contact a broadcast
+//! The audience: every lead is a contact a broadcast
 //! can reach. The advanced filter (rules in ALL/ANY groups, the same JSON as the UI's `FilterBuilder`), saved lists
 //! (by hand, a saved filter, or suggested by AI), bulk edit / tag / delete over ticked leads or "all matching",
 //! "Clean data", the AI filter from a sentence, AI-suggested lists, an AI insight per contact and the AI tagging job.
@@ -164,7 +164,7 @@ impl Tree {
             .chain(self.groups.iter().flat_map(|g| g.rules.iter()))
     }
 
-    /// The limits and each rule's field, operator and values (Duncit `waFilters`): the first problem.
+    /// The limits and each rule's field, operator and values: the first problem.
     pub fn check(&self) -> Result<(), String> {
         let count = self.all_rules().count();
         if count > MAX_RULES {

@@ -1,4 +1,4 @@
-//! A lead's "Logos & Images" (Duncit's `leadMedia` module): two groups, Logos (at most 10) and Images (at most 50),
+//! A lead's "Logos & Images": two groups, Logos (at most 10) and Images (at most 50),
 //! on the engine's image groups (`/api/o/:org/media/leads/:id…`). Uploads past a group's cap are refused, names are
 //! 1 to 120 characters, and a lead's images go when the lead is deleted. The MCP tools add an image from an uploaded
 //! file or from a public link, rename it, move it to the other group and delete it.
@@ -34,7 +34,7 @@ fn field_error(field: &str, message: &str) -> ApiError {
     service::invalid(f)
 }
 
-/// Duncit's rename rule: "Give the image a name", "Keep the name under 120 characters".
+/// The rename rule: "Give the image a name", "Keep the name under 120 characters".
 pub fn check_name(name: &str) -> ApiResult<String> {
     let n = name.trim();
     if n.is_empty() {
@@ -210,7 +210,7 @@ mod unit {
     use super::*;
 
     #[test]
-    fn names_and_groups_follow_duncits_rules() {
+    fn names_and_groups_are_checked() {
         assert_eq!(
             check_name("  ").unwrap_err().message,
             "Give the image a name"

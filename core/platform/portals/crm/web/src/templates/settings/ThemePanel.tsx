@@ -1,6 +1,6 @@
 /**
  * Theme Configuration: colours (brand, text, surfaces), typography, spacing and shape, light and dark mode, with a
- * live preview of the starter 450 ms after the last change. Duncit's `ThemePanel` and `ThemePreview`.
+ * live preview of the starter 450 ms after the last change.
  */
 import { Card, ColorField, HEX_COLOR, HtmlPreview, notifyError, notifySuccess, SliderField, useConfirm, useDebounced, usePortal } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';

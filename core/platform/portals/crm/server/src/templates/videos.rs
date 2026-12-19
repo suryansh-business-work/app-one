@@ -1,4 +1,4 @@
-//! Video attachments of email templates: Duncit's `AttachmentsSection` takes image or video files up to 25 MB each.
+//! Video attachments of email templates.
 //! The engine's file store keeps images and documents only, so the CRM keeps videos itself, in its own GridFS bucket
 //! (`crm_email_videos`, one file per video, `metadata { orgId, templateId, mime, uploadedBy }`), out of reach of the
 //! engine's orphan sweep. A JSON request body is at most 256 KB, so a video arrives in base64 chunks:
@@ -22,7 +22,7 @@ use portal_engine::http::AppState;
 use serde_json::{Value, json};
 
 pub const BUCKET: &str = "crm_email_videos";
-/// The largest video, like Duncit's attachments.
+/// The largest video.
 pub const MAX_VIDEO_MB: u64 = 25;
 const MAX_BYTES: u64 = MAX_VIDEO_MB * 1024 * 1024;
 /// Raw bytes per chunk: base64 of it fits a JSON body under the 256 KB request limit.

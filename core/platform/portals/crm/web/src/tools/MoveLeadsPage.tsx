@@ -1,5 +1,5 @@
 /**
- * Tools → Move leads (Duncit `/tools/move-leads`): pick leads of one type in a paged table and move them to another.
+ * Tools → Move leads: pick leads of one type in a paged table and move them to another.
  * Fields the target type also has are kept, named equivalents are followed, everything else goes into the notes; the
  * stage is kept or mapped to the nearest earlier one, and the lead is rescored under the target type.
  */
@@ -17,9 +17,10 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { labelOf, useLeadTypes } from '../common.tsx';
+import { labelOf, leadCount, useLeadTypes, useOfferedLeadTypes } from '../common.tsx';
 import { queryString } from '../research/api.ts';
 import { Tour, useTour, type TourStep } from '../shared/Tour.tsx';
+import { ReplaceChoice } from './ReplaceChoice.tsx';
 import { listMovable, MAX_MOVE, MAX_REASON, moveLeads, type MoveResult, type MoveRow } from './api.ts';
 
 const OUTCOME: Record<MoveResult['rows'][number]['outcome'], { label: string; tone: Tone }> = {
@@ -29,7 +30,7 @@ const OUTCOME: Record<MoveResult['rows'][number]['outcome'], { label: string; to
 };
 const INTRO_KEY = 'dashapp.crm.move-leads.intro';
 
-/** The move form's checks (Duncit `move-leads.ts`). */
+/** The move form's checks. */
 export function moveProblems(from: string, to: string, reason: string): { to?: string; reason?: string } {
   const out: { to?: string; reason?: string } = {};
   if (!to) out.to = 'Pick a lead type to move to';
@@ -74,6 +75,7 @@ function Intro({ onTour }: Readonly<{ onTour: () => void }>) {
 export function MoveLeadsPage({ title }: Readonly<{ title: string }>) {
   const org = usePortal().org.slug;
   const types = useLeadTypes();
+  const offered = useOfferedLeadTypes();
   const [from, setFrom] = useState(types[0]?.value ?? '');
   const [to, setTo] = useState('');
   const [reason, setReason] = useState('');
@@ -115,7 +117,7 @@ export function MoveLeadsPage({ title }: Readonly<{ title: string }>) {
 
   return (
     <Stack spacing={2}>
-      <SectionHeader title={title} description="Move leads that were added as the wrong type." />
+      <SectionHeader title={title} description="Move leads that were added as the wrong type." actions={<ReplaceChoice />} />
       <Intro onTour={tour.start} />
       <Stack ref={formRef} direction={{ xs: 'column', md: 'row' }} spacing={1.5} sx={{ alignItems: { md: 'flex-start' } }}>
         <TextField select size="small" label="From" value={from} onChange={(e) => changeFrom(e.target.value)} sx={{ minWidth: 180 }}>
@@ -125,7 +127,7 @@ export function MoveLeadsPage({ title }: Readonly<{ title: string }>) {
           select size="small" label="To" value={to} onChange={(e) => { setTo(e.target.value); setTouched(true); }} sx={{ minWidth: 180 }}
           error={touched && Boolean(problems.to)} helperText={touched ? problems.to ?? ' ' : ' '}
         >
-          {types.map((t) => <MenuItem key={t.value} value={t.value} disabled={t.value === from}>{t.label}</MenuItem>)}
+          {offered.map((t) => <MenuItem key={t.value} value={t.value} disabled={t.value === from}>{t.label}</MenuItem>)}
         </TextField>
         <TextField
           size="small" label="Reason (optional)" value={reason} onChange={(e) => setReason(e.target.value)} sx={{ flex: 1 }}
@@ -133,7 +135,7 @@ export function MoveLeadsPage({ title }: Readonly<{ title: string }>) {
         />
         <Stack spacing={0.5}>
           <Button variant="contained" disabled={!canMove} onClick={() => { setTouched(true); setConfirming(true); }}>
-            {`Move ${picked.length} leads`}
+            {`Move ${leadCount(picked.length)}`}
           </Button>
           <Typography variant="caption" role="status" color={line.tooMany ? 'error' : 'text.secondary'}>{line.text}</Typography>
         </Stack>
@@ -181,7 +183,7 @@ export function MoveLeadsPage({ title }: Readonly<{ title: string }>) {
       </Box>
       {confirming && (
         <FormDialog
-          title={`Move ${picked.length} leads from ${labelOf(types, from)} to ${labelOf(types, to)}?`}
+          title={`Move ${leadCount(picked.length)} from ${labelOf(types, from)} to ${labelOf(types, to)}?`}
           description="Values the new type has no field for are kept in each lead's notes. The leads keep their history and are scored again under the new type."
           submitLabel="Move"
           busyLabel="Moving…"

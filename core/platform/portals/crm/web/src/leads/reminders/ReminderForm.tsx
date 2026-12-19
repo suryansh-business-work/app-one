@@ -1,5 +1,5 @@
 /**
- * Duncit's reminder form dialog: title (required, at most 200), due date and time (starts at now, must be a real
+ * The reminder form dialog: title (required, at most 200), due date and time (starts at now, must be a real
  * time), notes (at most 2000) and, on the calendar page, an optional lead. Used to add and to edit.
  */
 import { FieldInput, FormDialog, type Field } from '@dashapp/platform-ui';
@@ -15,7 +15,7 @@ export function localInput(d: Date): string {
 
 export type ReminderDraft = { title: string; dueAt: string; notes: string };
 
-/** Duncit's rules and messages. */
+/** The form's rules. */
 export function checkReminder(d: ReminderDraft): Record<string, string> {
   const errors: Record<string, string> = {};
   if (!d.title.trim()) errors.title = 'Title is required';

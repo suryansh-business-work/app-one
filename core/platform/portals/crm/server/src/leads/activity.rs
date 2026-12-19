@@ -1,4 +1,4 @@
-//! "Your recent activity" on the CRM home (Duncit `myActivity.service.ts`): the calls the signed-in person placed and to
+//! "Your recent activity" on the CRM home: the calls the signed-in person placed and to
 //! how many different people, the lead stages they moved, and the manual logs they added, edited and deleted, with a
 //! zero-filled trend (a day per row up to 62 days, else a month). A person only ever reads their own.
 //!

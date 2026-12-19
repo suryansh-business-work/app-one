@@ -1,5 +1,5 @@
 /**
- * CRM home › Your recent activity (Duncit `MyActivityCard`): the calls you placed and to how many people, the lead
+ * CRM home › Your recent activity: the calls you placed and to how many people, the lead
  * stages you moved and the manual logs you wrote, for the period you pick (Today first), with a chart and table per day
  * or month. Nobody sees another person's card.
  */

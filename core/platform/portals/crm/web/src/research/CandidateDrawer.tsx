@@ -1,6 +1,5 @@
 /**
- * The candidate drawer (Duncit `CandidateDrawer.tsx`, `CandidateFacts.tsx`, `CandidateLinks.tsx`, `CandidateBreakdown.tsx`,
- * `CandidateEvidence.tsx`): score, outcome, duplicates, facts, sources, the breakdown, the evidence, what is still
+ * The candidate drawer: score, outcome, duplicates, facts, sources, the breakdown, the evidence, what is still
  * missing, the checks that could not run, and the decision. Reject and Add to CRM while it is new.
  */
 import { DetailDrawer, formatDateTime, Loading, PanelSection, ScoreRing, StatusChip } from '@dashapp/platform-ui';

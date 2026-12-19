@@ -120,7 +120,7 @@ pub struct StageSave<'a> {
     pub reassign: &'a BTreeMap<String, String>,
 }
 
-/// Saves one whole pipeline (Duncit `leadStage.save`); a lead type's first save gives it its own. The rules must
+/// Saves one whole pipeline; a lead type's first save gives it its own. The rules must
 /// pass; a removed stage that holds leads needs a stage to move them to (`STAGE_HAS_LEADS`); at most
 /// [`stages::MAX_LEADS_MOVED`] leads move in one save (`TOO_MANY_LEADS`); a stale revision is refused (`CONFLICT`).
 /// Answers the saved list and how many leads moved.
@@ -240,7 +240,7 @@ async fn replace(
     Ok(answer)
 }
 
-/// The refusal when a lead changed between reading and moving it (Duncit's `CONFLICT`): nothing was saved.
+/// The refusal when a lead changed between reading and moving it: nothing was saved.
 fn lead_conflict(name: &str) -> ApiError {
     let message = format!(
         "“{name}” changed while the stages were saving. Nothing was saved; reload and try again."
@@ -267,8 +267,8 @@ pub(crate) struct Target<'a> {
     pub revision: i64,
 }
 
-/// Writes the new pipeline and moves the leads of removed stages in one MongoDB transaction (Duncit
-/// `leadStage.save`): if the pipeline revision is stale or any lead changed since it was read, the whole save is
+/// Writes the new pipeline and moves the leads of removed stages in one MongoDB transaction: if the pipeline revision
+/// is stale or any lead changed since it was read, the whole save is
 /// rolled back and refused (`CONFLICT`). Without a replica set (no transactions) every lead's version is checked
 /// first, then the writes run one by one.
 pub(crate) async fn save_and_move(
@@ -494,9 +494,12 @@ pub async fn save_fields(
     let mut types = lead_types(records, org);
     types.extend(old.iter().flat_map(|f| f.lead_types.clone()));
     let clean = rules::clean_fields(&fields, &types, &lists).map_err(service::invalid)?;
+    let shown = with_lists(records, org, clean.clone()).await?;
+    let old = with_lists(records, org, old).await?;
+    super::choices::check_options_kept(records, org, &old, &shown).await?;
     let revision =
         store::save_setting(&records.db, org, "fields", &json!(clean), revision, by).await?;
-    Ok((with_lists(records, org, clean).await?, revision))
+    Ok((shown, revision))
 }
 
 /// Adds a field (empty key) or changes the field with this key; answers the field as saved.

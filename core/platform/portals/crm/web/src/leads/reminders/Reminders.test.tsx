@@ -23,7 +23,7 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe('reminder rules', () => {
-  it('colours by urgency and checks the form like Duncit', () => {
+  it('colours by urgency and checks the form', () => {
     const now = Date.parse('2026-12-12T10:00:00Z');
     expect(urgency(record({ status: 'pending', dueAt: '2026-12-12T09:00:00Z' }), now).label).toBe('Overdue');
     expect(urgency(record({ status: 'pending', dueAt: '2026-12-13T09:00:00Z' }), now).label).toBe('Due soon');

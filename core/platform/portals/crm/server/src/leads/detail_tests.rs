@@ -3,6 +3,7 @@
 
 use crate::Crm;
 use axum::http::{Method, StatusCode};
+use portal_engine::events::Envelope;
 use portal_engine::testing::{Harness, member_event, org_event, sso};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -198,6 +199,157 @@ async fn the_lead_page_answers_everything_in_one_read_and_lists_campaigns() {
         (one["total"].as_u64(), one["pageSize"].as_u64()),
         (Some(1), Some(1))
     );
+    w.h.drop().await;
+}
+
+/// A person one of Marketing's campaigns went to, as its event tells it.
+fn recipient(id: &str, what: &str, values: Value) -> Envelope {
+    let kind = format!("marketing.campaign-recipients.{what}");
+    let data = json!({ "id": id, "title": id, "values": values });
+    Envelope::new(&kind, "marketing", ORG, "system", 0, data)
+}
+
+#[tokio::test]
+async fn marketing_campaigns_are_on_the_lead_they_went_to() {
+    let w = world(false).await;
+    let id = w.lead(json!({ "value": 5000 })).await;
+    let path = format!("/leads/{id}/campaigns");
+    let base = json!({ "campaign": "c1", "campaignName": "Spring menu", "channel": "email", "lead": id, "email": "asha@blue.in" });
+    let with = |extra: Value| {
+        let mut v = base.clone();
+        for (k, x) in extra.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        v
+    };
+    for ev in [
+        recipient("r1", "created", with(json!({ "status": "queued" }))),
+        recipient(
+            "r1",
+            "updated",
+            with(
+                json!({ "status": "delivered", "sentAt": "2026-12-01T10:00:00Z", "deliveredAt": "2026-12-01T10:01:00Z",
+                "openedAt": "2026-12-01T11:00:00Z", "clickedAt": "2026-12-01T11:05:00Z", "unsubscribedAt": "2026-12-02T09:00:00Z", "opens": 3, "clicks": 2 }),
+            ),
+        ),
+        // Marketing knows no lead for these: the phone number and the address say whose they are.
+        recipient(
+            "r2",
+            "created",
+            json!({ "campaign": "c2", "campaignName": "Diwali", "channel": "whatsapp", "phone": "098765 43210", "status": "failed", "reason": "Not on WhatsApp", "queuedAt": "2026-12-05T10:00:00Z" }),
+        ),
+        recipient(
+            "r3",
+            "created",
+            json!({ "campaign": "c3", "channel": "email", "email": "Asha@Blue.in", "status": "delivered", "sentAt": "2026-12-04T10:00:00Z", "deliveredAt": "2026-12-04T10:02:00Z" }),
+        ),
+        recipient(
+            "r4",
+            "created",
+            json!({ "campaign": "c4", "channel": "email", "email": "asha@blue.in", "status": "sent", "sentAt": "2026-12-03T10:00:00Z", "openedAt": "2026-12-03T12:00:00Z" }),
+        ),
+        recipient(
+            "r5",
+            "created",
+            json!({ "campaign": "c5", "channel": "email", "email": "asha@blue.in", "status": "sent", "sentAt": "2026-12-01T09:00:00Z" }),
+        ),
+        // Another lead's, another person's, and one Marketing deleted.
+        recipient(
+            "r6",
+            "created",
+            json!({ "campaign": "c1", "channel": "email", "lead": "someone", "email": "asha@blue.in", "status": "sent" }),
+        ),
+        recipient(
+            "r7",
+            "created",
+            json!({ "campaign": "c1", "channel": "email", "email": "b@else.in", "status": "sent" }),
+        ),
+        recipient(
+            "r8",
+            "created",
+            json!({ "campaign": "c8", "channel": "email", "lead": id, "status": "sent" }),
+        ),
+        recipient("r8", "deleted", json!({})),
+        Envelope::new(
+            "marketing.campaign-recipients.created",
+            "marketing",
+            ORG,
+            "system",
+            0,
+            json!({}),
+        ),
+    ] {
+        w.h.send(ev).await;
+    }
+    let c = w.ok(&w.member, Method::GET, &path, None).await;
+    let names: Vec<&str> = c["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "Diwali",
+            "Marketing campaign",
+            "Marketing campaign",
+            "Spring menu",
+            "Marketing campaign"
+        ]
+    );
+    let spring = &c["items"][3];
+    assert_eq!(spring["source"], "marketing");
+    assert_eq!(spring["outcome"], "opted-out");
+    assert_eq!(spring["counts"], json!({ "clicked": 1 }));
+    assert_eq!(spring["events"][0]["clicks"], 2.0);
+    assert_eq!(spring["lastAt"], "2026-12-02T09:00:00Z");
+    let failed = &c["items"][0]["events"][0];
+    assert_eq!(
+        (&failed["event"], &failed["error"], &failed["recipient"]),
+        (
+            &json!("failed"),
+            &json!("Not on WhatsApp"),
+            &json!("098765 43210")
+        )
+    );
+    let sum = &c["summary"];
+    for (k, n) in [
+        ("campaigns", 5),
+        ("sent", 4),
+        ("delivered", 3),
+        ("opened", 2),
+        ("clicked", 1),
+        ("failed", 1),
+        ("unsubscribed", 1),
+        ("conversions", 0),
+    ] {
+        assert_eq!(sum[k], n, "{k}: {sum}");
+    }
+    assert_eq!(sum["lastAt"], "2026-12-05T10:00:00Z");
+
+    // The lead is won after them: each campaign it got before counts.
+    let status = format!("/leads/{id}/status");
+    let stages = w.ok(&w.member, Method::GET, &status, None).await;
+    let won = stages["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["outcome"] == "won")
+        .unwrap()["key"]
+        .clone();
+    let (s, e) = w
+        .call(
+            &w.member,
+            Method::POST,
+            &status,
+            Some(json!({ "stage": won })),
+        )
+        .await;
+    assert!(s.is_success(), "{e}");
+    let c = w.ok(&w.member, Method::GET, &path, None).await;
+    assert_eq!(c["summary"]["conversions"], 5);
+    assert_eq!(c["summary"]["revenue"], 5000.0);
     w.h.drop().await;
 }
 
@@ -493,6 +645,41 @@ async fn a_call_is_placed_through_integrations_ended_and_summarised() {
         .ok(&w.member, Method::GET, &format!("/calls/{log}"), None)
         .await;
     assert_eq!(st["status"], "COMPLETED");
+
+    // The carrier says later how long they talked. The time its answer to our request took is not that.
+    assert!(st["talkSeconds"].is_null(), "{st}");
+    let call = started["log"]["record"].as_str().unwrap();
+    let delivery = |values: Value| {
+        let data = json!({ "id": "d1", "source": format!("crm.calls:{call}"), "values": values });
+        Envelope::new(
+            "integrations.deliveries.updated",
+            "integrations",
+            ORG,
+            "system",
+            0,
+            data,
+        )
+    };
+    for (values, talked) in [
+        (
+            json!({ "status": "completed", "durationMs": 241 }),
+            json!(null),
+        ),
+        (
+            json!({ "status": "failed", "durationMs": 9000 }),
+            json!(null),
+        ),
+        (
+            json!({ "status": "completed", "durationMs": 95000 }),
+            json!(95),
+        ),
+    ] {
+        w.h.send(delivery(values)).await;
+        let log = w
+            .ok(&w.member, Method::GET, &format!("/calls/{log}"), None)
+            .await;
+        assert_eq!(log["talkSeconds"], talked);
+    }
 
     // No recording: the transcript waits. A pasted transcript can be summarised.
     let t = w

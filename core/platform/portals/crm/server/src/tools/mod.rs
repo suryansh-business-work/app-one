@@ -212,6 +212,16 @@ pub async fn do_move(
     let types = crate::research::service::lead_types(records, org);
     let input = move_leads::check_input(&a.from, &a.to, &a.lead_ids, &a.reason, &types)
         .map_err(|m| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, m))?;
+    if !records
+        .offered(org, "leads", "leadType")
+        .iter()
+        .any(|(v, _)| *v == input.to)
+    {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "That lead type is switched off. Pick another one to move them to.",
+        ));
+    }
     move_leads::run(records, org, by, via, &input).await
 }
 

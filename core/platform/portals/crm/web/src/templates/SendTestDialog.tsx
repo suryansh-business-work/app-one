@@ -1,6 +1,6 @@
 /**
  * "Send test email": one address and the values to use (the template's defaults filled in). Sends the saved
- * template, so unsaved changes are flagged first. Duncit's `SendTestDialog`.
+ * template, so unsaved changes are flagged first.
  */
 import { notifySuccess, usePortal } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';

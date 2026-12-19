@@ -1,4 +1,4 @@
-//! A lead's communication log (Duncit's `communicationLog` module): one entry per email and call sent from the lead
+//! A lead's communication log: one entry per email and call sent from the lead
 //! page, with its live status (read from the outbox message or the call it placed), the call's transcript, recording
 //! and cost, and the AI summary of a call.
 //!
@@ -13,12 +13,15 @@ use mongodb::bson::{self, Bson, DateTime, Document, doc};
 use mongodb::options::ReturnDocument;
 use portal_engine::ai::{AiAsk, PromptDef};
 use portal_engine::error::{ApiError, ApiResult};
+use portal_engine::events::Envelope;
 use portal_engine::live::Audience;
 use portal_engine::records::{Actor, Records};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 pub const COMMS: &str = "crm_comm_logs";
+/// What became of the calls and messages the CRM asked for.
+pub const CALL_EVENTS: &str = "integrations.deliveries.updated";
 pub const SUMMARY_PROMPT: &str = "crm.call_summary";
 /// A summary run still PENDING after this long died mid-way and may be claimed again.
 pub const SUMMARY_LEASE_MS: i64 = 5 * 60 * 1000;
@@ -222,6 +225,8 @@ pub fn view(d: &Document) -> Value {
         "costCurrency": cost.and_then(|c| c.get_str("currency").ok()),
         "billedSeconds": num("billedSeconds"),
         "hangupCause": cost.and_then(|c| c.get_str("hangupCause").ok()),
+        // How long the two talked, as the phone carrier says; null until it does.
+        "talkSeconds": d.get_i64("talkSeconds").ok(),
         "muted": d.get_bool("muted").unwrap_or(false),
         "onHold": d.get_bool("onHold").unwrap_or(false),
         "ended": d.get_bool("ended").unwrap_or(false),
@@ -287,6 +292,40 @@ pub async fn changed(records: &Records, org: &str, lead: &str, id: &str) {
             Audience::everyone(),
         )
         .await;
+}
+
+/// Writes how long a call lasted on its log when the phone carrier says so.
+pub async fn on_event(records: &Records, ev: &Envelope) -> Result<(), String> {
+    if ev.kind != CALL_EVENTS || ev.source != "integrations" {
+        return Ok(());
+    }
+    let prefix = format!("{}.calls:", records.def.id);
+    let call = ev.data["source"]
+        .as_str()
+        .and_then(|s| s.strip_prefix(&prefix));
+    let (Some(call), Some(seconds)) = (call, talk_seconds(&ev.data["values"])) else {
+        return Ok(());
+    };
+    let found = coll(records)
+        .find_one_and_update(
+            doc! { "org": &ev.org_id, "type": "CALL", "record": call },
+            doc! { "$set": { "talkSeconds": seconds, "updatedAt": DateTime::now() } },
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    if let Some(d) = found {
+        changed(records, &ev.org_id, &s(&d, "lead"), &s(&d, "_id")).await;
+    }
+    Ok(())
+}
+
+/// The talk time of a finished call. `durationMs` is how long the request to the carrier took until the carrier
+/// reports the call's length, which is always in whole seconds.
+fn talk_seconds(v: &Value) -> Option<i64> {
+    let ms = v["durationMs"]
+        .as_i64()
+        .or_else(|| v["durationMs"].as_f64().map(|f| f as i64))?;
+    (v["status"].as_str() == Some("completed") && ms > 0 && ms % 1000 == 0).then_some(ms / 1000)
 }
 
 /// The log's status from the message or call it follows (stored when it moved), so a log never lags the outbox.

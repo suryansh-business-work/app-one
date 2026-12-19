@@ -560,7 +560,7 @@ pub fn from_value(v: &Value) -> Option<Vec<Stage>> {
 
 // ---- Forward-only status ----
 
-/// At most this many leads may change stage in one save of the pipeline (Duncit `MAX_LEADS_MOVED`).
+/// At most this many leads may change stage in one save of the pipeline.
 pub const MAX_LEADS_MOVED: usize = 20_000;
 /// The longest goal a person may give "Suggest stages".
 pub const MAX_GOAL: usize = 600;
@@ -995,7 +995,7 @@ pub fn funnel(
     }
 }
 
-/// The funnels of several pipelines as one (Duncit `leadFunnel.merge`). Stages are matched by key, and every won stage
+/// The funnels of several pipelines as one. Stages are matched by key, and every won stage
 /// is the same last step whatever it is called. A pipeline without some stage passes its leads straight through it
 /// (it counts the leads that reached its next stage), so the merged funnel never widens going down.
 #[allow(clippy::cast_precision_loss)]

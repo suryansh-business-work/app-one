@@ -1,6 +1,6 @@
 /**
  * CRM › Email templates: the list (`/o/:org/email-templates`) and one template's editor
- * (`/o/:org/email-templates/:id`). Duncit's `pages/email-templates`.
+ * (`/o/:org/email-templates/:id`).
  */
 import {
   DataTable, formatDateTime, notifyError, notifySuccess, SectionHeader, sectionPath, StatusChip, useConfirm, useChoices, usePortal, type DataColumn, type TableQuery,
@@ -36,7 +36,7 @@ export function TemplatesPage({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
   const { pathname } = useLocation();
   const id = templateIdOf(pathname, org.slug);
-  // Duncit's /email-templates/settings path also opens the settings.
+  // The /email-templates/settings path also opens the settings.
   if (id === 'settings') return <EmailTemplateSettings title="Email settings" />;
   return id ? <TemplateEditor key={id} id={id} /> : <TemplatesList title={title} />;
 }

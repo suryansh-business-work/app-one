@@ -1,4 +1,4 @@
-/** Approve and reject dialogs, and the approval outcomes (Duncit `DecisionDialogs.tsx`, `ApprovalOutcomes.tsx`). */
+/** Approve and reject dialogs, and the approval outcomes. */
 import { FormDialog, StatusChip } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import AlertTitle from '@mui/material/AlertTitle';

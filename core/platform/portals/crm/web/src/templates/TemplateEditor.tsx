@@ -1,6 +1,6 @@
 /**
  * One email template: its fields, the MJML source beside a live preview and the variables, the attachments, and
- * the actions bar (send a test, save). Duncit's `EditorPage` with `useEmailTemplateEditor`.
+ * the actions bar (send a test, save).
  */
 import { ApiError, Card, Loading, notifyError, notifySuccess, Problem, sectionPath, useChoices, useConfirm, usePortal } from '@dashapp/platform-ui';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';

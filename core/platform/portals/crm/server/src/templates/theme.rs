@@ -1,4 +1,4 @@
-//! The CRM's own email look (CRM › Email templates › Settings › Theme), Duncit's `crmEmailTheme.ts`.
+//! The CRM's own email look (CRM › Email templates › Settings › Theme).
 //!
 //! Every CRM email is drawn from the tokens in `mjml.rs`: the starter, the AI writer and the header and footer all
 //! write those exact values. So the theme is applied when an email is rendered, as a remap from each token to the

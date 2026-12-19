@@ -1,5 +1,5 @@
 /**
- * Reminders (Duncit's CRM calendar): day, week, month, year and upcoming views with Prev / Today / Next; filters for
+ * Reminders: day, week, month, year and upcoming views with Prev / Today / Next; filters for
  * the lead type (every type, or general reminders without a lead) and status; reminders (editable) and every lead's
  * next follow-up date (read-only) coloured by urgency (overdue red, within a day amber, later green, done grey); a
  * month cell shows three and "+N more". An event opens a drawer: date, lead type, status, the lead, notes, and Open

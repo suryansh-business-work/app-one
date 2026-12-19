@@ -13,7 +13,7 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useCallback, useEffect, useState } from 'react';
-import { commsQuery, listComms, requestTranscript, saveTranscript, summarize, type CommLog, type CommPage } from './api.ts';
+import { clock, commsQuery, listComms, requestTranscript, saveTranscript, summarize, type CommLog, type CommPage } from './api.ts';
 
 export const STATUS_TONE: Record<string, Tone> = {
   QUEUED: 'neutral', SENT: 'info', DELIVERED: 'good', INITIATED: 'info', RINGING: 'info', IN_PROGRESS: 'info', COMPLETED: 'good',
@@ -160,6 +160,7 @@ export function CommRow({ log, onChanged }: Readonly<{ log: CommLog; onChanged: 
           <Stack spacing={1}>
             <Typography variant="body2" color="text.secondary">
               {log.fromNumber ? `From ${log.fromNumber} · ` : ''}Cost: {costText(log)}
+              {log.talkSeconds != null ? ` · Talked ${clock(log.talkSeconds)}` : ''}
               {log.billedSeconds !== null ? ` · Billed ${log.billedSeconds}s` : ''}
               {log.hangupCause ? ` · Ended: ${log.hangupCause}` : ''}
             </Typography>

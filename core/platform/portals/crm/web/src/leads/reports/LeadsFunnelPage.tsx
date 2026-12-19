@@ -1,5 +1,5 @@
 /**
- * The leads funnel (Duncit `pages/leads-funnel`): tabs in the URL, the filters form, KPI tiles with hints (a missing
+ * The leads funnel: tabs in the URL, the filters form, KPI tiles with hints (a missing
  * rate reads "Not enough data"), the funnel chart with Marketing and Sales brackets, the stage table, the lost and
  * by-type cards, the AI insights card (advice), and notices for truncation, unstaged leads and the bottleneck.
  */

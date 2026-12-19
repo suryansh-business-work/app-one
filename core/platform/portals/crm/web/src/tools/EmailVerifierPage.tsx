@@ -1,5 +1,5 @@
 /**
- * Tools → Email verifier (Duncit `/email-verifier`): check one address, or a CSV / Excel file of them as a background
+ * Tools → Email verifier: check one address, or a CSV / Excel file of them as a background
  * job, and page through every check made in the organisation. Reacher (SMTP) answers when it is set up; otherwise the
  * check falls back to the format, the domain's mail server, disposable and role addresses and typos.
  */

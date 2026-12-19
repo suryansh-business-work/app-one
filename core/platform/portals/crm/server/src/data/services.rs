@@ -1,5 +1,5 @@
 //! The services offered catalogue (`services-offered`): service titles filed under an organization's own group and
-//! optional sub-group (Duncit's Super › Category › Sub pod taxonomy), each shown on the lead forms of the lead types
+//! optional sub-group, each shown on the lead forms of the lead types
 //! it applies to. Written only here (the module is `"writes": "extension"`): titles are slugged, de-duplicated within
 //! their group and sub-group, and at least one lead type stays on.
 
@@ -262,7 +262,6 @@ pub async fn remove(records: &Records, org: &str, id: &str, by: &str) -> ApiResu
     super::remove(records, org, SERVICES, id, by, NOT_FOUND).await
 }
 
-/// Duncit's `SERVICE_OFFERED_TABLE_CONFIG` (with group and sub-group for the category names).
 fn run_table<T>(records: &Records, org: &str, run: impl FnOnce(&Allow<'_>) -> T) -> T {
     let of_types: Vec<String> = lead_types(records, org)
         .into_iter()

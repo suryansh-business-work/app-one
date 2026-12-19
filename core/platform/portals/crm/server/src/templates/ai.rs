@@ -1,5 +1,5 @@
 //! The AI email writer ("Seed MJML with AI", "Create / update with AI") and its two prompts, which CRM managers
-//! edit under Email templates › Settings › Prompt injection. Duncit's `crmEmailAi.ts` and `writeEmailMjml`.
+//! edit under Email templates › Settings › Prompt injection.
 
 use super::mjml;
 use super::service::{self, STATIC};

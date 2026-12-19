@@ -1,5 +1,5 @@
 //! CRM email templates (MJML, variables, image library, attachments, test sends, the AI writer) and their settings
-//! (brand library, theme, AI prompts). Duncit's CRM › Email Templates, ported.
+//! (brand library, theme, AI prompts).
 
 pub mod ai;
 mod mcp;

@@ -1,5 +1,5 @@
-//! Moving leads to another lead type (Duncit `leadMove.*`). dashapp keeps one `leads` collection, so a move is one
-//! version-checked patch of `leadType` per lead (one failure leaves the others moved), with Duncit's outcome rules:
+//! Moving leads to another lead type. dashapp keeps one `leads` collection, so a move is one
+//! version-checked patch of `leadType` per lead (one failure leaves the others moved), with these outcome rules:
 //! the target type's required fields, custom fields the target type has (or a named equivalent) kept, the rest
 //! written into the notes, the stage kept or remapped (`stages::carry_over`), the move note, a rescore, and the change log
 //! (the record's history) naming the person. Records that hang off a lead (calls, emails, reminders, notes, media)

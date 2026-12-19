@@ -1,6 +1,5 @@
 /**
- * The review queue (Duncit `ReviewQueue.tsx`, `candidateColumns.tsx`, `candidateCells.tsx`, `useJobFilter.ts`,
- * `useCandidateActions.ts`): candidates paged on the server with search, filters and sort, bulk Add and Reject, the
+ * The review queue: candidates paged on the server with search, filters and sort, bulk Add and Reject, the
  * approval outcomes, the drawer, and "Add candidate" (checked for duplicates first).
  */
 import { DataTable, FormDialog, notifySuccess, ScoreRing, sectionPath, StatusChip, usePortal, type BulkAction, type ColumnFilter, type DataColumn, type FetchRows } from '@dashapp/platform-ui';
@@ -14,7 +13,7 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { bandTone, QualificationChip, useLeadTypes } from '../common.tsx';
+import { bandTone, QualificationChip, useLeadTypes, useOfferedLeadTypes } from '../common.tsx';
 import {
   approveCandidates, checkDuplicates, listCandidates, MAX_PICK, ORIGIN, queryString, rejectCandidates, saveCandidates, STATUS,
   type Approval, type CandidateInput, type CandidateRow, type SaveReport,
@@ -170,7 +169,7 @@ const split = (s: string) => s.split(/[,;\n]/).map((x) => x.trim()).filter(Boole
 
 /** A person's candidate: checked against the CRM before it is queued. */
 export function AddCandidateDialog({ org, onClose, onSaved }: Readonly<{ org: string; onClose: () => void; onSaved: (r: SaveReport) => void }>) {
-  const types = useLeadTypes();
+  const types = useOfferedLeadTypes();
   const [v, setV] = useState({ name: '', leadType: types[0]?.value ?? '', city: '', area: '', category: '', phones: '', emails: '', website: '', socialProfile: '', sourceUrl: '', description: '' });
   const [warning, setWarning] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});

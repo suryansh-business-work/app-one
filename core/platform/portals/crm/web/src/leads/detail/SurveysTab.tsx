@@ -1,5 +1,5 @@
 /**
- * The lead page's Survey tab (Duncit's lead survey): pick the survey (the lead's type and category pick one first),
+ * The lead page's Survey tab: pick the survey (the lead's type and category pick one first),
  * "Fill manually" (the stepper in a dialog), "Generate link" (a one-use public link, copied to the clipboard and
  * shown once), and every generation in a table: source (Manual, Link, App), status, generated and submitted times.
  * A row opens its answers to fill or edit; a pending link can be revoked; an entry can be deleted (confirmed).

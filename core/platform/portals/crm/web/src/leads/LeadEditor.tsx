@@ -1,5 +1,5 @@
 /**
- * The lead form (Duncit's lead editor, one form for every lead type): up to eight sections (Profile, Contacts, Reach
+ * The lead form: up to eight sections (Profile, Contacts, Reach
  * and details, Website, Social, Services offered, Photo / tags / dynamic fields, Tracking; the groups of built-in
  * details show for the lead types an admin picked), checked as you type, with a
  * live duplicate check, Cancel / Save & Continue / Save and an error summary after a failed save. The Category is
@@ -29,7 +29,7 @@ import { checkDuplicates, createLead, formPath, metaPath, serviceTitles, updateL
 import { DynamicFieldsRenderer } from './DynamicFields.tsx';
 import { blankContact, carryOver, errorLabel, groupOn, leadErrors, newLead, OTHER_SERVICE, toPayload, valuesOf } from './model.ts';
 
-/** The Services Offered catalogue titles for a lead type and category (Duncit `ServicesOfferedPicker`). */
+/** The Services Offered catalogue titles for a lead type and category. */
 export function useServiceTitles(leadType: string, category: string): { titles: string[]; loading: boolean } {
   const { org } = usePortal();
   const [state, setState] = useState<{ key: string; titles: string[] }>({ key: '', titles: [] });
@@ -47,7 +47,7 @@ export function useServiceTitles(leadType: string, category: string): { titles: 
 /** A service's name as a chip shows it: an "Other" row by its custom name. */
 export const serviceLabel = (s: Service) => (s.service === OTHER_SERVICE && s.customName.trim() ? s.customName.trim() : s.service);
 
-/** Duncit `crmPickServices`: the picked titles as rows, keeping the description of rows already there. */
+/** The picked titles as rows, keeping the description of rows already there. */
 export function pickServices(current: readonly Service[], picked: readonly string[]): Service[] {
   return picked.map((title) => current.find((s) => serviceLabel(s) === title) ?? { service: title, customName: '', description: '' });
 }

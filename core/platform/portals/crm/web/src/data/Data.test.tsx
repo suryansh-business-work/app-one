@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { definition, member } from '../fixtures.ts';
 import {
-  callPromptDefaults, callPromptErrors, filterOptions, languageLabel, nextOrder, normalizeTitles, parseOrder, slugify, sortOptions, targetLabels,
+  callPromptDefaults, callPromptErrors, filterOptions, nextOrder, normalizeTitles, parseOrder, slugify, sortOptions, targetLabels,
   type CallPrompt, type ManagedOption, type OptionList, type ServiceRow,
 } from './api.ts';
 import { CallPrompts } from './CallPrompts.tsx';
@@ -22,7 +22,7 @@ const types = [
 ];
 
 describe('data helpers', () => {
-  it('checks a call prompt with Duncit messages', () => {
+  it('checks a call prompt with a message for each field', () => {
     expect(callPromptErrors(callPromptDefaults)).toEqual({ name: 'Name must be at least 2 characters', script: 'Add at least 10 characters of context' });
     const ok = { ...callPromptDefaults, name: 'Pitch', script: 'Ten chars!!' };
     expect(callPromptErrors(ok)).toEqual({});
@@ -30,8 +30,6 @@ describe('data helpers', () => {
       name: 'Keep the name under 80 characters', description: 'Keep the description under 200 characters', language: 'Select a language',
       script: 'Context is too long (max 5000 characters)',
     });
-    expect(languageLabel('hi-IN')).toBe('Hindi');
-    expect(languageLabel('xx')).toBe('xx');
   });
 
   it('normalises service titles and labels the lead types', () => {
@@ -325,7 +323,7 @@ describe('Option lists', () => {
     // Delete after the confirm.
     await userEvent.click(screen.getByRole('button', { name: 'Delete Car parking' }));
     const confirm = await screen.findByRole('dialog');
-    expect(within(confirm).getByText('Existing leads keep their entries; only new picks lose this option.')).toBeInTheDocument();
+    expect(within(confirm).getByText('No lead has it. Forms stop offering it.')).toBeInTheDocument();
     await userEvent.click(within(confirm).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(screen.queryByText('Car parking')).not.toBeInTheDocument());
   });

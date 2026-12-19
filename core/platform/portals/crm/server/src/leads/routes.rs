@@ -7,7 +7,7 @@ use crate::leads::model::Contact;
 use crate::leads::places::{self, Location};
 use crate::leads::service::{self, Near};
 use crate::leads::table::{Filter, Query};
-use crate::leads::{LOCATE_JOB, RESCORE_JOB, settings};
+use crate::leads::{LOCATE_JOB, RESCORE_JOB, choices, settings};
 use crate::rules::CustomField;
 use axum::Json;
 use axum::Router;
@@ -48,6 +48,8 @@ pub fn router() -> Router<AppState> {
             "/o/{org}/crm/settings/lead-form",
             get(lead_form).put(save_lead_form),
         )
+        .route("/o/{org}/crm/choices", get(choice_counts))
+        .route("/o/{org}/crm/choices/replace", post(replace_choice))
         .route("/o/{org}/crm/settings/stages/suggest", post(suggest))
         .route("/o/{org}/crm/settings/fields/reorder", post(reorder_fields))
         .route(
@@ -108,7 +110,7 @@ struct ListParams {
     area: Option<String>,
 }
 
-/// The centre of a nearby search (Duncit `nearCentre`): a position, or a city (and area) from the location list.
+/// The centre of a nearby search: a position, or a city (and area) from the location list.
 pub async fn near_centre(
     records: &portal_engine::records::Records,
     org: &str,
@@ -233,7 +235,7 @@ async fn update(
     Ok(Json(json!({ "lead": saved.json() })))
 }
 
-/// The lead form always sends its Category, which Duncit requires (picked from a select): a form that sends it
+/// The lead form always sends its Category, which it requires (picked from a select): a form that sends it
 /// blank is refused. Agents and imports that leave it out are not.
 fn require_category(values: &Map<String, Value>) -> ApiResult<()> {
     match values.get("category") {
@@ -422,6 +424,30 @@ async fn locate(
     Ok((StatusCode::CREATED, Json(json!(job))))
 }
 
+/// What leads pick from lists, with how many hold each value; `canManage`: whether the asker may change them.
+async fn choice_counts(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+) -> Res {
+    let w = who(&state, &headers, &org).await?;
+    let mut out = choices::view(&state.records, &org).await?;
+    out["canManage"] = json!(w.manager);
+    Ok(Json(out))
+}
+
+/// One value changed for another on every lead that has it, in the background (owners and admins).
+async fn replace_choice(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Json(m): Json<choices::Move>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let w = manager(&state, &headers, &org).await?;
+    let job = choices::start_replace(&state.records, &org, m, &w.email).await?;
+    Ok((StatusCode::CREATED, Json(job)))
+}
+
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct TitlesParams {
@@ -431,8 +457,8 @@ struct TitlesParams {
     category: String,
 }
 
-/// The Services Offered catalogue titles the lead form offers for this lead type and category (Duncit
-/// `ServicesOfferedPicker`): the active titles filed under the group named like the category; none until a category
+/// The Services Offered catalogue titles the lead form offers for this lead type and category: the active
+/// titles filed under the group named like the category; none until a category
 /// is picked.
 async fn service_titles(
     State(state): State<AppState>,

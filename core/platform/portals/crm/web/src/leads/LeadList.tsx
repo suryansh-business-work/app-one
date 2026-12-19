@@ -1,5 +1,5 @@
 /**
- * The leads table (Duncit's lead lists, one for every lead type): the page tools of Duncit's LeadsToolbar (Manage
+ * The leads table: the page tools (Manage
  * services, Fill with AI, Template, Import, Export), server-side search, filters, sort and pages, saved views, the
  * quality ring with its quick view, duplicate chips, email status badges, red rows under 50 points, Nearby (a
  * position, or a city and area of the location list), Locate leads and Recalculate scores (background jobs) and
@@ -52,7 +52,7 @@ export function firstMobile(row: LeadRow): string {
   }
 }
 
-/** Duncit's LeadsToolbar: the page tools beside the title. */
+/** The page tools beside the title. */
 export function LeadsToolbar({ onManageServices, onFillWithAi, onDownloadTemplate, onImport, onExport }: Readonly<{
   onManageServices: () => void; onFillWithAi: () => void; onDownloadTemplate: () => void; onImport: () => void; onExport: () => void;
 }>) {

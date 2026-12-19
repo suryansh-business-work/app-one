@@ -1,4 +1,4 @@
-//! Lead discovery (Duncit `leadResearch.discovery.ts`, `leadResearch.discoveryStep.ts`, `leadResearch.ai.ts`): a
+//! Lead discovery: a
 //! background job that plans up to 6 searches (the AI prompt `crm.lead_research.plan`, else the typed words), runs
 //! each against each source (the maps search and the social-profile search, through the organization's web search provider), reads up to 8
 //! results, optionally asks the AI for evidence quotes (kept only when they appear word for word), and saves the

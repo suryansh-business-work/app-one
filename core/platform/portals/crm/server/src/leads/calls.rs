@@ -1,4 +1,4 @@
-//! Calls from a lead page (Duncit's `call` module, on dashapp's click-to-call): the call window's setup, starting a
+//! Calls from a lead page: the call window's setup, starting a
 //! call, its controls and reconciling its state. A call is a `calls` record set to Queued; Integrations rings the
 //! agent's phone first and then the contact through the organization's default call connection, and writes the
 //! status back. Every call writes a communication log; the lead page follows it live.

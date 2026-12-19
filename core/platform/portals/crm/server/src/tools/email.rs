@@ -1,4 +1,4 @@
-//! The email verifier (Duncit `emailVerification.*`): one address checked now, or a CSV/XLSX file checked by a
+//! The email verifier: one address checked now, or a CSV/XLSX file checked by a
 //! background job (`email-verify`, waves of 5), each check kept as an `email-checks` record (the newest per address is
 //! its status). The mailbox is checked by the provider the organization connected in Integrations (Reacher, ZeroBounce),
 //! else by the server's own Reacher (`REACHER_INTERNAL_URL`, `REACHER_HEADER_SECRET`, 60 seconds); without either, the

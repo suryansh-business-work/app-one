@@ -1,6 +1,6 @@
 /**
  * CRM › Settings › Email: the brand images, theme and AI instructions every CRM email uses, and the sender, as tabs
- * kept in `?selectedtab=`. Duncit's `email-templates/settings`.
+ * kept in `?selectedtab=`.
  */
 import { Loading, Problem, SectionHeader, sectionPath, UrlTabs, usePortal } from '@dashapp/platform-ui';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';

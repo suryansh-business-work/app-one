@@ -135,6 +135,8 @@ impl Extension for Crm {
         vec![
             leads::social::INBOX_EVENTS.to_owned(),
             leads::social::FORM_EVENTS.to_owned(),
+            leads::campaigns::EVENTS.to_owned(),
+            leads::comms::CALL_EVENTS.to_owned(),
         ]
     }
 
@@ -143,7 +145,11 @@ impl Extension for Crm {
         records: &'a Records,
         ev: &'a portal_engine::events::Envelope,
     ) -> BoxFuture<'a, Result<(), String>> {
-        Box::pin(leads::social::on_event(records, ev))
+        Box::pin(async move {
+            leads::social::on_event(records, ev).await?;
+            leads::campaigns::on_event(records, ev).await?;
+            leads::comms::on_event(records, ev).await
+        })
     }
 
     fn csp(&self) -> Option<&'static str> {

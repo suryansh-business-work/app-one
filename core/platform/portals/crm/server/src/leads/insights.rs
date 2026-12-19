@@ -1,5 +1,4 @@
-//! The CRM's numbers (Duncit `pages/dashboard`, `leadDashboard.compute.ts`, `leadDashboard.pipeline.ts`,
-//! `leadFunnel.service.ts` and `leadFunnel.ai.ts`): the CRM home dashboard for a range, the leads dashboard and the
+//! The CRM's numbers: the CRM home dashboard for a range, the leads dashboard and the
 //! leads funnel with their filters, and the funnel's AI insight, all computed on the server. Pure: the routes read the
 //! leads, this adds them up.
 
@@ -14,7 +13,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub type Errors = BTreeMap<String, String>;
 
-/// Leads one funnel reads; past it the funnel says it is partial (Duncit `MAX_FUNNEL_LEADS`).
+/// Leads one funnel reads; past it the funnel says it is partial.
 pub const MAX_FUNNEL_LEADS: usize = 50_000;
 /// Up to two months a point per day, up to two years a point per week, past that a point per month.
 pub const DAY_SPAN: i64 = 62;
@@ -55,7 +54,7 @@ pub fn monday_of(day: &str) -> String {
     calendar::add_days(day, -back)
 }
 
-// ---- Filters (Duncit `leadFilter` + priority) ----
+// ---- Filters ----
 
 /// The filters of the leads dashboard and funnel. Every field may be left out.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
@@ -98,7 +97,7 @@ impl LeadFilter {
         self.utc_offset.unwrap_or(portal_engine::ai::DEFAULT_OFFSET)
     }
 
-    /// The checked window, or the fields that are wrong (Duncit's messages).
+    /// The checked window, or the fields that are wrong.
     pub fn window(&self) -> Result<Window, Errors> {
         let mut e = Errors::new();
         let offset = self.offset();
@@ -208,7 +207,7 @@ fn outcome_of<'a>(stages: &'a [Stage], key: &str) -> &'a str {
         .map_or("open", |s| s.outcome.as_str())
 }
 
-// ---- CRM home dashboard (Duncit `pages/dashboard`, `@duncit/utils` crm-dashboard) ----
+// ---- CRM home dashboard ----
 
 /// The window a home range covers, ending now: calendar today (from midnight, not the last 24 hours), this week
 /// from Monday, this month, this year, all time, or whole custom days (the last one included).
@@ -357,7 +356,7 @@ pub fn home(leads: &[&LeadFacts], stage_list: &[Stage], types: &[(String, String
     })
 }
 
-// ---- Leads dashboard (Duncit `leadDashboard`) ----
+// ---- Leads dashboard ----
 
 /// DAY up to 62 days, WEEK up to 731, else MONTH.
 pub fn bucket_for(from_ms: i64, to_ms: i64) -> &'static str {
@@ -444,7 +443,7 @@ pub struct DashboardCtx<'a> {
     pub replied: Option<&'a HashSet<String>>,
 }
 
-/// The leads dashboard over the filtered leads (Duncit `leadDashboard.service.dashboard`).
+/// The leads dashboard over the filtered leads.
 #[allow(clippy::too_many_lines)]
 pub fn leads_dashboard(leads: &[&LeadFacts], ctx: &DashboardCtx<'_>) -> Value {
     let stage_list = ctx.stages;
@@ -666,7 +665,7 @@ pub fn leads_dashboard(leads: &[&LeadFacts], ctx: &DashboardCtx<'_>) -> Value {
     })
 }
 
-// ---- Leads funnel (Duncit `leadFunnel.service`) ----
+// ---- Leads funnel ----
 
 fn funnel_leads(leads: &[&LeadFacts]) -> Vec<stages::FunnelLead> {
     leads
@@ -748,7 +747,7 @@ pub fn iso(ms: i64) -> String {
         .unwrap_or_default()
 }
 
-// ---- Funnel insights (Duncit `leadFunnel.ai`) ----
+// ---- Funnel insights ----
 
 /// What the model sees: the funnel's own numbers, nothing else about any lead.
 pub fn funnel_context(f: &Funnel, by_type: Option<&Value>) -> String {
@@ -1057,7 +1056,7 @@ mod tests {
     }
 
     #[test]
-    fn the_leads_dashboard_adds_up_like_duncit() {
+    fn the_leads_dashboard_adds_up() {
         let stage_list = stages::defaults();
         let won_key = stage_list
             .iter()

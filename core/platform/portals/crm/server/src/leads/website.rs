@@ -1,4 +1,4 @@
-//! A lead's website pages (Duncit's `websitePage` module): "Scrape pages" discovers up to N pages of the lead's
+//! A lead's website pages: "Scrape pages" discovers up to N pages of the lead's
 //! website (its `/sitemap.xml` first, one level of sitemap index, else the homepage's links; only the site's own
 //! origin) and saves them as DISCOVERED; "Fetch content" reads one page into readable text (FETCHED, or ERROR with
 //! why). The text feeds Ask AI. Pages are listed oldest first and go when the lead is deleted.
@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use std::sync::LazyLock;
 
 pub const PAGES: &str = "crm_website_pages";
-/// Pages one scrape may discover (Duncit `CRM_WEBSITE_SCRAPE_LIMIT`).
+/// Pages one scrape may discover.
 pub const LIMIT_MIN: u32 = 1;
 pub const LIMIT_MAX: u32 = 200;
 pub const LIMIT_INITIAL: u32 = 20;

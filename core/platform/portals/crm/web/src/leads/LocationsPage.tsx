@@ -1,5 +1,5 @@
 /**
- * Settings › Lead locations (Duncit's admin Location list as the CRM uses it): the cities leads are placed from, each
+ * Settings › Lead locations: the cities leads are placed from, each
  * with its centre and its areas. A lead sits on its map-link pin, else its area's centre, else its city's; Nearby
  * starts from a city or an area of this list. Saving places every lead again in the background ("Locate leads").
  */

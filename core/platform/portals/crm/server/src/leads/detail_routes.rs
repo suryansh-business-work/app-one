@@ -3,6 +3,7 @@
 //! the organization works leads; changing someone else's log needs an owner or admin.
 
 use crate::leads::calls::{self, StartCall};
+use crate::leads::campaigns::{CampaignQuery, of_lead};
 use crate::leads::comms::{self, Filter};
 use crate::leads::detail::{self, SendEmail};
 use crate::leads::notes::{self, Author, NoteInput};
@@ -70,12 +71,10 @@ async fn campaigns(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((org, id)): Path<(String, String)>,
-    Query(q): Query<detail::CampaignQuery>,
+    Query(q): Query<CampaignQuery>,
 ) -> Res {
     author(&state, &headers, &org).await?;
-    Ok(Json(
-        detail::campaigns(&state.records, &org, &id, &q).await?,
-    ))
+    Ok(Json(of_lead(&state.records, &org, &id, &q).await?))
 }
 
 async fn list_notes(

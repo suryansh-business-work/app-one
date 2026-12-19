@@ -44,7 +44,7 @@ import { FormResponsesTab, SocialChatsTab } from './SocialTabs.tsx';
 import { SurveysTab } from './SurveysTab.tsx';
 import { WebsiteTab } from './WebsiteTab.tsx';
 
-/** The tabs, in Duncit's order (email verification is another section's work). */
+/** The tabs, in order (email verification is another section's work). */
 export function leadTabs(view: View): TabItem[] {
   return [
     { value: 'overview', label: 'Overview' },

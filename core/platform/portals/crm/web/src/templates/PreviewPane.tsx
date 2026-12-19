@@ -1,7 +1,7 @@
 /**
  * The preview (rendered as it is sent, 600 ms after the last keystroke, desktop or phone, full screen) and the
  * variables (found in the template, available to it, their default values and the declared list), as tabs kept in
- * `?selectedtab=`. Duncit's `PreviewVariablesPane`.
+ * `?selectedtab=`.
  */
 import { HtmlPreview, useDebounced, usePortal, UrlTabs } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';

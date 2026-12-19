@@ -1,5 +1,5 @@
 /**
- * Bulk sends (Duncit broadcasts): the list, a new send (name, channel, message, a saved list or lead type and stage,
+ * Bulk sends: the list, a new send (name, channel, message, a saved list or lead type and stage,
  * "Write with AI"), and the detail with its counters (sent, pending, failed, skipped, replied, opted out, days left),
  * the check before START (who it reaches, samples, warnings, an "I agree" box), START / PAUSE / RESUME / CANCEL, and
  * the recipients table where a reply or an opt-out is recorded. The Safety panel holds the daily and hourly caps,

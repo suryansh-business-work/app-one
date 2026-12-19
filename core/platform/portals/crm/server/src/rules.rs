@@ -737,7 +737,7 @@ pub struct LeadFacts {
     pub has_whatsapp: bool,
 }
 
-/// The names of the services in a lead's `profile` (Duncit `crmServiceLabel`: the free-text name of "Other").
+/// The names of the services in a lead's `profile`.
 pub fn services_of(values: &Map<String, Value>) -> Vec<String> {
     let profile: Value = match values.get("profile") {
         Some(Value::String(s)) => serde_json::from_str(s).unwrap_or(Value::Null),

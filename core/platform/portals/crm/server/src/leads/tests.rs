@@ -9,16 +9,16 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 const DEFINITION: &str = include_str!("../../../portal.json");
-const ORG: &str = "acme";
+pub(super) const ORG: &str = "acme";
 
-struct World {
-    h: Harness,
-    owner: String,
-    member: String,
+pub(super) struct World {
+    pub(super) h: Harness,
+    pub(super) owner: String,
+    pub(super) member: String,
 }
 
 impl World {
-    async fn call(
+    pub(super) async fn call(
         &self,
         who: &str,
         method: Method,
@@ -40,7 +40,7 @@ impl World {
         .await
     }
 
-    async fn created(&self, values: Value) -> Value {
+    pub(super) async fn created(&self, values: Value) -> Value {
         let (s, body) = self.create(values).await;
         assert_eq!(s, StatusCode::CREATED, "{body}");
         body["lead"].clone()
@@ -62,11 +62,11 @@ async fn world_with(events: bool) -> World {
     }
 }
 
-async fn world() -> World {
+pub(super) async fn world() -> World {
     world_with(false).await
 }
 
-fn cafe(name: &str, phone: &str) -> Value {
+pub(super) fn cafe(name: &str, phone: &str) -> Value {
     json!({
         "name": name,
         "category": "Cafe",

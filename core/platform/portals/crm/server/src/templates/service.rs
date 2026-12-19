@@ -1,6 +1,6 @@
 //! What the template routes and MCP tools share: templates (create, change, images, the rendered body broadcasts
 //! use), the variables, the render context (theme, logo, brand name, footer), the brand library and the settings
-//! document. Duncit's `crmEmailTemplate.service.ts` and `crmEmailSettings.service.ts`.
+//! document.
 
 use super::mjml::{self, Brand};
 use super::theme::Theme;

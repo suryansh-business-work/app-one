@@ -1,6 +1,6 @@
 /**
  * "New email template": first who it is for (lead emails or static), then name, slug, subject and description, with
- * an optional AI prompt that writes the first MJML. Duncit's `CreateTemplateDialog`.
+ * an optional AI prompt that writes the first MJML.
  */
 import { usePortal } from '@dashapp/platform-ui';
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';

@@ -1,4 +1,4 @@
-//! Ask AI about a lead (Duncit's `crm.lead_assistant`): a private conversation per lead and person. Each question
+//! Ask AI about a lead: a private conversation per lead and person. Each question
 //! is answered from what the CRM knows about the lead (its profile, manual logs, activity, emails, calls, reminders
 //! and fetched website pages, each trimmed to a budget) and the last 20 turns. The answer may propose up to three
 //! actions (an email draft, a new reminder, a change to a reminder); nothing happens until the person acts on one.
@@ -99,7 +99,7 @@ pub async fn ensure_indexes(db: &mongodb::Database) -> Result<(), mongodb::error
     Ok(())
 }
 
-/// Duncit's token estimate: the mean of chars/4 and words/0.75, at least 1.
+/// A token estimate: the mean of chars/4 and words/0.75, at least 1.
 pub fn estimate_tokens(text: &str) -> u64 {
     let chars = text.chars().count() as f64;
     let words = text.split_whitespace().count() as f64;

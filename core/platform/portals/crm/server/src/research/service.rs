@@ -1,4 +1,4 @@
-//! Lead research's candidates (Duncit `leadResearch.service.ts`, `leadResearch.promote.ts`): saving them (cleaned,
+//! Lead research's candidates: saving them (cleaned,
 //! matched against the queue and the CRM, scored with the published model and its checks), the review queue's rows,
 //! one candidate's details, its evidence, approving (claim, create the lead, carry the evidence over, score it with
 //! the RESEARCH trigger) and rejecting. Candidates are `lead-research` records; their scoring (items, result,

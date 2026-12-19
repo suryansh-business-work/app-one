@@ -1,10 +1,11 @@
 //! Managed option lists: org-defined picklists (`option-lists`) and their entries (`option-list-values`), each with
-//! a place in the list and an active switch, that lead select fields read their options from. Duncit's managed
-//! options (the generic part of Data › Venues › Amenities and Event Suitability). Written only here: a list is
-//! addressed by its key, a name is unique within its list, and "Other" always ends the names a lead form offers.
+//! a place in the list and an active switch, that lead select fields read their options from. Written only
+//! here: a list is addressed by its key, a name is unique within its list, and "Other" always ends the names a lead
+//! form offers.
 
 use super::table::{self, Allow, TableQuery};
 use super::{clash, flag, int, invalid_one, live, s, slugify};
+use crate::leads::choices;
 use crate::store;
 use mongodb::bson::doc;
 use portal_engine::error::{ApiError, ApiResult};
@@ -438,7 +439,18 @@ pub async fn values(
     Ok(rows)
 }
 
-/// Duncit's `MANAGED_OPTION_TABLE_CONFIG`.
+/// Every entry in order, the switched-off ones too, with how many leads have each.
+pub async fn values_in_use(records: &Records, org: &str, key: &str) -> ApiResult<Vec<Value>> {
+    let mut rows = values(records, org, key, true).await?;
+    let used = choices::on_list_counts(records, org, key).await?;
+    for r in &mut rows {
+        let n = r["name"].as_str().and_then(|n| used.get(n)).copied();
+        r["leads"] = json!(n.unwrap_or_default());
+    }
+    Ok(rows)
+}
+
+/// The table's columns.
 const ALLOW: Allow = Allow {
     search: &["name"],
     sort: &["name", "sortOrder", "active", "createdAt", "updatedAt"],
@@ -560,18 +572,54 @@ pub async fn update_value(
         values.insert("active".into(), json!(a));
     }
     let r = super::save(records, org, VALUES, &current, values, by, NOT_FOUND).await?;
-    Ok(option_row(&r))
+    let mut row = option_row(&r);
+    let (was, name) = (s(&current.values, "name"), s(&r.values, "name"));
+    if was != name {
+        let job = choices::move_entry(records, org, key, &was, &name, by).await?;
+        if !job.is_null() {
+            row["job"] = job;
+        }
+    }
+    Ok(row)
 }
 
+/// Deletes an entry. Leads that have it need another entry of the list (`move_to`, its name), which they get in the
+/// background: answers that job, or null when no lead had it.
 pub async fn delete_value(
     records: &Records,
     org: &str,
     key: &str,
     id: &str,
+    move_to: Option<&str>,
     by: &str,
-) -> ApiResult<()> {
-    entry(records, org, key, id).await?;
-    super::remove(records, org, VALUES, id, by, NOT_FOUND).await
+) -> ApiResult<Value> {
+    let current = entry(records, org, key, id).await?;
+    let name = s(&current.values, "name");
+    let used = choices::on_list_counts(records, org, key)
+        .await?
+        .remove(&name)
+        .unwrap_or_default();
+    let mut job = Value::Null;
+    if used > 0 {
+        let Some(to) = move_to.map(str::trim).filter(|t| !t.is_empty()) else {
+            let mut e = clash(&format!(
+                "{} Say which entry they get instead, or switch it off.",
+                choices::in_use(used, &name)
+            ));
+            e.extra = Some(("leads", json!(used)));
+            return Err(e);
+        };
+        let known = to == OTHER || taken(records, org, key, to, Some(id)).await?;
+        if !known || to == name {
+            return Err(invalid_one(
+                "moveTo",
+                "Pick another entry of this list for its leads.",
+            ));
+        }
+        job = choices::move_entry(records, org, key, &name, to, by).await?;
+    }
+    super::remove(records, org, VALUES, id, by, NOT_FOUND).await?;
+    Ok(job)
 }
 
 /// `seedDefaults`: fills a list from a starter list only while it is empty. Answers how many were added.

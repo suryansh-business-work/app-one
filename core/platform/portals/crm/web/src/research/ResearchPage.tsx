@@ -1,5 +1,5 @@
 /**
- * Leads → Lead research (Duncit `/lead-research`): the review queue and the discoveries, as tabs kept in the URL.
+ * Leads → Lead research: the review queue and the discoveries, as tabs kept in the URL.
  * `?job=<id>` filters the queue to one discovery.
  */
 import { SectionHeader, TAB_PARAM, UrlTabs, usePortal } from '@dashapp/platform-ui';

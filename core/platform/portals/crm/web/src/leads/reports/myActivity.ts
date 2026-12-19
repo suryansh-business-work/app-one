@@ -1,5 +1,5 @@
 /**
- * Your recent activity (Duncit `crm-my-activity.ts`): the periods a person can pick, the days each one asks the server
+ * Your recent activity: the periods a person can pick, the days each one asks the server
  * for (`GET my-activity`), and stepping a day, month or year back and forth, never past today.
  */
 import { crmPath } from '../../api.ts';

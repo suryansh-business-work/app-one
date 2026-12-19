@@ -1,4 +1,4 @@
-//! The one Leads section (Duncit's CRM leads, ported without its per-type lists): the lead model and its form
+//! The one Leads section: the lead model and its form
 //! rules, the leads table (search, filters, sort, nearby), the lead form's routes, the forward-only status, the
 //! lead stage and dynamic field settings, the "Recalculate scores" job and the lead MCP tools.
 
@@ -8,6 +8,10 @@ pub mod audience;
 mod audience_routes;
 pub mod broadcasts;
 pub mod calls;
+pub mod campaigns;
+pub mod choices;
+#[cfg(test)]
+mod choices_tests;
 pub mod comms;
 pub mod detail;
 mod detail_mcp;
@@ -68,6 +72,7 @@ pub fn jobs() -> Vec<JobKind> {
     let mut kinds = vec![
         JobKind::new(RESCORE_JOB, rescore_step),
         JobKind::new(LOCATE_JOB, locate_step),
+        JobKind::new(choices::JOB, choices::step),
     ];
     kinds.extend(audience::jobs());
     kinds

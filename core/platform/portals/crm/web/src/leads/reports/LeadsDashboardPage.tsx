@@ -1,5 +1,5 @@
 /**
- * The leads dashboard (Duncit `pages/leads-dashboard`) over the one Leads set (no per-type tabs: every type is read
+ * The leads dashboard over the one Leads set (no per-type tabs: every type is read
  * together, broken down by type in the chart and the types table): the filters, tiles, the trend in the bucket the server picks, by type, stages, priorities, quality bands, sources,
  * cities, follow-ups, ages, contact coverage, the WhatsApp audience, the types and owners tables; on a grid each
  * person can arrange and download.

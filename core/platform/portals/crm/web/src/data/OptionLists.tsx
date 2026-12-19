@@ -1,7 +1,6 @@
 /**
  * CRM › Data › Option lists: the organization's managed picklists (amenities, event types, …), one tab each, that
- * lead select fields read their options from ("Other" is always offered last). Duncit's Data › Venues pages, with
- * their venue lists made generic: any list, created here, optionally filled from starter entries.
+ * lead select fields read their options from ("Other" is always offered last).
  */
 import { Empty, Loading, notifyError, notifySuccess, Problem, UrlTabs, useConfirm, usePortal } from '@dashapp/platform-ui';
 import AddIcon from '@mui/icons-material/Add';

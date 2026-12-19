@@ -1,5 +1,5 @@
-//! The CRM home dashboard, the leads dashboard and the leads funnel read on the server (Duncit computes the home
-//! dashboard in the browser; dashapp does not), with the funnel's AI insights (prompt `crm.lead_funnel.insights`).
+//! The CRM home dashboard, the leads dashboard and the leads funnel read on the server, with the funnel's AI insights
+//! (prompt `crm.lead_funnel.insights`).
 //!
 //! Routes under `/api/o/{org}/crm/…` (any member of the organization):
 //! `GET home?range=&from=&to=&utcOffset=`, `GET leads-dashboard?type=&from=&to=&source=&city=&assignee=&priority=&utcOffset=`,

@@ -1,6 +1,7 @@
 /**
- * The lead page's Campaigns tab (the broadcasts the lead was in: a summary with opens, unsubscribes, conversions,
- * revenue and the last one, a channel filter, then each campaign with its outcome and message events, ten a page) and Reminders tab (the lead's reminders, due first).
+ * The lead page's Campaigns tab (the CRM's broadcasts and the Marketing portal's campaigns the lead was in: a summary
+ * with opens, clicks, unsubscribes, conversions, revenue and the last one, a channel filter, then each campaign with
+ * its outcome and message events, ten a page) and Reminders tab (the lead's reminders, due first).
  */
 import { Card, Empty, formatDateTime, formatMoney, Loading, notifyError, notifySuccess, Problem, Stat, StatusChip, useApi, useConfirm, usePortal, type Tone } from '@dashapp/platform-ui';
 import DeleteOutline from '@mui/icons-material/DeleteOutlined';
@@ -24,6 +25,7 @@ const EVENT: Record<CampaignEvent['event'], { label: string; tone: Tone }> = {
   sent: { label: 'Sent', tone: 'info' },
   delivered: { label: 'Delivered', tone: 'good' },
   opened: { label: 'Opened', tone: 'good' },
+  clicked: { label: 'Clicked', tone: 'good' },
   failed: { label: 'Failed', tone: 'bad' },
 };
 
@@ -31,6 +33,13 @@ const EVENT: Record<CampaignEvent['event'], { label: string; tone: Tone }> = {
 export function ofSent(count: number | null | undefined, sent: number): string | undefined {
   if (count == null || sent <= 0) return undefined;
   return `${Math.round((count / sent) * 100)}% of sent`;
+}
+
+/** " · opened 3 times, clicked 2 times" where that is counted. */
+export function times(e: Pick<CampaignEvent, 'opens' | 'clicks'>): string {
+  const said = ([['opened', e.opens], ['clicked', e.clicks]] as const)
+    .flatMap(([what, n]) => (n ? [`${what} ${n === 1 ? 'once' : `${n} times`}`] : []));
+  return said.length ? ` · ${said.join(', ')}` : '';
 }
 
 const CHANNEL: Record<string, string> = { email: 'Email', whatsapp: 'WhatsApp', sms: 'SMS' };
@@ -74,6 +83,7 @@ export function CampaignsTab({ leadId }: Readonly<{ leadId: string }>) {
           <Stack spacing={0.75}>
             <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
               {camp.channel && <StatusChip label={channelLabel(camp.channel)} />}
+              {camp.source === 'marketing' && <StatusChip label="Marketing campaign" tone="info" />}
               {camp.outcome === 'replied' && <StatusChip label="Replied" tone="good" />}
               {camp.outcome === 'opted-out' && <StatusChip label="Unsubscribed" tone="bad" />}
               {camp.converted && <StatusChip label="Converted" tone="good" />}
@@ -84,7 +94,7 @@ export function CampaignsTab({ leadId }: Readonly<{ leadId: string }>) {
               <Stack key={e.id} direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
                 <StatusChip label={EVENT[e.event].label} tone={EVENT[e.event].tone} />
                 <Typography variant="body2">{e.subject || e.recipient || e.channel}</Typography>
-                <Typography variant="caption" color="text.secondary">{e.channel ? `${e.channel} · ` : ''}{formatDateTime(e.at)}</Typography>
+                <Typography variant="caption" color="text.secondary">{e.channel ? `${e.channel} · ` : ''}{formatDateTime(e.at)}{times(e)}</Typography>
                 {e.error && <Typography variant="caption" color="error">{e.error}</Typography>}
               </Stack>
             ))}

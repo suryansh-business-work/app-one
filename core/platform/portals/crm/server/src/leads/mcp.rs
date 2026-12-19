@@ -465,6 +465,21 @@ pub fn tools() -> Vec<McpTool> {
                 super::form::read(&call.state.records, &call.org).await
             },
         ),
+        McpTool::read(
+            "crm_lead_choices",
+            "What leads pick from lists (source, lost reason, platform, category, community and collaboration entries, dynamic select fields): the options offered now and how many leads hold each value, the ones no longer offered too.",
+            |call: ToolCall, _: NoArgs| async move {
+                super::choices::view(&call.state.records, &call.org).await
+            },
+        ),
+        McpTool::write(
+            "crm_replace_lead_choice",
+            "Changes one value for another on every lead that has it, e.g. every \"Walk-in\" source to \"Event\", in the background; answers the job. Do it before taking an option away that leads still have. Show the user how many leads change and ask first.",
+            |call: ToolCall, a: super::choices::Move| async move {
+                super::choices::start_replace(&call.state.records, &call.org, a, &by(&call)).await
+            },
+        )
+        .confirmed(),
         McpTool::write(
             "crm_save_lead_form",
             "Sets for which lead types groups of the lead form's built-in details show. A lead that already has something in a group keeps showing it.",

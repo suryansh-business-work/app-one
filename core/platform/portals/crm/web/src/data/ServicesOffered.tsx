@@ -1,7 +1,6 @@
 /**
  * CRM › Data › Services offered: service titles filed under the organization's own group and sub-group, each shown on
- * the lead forms of the lead types it applies to. Duncit's `pages/data/services-offered` (`ServicesOfferedTable`,
- * `ServiceOfferedForm`, `EditServiceOfferedDialog`, `ServiceTargetSwitches`).
+ * the lead forms of the lead types it applies to.
  */
 import {
   DataTable, formatDateTime, notifyError, notifySuccess, StatusChip, useConfirm, usePortal, type DataColumn, type TableQuery,
@@ -149,7 +148,9 @@ export function ServicesOffered({ title }: Readonly<{ title: string }>) {
  * One switch per lead type a service can show on, plus "All lead types" (on turns every type on, off turns them
  * all off). At least one must stay on.
  */
-export function TargetSwitches({ types, value, onChange }: Readonly<{ types: readonly LeadType[]; value: readonly string[]; onChange: (next: string[]) => void }>) {
+export function TargetSwitches({ types: every, value, onChange }: Readonly<{ types: readonly LeadType[]; value: readonly string[]; onChange: (next: string[]) => void }>) {
+  // A switched-off lead type shows only while the service is still on for it.
+  const types = every.filter((t) => !t.hidden || value.includes(t.value));
   const all = types.length > 0 && types.every((t) => value.includes(t.value));
   const toggle = (type: string, on: boolean) => onChange(types.map((t) => t.value).filter((v) => (v === type ? on : value.includes(v))));
   return (
@@ -171,7 +172,7 @@ export function TargetSwitches({ types, value, onChange }: Readonly<{ types: rea
 /** Add one or many titles under one group (required) and optional sub-group, for the lead types switched on. */
 export function AddServicesDialog({ types, onClose, onAdded }: Readonly<{ types: readonly LeadType[]; onClose: () => void; onAdded: (added: number, skipped: number) => void }>) {
   const { org } = usePortal();
-  const [draft, setDraft] = useState<ServiceDraft>(() => ({ group: '', subGroup: '', titles: [], appliesTo: types.map((t) => t.value) }));
+  const [draft, setDraft] = useState<ServiceDraft>(() => ({ group: '', subGroup: '', titles: [], appliesTo: types.filter((t) => !t.hidden).map((t) => t.value) }));
   const [titleInput, setTitleInput] = useState('');
   const [groups, setGroups] = useState<ServiceGroups['groups']>([]);
   const [error, setError] = useState<string | null>(null);

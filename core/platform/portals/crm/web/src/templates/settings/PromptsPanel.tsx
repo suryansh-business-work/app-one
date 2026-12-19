@@ -1,6 +1,6 @@
 /**
  * Prompt Injection: the two prompts behind "Seed MJML with AI" and "Create / update with AI" (CRM only), each with
- * its placeholders, a character count, save and reset. Duncit's `PromptsPanel`.
+ * its placeholders, a character count, save and reset.
  */
 import { Card, Loading, notifyError, notifySuccess, Problem, useConfirm, usePortal } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';

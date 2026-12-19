@@ -1,9 +1,8 @@
 /**
  * One managed option list, edited in place: search, "Add <entry>", rows with their place, name (an "Inactive" chip
- * when off), an active switch that saves at once, and inline edit and delete. Duncit's `ManagedOptionList`,
- * `useManagedOptions`, `ManagedOptionRow` and `ManagedOptionEditRow`.
+ * when off), an active switch that saves at once, and inline edit and delete.
  */
-import { ScrollBox, useConfirm, usePortal } from '@dashapp/platform-ui';
+import { FormDialog, notifySuccess, ScrollBox, useConfirm, usePortal } from '@dashapp/platform-ui';
 import AddIcon from '@mui/icons-material/Add';
 import CloseIcon from '@mui/icons-material/Close';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlineOutlined';
@@ -18,6 +17,7 @@ import Chip from '@mui/material/Chip';
 import CircularProgress from '@mui/material/CircularProgress';
 import IconButton from '@mui/material/IconButton';
 import InputAdornment from '@mui/material/InputAdornment';
+import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import Switch from '@mui/material/Switch';
 import Table from '@mui/material/Table';
@@ -29,9 +29,13 @@ import TextField from '@mui/material/TextField';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { leadCount } from '../common.tsx';
 import {
   createOption, deleteOption, filterOptions, listOptions, nextOrder, parseOrder, sortOptions, updateOption, type ManagedOption, type OptionList,
 } from './api.ts';
+
+/** Every lead form offers it, in the list or not. */
+const OTHER = 'Other';
 
 export type EditRow = { id?: string; name: string; sortOrder: string; active: boolean };
 
@@ -82,6 +86,7 @@ function ReadRow({ row, busy, disableActions, onToggleActive, onEdit, onDelete }
         <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
           <Typography variant="body2" sx={{ fontWeight: 600 }}>{row.name}</Typography>
           {!row.active && <Chip size="small" label="Inactive" color="warning" />}
+          {Boolean(row.leads) && <Typography variant="caption" color="text.secondary">{leadCount(row.leads!)}</Typography>}
         </Stack>
       </TableCell>
       <TableCell>
@@ -95,6 +100,25 @@ function ReadRow({ row, busy, disableActions, onToggleActive, onEdit, onDelete }
   );
 }
 
+/** Deletes an entry leads have: they get the entry picked here instead. */
+function DeleteUsed({ row, rows, onDelete, onClose }: Readonly<{
+  row: ManagedOption; rows: readonly ManagedOption[]; onDelete: (moveTo: string) => Promise<void>; onClose: () => void;
+}>) {
+  const [to, setTo] = useState('');
+  const names = rows.filter((r) => r.active && r.id !== row.id && r.name !== OTHER).map((r) => r.name);
+  if (row.name !== OTHER) names.push(OTHER);
+  return (
+    <FormDialog
+      title={`Delete "${row.name}"`} submitLabel="Delete" busyLabel="Deleting…" danger disabled={!to} onClose={onClose} onSubmit={() => onDelete(to)}
+      description={`${leadCount(row.leads!)} ${row.leads === 1 ? 'has' : 'have'} it. Pick what they get instead, or cancel and switch it off: then they keep it and new picks lose it.`}
+    >
+      <TextField select size="small" label="Change it on those leads to" value={to} onChange={(e) => setTo(e.target.value)}>
+        {names.map((n) => <MenuItem key={n} value={n}>{n}</MenuItem>)}
+      </TextField>
+    </FormDialog>
+  );
+}
+
 export function ManagedOptionList({ list, onChanged }: Readonly<{ list: OptionList; onChanged?: () => void }>) {
   const { org } = usePortal();
   const confirm = useConfirm();
@@ -105,6 +129,7 @@ export function ManagedOptionList({ list, onChanged }: Readonly<{ list: OptionLi
   const [formError, setFormError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [busy, setBusy] = useState(false);
+  const [deleting, setDeleting] = useState<ManagedOption | null>(null);
   const item = list.itemName || 'option';
   const addLabel = `Add ${item}`;
 
@@ -154,8 +179,9 @@ export function ManagedOptionList({ list, onChanged }: Readonly<{ list: OptionLi
   };
 
   const remove = async (row: ManagedOption) => {
+    if (row.leads) { setDeleting(row); return; }
     const yes = await confirm({
-      title: `Delete "${row.name}"`, message: 'Existing leads keep their entries; only new picks lose this option.', confirmLabel: 'Delete', destructive: true,
+      title: `Delete "${row.name}"`, message: 'No lead has it. Forms stop offering it.', confirmLabel: 'Delete', destructive: true,
     });
     if (yes) await run(() => deleteOption(org.slug, list.key, row.id));
   };
@@ -215,6 +241,18 @@ export function ManagedOptionList({ list, onChanged }: Readonly<{ list: OptionLi
               </TableBody>
             </Table>
           </ScrollBox>
+        )}
+        {deleting && (
+          <DeleteUsed
+            row={deleting} rows={rows} onClose={() => setDeleting(null)}
+            onDelete={async (to) => {
+              await deleteOption(org.slug, list.key, deleting.id, to);
+              notifySuccess(`"${deleting.name}" is deleted. Its leads get "${to}" in the background.`);
+              setDeleting(null);
+              await reload();
+              onChanged?.();
+            }}
+          />
         )}
       </CardContent>
     </Card>

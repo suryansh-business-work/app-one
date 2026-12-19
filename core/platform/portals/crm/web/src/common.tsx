@@ -1,5 +1,5 @@
 /** Pieces every CRM page shares: loading and error states, the lead-type picker, stage chips, one query parameter. */
-import { StatusChip, usePortal, type Tone } from '@dashapp/platform-ui';
+import { StatusChip, useChoices, usePortal, type Tone } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import MenuItem from '@mui/material/MenuItem';
 import TextField from '@mui/material/TextField';
@@ -33,7 +33,15 @@ export function useLeadTypes(): Option[] {
   return (field?.options ?? []).map((o) => ({ value: o.value, label: o.label }));
 }
 
+/** The lead types a form offers: the ones that are switched on, and the one it already has. */
+export function useOfferedLeadTypes(current = ''): Option[] {
+  return useChoices('leads', 'leadType').offered(current);
+}
+
 export const labelOf = (options: Option[], value: string): string => options.find((o) => o.value === value)?.label ?? value;
+
+/** "1 lead", "12 leads". */
+export const leadCount = (n: number): string => `${n} ${n === 1 ? 'lead' : 'leads'}`;
 
 /** A select of lead types; `all` adds "All lead types" (the empty value). */
 export function LeadTypeSelect({ value, onChange, all, label = 'Lead type', error, helperText }: Readonly<{

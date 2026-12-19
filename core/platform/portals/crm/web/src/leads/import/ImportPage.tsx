@@ -1,6 +1,6 @@
 /**
- * Lead import, export and "Fill with AI" (Duncit ExcelImportDialog, ColumnMappingStep, ImportResultView,
- * FillWithAiDialog): a file (.xlsx, .xls or .csv) is read on the server, its columns are matched to the import fields
+ * Lead import, export and "Fill with AI": a file (.xlsx, .xls or .csv) is read on the server, its columns are matched
+ * to the import fields
  * (the person can change them; required fields must be mapped), each row is created like the lead form creates one,
  * and the result lists an error per row. The template and the export download as Excel; Fill with AI reads pasted
  * text into rows to fix in a grid and create at once.

@@ -2,13 +2,13 @@
  * The call window: one for the whole CRM (it stays open while moving between pages, and a live call or a call being
  * set up comes back after a reload). Setup picks the connection, the number to call and your phone; the live view shows the status
  * (pushed over the org stream, polled as a fallback), the clock, End call and Call again. Closing during a live call
- * asks first. While the call is live its transcript lines show as they come, with a search box (Duncit's live
- * transcript search).
+ * asks first. While the call is live its transcript lines show as they come, with a search box.
  */
 import { errorMessage, FloatingWindow, Loading, notifyError, Problem, StatusChip, useApi, useConfirm, useOrgStream, usePolling, usePortal } from '@dashapp/platform-ui';
 import CallOutlined from '@mui/icons-material/CallOutlined';
 import Alert from '@mui/material/Alert';
 import Autocomplete from '@mui/material/Autocomplete';
+import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
@@ -116,14 +116,18 @@ function Live({ log, streamDown, onEnd, onAgain }: Readonly<{ log: CommLog; stre
   const now = useNow(log.live);
   const started = new Date(log.createdAt).getTime();
   const end = log.updatedAt ? new Date(log.updatedAt).getTime() : now;
-  const seconds = Math.round(((log.live ? now : end) - started) / 1000);
+  const talked = log.live ? null : log.talkSeconds ?? null;
+  const seconds = talked ?? Math.round(((log.live ? now : end) - started) / 1000);
   return (
     <Stack spacing={1.5} sx={{ p: 1.5 }}>
       <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
         <StatusChip label={CALL_STATUS_LABEL[log.status] ?? log.status} tone={STATUS_TONE[log.status] ?? 'neutral'} />
         <Typography variant="body2" color="text.secondary">{log.contactName ? `${log.contactName} · ` : ''}{log.contactValue}</Typography>
       </Stack>
-      <Typography variant="h4" component="p" aria-label="Duration">{clock(seconds)}</Typography>
+      <Box>
+        <Typography variant="h4" component="p" aria-label="Duration">{clock(seconds)}</Typography>
+        <Typography variant="caption" color="text.secondary">{talked === null ? 'Since the call was started' : 'Talk time'}</Typography>
+      </Box>
       {streamDown && log.live && <Alert severity="info">Live updates are reconnecting. The call status is still being checked.</Alert>}
       {log.live && <Typography variant="caption" color="text.secondary">Mute and hold are not available on calls placed through Integrations.</Typography>}
       {(log.live || (log.transcriptSegments ?? []).length > 0) && <LiveTranscript lines={log.transcriptSegments ?? []} />}

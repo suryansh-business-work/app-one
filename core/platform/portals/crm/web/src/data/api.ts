@@ -1,8 +1,7 @@
 /**
  * CRM data catalogues: AI call prompts (the `call-scripts` module), the services offered catalogue and managed option
  * lists (`/api/o/:org/crm/call-prompts…`, `/services-offered…`, `/option-lists…`), their shapes and the rules the
- * forms share with the server. Duncit's `api/call.gql.ts` (the prompt part), `api/data.gql.ts`,
- * `@duncit/forms/schemas/call-prompt` and `@duncit/utils` (crm-service-targets, crm-managed-options).
+ * forms share with the server.
  */
 import { moduleApi, recordApi, request, withQuery, type TablePage, type TableQuery } from '@dashapp/platform-ui';
 
@@ -14,18 +13,6 @@ const crm = (org: string) => `/api/o/${enc(org)}/crm`;
 export const PROMPTS_MODULE = 'call-scripts';
 export const CALL_PROMPT_LIMITS = { nameMin: 2, nameMax: 80, descriptionMax: 200, contextMin: 10, contextMax: 5000 } as const;
 
-/** The languages a prompt can target (Duncit's `CALL_PROMPT_LANGUAGES`, the module's option values). */
-export const CALL_PROMPT_LANGUAGES: ReadonlyArray<{ value: string; label: string }> = [
-  { value: 'auto', label: 'Auto-detect' },
-  { value: 'hi-in', label: 'Hindi' },
-  { value: 'en-in', label: 'English (India)' },
-  { value: 'bn-in', label: 'Bengali' },
-  { value: 'ta-in', label: 'Tamil' },
-  { value: 'te-in', label: 'Telugu' },
-  { value: 'mr-in', label: 'Marathi' },
-];
-export const languageLabel = (value: string) => CALL_PROMPT_LANGUAGES.find((l) => l.value === value.toLowerCase())?.label ?? value;
-
 export type CallPrompt = {
   id: string; version: number; name: string; description: string; language: string; audience: string; script: string; active: boolean;
   createdBy: string; createdAt: string; updatedAt: string;
@@ -35,7 +22,7 @@ export type CallPromptValues = { name: string; description: string; language: st
 
 export const callPromptDefaults: CallPromptValues = { name: '', description: '', language: 'auto', audience: 'any', script: '', active: true };
 
-/** Duncit's `makeCallPromptSchema`, message for message. */
+/** */
 export function callPromptErrors(v: CallPromptValues): Partial<Record<keyof CallPromptValues, string>> {
   const out: Partial<Record<keyof CallPromptValues, string>> = {};
   const L = CALL_PROMPT_LIMITS;
@@ -66,7 +53,7 @@ export const deleteCallPrompt = (org: string, p: Pick<CallPrompt, 'id' | 'versio
 
 // ---- Services offered ----
 
-export type LeadType = { value: string; label: string };
+export type LeadType = { value: string; label: string; hidden?: boolean };
 
 export type ServiceRow = {
   id: string; version: number; title: string; slug: string; group: string; subGroup: string; appliesTo: string[];
@@ -110,10 +97,10 @@ export function normalizeTitles(titles: readonly string[]): string[] {
 export const slugify = (title: string) =>
   title.trim().toLowerCase().normalize('NFC').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '');
 
-/** `crmServiceTargetLabelKeys`: the lead types a row applies to as labels; every type collapses to "All lead types". */
+/** The lead types a row applies to as labels; every type that is switched on collapses to "All lead types". */
 export function targetLabels(appliesTo: readonly string[], types: readonly LeadType[]): string[] {
   const on = types.filter((t) => appliesTo.includes(t.value));
-  if (types.length > 0 && on.length === types.length) return ['All lead types'];
+  if (types.length > 0 && types.every((t) => t.hidden || on.includes(t))) return ['All lead types'];
   return on.map((t) => t.label);
 }
 
@@ -123,7 +110,11 @@ export type OptionList = {
   id: string; version: number; key: string; name: string; itemName: string; description: string; builtIn?: boolean; count?: number; activeCount?: number;
   createdAt: string; updatedAt: string;
 };
-export type ManagedOption = { id: string; version: number; list: string; name: string; sortOrder: number; active: boolean; createdAt: string; updatedAt: string };
+export type ManagedOption = {
+  id: string; version: number; list: string; name: string; sortOrder: number; active: boolean; createdAt: string; updatedAt: string;
+  /** How many leads have it. */
+  leads?: number;
+};
 export type NewOptionList = { name: string; key?: string; itemName: string; description: string; starter: string[] };
 
 export const optionListsPath = (org: string) => `${crm(org)}/option-lists`;
@@ -139,7 +130,9 @@ export const createOption = (org: string, key: string, v: { name: string; sortOr
   request<ManagedOption>(`${listPath(org, key)}/values`, { method: 'POST', body: v });
 export const updateOption = (org: string, key: string, id: string, v: Partial<{ name: string; sortOrder: number; active: boolean }>) =>
   request<ManagedOption>(`${listPath(org, key)}/values/${enc(id)}`, { method: 'PUT', body: v });
-export const deleteOption = (org: string, key: string, id: string) => request<null>(`${listPath(org, key)}/values/${enc(id)}`, { method: 'DELETE' });
+/** `moveTo`: the entry (by name) the leads that have this one get instead. */
+export const deleteOption = (org: string, key: string, id: string, moveTo = '') =>
+  request<unknown>(withQuery(`${listPath(org, key)}/values/${enc(id)}`, moveTo ? `moveTo=${enc(moveTo)}` : ''), { method: 'DELETE' });
 
 /** `crmSortManagedOptions`: by place in the list, then by name. */
 export const sortOptions = <T extends { name: string; sortOrder: number }>(rows: readonly T[]): T[] =>

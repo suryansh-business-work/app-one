@@ -1,5 +1,5 @@
 /**
- * Ask AI about a lead (Duncit's lead assistant), shown in a right drawer that stays open beside the page: what the
+ * Ask AI about a lead, shown in a right drawer that stays open beside the page: what the
  * assistant knows (sources with counts, tokens, size, trimmed), the conversation with starter suggestions and a
  * "Thinking…" line, a composer (at most 4000 characters, Enter sends, Shift+Enter a new line, voice input where the
  * browser has it) and each answer's proposals (at most three): an email draft (Review and send opens the compose

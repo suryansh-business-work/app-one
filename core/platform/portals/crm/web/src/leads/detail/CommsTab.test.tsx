@@ -48,11 +48,11 @@ describe('cost line', () => {
 describe('a call in the log', () => {
   it('shows its numbers, recording, cost and end, with a pending transcript', () => {
     row(log({
-      providerName: '', callProvider: 'PLIVO', fromNumber: '+91 80000 00000', costAmount: 0.5, costCurrency: 'USD', billedSeconds: 60, hangupCause: 'NORMAL',
+      providerName: '', callProvider: 'PLIVO', fromNumber: '+91 80000 00000', costAmount: 0.5, costCurrency: 'USD', billedSeconds: 60, talkSeconds: 62, hangupCause: 'NORMAL',
       recordingUrl: 'https://rec/1.mp3', transcriptStatus: 'PENDING', status: 'FAILED', errorMessage: 'Line dropped', createdBy: 'sam@acme.com',
     }));
     expect(screen.getByText('PLIVO')).toBeInTheDocument();
-    expect(screen.getByText(/From \+91 80000 00000 · Cost: 0.5 USD · Billed 60s · Ended: NORMAL/)).toBeInTheDocument();
+    expect(screen.getByText(/From \+91 80000 00000 · Cost: 0.5 USD · Talked 1:02 · Billed 60s · Ended: NORMAL/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Open recording' })).toHaveAttribute('href', 'https://rec/1.mp3');
     expect(screen.getByText('Transcript pending')).toBeInTheDocument();
     expect(screen.queryByText('· No recording yet')).not.toBeInTheDocument();

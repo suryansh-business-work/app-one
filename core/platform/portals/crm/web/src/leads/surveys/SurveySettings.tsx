@@ -19,6 +19,7 @@ import Switch from '@mui/material/Switch';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
+import { labelOf, useLeadTypes, useOfferedLeadTypes } from '../../common.tsx';
 import { deleteSurvey, saveSurvey, surveysPath, type Survey, type SurveyInput, type SurveyQuestionDef } from '../detail/tabsApi.ts';
 
 const KIND_LABEL: Record<SurveyQuestionDef['type'], string> = { SECTION: 'Section', TEXT: 'Text', TEXTAREA: 'Long text', MCQ: 'Choice' };
@@ -68,7 +69,8 @@ function QuestionRow({ q, index, count, onChange, onMove, onRemove }: Readonly<{
   );
 }
 
-function SurveyEditor({ survey, types, onClose, onSaved }: Readonly<{ survey: Survey | null; types: Array<{ value: string; label: string }>; onClose: () => void; onSaved: () => void }>) {
+function SurveyEditor({ survey, onClose, onSaved }: Readonly<{ survey: Survey | null; onClose: () => void; onSaved: () => void }>) {
+  const types = useOfferedLeadTypes(survey?.category);
   const { org } = usePortal();
   const [draft, setDraft] = useState<SurveyInput>(survey
     ? { title: survey.title, description: survey.description, category: survey.category, subCategory: survey.subCategory, active: survey.active, questions: survey.questions }
@@ -119,12 +121,12 @@ function SurveyEditor({ survey, types, onClose, onSaved }: Readonly<{ survey: Su
 }
 
 export function SurveySettings({ title }: Readonly<{ title: string }>) {
-  const { org, definition } = usePortal();
+  const { org } = usePortal();
   const confirm = useConfirm();
   const data = useApi<{ surveys: Survey[] }>(surveysPath(org.slug));
   const [editing, setEditing] = useState<Survey | 'new' | null>(null);
-  const types = definition.modules.find((m) => m.id === 'leads')?.fields.find((f) => f.key === 'leadType')?.options ?? [];
-  const typeLabel = (v: string) => (v ? types.find((t) => t.value === v)?.label ?? v : 'Every type');
+  const types = useLeadTypes();
+  const typeLabel = (v: string) => (v ? labelOf(types, v) : 'Every type');
 
   const remove = async (s: Survey) => {
     if (!(await confirm({ title: `Delete ${s.title}?`, message: 'Answers already logged on leads stay.', confirmLabel: 'Delete', destructive: true }))) return;
@@ -148,7 +150,7 @@ export function SurveySettings({ title }: Readonly<{ title: string }>) {
           </Stack>
         </Card>
       ))}
-      {editing && <SurveyEditor survey={editing === 'new' ? null : editing} types={types} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); data.reload(); }} />}
+      {editing && <SurveyEditor survey={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); data.reload(); }} />}
     </Stack>
   );
 }

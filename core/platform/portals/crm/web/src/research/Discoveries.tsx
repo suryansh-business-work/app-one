@@ -1,6 +1,5 @@
 /**
- * Discoveries (Duncit `DiscoveriesPanel.tsx`, `DiscoveryJobCard.tsx`, `DiscoveryJobDetails.tsx`, `DiscoveryDialog.tsx`,
- * the lead-discovery form): the last 20 discoveries, refreshed every 10 seconds while one runs, each with its progress,
+ * Discoveries: the last 20 discoveries, refreshed every 10 seconds while one runs, each with its progress,
  * stats, request, plan and failures, and the dialog that starts one.
  */
 import { formatDateTime, FormDialog, StatusChip, usePolling, z, type Job, type Tone } from '@dashapp/platform-ui';
@@ -24,7 +23,7 @@ import Switch from '@mui/material/Switch';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useCallback, useEffect, useState } from 'react';
-import { useLeadTypes } from '../common.tsx';
+import { useOfferedLeadTypes } from '../common.tsx';
 import { cancelDiscovery, discoveryError, listDiscoveries, retryDiscovery, startDiscovery, type DiscoveryList, type DiscoveryParams, type DiscoveryRequest } from './api.ts';
 
 const JOB_STATUS: Record<string, { label: string; tone: Tone }> = {
@@ -36,7 +35,7 @@ const JOB_STATUS: Record<string, { label: string; tone: Tone }> = {
 const SOURCE_NAMES: Record<string, string> = { maps: 'Maps search', social: 'Social profiles' };
 
 const twoDecimals = (n: number) => Math.round(n * 100) === n * 100;
-/** The lead-discovery form's rules (Duncit `lead-discovery.schema.ts`). */
+/** The lead-discovery form's rules. */
 export const discoverySchema = z.object({
   city: z.string().trim().min(1, 'Pick the city to search').min(2, 'Keep the city between 2 and 80 characters').max(80, 'Keep the city between 2 and 80 characters'),
   area: z.string().trim().max(80, 'Keep this under 80 characters'),
@@ -48,7 +47,7 @@ export const discoverySchema = z.object({
 });
 
 export function DiscoveryDialog({ org, data, onClose, onStarted }: Readonly<{ org: string; data: DiscoveryList; onClose: () => void; onStarted: (job: Job) => void }>) {
-  const types = useLeadTypes();
+  const types = useOfferedLeadTypes();
   const [v, setV] = useState({ leadType: types[0]?.value ?? '', city: '', area: '', category: '', keywords: '', targetCount: '20', minScore: '', sources: [] as string[], aiEvidence: true });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const text = (k: 'city' | 'area' | 'category' | 'keywords' | 'targetCount' | 'minScore') => (e: React.ChangeEvent<HTMLInputElement>) => setV({ ...v, [k]: e.target.value });
