@@ -523,12 +523,13 @@ mod tests {
 
     #[test]
     fn answers_count_for_who_asked() {
+        let at = now_ms();
         let asked = |status: &str| Parcel {
             status: status.into(),
             waiting: Some(Waiting {
                 id: "r1".into(),
                 kind: "x".into(),
-                at: now_ms(),
+                at,
             }),
             ..Parcel::default()
         };
