@@ -21,6 +21,19 @@ export const clock = (m: number): string => {
 export const SOURCES: Record<string, string> = { orders: 'Orders', payments: 'Payments', leads: 'Converted leads' };
 const two = { display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } };
 
+/** From when until when nothing goes out, and by which clock. */
+export function QuietHours({ offset, locked, off }: Readonly<{ offset: number; locked: boolean; off: boolean }>) {
+  const night = { disabled: locked || off };
+  const clocks = CLOCKS.includes(offset) ? CLOCKS : [...CLOCKS, offset];
+  return (
+    <Box sx={{ ...two, gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, 1fr)' } }}>
+      <FormSelect name="quietFrom" label="From" options={HOURS} {...night} />
+      <FormSelect name="quietTo" label="Until" options={HOURS} {...night} />
+      <FormSelect name="offset" label="Clock" options={clocks.map((m) => ({ value: String(m), label: clock(m) }))} disabled={locked} />
+    </Box>
+  );
+}
+
 export function CampaignSettings() {
   const { org } = usePortal();
   const settings = useApi<Settings>(settingsPath(org.slug));
@@ -49,8 +62,6 @@ function Rules({ settings: s, reload }: Readonly<{ settings: Settings; reload: (
     },
   });
   const locked = { disabled: !manager };
-  const night = { disabled: !manager || !form.watch('quietOn') };
-  const clocks = CLOCKS.includes(s.offset) ? CLOCKS : [...CLOCKS, s.offset];
 
   return (
     <Form form={form} label="Sending rules">
@@ -58,11 +69,7 @@ function Rules({ settings: s, reload }: Readonly<{ settings: Settings; reload: (
       <Card title="Quiet hours">
         <Stack spacing={2}>
           <FormSwitch name="quietOn" label="Hold campaign messages at night; they go out in the morning" {...locked} />
-          <Box sx={{ ...two, gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, 1fr)' } }}>
-            <FormSelect name="quietFrom" label="From" options={HOURS} {...night} />
-            <FormSelect name="quietTo" label="Until" options={HOURS} {...night} />
-            <FormSelect name="offset" label="Clock" options={clocks.map((m) => ({ value: String(m), label: clock(m) }))} {...locked} />
-          </Box>
+          <QuietHours offset={s.offset} locked={!manager} off={!form.watch('quietOn')} />
         </Stack>
       </Card>
       <Card title="Limits">

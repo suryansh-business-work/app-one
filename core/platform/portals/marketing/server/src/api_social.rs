@@ -22,7 +22,6 @@ pub fn router() -> Router<AppState> {
         .route("/o/{org}/approvals/{id}/decide", post(decide))
         .route("/o/{org}/inbox/summary", get(inbox_summary))
         .route("/o/{org}/notifications/check", post(check_message))
-        .route("/o/{org}/inbox/{id}/reply", post(reply))
 }
 
 #[derive(Deserialize)]
@@ -431,39 +430,6 @@ pub fn check_reply(network: &str, reply: &str) -> Result<(), String> {
         return Err(format!("A reply on {name} is at most {max} characters."));
     }
     Ok(())
-}
-
-#[derive(Deserialize)]
-struct ReplyInput {
-    text: String,
-}
-
-/// Records a reply to a comment or message and marks it replied.
-async fn reply(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((org, id)): Path<(String, String)>,
-    Json(input): Json<ReplyInput>,
-) -> ApiResult<Json<Value>> {
-    let who = viewer(&state, &headers, &org).await?;
-    let item = live(&state.records, &org, "inbox", &id).await?;
-    if text(&item.values, "status").as_deref() == Some("spam") {
-        return Err(conflict("This item is marked as spam."));
-    }
-    check_reply(
-        &text(&item.values, "network").unwrap_or_default(),
-        &input.text,
-    )
-    .map_err(refuse)?;
-    let now = instant(now_ms());
-    let mut set = Map::new();
-    set.insert("reply".into(), json!(input.text.trim()));
-    set.insert("repliedBy".into(), json!(who.email));
-    set.insert("repliedAt".into(), json!(now));
-    set.insert("lastActivity".into(), json!(now));
-    set.insert("status".into(), json!("replied"));
-    let item = save(&state.records, &org, "inbox", &item, set, &who.email).await?;
-    Ok(Json(json!({ "item": item.json() })))
 }
 
 #[cfg(test)]

@@ -181,8 +181,47 @@ export const REPLY_LIMITS: Record<string, [number, string]> = {
 };
 export function replySchema(network: string) {
   const [max, name] = REPLY_LIMITS[network] ?? [2200, 'this network'];
-  return y.object({ text: y.string().trim().default('').required('Write the reply first.').max(max, `A reply on ${name} is at most ${max} characters.`) });
+  return y.object({
+    private: y.boolean().default(false),
+    text: y.string().trim().default('').required('Write the reply first.')
+      .when('private', ([alone], s) => (alone ? s.max(1000, 'A direct message is at most 1000 characters.') : s.max(max, `A reply on ${name} is at most ${max} characters.`))),
+  });
 }
+const PLACES = ['name', 'first_name', 'handle', 'business'];
+/** The first placeholder of a text that nothing fills in; '' when all is well. */
+const unknownPlace = (v: string) => v.split('{').slice(1).map((p) => p.split('}')[0]!.trim()).find((p) => !PLACES.includes(p)) ?? '';
+const message = (max: number) => y.string().trim().default('').max(max, `Use at most ${max} characters.`)
+  .test('places', ({ value }) => `Nothing fills in {${unknownPlace(String(value))}}: write it out`, (v) => !unknownPlace(v));
+export const messageSchema = (max: number) => y.object({
+  picture: media(),
+  text: message(max).test('some', 'Write the message first.', (v, { parent }) => v !== '' || Boolean(parent.picture)),
+});
+export const placeSchema = y.object({ place: rules.text(200).required('Write a name or an address') });
+export const hashtagSchema = y.object({
+  tag: y.string().trim().default('').transform((v: string) => v.replace(/^#/, '')).required('Write a hashtag').max(100)
+    .matches(/^[\p{L}\p{N}_]+$/u, 'Write one hashtag, without spaces or signs'),
+  account: y.string().default(''),
+});
+export const savedReplySchema = y.object({
+  title: rules.text(80).required('Give it a name'), picture: media(),
+  text: message(1000).test('some', 'Write the answer', (v, { parent }) => v !== '' || Boolean(parent.picture)),
+});
+const fewWords = () => y.array().of(y.string().required().max(40, 'Keep a word under 40 characters')).default([]);
+export const ruleSchema = y.object({
+  name: rules.text(80).required('Give the rule a name'), on: y.boolean(), trigger: y.string().required(),
+  words: fewWords().max(20, 'Use at most 20 words').when('trigger', ([t], s) => (t === 'welcome' ? s : s.min(1, 'Write at least one word'))),
+  exact: y.boolean(), action: y.string().required(), text: message(1000).required('Write the answer'),
+  accounts: y.array().of(y.string().required()).default([]), approve: y.boolean(),
+});
+export const automationSchema = y.object({
+  read: y.boolean(), answer: y.boolean().default(false), rules: y.boolean().default(false), approve: y.boolean(), hide: y.boolean(), quietOn: y.boolean(), late: y.boolean(),
+  accounts: y.array().of(y.string().required()).default([])
+    .test('some', 'Pick the accounts automatic answers are for', (v, { parent }) => v.length > 0 || !(parent.answer || parent.rules)),
+  sentiments: y.array().of(y.string().required()).default([]).test('some', 'Pick which comments AI answers', (v, { parent }) => v.length > 0 || !parent.answer),
+  daily: rules.whole(1, 500), gap: rules.whole(1, 168), maxAge: rules.whole(1, 168), delay: rules.whole(0, 240),
+  quietFrom: rules.whole(0, 23), quietTo: rules.whole(0, 23), offset: rules.whole(-840, 840),
+  hold: fewWords().max(40, 'Use at most 40 words'), stop: fewWords().max(40, 'Use at most 40 words'), guidelines: rules.text(2000),
+});
 
 const shift = 'Enter a whole number other than 0, within one year.';
 const MINUTES: Record<string, number> = { days: 1440, hours: 60, minutes: 1 };

@@ -217,6 +217,17 @@ pub async fn log_run(
     }
 }
 
+/// What the organization calls itself.
+pub async fn business(records: &Records, org: &str) -> ApiResult<String> {
+    let d = records
+        .db
+        .collection::<Document>(portal_engine::tenancy::ORGS)
+        .find_one(doc! { "_id": org })
+        .await?;
+    let name = d.and_then(|d| d.get_str("name").ok().map(str::to_owned));
+    Ok(name.unwrap_or_else(|| org.to_owned()))
+}
+
 /// The address of whoever acts, for an email field; nothing for an AI client (`mcp@marketing`).
 pub fn address(by: &str) -> Value {
     if portal_engine::values::is_email(by) {

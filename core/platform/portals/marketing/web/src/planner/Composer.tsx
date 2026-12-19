@@ -219,7 +219,8 @@ export function Shown({ address, name }: Readonly<{ address: string; name?: stri
   return <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}><Link href={address} target="_blank" rel="noreferrer" variant="body2">{name ? `Open ${name.toLowerCase()}` : 'Open the picture or video'}</Link></Typography>;
 }
 
-function Picture({ address, field, pick = 'Pick from the media library', onPicked }: Readonly<{ address: string; field: ReactNode; pick?: string; onPicked: (address: string) => void }>) {
+/** The address of a picture, written or picked from the media library. */
+export function Picture({ address, field, pick = 'Pick from the media library', onPicked }: Readonly<{ address: string; field: ReactNode; pick?: string; onPicked: (address: string) => void }>) {
   const { org } = usePortal();
   const [open, setOpen] = useState(false);
   const [, run] = useRun();

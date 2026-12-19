@@ -137,8 +137,6 @@ export const decide = (org: string, id: string, decision: string, note: string) 
   request<{ approval: PortalRecord; post: PortalRecord | null }>(`${orgApi(org)}/approvals/${enc(id)}/decide`, { method: 'POST', body: { decision, note } });
 export type InboxCounts = { open: number; flagged: number; unassigned: number; mine: number };
 export const inboxSummaryPath = (org: string) => `${orgApi(org)}/inbox/summary`;
-export const replyTo = (org: string, id: string, text: string) =>
-  request<{ item: PortalRecord }>(`${orgApi(org)}/inbox/${enc(id)}/reply`, { method: 'POST', body: { text } });
 
 // ---- Preferences ----
 export type PreferenceSummary = {

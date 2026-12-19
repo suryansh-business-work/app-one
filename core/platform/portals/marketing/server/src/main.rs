@@ -37,6 +37,7 @@ mod push;
 mod rules;
 mod sequences;
 mod series;
+mod social;
 mod store;
 mod takedown;
 #[cfg(test)]
@@ -197,7 +198,7 @@ pub async fn ensure_indexes(db: &mongodb::Database) -> Result<(), mongodb::error
             ],
         ),
     ];
-    for (coll, keys) in plan {
+    for (coll, keys) in plan.into_iter().chain(social::indexes()) {
         db.collection::<Document>(coll)
             .create_indexes(keys.into_iter().map(index))
             .await?;
@@ -289,6 +290,7 @@ impl Extension for Marketing {
         ];
         bindings.extend(whatsapp::bindings());
         bindings.extend(conversions::bindings());
+        bindings.extend(social::bindings());
         bindings
     }
 
@@ -313,6 +315,7 @@ impl Extension for Marketing {
         let mut prompts = ai_studio::prompts();
         prompts.extend(competitors::prompts());
         prompts.extend(drafts::prompts());
+        prompts.extend(social::prompts());
         prompts
     }
 
@@ -326,6 +329,7 @@ impl Extension for Marketing {
         tools.extend(whatsapp::tools());
         tools.extend(drafts::tools());
         tools.extend(series::tools());
+        tools.extend(social::tools());
         tools
     }
 
@@ -361,6 +365,15 @@ impl Extension for Marketing {
                 },
             ),
             Schedule::every(
+                "marketing.social",
+                Duration::from_secs(60),
+                |records: Records| async move {
+                    social::tick(&records, util::now_ms())
+                        .await
+                        .map_err(|e| e.message)
+                },
+            ),
+            Schedule::every(
                 "marketing.engagement",
                 Duration::from_secs(60),
                 |records: Records| async move {
@@ -388,6 +401,9 @@ impl Extension for Marketing {
                 return takedown::on_answer(records, ev)
                     .await
                     .map_err(|e| e.message);
+            }
+            if social::on_event(records, ev).await.map_err(|e| e.message)? {
+                return Ok(());
             }
             contacts::link(records, ev).await.map_err(|e| e.message)?;
             if ev.kind.starts_with("integrations.") {
@@ -425,6 +441,7 @@ impl Extension for Marketing {
             .merge(whatsapp::router())
             .merge(drafts::router())
             .merge(series::router())
+            .merge(social::router())
             .merge(api_planner::router())
             .merge(ai_studio::router())
             .merge(api_outreach::router())

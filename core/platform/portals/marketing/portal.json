@@ -482,7 +482,13 @@
         { "key": "repliedBy", "label": "Replied by", "type": "email" },
         { "key": "repliedAt", "label": "Replied at", "type": "datetime" },
         { "key": "receivedAt", "label": "Posted", "type": "datetime", "list": true },
-        { "key": "lastActivity", "label": "Last activity", "type": "datetime" }
+        { "key": "lastActivity", "label": "Last activity", "type": "datetime" },
+        { "key": "urgency", "label": "Urgency", "type": "select", "filter": true, "options": [{ "value": "low", "label": "Low" }, { "value": "normal", "label": "Normal" }, { "value": "high", "label": "High" }] },
+        { "key": "lead", "label": "Looks like a lead", "type": "boolean", "defaultValue": false, "filter": true },
+        { "key": "suggestion", "label": "Suggested reply", "type": "longtext" },
+        { "key": "delivery", "label": "Reply at the network", "type": "select", "filter": true, "options": [{ "value": "sending", "label": "Sending" }, { "value": "sent", "label": "Sent" }, { "value": "failed", "label": "Not sent" }] },
+        { "key": "deliveryError", "label": "Why it did not work", "type": "text" },
+        { "key": "visibility", "label": "At the network", "type": "select", "defaultValue": "visible", "filter": true, "options": [{ "value": "visible", "label": "Visible" }, { "value": "hidden", "label": "Hidden" }, { "value": "deleted", "label": "Deleted" }] }
       ]
     },
     {
@@ -566,6 +572,9 @@
     { "id": "channels", "label": "Social accounts", "kind": "module", "module": "channels", "group": "Social" },
     { "id": "posts", "label": "Social posts", "kind": "custom", "module": "posts", "group": "Social" },
     { "id": "inbox", "label": "Social inbox", "kind": "custom", "module": "inbox", "group": "Social" },
+    { "id": "chats", "label": "Direct messages", "kind": "custom", "group": "Social" },
+    { "id": "mentions", "label": "Mentions", "kind": "custom", "group": "Social" },
+    { "id": "social-automation", "label": "Automatic replies", "kind": "custom", "group": "Social" },
     { "id": "notifications", "label": "Push and pop-ups", "kind": "custom", "module": "notifications", "group": "Engagement" },
     { "id": "customer-notifications", "label": "Customer inbox", "kind": "custom", "module": "customer-notifications", "group": "Engagement" },
     { "id": "push-devices", "label": "Push devices", "kind": "custom", "module": "push-devices", "group": "Engagement" },

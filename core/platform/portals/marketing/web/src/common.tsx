@@ -68,6 +68,8 @@ const STATUS: Record<string, { label: string; tone: Tone }> = {
   partial: { label: 'Partly done', tone: 'warn' },
   running: { label: 'Running', tone: 'info' },
   waiting: { label: 'Waiting', tone: 'info' },
+  sending: { label: 'Being sent', tone: 'info' },
+  skipped: { label: 'Skipped', tone: 'neutral' },
   sent: { label: 'Sent', tone: 'good' },
   idea: { label: 'Idea', tone: 'neutral' },
   live: { label: 'Live', tone: 'good' },
