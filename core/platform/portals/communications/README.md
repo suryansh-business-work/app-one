@@ -77,7 +77,7 @@ here (`secrets.rs`). It is marked `secret` when it is written, and that mark can
 - by its sender, with `secret: true` in the values of the event that asks for it (this is what a portal should do);
 - by the reactions of `portal.json`, for the kinds of notice that always carry one (`ecomm.notices` of the kinds code,
   gift-card and cart, `legal.notices` of the kinds signature and copy,
-  `bookings.notices` of every kind but team, `crm.survey-mails` of the kind code, and all of `hr.mails`);
+  `bookings.notices` of every kind but team, `crm.survey-mails` of the kind code, and all of `hr.mails` and `tech.mails`);
 - else by its category (authentication), or by a code or a personal link in the text of a message that is not marketing.
 
 Its text never enters the record: `body`, `variables` and `attachments` (a file opens for whoever has its address) stay empty and the subject says only what it is. The text waits in
@@ -103,7 +103,8 @@ record with status `queued`; Integrations sends it, and the source portal's own 
 | `ecomm.notices` (status queued) | email: `messages` (category transactional) |
 | `bookings.notices` (status queued) | email, WhatsApp: `messages` (category transactional; codes authentication) |
 | `website.notices` (status queued) | email: `messages` (transactional, marketing or internal, as the notice says) |
-| `hr.mails` (status queued) | email with its file: `messages`, always hidden (the category HR names: transactional, or authentication for codes and sign-in help); written by `notices::from_hr`, since HR keeps no records of them |
+| `hr.mails` (status queued) | email with its file: `messages`, always hidden (the category HR names: transactional, or authentication for codes and sign-in help); written by `notices::letter`, since HR keeps no records of them |
+| `tech.mails` (status queued) | email: `messages`, always hidden (authentication for codes, transactional for addresses to confirm, incidents and release notes); written by `notices::letter` too |
 | `crm.survey-mails` (status queued) | email: `messages` (kind code: authentication, hidden; kind copy: transactional) |
 | `analytics.alert-messages` (channel slack) | `slack-messages` |
 | `logs.alert-messages` | email, SMS, WhatsApp: `messages` (category internal); Slack: `slack-messages` |

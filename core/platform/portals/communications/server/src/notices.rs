@@ -573,12 +573,17 @@ fn on(kind: &Kind, rule: Option<&RecordView>) -> bool {
     said.unwrap_or(kind.usual)
 }
 
-/// What HR writes to its people: payslips, letters, messages, codes and help to sign in. HR keeps no records of them,
-/// so no reaction of `portal.json` can name them.
-pub const HR_MAILS: &str = "hr.mails.created";
+/// Letters other portals wrote themselves, by the portal that may send them. HR: payslips, letters, messages, codes and
+/// help to sign in. Tech: codes, addresses to confirm, incidents and release notes. Neither keeps records of them, so
+/// no reaction of `portal.json` can name them.
+pub const LETTERS: [(&str, &str); 2] = [("hr", "hr.mails.created"), ("tech", "tech.mails.created")];
 
-/// Turns a mail of HR into its message, once: hidden from everyone here, with its file.
-pub async fn from_hr(records: &Records, ev: &Envelope) -> ApiResult<()> {
+pub fn is_letter(ev: &Envelope) -> bool {
+    LETTERS.contains(&(ev.source.as_str(), ev.kind.as_str()))
+}
+
+/// Turns such a letter into its message, once: hidden from everyone here, with its file.
+pub async fn letter(records: &Records, ev: &Envelope) -> ApiResult<()> {
     let v = &ev.data["values"];
     let Some(source) = source_ref(ev).filter(|_| v["status"] == "queued" && ev.hops < MAX_HOPS)
     else {

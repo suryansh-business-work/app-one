@@ -81,7 +81,8 @@ impl Extension for Communications {
     fn bindings(&self) -> Vec<String> {
         notices::EVENTS
             .iter()
-            .chain(&[catalogue::DELETED, notices::HR_MAILS])
+            .chain(&notices::LETTERS.map(|(_, event)| event))
+            .chain(&[catalogue::DELETED])
             .chain(&OWN_MESSAGES)
             .map(|e| (*e).to_owned())
             .collect()
@@ -148,8 +149,8 @@ impl Extension for Communications {
                 secrets::heard(records, ev).await
             } else if ev.kind == catalogue::DELETED {
                 catalogue::forget(records, ev).await
-            } else if ev.kind == notices::HR_MAILS {
-                notices::from_hr(records, ev).await
+            } else if notices::is_letter(ev) {
+                notices::letter(records, ev).await
             } else if notices::EVENTS.contains(&ev.kind.as_str()) {
                 notices::handle(records, ev).await
             } else {

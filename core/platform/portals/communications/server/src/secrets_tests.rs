@@ -452,6 +452,103 @@ async fn a_payslip_of_hr_goes_out_once_with_its_file_and_nobody_reads_it_here() 
 }
 
 #[tokio::test]
+async fn letters_of_tech_go_out_once_and_only_from_tech() {
+    let (w, _, _) = world().await;
+    let mail = |kind: &str, category: &str, subject: &str, body: &str| {
+        json!({
+            "status": "queued", "channel": "email", "kind": kind, "category": category, "email": "asha@example.com",
+            "subject": subject, "body": body, "attachments": null, "secret": true,
+        })
+    };
+    let letters = [
+        ("t1", "code", "authentication", "Your code", BODY),
+        (
+            "t2",
+            "status-confirm",
+            "transactional",
+            "Confirm it",
+            "<a href=\"https://x.test/s/482913\">Confirm</a>",
+        ),
+        (
+            "t3",
+            "status-incident",
+            "transactional",
+            "Payments: solved",
+            "<p>Case 482913</p>",
+        ),
+        (
+            "t4",
+            "release-notes",
+            "transactional",
+            "What is new in Shop",
+            "<p>Build 482913</p>",
+        ),
+    ];
+    for _ in 0..2 {
+        for (id, kind, category, subject, body) in letters {
+            let values = mail(kind, category, subject, body);
+            w.hear_from("tech.mails.created", id, values).await;
+        }
+    }
+    // The same event from somebody else is nothing.
+    let values = mail("code", "authentication", "Your code", BODY);
+    let data = json!({ "id": "t5", "title": "x", "values": values, "changed": [], "source": null });
+    let forged = Envelope::new("tech.mails.created", "crm", ORG, "a@events", 0, data);
+    w.h.send(forged).await;
+
+    let all = w.messages().await;
+    assert_eq!(all.len(), 4);
+    for m in &all {
+        let v = &m["values"];
+        assert_eq!(
+            json!([v["status"], v["secret"], v["body"], v["origin"]]),
+            json!(["sending", true, null, "automation"])
+        );
+    }
+    let by = |source: &str| all.iter().find(|m| m["source"] == source).unwrap();
+    assert_eq!(by("tech.mails:t1")["values"]["category"], "authentication");
+    assert_eq!(by("tech.mails:t4")["values"]["category"], "transactional");
+    let log = w.get("/logs/messages?f.channel=email").await.1.to_string();
+    for hidden in [CODE, "Payments: solved"] {
+        assert!(!log.contains(hidden) && !w.stored().await.contains(hidden));
+    }
+    w.echo().await;
+    let mut handed: Vec<String> = w
+        .handed()
+        .await
+        .iter()
+        .map(|e| e.data["values"]["body"].to_string())
+        .collect();
+    handed.retain(|b| b.contains(CODE));
+    assert_eq!(handed.len(), 4, "Integrations gets each once, whole");
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn the_rules_hold_for_letters_of_tech_too() {
+    let (w, _, _) = world().await;
+    let pause = json!({ "version": 0, "rules": { "paused": true } });
+    let (s, r) = w
+        .boss(Method::PUT, "/sending-rules/email", Some(pause))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    for (id, category) in [("t1", "authentication"), ("t2", "transactional")] {
+        let values = json!({ "status": "queued", "email": "asha@example.com", "category": category,
+            "subject": "Your code", "body": BODY, "secret": true });
+        w.hear_from("tech.mails.created", id, values).await;
+    }
+    let all = w.messages().await;
+    let status = |source: &str| {
+        let m = all.iter().find(|m| m["source"] == source).unwrap();
+        m["values"]["status"].clone()
+    };
+    assert_eq!(status("tech.mails:t1"), "skipped", "a late code is no use");
+    assert_eq!(status("tech.mails:t2"), "held");
+    assert!(w.handed().await.is_empty() && !w.stored().await.contains(CODE));
+    w.h.drop().await;
+}
+
+#[tokio::test]
 async fn survey_codes_survey_copies_and_slack_alerts_go_out_once() {
     let (w, _, _) = world().await;
     let mail = |kind: &str, body: &str| json!({ "subject": "About your answers", "email": "asha@example.com", "kind": kind, "body": body, "status": "queued", "secret": kind == "code" });
