@@ -60,10 +60,10 @@ describe('Slack channels and permissions', () => {
     expect(await screen.findByText('The bot is in #support now.')).toBeInTheDocument();
     expect(api.to(JOIN)[0]?.body).toEqual({ channel: 'C2' });
     api.set(SLACK, { ...workspace, defaultChannel: 'C4' });
-    await userEvent.click(screen.getByRole('button', { name: 'Make #general the default' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Make default: #general' }));
     expect(await screen.findByText('Messages without a channel go to #general.')).toBeInTheDocument();
     expect(api.to(CHANNEL)[0]?.body).toEqual({ channel: 'C4' });
-    expect(await screen.findByRole('button', { name: 'Make #alerts the default' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Make default: #alerts' })).toBeInTheDocument();
   });
 
   it('says why it could not, and the notice closes', async () => {

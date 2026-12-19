@@ -42,3 +42,10 @@ test('coverage never rounds up to 100', () => {
   assert.equal(parseState('a comment by a person'), null);
   assert.equal(parseState('<!-- dashapp-checks:v1 AAAA -->'), null);
 });
+
+test('the browser runners become one line', () => {
+  const part = (passed, pages, violations, failures) => ({ kind: 'a11y', passed, pages, violations, failures });
+  const run = (...results) => applyRun(emptyState(), { sha: 'e', jobs: {}, results });
+  assert.match(render(run(part(true, 100, 0, 0), part(false, 20, 3, 1))), /Accessibility and E2E \| ❌ 120 pages · 3 violations · 1 tests failed \|/);
+  assert.match(render(run(part(true, 100, 0, 0))), /✅ 100 pages · 0 violations \|/);
+});

@@ -211,8 +211,8 @@ export function IdeasDialog({ onClose, onWrite }: Readonly<{ onClose: () => void
             <Typography variant="body2">{i.brief}</Typography>
             {i.channel && <Typography variant="body2" color="text.secondary">For {channel.label(i.channel)}</Typography>}
             <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
-              <Button onClick={() => onWrite(i)} aria-label={`Write a post about ${i.title}`}>Write the post</Button>
-              <Button disabled={busy || kept.includes(i.title)} onClick={() => void keep(i)} aria-label={`Keep ${i.title}`}>{kept.includes(i.title) ? 'Kept' : 'Keep for later'}</Button>
+              <Button onClick={() => onWrite(i)} aria-label={`Write the post: ${i.title}`}>Write the post</Button>
+              <Button disabled={busy || kept.includes(i.title)} onClick={() => void keep(i)} aria-label={`${kept.includes(i.title) ? 'Kept' : 'Keep for later'}: ${i.title}`}>{kept.includes(i.title) ? 'Kept' : 'Keep for later'}</Button>
             </Box>
           </Stack>
         </Paper>

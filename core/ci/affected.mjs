@@ -44,6 +44,8 @@ const out = {
   image_portals: JSON.stringify(images.portals),
   all_portals: JSON.stringify(portals),
   e2e: plan.e2e,
+  portal_e2e: plan.portal_e2e.join(' '),
+  portal_e2e_shards: JSON.stringify(shards(plan.portal_e2e, 4, () => 1, 4).map((s, i, all) => `${i + 1}/${all.length}`)),
 };
 const text = Object.entries(out).map(([k, v]) => `${k}=${v}`).join('\n');
 console.log(`Compared with ${base ?? 'nothing: everything runs'}\n${text}`);

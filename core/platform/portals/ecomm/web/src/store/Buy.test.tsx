@@ -267,14 +267,14 @@ describe('an order', () => {
   test('is reviewed', async () => {
     const REVIEW = POST('/orders/review');
     const { api } = own({ status: 'delivered', lines: [{ ...order().lines[0]!, review: true }] }, { [REVIEW]: order({ status: 'delivered' }) });
-    fireEvent.click(await screen.findByRole('button', { name: 'Review Mug' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Write a review: Mug' }));
     const box = await dialog();
     await choose('Stars', '4 stars', box);
     type('What do you think?', 'Good', box);
     click('Send the review', box);
     expect(await screen.findByText('Thank you for the review.')).toBeInTheDocument();
     expect(api.to(REVIEW)[0]!.body).toEqual({ proof: { order: 'ORD-1', key: 'k1' }, product: 'p1', rating: 4, comment: 'Good' });
-    expect(screen.queryByRole('button', { name: 'Review Mug' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Write a review: Mug' })).not.toBeInTheDocument();
   });
 });
 

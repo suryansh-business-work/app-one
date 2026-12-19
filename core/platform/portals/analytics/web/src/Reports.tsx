@@ -105,7 +105,7 @@ export function Reports({ title }: Readonly<{ title: string }>) {
                         <TableCell>{when(runs.data?.[r.id]?.nextAt)}</TableCell>
                         <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
                           <Button size="small" color="inherit" aria-label={`Open ${name}`} disabled={pages.length === 0} onClick={() => setOpen(r)}>Open</Button>
-                          {manager && <Button size="small" color="inherit" aria-label={`Send ${name} now`} disabled={busy === r.id || pages.length === 0 || to.length === 0} onClick={() => void send(r)}>{busy === r.id ? 'Sending…' : 'Send now'}</Button>}
+                          {manager && <Button size="small" color="inherit" aria-label={`Send now: ${name}`} disabled={busy === r.id || pages.length === 0 || to.length === 0} onClick={() => void send(r)}>{busy === r.id ? 'Sending…' : 'Send now'}</Button>}
                         </TableCell>
                       </TableRow>
                     );

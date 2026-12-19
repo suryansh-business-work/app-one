@@ -105,7 +105,7 @@ export function SlackDialog({ org, connection, onClose }: Props) {
                 {data.defaultChannel === c.id || data.defaultChannel.replace(/^#/, '') === c.name ? (
                   <Chip size="small" label="Default" color="success" variant="outlined" />
                 ) : c.joined ? (
-                  <Button size="small" disabled={busy} aria-label={`Make #${c.name} the default`} onClick={() => void change(c.id, `Messages without a channel go to #${c.name}.`, () => setDefaultChannel(org, connection.id, c.id))}>
+                  <Button size="small" disabled={busy} aria-label={`Make default: #${c.name}`} onClick={() => void change(c.id, `Messages without a channel go to #${c.name}.`, () => setDefaultChannel(org, connection.id, c.id))}>
                     Make default
                   </Button>
                 ) : (

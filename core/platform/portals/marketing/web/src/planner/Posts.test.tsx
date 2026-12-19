@@ -220,16 +220,16 @@ describe('Social posts', () => {
     ideas = [{ title: 'Warm drinks', brief: 'Three recipes', channel: 'instagram' }, { title: 'Snow', brief: 'A photo', channel: '' }];
     await press('Find others', dialog);
     expect(await within(dialog).findByText('For Instagram')).toBeInTheDocument();
-    await press('Keep Warm drinks', dialog);
+    await press('Keep for later: Warm drinks', dialog);
     expect(await screen.findByText('Kept under Content.')).toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: 'Keep Warm drinks' })).toBeDisabled();
-    await press('Keep Snow', dialog);
+    expect(within(dialog).getByRole('button', { name: 'Kept: Warm drinks' })).toBeDisabled();
+    await press('Keep for later: Snow', dialog);
     await waitFor(() => expect(api.to(`POST ${API}/m/content`).map((c) => (c.body as { values: unknown }).values)).toEqual([
       { title: 'Warm drinks', brief: 'Three recipes', status: 'idea', channel: 'instagram', format: 'social-post' },
       { title: 'Snow', brief: 'A photo', status: 'idea', channel: 'website', format: 'social-post' },
     ]));
     expect(api.to(`POST ${API}/planner/ideas`)[0]?.body).toEqual({ topic: 'Winter', count: 3 });
-    await press('Write a post about Snow', dialog);
+    await press('Write the post: Snow', dialog);
     expect(await screen.findByLabelText('What is the post about?')).toHaveValue('A photo');
     expect(screen.getByLabelText('Title')).toHaveValue('Snow');
   });

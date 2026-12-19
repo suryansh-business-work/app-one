@@ -49,7 +49,7 @@ export function render(state) {
     dup ? `| Duplicate code | ${mark(dup.passed)} ${dup.percent}% (limit ${dup.limit}%)${dup.worse.length ? ` · more in ${dup.worse.slice(0, 5).join(', ')}` : ''} |` : null,
     sec ? `| Security | ${mark(sec.passed)} ${sec.secrets} secrets · known vulnerabilities: ${sec.high} high, ${sec.moderate} moderate${sec.accepted ? `, ${sec.accepted} accepted` : ''} |` : null,
     sonar ? `| SonarQube | ${sonar.gate === 'OK' ? '✅' : '⚠️'} ${sonar.bugs} bugs · ${sonar.vulnerabilities} vulnerabilities · ${sonar.hotspots} hotspots · ${sonar.smells} code smells |` : null,
-    a11y ? `| Accessibility and E2E | ${mark(a11y.passed)} ${whole.format(a11y.pages)} pages · ${a11y.violations} violations |` : null,
+    a11y ? `| Accessibility and E2E | ${mark(a11y.passed)} ${whole.format(a11y.pages)} pages · ${a11y.violations} violations${a11y.failures ? ` · ${a11y.failures} tests failed` : ''} |` : null,
     ai ? `| AI for this PR | ${short.format(ai.input)} tokens in · ${short.format(ai.output)} out · **$${ai.usd.toFixed(2)}** (${ai.names.slice(0, 3).join(', ')}) |` : null,
   ].filter(Boolean);
   const ran = state.ran.length ? `This run tested: ${state.ran.join(', ')}; the rest keeps its last result. ` : '';
@@ -73,15 +73,21 @@ export function render(state) {
 export function applyRun(state, { sha, results, jobs }) {
   const next = { ...state, sha, units: { ...state.units } };
   const ran = new Set();
+  const a11y = results.filter((r) => r.kind === 'a11y');
   for (const { kind, ...data } of results) {
     if (kind === 'units') {
       for (const [name, unit] of Object.entries(data.units)) {
         next.units[name] = unit;
         ran.add(name.split('/')[1]);
       }
-    } else {
+    } else if (kind !== 'a11y') {
       next[kind] = data;
     }
+  }
+  // One file per runner: their sum is the result.
+  if (a11y.length) {
+    const sum = (key) => a11y.reduce((n, r) => n + (r[key] ?? 0), 0);
+    next.a11y = { passed: a11y.every((r) => r.passed), pages: sum('pages'), violations: sum('violations'), failures: sum('failures') };
   }
   next.ran = [...ran].sort();
   next.failed = Object.entries(jobs).filter(([, j]) => !['success', 'skipped'].includes(j.result)).map(([name]) => name);

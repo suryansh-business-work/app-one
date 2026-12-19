@@ -32,7 +32,7 @@ use tower_http::trace::TraceLayer;
 const BODY_LIMIT: usize = 256 * 1024;
 /// The largest file plus room for the multipart framing.
 const UPLOAD_LIMIT: usize = files::MAX_SIZE_MB as usize * 1024 * 1024 + 64 * 1024;
-const CSP: &str = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; \
+const CSP: &str = "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; \
 connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'";
 
 #[derive(Clone)]

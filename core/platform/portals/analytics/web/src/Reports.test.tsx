@@ -35,9 +35,9 @@ describe('Reports', () => {
     expect(draft.getByText('None chosen')).toBeInTheDocument();
     expect(draft.getByText('On demand')).toBeInTheDocument();
     expect(draft.getByRole('button', { name: 'Open Draft' })).toBeDisabled();
-    expect(draft.getByRole('button', { name: 'Send Draft now' })).toBeDisabled();
+    expect(draft.getByRole('button', { name: 'Send now: Draft' })).toBeDisabled();
     expect(rows.getByRole('button', { name: 'Open Costs' })).toBeEnabled();
-    expect(rows.getByRole('button', { name: 'Send Costs now' })).toBeDisabled();
+    expect(rows.getByRole('button', { name: 'Send now: Costs' })).toBeDisabled();
   });
 
   it('opens a report with the figures of now', async () => {
@@ -58,7 +58,7 @@ describe('Reports', () => {
     const api = mockApi({ ...routes, [`POST ${API}/reports/r1/send`]: () => answers.shift() });
     show(<Reports title="Reports" />);
     const send = async (answer: 'Send' | 'Cancel') => {
-      await userEvent.click((await table()).getByRole('button', { name: 'Send Board pack now' }));
+      await userEvent.click((await table()).getByRole('button', { name: 'Send now: Board pack' }));
       const asked = within(await screen.findByRole('dialog', { name: 'Send Board pack now?' }));
       expect(asked.getByText('It goes to olga@acme.com, max@acme.com.')).toBeInTheDocument();
       await userEvent.click(asked.getByRole('button', { name: answer }));
@@ -85,7 +85,7 @@ describe('Reports', () => {
       return answer(path, init);
     });
     show(<Reports title="Reports" />);
-    const button = (await table()).getByRole('button', { name: 'Send Board pack now' });
+    const button = (await table()).getByRole('button', { name: 'Send now: Board pack' });
     await userEvent.click(button);
     await userEvent.click(await screen.findByRole('button', { name: 'Send' }));
     await waitFor(() => expect(button).toHaveTextContent('Sending…'));

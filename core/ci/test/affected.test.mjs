@@ -16,6 +16,13 @@ test('a change in one portal runs and builds only that portal', () => {
   assert.deepEqual(p.tests, { api: false, website: false, sso: false, client_app: false, infra: false, rust: ['crm'], web: ['crm'] });
   assert.deepEqual(p.images, { api: false, website: false, sso: false, portals: ['crm'] });
   assert.equal(p.e2e, false);
+  assert.deepEqual(p.portal_e2e, ['crm']);
+});
+
+test('a change in the browser tests runs them for every portal and builds nothing', () => {
+  const p = affected(['core/platform/e2e/src/audit.ts'], PORTALS);
+  assert.deepEqual([p.portal_e2e, p.images.portals, p.tests.web, p.tests.rust], [PORTALS, [], [], []]);
+  assert.deepEqual(affected(['core/dashapp/server/src/main.rs'], PORTALS).portal_e2e, []);
 });
 
 test('the engine touches every server, the shared UI every web app, and both every portal image', () => {

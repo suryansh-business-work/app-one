@@ -3,7 +3,7 @@
 use super::*;
 use crate::calls::{self, TEXTS, text_id};
 use crate::util::{iso, now_ms};
-use mongodb::bson::{Document, doc};
+use mongodb::bson::{DateTime, Document, doc};
 use portal_engine::events::{Envelope, OUTBOX};
 
 /// The Integrations portal says that a portal's AI call is done.
@@ -135,7 +135,9 @@ async fn a_call_that_was_stopped_is_skipped_and_the_rules_are_said_again() {
             .any(|r| r["module"] == "features" && r["values"]["key"] == "crm.lead.score"),
         "{rules:?}"
     );
-    assert!(ev.data["at"].as_str().unwrap() <= ev.occurred_at.as_str());
+    // As moments: the text leaves out zeros at the end of a second.
+    let moment = |t: &str| DateTime::parse_rfc3339_str(t).unwrap();
+    assert!(moment(ev.data["at"].as_str().unwrap()) <= moment(&ev.occurred_at));
 }
 
 fn asked(id: &str) -> Envelope {

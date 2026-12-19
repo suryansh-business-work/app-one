@@ -18,10 +18,18 @@ portal, read first. The colours are the website's tokens (`core/dashapp/website/
 (`var(--dash-card)`) that follow the mode; code that needs a concrete colour (Chart.js, a canvas, MUI's `alpha()`) reads
 `paletteOf(theme)` instead.
 
+**Density.** Portals are Comfortable by default: 44 px buttons, fields and menu items, 52 px table rows, 16 px text, more
+room between sections. The same header menu offers Compact for people who want dense tables; it is kept per person in the
+browser (`localStorage.dashapp_density` and the cookie of the same name). On touch screens everything people tap stays at
+least 44 px in both. The sizes live in `SIZES` in `ui/src/theme.ts`: leave sizes and paddings of controls to the theme.
+
+**Accessibility.** WCAG 2.2 AA, checked in every portal, page, size and mode by `e2e/` (see its README).
+
 ```
 core/platform/
   catalog/apps.json          every portal: id, name, group, host port, use case (the super-admin's Apps tree reads it too)
   engine/                    Rust library crate `portal-engine`: HTTP API, records, KPIs, SSO, events, MCP
+  e2e/                       end-to-end and accessibility tests of every portal in a real browser (its own npm package)
   ui/                        npm package `@dashapp/platform-ui`: theme, shell, records screens (React + MUI)
   portals/<id>/portal.json   the portal's definition (data only)
   portals/<id>/server/       bin crate `portal-<id>`: `portal_engine::run(include_str!("../../portal.json"))`
@@ -391,6 +399,8 @@ guard, `:org` access); "admins" means the organization's owners and admins and p
 | Public token pages (no sign-in, rate limited) | `links.rs` | `Extension::public_pages` | `/api/t/:token`, `/api/o/:org/links…` |
 | Image groups per record | `media.rs` | `Extension::media` | `/api/o/:org/media/…` |
 | Languages of the screens | `i18n.rs` | always | `/api/o/:org/i18n/:locale`, `/api/o/:org/language` |
+| Read, create and save one record for a person (404 and 409 in words) | `writes.rs` | always | none |
+| Is an address on the open internet | `net.rs` | always | none |
 | MCP confirmation for risky tools | `mcp.rs` | `McpTool::confirmed` | MCP `confirm: true` |
 | MCP for signed-in people, calls log, tools list | `mcp_access.rs` | always (`McpTool::for_members` for a portal's own tools) | `/mcp`, `/.well-known/oauth-protected-resource` |
 | Public routes outside `/api` (discovery documents) | `extension.rs` | `Extension::root_routes` | the extension's own paths |

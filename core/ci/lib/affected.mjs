@@ -36,6 +36,8 @@ export function affected(changed, portals) {
   const deploy = all || under('core/dashapp/deploy/', files);
   const client = all || own.includes('client') || any([/^core\/platform\/sdui\//], files);
 
+  const images = servers || webs || any(ALL_IMAGES, files) ? [...portals] : own;
+
   return {
     tests: {
       api: ci || api,
@@ -50,9 +52,11 @@ export function affected(changed, portals) {
       api,
       website,
       sso,
-      portals: servers || webs || any(ALL_IMAGES, files) ? [...portals] : own,
+      portals: images,
     },
     e2e: ci || api || website || deploy,
+    // In a browser: the portals with a new image, and every portal when the tests themselves changed.
+    portal_e2e: ci || under('core/platform/e2e/', files) ? [...portals] : images,
   };
 }
 

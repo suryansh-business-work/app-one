@@ -66,7 +66,7 @@ function Lines({ order, onReview }: Readonly<{ order: Order; onReview: (line: Or
           <Box sx={{ flexGrow: 1, minWidth: 0 }}>
             <Typography sx={{ overflowWrap: 'anywhere' }}>{l.slug ? <To to={`/item/${l.slug}`}>{l.title}</To> : l.title}</Typography>
             <Typography variant="body2" color="text.secondary">{l.quantity} x {money(l.price)}</Typography>
-            {l.review && <Button size="small" onClick={() => onReview(l)} aria-label={`Review ${l.title}`}>Write a review</Button>}
+            {l.review && <Button size="small" onClick={() => onReview(l)} aria-label={`Write a review: ${l.title}`}>Write a review</Button>}
           </Box>
           <Typography sx={{ whiteSpace: 'nowrap' }}>{money(l.total)}</Typography>
         </Stack>
