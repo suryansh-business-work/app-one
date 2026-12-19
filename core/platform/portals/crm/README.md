@@ -130,7 +130,7 @@ from a copy of the shared stages, and can go back to them.
 | `GET calendar`, `GET/POST reminders`, `PUT/DELETE reminders/:id`, `POST reminders/:id/toggle` | Reminders (`from`, `to`, `status`, `entityType`, `lead`): the calendar adds every lead's next follow-up (read-only, id `f-<lead>`); a reminder without a lead is general. |
 | `GET/POST leads/:id/media`, `PUT/DELETE leads/:id/media/:item` | Logos & Images: two groups (logo ≤10, image ≤50, PNG/JPEG/GIF/WebP ≤8 MB); upload and replace go through the engine media routes; add by file id or URL; rename or move; removed with the lead. |
 | `GET/POST/DELETE leads/:id/ai`, `GET leads/:id/ai/context`, `POST leads/:id/ai/:message/actions/:action` | Ask AI: one thread per lead and user (prompt `crm.lead_assistant`, last 20 turns, per-source budgets), up to 3 proposals (email draft, create or update a reminder) marked done or dismissed. |
-| `GET leads/:id/social`, `GET leads/:id/social/:thread`, `GET leads/:id/form-responses` | Social chats and form responses mirrored from the marketing inbox, website forms and website campaign forms events, matched by marketing lead, handle, phone or email. Read only. |
+| `GET leads/:id/social`, `GET leads/:id/social/:thread`, `GET leads/:id/form-responses` | Social chats (and, in `passedOn`, the chats Marketing passed on) and form responses mirrored from the marketing inbox, website forms and website campaign forms events, matched by marketing lead, handle, phone or email. Read only. |
 | `GET/POST leads/:id/surveys`, `POST leads/:id/surveys/link`, `POST survey-entries/:entry/revoke`, `DELETE survey-entries/:entry`, `GET/POST surveys`, `PUT/DELETE surveys/:id` | Lead surveys: fill manually, a one-use public link (`/s/<token>`, shown once), revoke, delete; survey settings (Settings → Lead surveys) for owners and admins. |
 | `PUT/DELETE surveys/:id/share` | One link to a survey for everybody (`mode` `anonymous` or `verified`, `thanks`), and stopping it. Owners and admins. See Open surveys. |
 | `GET survey-dashboard`, `GET surveys/:id/insights` | What the open links brought in for a period (`range` today, week, month, year, all or custom with `from`/`to`, `utcOffset`): the funnel, sources, devices, the trend; for one survey also where people stop and each question's numbers. |
@@ -224,6 +224,13 @@ reaction there on `crm.broadcast-messages.created` turns each into a message. Th
 - **Forms of Marketing's website campaigns** (`marketing.website-leads.created` and `.updated`) become leads with the
   source `website`, unless a lead has the address. What was written shows under the lead's form responses, until
   Marketing removes it (`.deleted`); the lead stays.
+- **Chats passed on by Marketing** (`marketing.chat-leads.created`) belong to one lead each: the one with the person's email,
+  else with their phone, else a new one with the network as its source (`social` when there is none), priority from how keen
+  Marketing's AI found them, and the chat's assignee. Network, handle, need and score stay with the chat and show on the
+  lead's Social chats, also when the lead came from somewhere else; its own quality score is not touched. A deleted lead
+  does not come back with its chat.
+- **Who became a partner** (`admin.partner-joined.created`): the open lead with their email moves to the won stage of its
+  pipeline, once per application, and the stage history says why. Without an open lead nothing happens.
 
 The same event twice changes nothing.
 

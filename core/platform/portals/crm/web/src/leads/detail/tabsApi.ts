@@ -109,6 +109,8 @@ export type SocialThread = {
   /** DONE when the AI read the latest message; PENDING until then (the label is the last AI one, or the inbox's). */
   aiStatus?: 'DONE' | 'PENDING'; aiReason?: string; aiSentiment?: string; aiFlagged?: boolean; aiSeverity?: string | null;
 };
+/** What Marketing said when it passed a chat of theirs on as this lead. */
+export type PassedChat = { network: string; handle: string; name: string; need: string; score: number | null; interest: string; by: string; at: string };
 export type SocialMessage = { id: string; fromUs: boolean; text: string; at: string | null; by?: string; label?: ChatLabel; status: string };
 export type SocialThreadDetail = { id: string; network: string; account: string; participant: string; participantHandle: string; label: ChatLabel; score: number | null; messages: SocialMessage[] };
 export const socialPath = (org: string, id: string) => `${lead(org, id)}/social`;

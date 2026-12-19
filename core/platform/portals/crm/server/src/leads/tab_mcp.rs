@@ -243,7 +243,7 @@ pub fn tools() -> Vec<McpTool> {
         .confirmed(),
         McpTool::read(
             "crm_lead_social_threads",
-            "Social direct-message threads matched to a lead by handle, phone, email or a marketing lead link, with network, participant, last message, the AI score (0-100) and label (HOT_LEAD, INTERESTED, SUPPORT, COMPLAINT, GENERAL, SPAM) with its reason; aiStatus PENDING means a newer message waits for crm_score_lead_social_chats.",
+            "Social direct-message threads matched to a lead by handle, phone, email or a marketing lead link, with network, participant, last message, the AI score (0-100) and label (HOT_LEAD, INTERESTED, SUPPORT, COMPLAINT, GENERAL, SPAM) with its reason; aiStatus PENDING means a newer message waits for crm_score_lead_social_chats. passedOn lists the chats Marketing passed on as this lead, with what the person needs and how keen Marketing's AI found them (score, and hot, warm or cold).",
             |call: ToolCall, a: LeadId| async move { social::threads(&call.state.records, &call.org, &a.lead).await },
         ),
         McpTool::write(

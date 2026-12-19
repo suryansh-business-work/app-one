@@ -9,6 +9,7 @@ mod audience_routes;
 pub mod broadcasts;
 pub mod calls;
 pub mod campaigns;
+pub mod chats;
 pub mod choices;
 #[cfg(test)]
 mod choices_tests;
@@ -24,6 +25,7 @@ pub mod inbound;
 #[cfg(test)]
 mod inbound_tests;
 pub mod insights;
+pub mod joined;
 pub mod mcp;
 pub mod media;
 pub mod model;
