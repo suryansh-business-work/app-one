@@ -39,6 +39,7 @@ mod rules;
 mod setup;
 #[cfg(test)]
 mod share_tests;
+mod staff_requests;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -99,6 +100,7 @@ impl Extension for Hr {
                 verify::ensure_indexes(records).await,
                 access::ensure_indexes(records).await,
                 legal_asks::ensure_indexes(records).await,
+                staff_requests::ensure_indexes(records).await,
             ] {
                 made.map_err(|e| e.to_string())?;
             }
@@ -128,6 +130,7 @@ impl Extension for Hr {
             .chain(&attendance::EVENTS)
             .map(|e| (*e).to_owned())
             .chain(legal_asks::bindings())
+            .chain([access::PROFILES, staff_requests::EVENTS].map(|p| format!("{p}*")))
             .collect()
     }
 
@@ -159,6 +162,14 @@ impl Extension for Hr {
             }
             if ev.kind == access::ANSWERED {
                 return access::on_answer(records, ev).await.map_err(|e| e.message);
+            }
+            if ev.kind.starts_with(access::PROFILES) {
+                return access::on_profile(records, ev).await.map_err(|e| e.message);
+            }
+            if ev.kind.starts_with(staff_requests::EVENTS) {
+                return staff_requests::on_event(records, ev)
+                    .await
+                    .map_err(|e| e.message);
             }
             if legal_asks::is_ours(&ev.kind) {
                 return legal_asks::on_event(records, ev)

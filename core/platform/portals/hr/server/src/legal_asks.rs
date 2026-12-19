@@ -1,7 +1,7 @@
 //! Papers of the Legal portal for the employees: which documents, contracts and policies there are to sign, who was
 //! asked and what became of it. The wording, the signature and its proof stay with Legal. HR knows the papers from
-//! Legal's events (`_legal_papers`), asks for a signature with `hr.legal-assignments.created`, and follows the
-//! answer (`_legal_asks`).
+//! Legal's events (`_legal_papers`), asks for a signature with `hr.legal-assignments.created`, takes that back with
+//! `.updated` (status cancelled), and follows the answer (`_legal_asks`).
 
 use crate::routes::desk_user;
 use crate::rules::input::Check;
@@ -14,7 +14,7 @@ use axum::response::{IntoResponse, Response};
 use futures::TryStreamExt;
 use mongodb::bson::doc;
 use mongodb::{Collection, IndexModel};
-use portal_engine::error::ApiResult;
+use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::events::Envelope;
 use portal_engine::http::AppState;
 use portal_engine::records::{Actor, RecordView, Records};
@@ -25,6 +25,8 @@ use serde_json::{Map, Value, json};
 const PAPERS: &str = "_legal_papers";
 const ASKS: &str = "_legal_asks";
 const SIGNING: &str = "legal.signature-requests.";
+/// Someone accepted a policy on the Employee portal.
+const ACCEPTED: &str = "employee.policy-acceptances.created";
 /// The modules of Legal that people sign, and the kind a signature request gives them.
 const SIGNED: [(&str, &str); 3] = [
     ("legal.documents.", "document"),
@@ -34,14 +36,17 @@ const SIGNED: [(&str, &str); 3] = [
 /// Asked and not answered yet.
 const WAITING: [&str; 3] = ["asked", "sent", "opened"];
 const AT_ONCE: usize = 200;
+/// Who asked when Legal did it itself.
+const LEGAL: &str = "Legal";
 
 pub fn bindings() -> Vec<String> {
     let prefixes = SIGNED.iter().map(|(p, _)| *p).chain([SIGNING]);
-    prefixes.map(|p| format!("{p}*")).collect()
+    let legal = prefixes.map(|p| format!("{p}*"));
+    legal.chain([ACCEPTED.to_owned()]).collect()
 }
 
 pub fn is_ours(kind: &str) -> bool {
-    kind.starts_with(SIGNING) || SIGNED.iter().any(|(p, _)| kind.starts_with(p))
+    kind == ACCEPTED || kind.starts_with(SIGNING) || SIGNED.iter().any(|(p, _)| kind.starts_with(p))
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -96,10 +101,17 @@ pub async fn ensure_indexes(records: &Records) -> Result<(), mongodb::error::Err
 
 pub async fn on_event(records: &Records, ev: &Envelope) -> ApiResult<()> {
     let id = ev.data["id"].as_str().unwrap_or_default();
+    let v = ev.data["values"].as_object().cloned().unwrap_or_default();
+    if ev.kind == ACCEPTED && ev.source == "employee" {
+        let (email, paper) = (s(&v, "employee").to_lowercase(), s(&v, "policy"));
+        let open = doc! { "orgId": &ev.org_id, "email": email, "paper": paper, "status": { "$in": WAITING.to_vec() } };
+        let set = doc! { "$set": { "status": "signed", "closedAt": s(&v, "acceptedAt") } };
+        asks(records).update_many(open, set).await?;
+        return Ok(());
+    }
     if id.is_empty() || ev.source != "legal" {
         return Ok(());
     }
-    let v = ev.data["values"].as_object().cloned().unwrap_or_default();
     let title = ev.data["title"].as_str().unwrap_or_default();
     if ev.kind.starts_with(SIGNING) {
         return signed(records, ev, id, title, &v).await;
@@ -145,8 +157,16 @@ async fn signed(
     };
     let set = doc! { "$set": { "legalId": id, "status": status, "closedAt": s(v, "closedAt"),
     "reason": s(v, "declineReason") } };
-    // Legal's own id once we know it, else the question we asked about this paper.
-    let by_id = doc! { "orgId": org, "$or": [{ "_id": id }, { "legalId": id }] };
+    // Our question when Legal names it, or Legal's own id once we know it, else what we asked about this paper.
+    let source = ev.data["source"].as_str().unwrap_or_default();
+    let ours = source.strip_prefix("hr.legal-assignments:").unwrap_or(id);
+    let by_id = doc! { "orgId": org, "$or": [{ "_id": id }, { "_id": ours }, { "legalId": id }] };
+    // Accepted on the Employee portal before Legal sent it or heard of that.
+    let mut done = by_id.clone();
+    done.insert("status", "signed");
+    if WAITING.contains(&status) && asks(records).find_one(done).await?.is_some() {
+        return Ok(());
+    }
     let by_paper = doc! { "orgId": org, "email": &email, "paper": paper, "status": "asked" };
     for find in [by_id, by_paper] {
         let known = asks(records).update_one(find, set.clone()).await?;
@@ -162,7 +182,7 @@ async fn signed(
         kind: kind.to_owned(),
         title: title.to_owned(),
         status: status.to_owned(),
-        by: "Legal".into(),
+        by: LEGAL.into(),
         at: opt(v, "sentAt").map_or_else(now, str::to_owned),
         closed_at: s(v, "closedAt").to_owned(),
         reason: s(v, "declineReason").to_owned(),
@@ -194,7 +214,7 @@ pub async fn read_all(records: &Records, org: &str, email: Option<&str>) -> ApiR
             .await?;
         let row = |a: &Ask| {
             json!({ "id": a.id, "paper": a.paper, "kind": a.kind, "title": a.title, "status": a.status,
-                "by": a.by, "at": a.at, "closedAt": a.closed_at, "reason": a.reason })
+                "ours": a.by != LEGAL, "by": a.by, "at": a.at, "closedAt": a.closed_at, "reason": a.reason })
         };
         out["asked"] = asked.iter().map(row).collect();
     }
@@ -273,6 +293,27 @@ pub async fn assign(
     Ok(json!({ "asked": asked, "waiting": waiting }))
 }
 
+/// Takes back one of our own requests that is not answered yet. Legal tells the person.
+pub async fn take_back(records: &Records, org: &str, actor: &Actor, id: &str) -> ApiResult<()> {
+    let one = doc! { "orgId": org, "_id": id };
+    let found = asks(records).find_one(one.clone()).await?;
+    let a = found.ok_or_else(|| ApiError::not_found("Request not found"))?;
+    if a.by == LEGAL {
+        return Err(conflict("Legal asked for this. Only Legal takes it back"));
+    }
+    let mut open = one;
+    open.insert("status", doc! { "$in": WAITING.to_vec() });
+    let set = doc! { "$set": { "status": "cancelled", "closedAt": now() } };
+    if asks(records).update_one(open, set).await?.matched_count == 0 {
+        return Err(conflict("It is answered or closed already"));
+    }
+    let data = json!({
+        "id": a.id, "title": a.title, "source": null, "changed": ["status"],
+        "values": { "kind": a.kind, "paper": a.paper, "signerEmail": a.email, "status": "cancelled" },
+    });
+    store::tell(records, org, "hr.legal-assignments.updated", data, actor).await
+}
+
 // ---- routes ----
 
 pub async fn list(
@@ -304,4 +345,14 @@ pub async fn send(
     let actor = desk_user(&st, &headers, &org).await?;
     let out = assign(&st.records, &org, &actor, &i).await?;
     Ok((StatusCode::CREATED, Json(out)).into_response())
+}
+
+pub async fn withdraw(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    let actor = desk_user(&st, &headers, &org).await?;
+    take_back(&st.records, &org, &actor, &id).await?;
+    Ok(Json(json!({ "withdrawn": true })))
 }

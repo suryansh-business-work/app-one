@@ -4,6 +4,25 @@
   "description": "People records from hire to exit, org chart, leave, payroll and bank-detail changes.",
   "optionLists": [
     {
+      "id": "legal-policy-categories", "name": "Policy categories",
+      "description": "How the published policies are grouped.",
+      "options": [
+        { "value": "privacy", "label": "Privacy" },
+        { "value": "terms", "label": "Terms" },
+        { "value": "cookies", "label": "Cookies" },
+        { "value": "acceptable-use", "label": "Acceptable use" },
+        { "value": "payments", "label": "Payments and billing" },
+        { "value": "refunds", "label": "Refunds and cancellations" },
+        { "value": "community", "label": "Community and safety" },
+        { "value": "partners", "label": "Partners and sellers" },
+        { "value": "data", "label": "Data and operations" },
+        { "value": "security", "label": "Security" },
+        { "value": "compliance", "label": "Compliance" },
+        { "value": "consent", "label": "Consent form" },
+        { "value": "other", "label": "Other" }
+      ]
+    },
+    {
       "id": "leave-kinds", "name": "Kinds of leave",
       "description": "The kinds of leave a leave policy can be made for. Employees ask for the same ones.",
       "options": [
@@ -662,7 +681,8 @@
         { "key": "country", "label": "Country", "type": "select", "optionList": "countries", "help": "Where people work who have no country of their own. It decides their holidays and leave terms." },
         { "key": "hoursPerDay", "label": "Hours a day", "type": "number", "help": "What the time tracker expects of people without hours of their own." },
         { "key": "runFromDay", "label": "Payroll opens on day", "type": "number", "help": "The day of the month from which its payroll can be prepared. Empty: at any time." },
-        { "key": "emailPayslips", "label": "Email payslips when a run is released", "type": "boolean", "defaultValue": false, "help": "Everyone gets theirs as a PDF. Off: HR sends them from the run." }
+        { "key": "emailPayslips", "label": "Email payslips when a run is released", "type": "boolean", "defaultValue": false, "help": "Everyone gets theirs as a PDF. Off: HR sends them from the run." },
+        { "key": "staffPolicies", "label": "Policies everyone accepts", "type": "multiselect", "optionList": "legal-policy-categories", "help": "Legal's policies of these categories wait for everyone on the Employee portal when they must be accepted. Others wait only for the people who were asked." }
       ]
     }
   ],

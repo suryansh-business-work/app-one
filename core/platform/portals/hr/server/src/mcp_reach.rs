@@ -9,6 +9,7 @@ use crate::mails::{MessageInput, PayslipsInput, email_payslips, sent, write};
 use crate::reports;
 use crate::store::{conflict, employee, s};
 use crate::verify::{check_code, send_code};
+use mongodb::bson::doc;
 use portal_engine::mcp::schemars::JsonSchema;
 use portal_engine::mcp::{McpTool, ToolCall};
 use serde::Deserialize;
@@ -25,7 +26,7 @@ struct PersonArgs {
 #[schemars(crate = "portal_engine::mcp::schemars")]
 #[serde(deny_unknown_fields)]
 struct SentArgs {
-    /// Only the emails of this person.
+    /// Only what is about this person.
     #[serde(default)]
     employee_id: Option<String>,
 }
@@ -98,6 +99,14 @@ struct AssignArgs {
     paper_ids: Vec<String>,
     #[serde(default)]
     message: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[schemars(crate = "portal_engine::mcp::schemars")]
+#[serde(deny_unknown_fields)]
+struct RequestArgs {
+    /// The id of what they were asked, from list_papers_to_sign with employee_id.
+    request_id: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -252,9 +261,9 @@ fn mails_and_accounts() -> Vec<McpTool> {
         .confirmed(),
         McpTool::write(
             "withdraw_access_request",
-            "Takes back the request about someone's account that Admin has not answered yet.",
+            "Takes back what was asked about someone's account, unless it is done: also what Admin approved for a later day.",
             |call: ToolCall, a: PersonArgs| async move {
-                let of = (a.employee_id.as_str(), None);
+                let of = (a.employee_id.as_str(), doc! {});
                 if !take_back(&call.state.records, &call.org, &call.actor, of).await? {
                     return Err(conflict("There is no open request"));
                 }
@@ -277,9 +286,15 @@ fn papers() -> Vec<McpTool> {
     vec![
         McpTool::read(
             "list_papers_to_sign",
-            "The documents, contracts and policies of the Legal portal that employees can be asked to sign.",
-            |call: ToolCall, _a: NoArgs| async move {
-                legal_asks::read_all(&call.state.records, &call.org, None).await
+            "The documents, contracts and policies of the Legal portal that employees can be asked to sign, and with employee_id what that person was asked.",
+            |call: ToolCall, a: SentArgs| async move {
+                let st = &call.state.records;
+                let of = match &a.employee_id {
+                    Some(id) => Some(employee(st, &call.org, id).await?),
+                    None => None,
+                };
+                let email = of.as_ref().map(|e| s(&e.values, "email"));
+                legal_asks::read_all(st, &call.org, email).await
             },
         ),
         McpTool::write(
@@ -292,6 +307,16 @@ fn papers() -> Vec<McpTool> {
                     message: a.message,
                 };
                 assign(&call.state.records, &call.org, &call.actor, &input).await
+            },
+        )
+        .confirmed(),
+        McpTool::write(
+            "withdraw_signature_request",
+            "Takes back a request to sign that HR made and the person has not answered. Their link stops working.",
+            |call: ToolCall, a: RequestArgs| async move {
+                let st = &call.state.records;
+                legal_asks::take_back(st, &call.org, &call.actor, &a.request_id).await?;
+                Ok(json!({ "withdrawn": true }))
             },
         )
         .confirmed(),

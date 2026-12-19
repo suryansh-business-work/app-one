@@ -34,10 +34,10 @@ const choose = async (field: HTMLElement, option: string) => {
 };
 
 const ask = (more: Partial<AccessAsk>): AccessAsk => ({
-  id: 'a1', action: 'access', role: 'member', portals: ['employee', 'gone'], note: 'New team', status: 'asked', by: 'hr@acme.com', at: '2026-12-01T10:00:00Z', answer: '', answeredBy: '', answeredAt: '', ...more,
+  id: 'a1', action: 'access', role: 'member', portals: ['employee', 'gone'], note: 'New team', status: 'asked', by: 'hr@acme.com', at: '2026-12-01T10:00:00Z', answer: '', answeredBy: '', answeredAt: '', due: '', accessStatus: '', accessAnswer: '', accessAt: '', ...more,
 });
 const PORTALS = [{ value: 'employee', label: 'Employee' }, { value: 'projects', label: 'Projects' }, { value: 'it', label: 'IT' }];
-const access = (more: Partial<Access> = {}): Access => ({ member: { email: 'asha@acme.com', role: 'member', portals: ['employee'] }, requests: [], portals: PORTALS, admin: 'https://admin.test/', ...more });
+const access = (more: Partial<Access> = {}): Access => ({ member: { email: 'asha@acme.com', role: 'member', portals: ['employee'] }, blocked: false, requests: [], portals: PORTALS, admin: 'https://admin.test/', ...more });
 
 describe('The account of an employee', () => {
   it('asks Admin for an account when they have none', async () => {
@@ -86,7 +86,31 @@ describe('The account of an employee', () => {
     expect(screen.getByRole('button', { name: 'Ask for a change' })).toBeDisabled();
     await press('Take back');
     await waitFor(() => expect(api.to(`DELETE ${E1}/access`)).toHaveLength(1));
+    expect(api.to(`DELETE ${E1}/access`)[0]!.query.get('request')).toBe('a1');
     expect(await screen.findByText('The request is taken back.', undefined, LATE)).toBeInTheDocument();
+  }, SLOW);
+
+  it('shows what became of an approved change', async () => {
+    const gone = { action: 'remove', portals: [], note: '', status: 'approved', due: '2027-01-31', answeredBy: 'boss@acme.com', answeredAt: '2026-12-02T10:00:00Z' };
+    const requests = [
+      ask({ ...gone, id: 'a1', accessStatus: 'planned' }), ask({ ...gone, id: 'a2', accessStatus: 'refused', accessAnswer: 'The plan is full' }),
+      ask({ ...gone, id: 'a3', status: 'closed', accessStatus: 'cancelled' }), ask({ ...gone, id: 'a4', status: 'closed', accessStatus: 'done' }),
+    ];
+    mockApi({ ...routes(), [`GET ${E1}/access`]: access({ requests }) });
+    open('account');
+    for (const said of ['Approved, not due yet', 'Could not be done', 'The plan is full', 'Taken back', 'Done']) expect(await screen.findByText(said)).toBeInTheDocument();
+    expect(screen.getAllByText(/ · for /)).toHaveLength(4);
+    expect(screen.getAllByRole('button', { name: 'Take back' })).toHaveLength(1);
+  });
+
+  it('asks to let a blocked person in again', async () => {
+    const api = mockApi({ ...routes(), [`GET ${E1}/access`]: access({ member: null, blocked: true }), [`POST ${E1}/access`]: access() });
+    open('account');
+    expect(await screen.findByText(/Their sign-in is blocked/)).toBeInTheDocument();
+    await press('Ask for a change');
+    await pressIn('Ask Admin');
+    await closed();
+    expect(api.to(`POST ${E1}/access`)[0]!.body).toMatchObject({ action: 'restore', portals: [] });
   }, SLOW);
 
   it('says when Admin was asked next to an exit, and when not', async () => {
@@ -107,7 +131,7 @@ describe('The account of an employee', () => {
 
 describe('Papers to sign', () => {
   const paper = { id: 'p1', kind: 'contract', title: 'Employment contract' };
-  const asked = { id: 's1', paper: 'p0', kind: 'policy', title: 'Travel policy', status: 'signed', by: 'hr@acme.com', at: '2026-12-01T10:00:00Z', closedAt: '2026-12-02T10:00:00Z', reason: null };
+  const asked = { id: 's1', paper: 'p0', kind: 'policy', title: 'Travel policy', status: 'signed', ours: true, by: 'hr@acme.com', at: '2026-12-01T10:00:00Z', closedAt: '2026-12-02T10:00:00Z', reason: null };
   it('asks them to sign papers of Legal', async () => {
     const papers: Papers = { papers: [paper], asked: [asked, { ...asked, id: 's2', title: 'Old deal', status: 'expired', closedAt: null, reason: 'Too late' }] };
     const api = mockApi({ ...routes(), [`GET ${E1}/legal`]: papers, [`POST ${HR}/legal`]: { asked: 1, waiting: 0 } });
@@ -128,6 +152,24 @@ describe('Papers to sign', () => {
       await closed();
     }
     expect(api.to(`POST ${HR}/legal`)[0]!.body).toEqual({ employees: ['e1'], papers: ['p1'], message: '' });
+  }, SLOW);
+
+  it('takes back what is not answered, after asking', async () => {
+    const asks = [{ ...asked, status: 'opened', closedAt: null }, { ...asked, id: 's2', title: 'Old deal' }, { ...asked, id: 's3', title: 'From Legal', status: 'sent', ours: false, by: 'Legal' }];
+    const api = mockApi({ ...routes(), [`GET ${E1}/legal`]: { papers: [paper], asked: asks } satisfies Papers, [`POST ${HR}/legal/s1/withdraw`]: { status: 409, body: { error: 'It is answered or closed already' } } });
+    open('papers');
+    const back = await screen.findByRole('button', { name: 'Take back' });
+    await userEvent.click(back);
+    await pressIn('Cancel');
+    await closed();
+    expect(api.to(`POST ${HR}/legal/s1/withdraw`)).toHaveLength(0);
+    for (const said of ['It is answered or closed already', 'The request is taken back.']) {
+      await press('Take back');
+      await pressIn('Take back');
+      expect(await screen.findByText(said, undefined, LATE)).toBeInTheDocument();
+      await closed();
+      api.set(`POST ${HR}/legal/s1/withdraw`, { withdrawn: true });
+    }
   }, SLOW);
 
   it('says when Legal has none', async () => {

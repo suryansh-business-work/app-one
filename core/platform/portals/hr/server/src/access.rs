@@ -1,8 +1,9 @@
 //! Sign-in and portal access of the people on record. Accounts belong to Admin, and HR never changes one: it asks.
 //! Every request goes into Admin's approvals (`hr.approval-requests.asked`, type `access`) with what is wanted in
-//! `access: { action, email, name, role, portals }`, and the answer comes back as `admin.approvals.updated`. Who
-//! really has access is read from the membership that every portal knows, so this page shows what is, not what was
-//! asked for (`_access_asks`).
+//! `access: { action, email, name, role, portals }`, and what came of it as `admin.approvals.updated`: the decision
+//! first, then how the change itself went (`accessStatus`, `accessAnswer`). Who really has access is read from the
+//! membership that every portal knows, so this page shows what is, not what was asked for (`_access_asks`). Someone
+//! blocked or removed is in no membership: Admin's profiles say so (`_past_accounts`).
 
 use crate::mails::{self, Draft, paragraphs, sign_in_url};
 use crate::routes::{desk_user, not_own};
@@ -11,10 +12,10 @@ use crate::rules::now;
 use crate::rules::payroll::NOTE_MAX;
 use crate::store::{self, Entry, conflict, opt, s};
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use futures::TryStreamExt;
-use mongodb::bson::doc;
+use mongodb::bson::{Document, doc};
 use mongodb::{Collection, IndexModel};
 use portal_engine::catalog::catalog;
 use portal_engine::error::{ApiError, ApiResult};
@@ -28,8 +29,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 const STORE: &str = "_access_asks";
-/// Admin answered a request.
+const PAST: &str = "_past_accounts";
+/// Admin answered a request, or did what it approved.
 pub const ANSWERED: &str = "admin.approvals.updated";
+/// What Admin keeps about everyone who is or was a member.
+pub const PROFILES: &str = "admin.member-profiles.";
 const MAILS_AN_HOUR: u64 = 5;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -51,6 +55,27 @@ struct Ask {
     answer: String,
     answered_by: String,
     answered_at: String,
+    /// The day it should happen; empty for at once.
+    due: String,
+    /// What became of an approved change: planned, asked (of the DashApp team), done, refused or cancelled.
+    access_status: String,
+    access_answer: String,
+    access_at: String,
+}
+
+/// An account that opens nothing today, with what it opened before.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Past {
+    /// `<org>.<profile id>`
+    #[serde(rename = "_id")]
+    id: String,
+    org_id: String,
+    email: String,
+    /// suspended or left
+    status: String,
+    role: String,
+    portals: Vec<String>,
 }
 
 /// What can be asked, and how the request and the history call it.
@@ -91,7 +116,51 @@ pub async fn ensure_indexes(records: &Records) -> Result<(), mongodb::error::Err
     let index = IndexModel::builder()
         .keys(doc! { "orgId": 1, "employee": 1, "at": -1 })
         .build();
-    asks(records).create_index(index).await.map(|_| ())
+    asks(records).create_index(index).await?;
+    let of_person = IndexModel::builder()
+        .keys(doc! { "orgId": 1, "email": 1 })
+        .build();
+    past(records).create_index(of_person).await.map(|_| ())
+}
+
+fn past(records: &Records) -> Collection<Past> {
+    records.db.collection(PAST)
+}
+
+/// The account of someone who is no member now.
+async fn past_of(records: &Records, org: &str, email: &str) -> ApiResult<Option<Past>> {
+    let find = doc! { "orgId": org, "email": email.to_lowercase() };
+    Ok(past(records).find_one(find).await?)
+}
+
+/// Admin's profile of someone changed: blocked and removed people are remembered, members are not.
+pub async fn on_profile(records: &Records, ev: &Envelope) -> ApiResult<()> {
+    let id = ev.data["id"].as_str().unwrap_or_default();
+    if id.is_empty() || ev.source != "admin" {
+        return Ok(());
+    }
+    let v = &ev.data["values"];
+    let text = |key: &str| v[key].as_str().unwrap_or_default().to_owned();
+    let portals = v["heldPortals"].as_array().into_iter().flatten();
+    let it = Past {
+        id: format!("{}.{id}", ev.org_id),
+        org_id: ev.org_id.clone(),
+        email: text("email").to_lowercase(),
+        status: text("status"),
+        role: text("heldRole"),
+        portals: portals
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
+    };
+    let one = doc! { "_id": &it.id };
+    let gone = matches!(it.status.as_str(), "suspended" | "left");
+    if gone && !ev.kind.ends_with(".deleted") {
+        past(records).replace_one(one, &it).upsert(true).await?;
+    } else {
+        past(records).delete_one(one).await?;
+    }
+    Ok(())
 }
 
 async fn member_of(records: &Records, org: &str, email: &str) -> ApiResult<Option<Member>> {
@@ -113,13 +182,16 @@ async fn asked_for(records: &Records, org: &str, employee: &str) -> ApiResult<Ve
 
 /// What someone can open today, what was asked for them, and what can be asked.
 pub async fn state(records: &Records, org: &str, emp: &RecordView) -> ApiResult<Value> {
-    let member = member_of(records, org, s(&emp.values, "email")).await?;
+    let email = s(&emp.values, "email");
+    let member = member_of(records, org, email).await?;
+    let blocked = member.is_none() && is_blocked(past_of(records, org, email).await?.as_ref());
     let rows: Vec<Value> = asked_for(records, org, &emp.id)
         .await?
         .iter()
         .map(|a| {
             json!({ "id": a.id, "action": a.action, "role": a.role, "portals": a.portals, "note": a.note, "status": a.status,
-                "by": a.by, "at": a.at, "answer": a.answer, "answeredBy": a.answered_by, "answeredAt": a.answered_at })
+                "by": a.by, "at": a.at, "answer": a.answer, "answeredBy": a.answered_by, "answeredAt": a.answered_at,
+                "due": a.due, "accessStatus": a.access_status, "accessAnswer": a.access_answer, "accessAt": a.access_at })
         })
         .collect();
     let apps: Vec<Value> = catalog()
@@ -128,19 +200,29 @@ pub async fn state(records: &Records, org: &str, emp: &RecordView) -> ApiResult<
         .map(|a| json!({ "value": a.id, "label": a.name }))
         .collect();
     Ok(json!({
-        "member": member, "requests": rows, "portals": apps,
+        "member": member, "blocked": blocked, "requests": rows, "portals": apps,
         "admin": format!("{}/", portal_engine::config::portal_url("admin")),
     }))
 }
 
+fn is_blocked(past: Option<&Past>) -> bool {
+    past.is_some_and(|p| p.status == "suspended")
+}
+
 /// Checks what is asked against what they have now.
-fn check(i: &AskInput, member: Option<&Member>, c: &mut Check) {
+fn check(i: &AskInput, member: Option<&Member>, blocked: bool, c: &mut Check) {
     if !ACTIONS.iter().any(|(id, _)| *id == i.action) {
         c.fail("action", "Choose what Admin should do");
         return;
     }
     match (i.action.as_str(), member) {
         ("invite", Some(_)) => c.fail("action", "They already have an account"),
+        ("restore", Some(_)) => c.fail("action", "They can sign in already"),
+        ("restore", None) if blocked => {}
+        (_, None) if blocked => c.fail(
+            "action",
+            "Their sign-in is blocked. Ask to allow it again first",
+        ),
         ("invite", None) | (_, Some(_)) => {}
         (_, None) => c.fail("action", "They have no account in this organization"),
     }
@@ -168,8 +250,9 @@ pub async fn ask(
 ) -> ApiResult<()> {
     let (name, email) = (s(&emp.values, "name"), s(&emp.values, "email"));
     let member = member_of(records, org, email).await?;
+    let blocked = is_blocked(past_of(records, org, email).await?.as_ref());
     let mut c = Check::default();
-    check(i, member.as_ref(), &mut c);
+    check(i, member.as_ref(), blocked, &mut c);
     c.done()?;
     let before = asked_for(records, org, &emp.id).await?;
     if before.iter().any(|a| a.status == "asked") {
@@ -192,6 +275,7 @@ pub async fn ask(
         status: "asked".into(),
         by: actor.email.clone(),
         at: now(),
+        due: due.unwrap_or_default().to_owned(),
         ..Ask::default()
     };
     asks(records).insert_one(&it).await?;
@@ -229,25 +313,42 @@ pub async fn ask(
     Ok(())
 }
 
-/// Takes the open request back, when it is still open and about `only`: it is no longer needed.
+/// Takes back what `only` finds among the requests that Admin has not answered, or approved for a later day: they are
+/// no longer needed. Whether there was one.
 pub async fn take_back(
     records: &Records,
     org: &str,
     actor: &Actor,
-    (employee, only): (&str, Option<&str>),
+    (employee, only): (&str, Document),
 ) -> ApiResult<bool> {
-    let mut open = doc! { "orgId": org, "employee": employee, "status": "asked" };
-    if let Some(action) = only {
-        open.insert("action", action);
-    }
+    let mut open = doc! { "orgId": org, "employee": employee, "$or": [
+        { "status": "asked" }, { "status": "approved", "accessStatus": "planned" },
+    ] };
+    open.extend(only);
     let set =
         doc! { "$set": { "status": "closed", "answeredBy": &actor.email, "answeredAt": now() } };
-    let Some(a) = asks(records).find_one_and_update(open, set).await? else {
-        return Ok(false);
-    };
-    let data = json!({ "ref": a.id });
-    store::tell(records, org, "hr.approval-requests.closed", data, actor).await?;
-    Ok(true)
+    let mut any = false;
+    while let Some(a) = asks(records)
+        .find_one_and_update(open.clone(), set.clone())
+        .await?
+    {
+        let data = json!({ "ref": a.id });
+        store::tell(records, org, "hr.approval-requests.closed", data, actor).await?;
+        any = true;
+    }
+    Ok(any)
+}
+
+/// The removal that was asked for someone's last day: they stay, come back, or leave on another day.
+pub async fn keep_account(
+    records: &Records,
+    org: &str,
+    actor: &Actor,
+    employee: &str,
+) -> ApiResult<()> {
+    take_back(records, org, actor, (employee, doc! { "action": "remove" }))
+        .await
+        .map(|_| ())
 }
 
 /// Something that happens next to a hire, an exit or a rehire: it must not undo them.
@@ -268,40 +369,61 @@ pub async fn ask_beside(
     }
 }
 
-/// What to ask for someone who comes back: their account again, or a new one that opens what it opened before.
-pub async fn back_again(records: &Records, org: &str, emp: &RecordView) -> ApiResult<AskInput> {
-    let member = member_of(records, org, s(&emp.values, "email")).await?;
-    if member.is_some() {
-        return Ok(AskInput::new("restore", &AccountInput::default()));
+/// What to ask for someone who comes back: to unblock their account, or for a new one that opens what it opened before.
+/// Nothing when they never lost it.
+pub async fn back_again(
+    records: &Records,
+    org: &str,
+    emp: &RecordView,
+) -> ApiResult<Option<AskInput>> {
+    let email = s(&emp.values, "email");
+    if member_of(records, org, email).await?.is_some() {
+        return Ok(None);
+    }
+    let past = past_of(records, org, email).await?;
+    if is_blocked(past.as_ref()) {
+        return Ok(Some(AskInput::new("restore", &AccountInput::default())));
     }
     let before = asked_for(records, org, &emp.id).await?;
-    let before = before.into_iter().find(|a| !a.portals.is_empty());
-    let account = match before {
-        Some(a) => AccountInput {
-            role: a.role,
-            portals: a.portals,
-        },
+    let had = past.map(|p| (p.role, p.portals)).into_iter();
+    let had = had.chain(before.into_iter().map(|a| (a.role, a.portals)));
+    let had = had.map(|(role, mut portals)| {
+        portals.retain(|p| catalog().app(p).is_some());
+        // Owners are made by owners only.
+        let role = if role == "member" { "member" } else { "admin" }.to_owned();
+        AccountInput { role, portals }
+    });
+    let account = match had.into_iter().find(|a| !a.portals.is_empty()) {
+        Some(a) => a,
         None => AccountInput {
             role: "member".into(),
             portals: usual_portals(records, org, s(&emp.values, "department")).await?,
         },
     };
-    Ok(AskInput::new("invite", &account))
+    Ok(Some(AskInput::new("invite", &account)))
 }
 
-/// Admin's answer to a request from here.
+/// Admin's answer to a request from here, and later how the change itself went.
 pub async fn on_answer(records: &Records, ev: &Envelope) -> ApiResult<()> {
     let source = ev.data["source"].as_str().unwrap_or_default();
     let Some(id) = source.strip_prefix("hr:") else {
         return Ok(());
     };
     let v = &ev.data["values"];
+    let text = |key: &str| v[key].as_str().unwrap_or_default().to_owned();
+    let became = text("accessStatus");
+    if !became.is_empty() {
+        // Also on one that was taken back here too late: what happened is what counts.
+        let set = doc! { "accessStatus": became, "accessAnswer": text("accessAnswer"), "accessAt": now() };
+        let one = doc! { "_id": id, "orgId": &ev.org_id };
+        asks(records).update_one(one, doc! { "$set": set }).await?;
+    }
     let status = match v["status"].as_str().unwrap_or_default() {
         "approved" => "approved",
         "denied" => "declined",
+        "withdrawn" => "closed",
         _ => return Ok(()),
     };
-    let text = |key: &str| v[key].as_str().unwrap_or_default().to_owned();
     let set = doc! { "status": status, "answer": text("reviewNotes"), "answeredBy": text("reviewedBy"), "answeredAt": now() };
     asks(records)
         .update_one(
@@ -326,7 +448,7 @@ pub async fn mail_sign_in(
     }
     if member_of(records, org, email).await?.is_none() {
         return Err(conflict(
-            "They have no account yet. Ask Admin to create one first",
+            "They have no account that opens now. Ask Admin for it first",
         ));
     }
     let hour_ago = mongodb::bson::DateTime::from_millis(
@@ -431,10 +553,15 @@ pub async fn withdraw(
     State(st): State<AppState>,
     headers: HeaderMap,
     Path((org, id)): Path<(String, String)>,
+    Query(q): Query<WhichQuery>,
 ) -> ApiResult<Json<Value>> {
     let actor = desk_user(&st, &headers, &org).await?;
     let emp = store::employee(&st.records, &org, &id).await?;
-    if !take_back(&st.records, &org, &actor, (&id, None)).await? {
+    let only = match q.request.as_str() {
+        "" => doc! {},
+        one => doc! { "_id": one },
+    };
+    if !take_back(&st.records, &org, &actor, (&id, only)).await? {
         return Err(conflict("There is no open request"));
     }
     state(&st.records, &org, &emp).await.map(Json)
@@ -454,6 +581,13 @@ pub async fn sign_in_mail(
 
 #[derive(Debug, Deserialize, Default)]
 #[serde(default)]
+pub struct WhichQuery {
+    /// One request; all that can be taken back when left out.
+    pub request: String,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(default)]
 pub struct UsualQuery {
     pub department: String,
 }
@@ -463,7 +597,7 @@ pub async fn offered(
     State(st): State<AppState>,
     headers: HeaderMap,
     Path(org): Path<String>,
-    axum::extract::Query(q): axum::extract::Query<UsualQuery>,
+    Query(q): Query<UsualQuery>,
 ) -> ApiResult<Json<Value>> {
     desk_user(&st, &headers, &org).await?;
     let records = &st.records;

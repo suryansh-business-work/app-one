@@ -313,7 +313,7 @@ async fn admin_is_asked_for_accounts_when_people_come_and_go() {
     assert_eq!(v["stage"], "withdrawn", "{v}");
     assert_eq!(w.get(&path).await["requests"][0]["status"], "closed");
 
-    // Gone and back: the account is asked for again.
+    // Gone and back with an account that was never taken away: nothing to ask.
     exit["exitDate"] = json!("2024-06-30");
     exit["removeAccess"] = json!(false);
     w.post(&leave, exit).await;
@@ -321,11 +321,127 @@ async fn admin_is_asked_for_accounts_when_people_come_and_go() {
     assert_eq!(help, CONFLICT, "they left");
     let back = json!({ "joinDate": "2024-08-01", "reason": "Back again", "restoreAccess": true });
     let again = format!("/employees/{ravi}/rehire");
-    let (_, v) = w.post(&again, back).await;
-    assert_eq!(v["access"]["asked"], true, "{v}");
+    let (s, v) = w.post(&again, back).await;
+    assert_eq!((s, &v["access"]), (OK, &Value::Null), "{v}");
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn what_became_of_an_approved_change_is_shown_and_a_plan_can_be_dropped() {
+    let w = world_with(true).await;
+    let ravi = w.hire("Ravi Kumar", RAVI, false).await;
+    let member = member_event(ORG, RAVI, "member", &["employee"], 1);
+    w.h.send(member).await;
+    let path = format!("/employees/{ravi}/access");
+    let leave = format!("/employees/{ravi}/exit");
+    let told = async |org: &str, id: &str, access: &str, why: &str| {
+        let values = json!({ "status": "approved", "reviewedBy": "olga@acme.com", "accessStatus": access,
+            "accessAnswer": why });
+        let data = json!({ "source": format!("hr:{id}"), "values": values });
+        w.hear_in(org, "admin.approvals.updated", data).await;
+    };
+    let first = async || w.get(&path).await["requests"][0].clone();
+    let open = async || w.event(ASKED).await["ref"].as_str().unwrap().to_owned();
+    let closed = async || w.event("hr.approval-requests.closed").await["ref"].clone();
+    let exit = |day: &str| json!({ "exitType": "resignation", "exitDate": day, "eligibleForRehire": true, "removeAccess": true });
+
+    w.post(&leave, exit("2999-01-31")).await;
+    let old = open().await;
+    told(ORG, &old, "planned", "").await;
+    let v = first().await;
+    let seen = (&v["status"], &v["accessStatus"], &v["due"]);
+    let want = [json!("approved"), json!("planned"), json!("2999-01-31")];
+    assert_eq!(seen, (&want[0], &want[1], &want[2]));
+
+    // Another last day: the approved removal must not happen on the old one.
+    w.post(&leave, exit("2999-02-28")).await;
+    assert_eq!(closed().await, old.as_str());
+    let new = open().await;
+    assert_ne!(new, old);
+    told(ORG, &new, "planned", "").await;
+    let stay = json!({ "reason": "They stay" });
+    w.post(&format!("{leave}/cancel"), stay).await;
+    assert_eq!(closed().await, new.as_str());
+    let v = w.get(&path).await;
+    let states = v["requests"].as_array().unwrap().iter();
+    assert!(states.map(|r| &r["status"]).all(|s| s == "closed"), "{v}");
+    assert_eq!(w.delete(&path).await.0, CONFLICT);
+
+    // A change that went wrong after the approval says why, in its own organization only.
+    let wish = json!({ "action": "access", "role": "member", "portals": ["employee", "crm"] });
+    w.post(&path, wish.clone()).await;
+    let id = open().await;
+    told(ORG, &id, "asked", "").await;
+    told("other", &id, "done", "").await;
+    assert_eq!(first().await["accessStatus"], "asked");
+    let one = format!("{path}?request={id}");
+    assert_eq!(w.delete(&one).await.0, CONFLICT, "it is on its way");
+    told(ORG, &id, "refused", "The plan is full").await;
+    let v = first().await;
+    assert_eq!(v["accessStatus"], "refused");
+    assert_eq!(v["accessAnswer"], "The plan is full");
+    let (s, _) = w.post(&path, wish).await;
+    assert_eq!(s, OK, "it can be asked again");
+    let one = format!("{path}?request={}", open().await);
+    assert_eq!(w.delete(&one).await.0, OK);
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn a_blocked_person_is_restored_and_a_removed_one_invited_again() {
+    let w = world_with(true).await;
+    let ravi = w.hire("Ravi Kumar", RAVI, false).await;
+    let path = format!("/employees/{ravi}/access");
+    let profile = async |org: &str, kind: &str, status: &str| {
+        let values = json!({ "email": RAVI, "status": status, "heldRole": "member", "heldPortals": ["crm", "gone"] });
+        let data = json!({ "id": "m1", "title": RAVI, "values": values });
+        w.hear_in(org, &format!("admin.member-profiles.{kind}"), data)
+            .await;
+    };
+    let restore = json!({ "action": "restore" });
+    let invite = json!({ "action": "invite", "role": "member", "portals": ["crm"] });
+    let wrong = async |body: &Value| w.wrong(&path, vec![(body.clone(), "action")]).await;
+    profile("other", "created", "suspended").await;
+    assert_eq!(w.get(&path).await["blocked"], false);
+    wrong(&restore).await;
+
+    profile(ORG, "created", "suspended").await;
+    assert_eq!(w.get(&path).await["blocked"], true);
+    wrong(&invite).await;
+    wrong(&json!({ "action": "suspend" })).await;
+    let mail = w.post(&format!("{path}/mail"), json!({})).await.0;
+    assert_eq!(mail, CONFLICT);
+    let (s, v) = w.post(&path, restore.clone()).await;
+    assert_eq!(s, OK, "{v}");
     assert_eq!(w.event(ASKED).await["access"]["action"], "restore");
-    let (s, v) = w.delete(&path).await;
-    assert_eq!((s, &v["requests"][0]["status"]), (OK, &json!("closed")));
+    w.delete(&path).await;
+
+    // They leave and come back: blocked people get their account back, removed ones a new one like the old.
+    for (year, status, action, portals) in [
+        (2024, "suspended", "restore", json!([])),
+        (2025, "left", "invite", json!(["crm"])),
+    ] {
+        profile(ORG, "updated", status).await;
+        let exit = json!({ "exitType": "resignation", "exitDate": format!("{year}-06-30"), "eligibleForRehire": true });
+        w.post(&format!("/employees/{ravi}/exit"), exit).await;
+        let back = json!({ "joinDate": format!("{year}-08-01"), "reason": "Back again", "restoreAccess": true });
+        let again = format!("/employees/{ravi}/rehire");
+        let (_, v) = w.post(&again, back).await;
+        assert_eq!(v["access"]["asked"], true, "{status}: {v}");
+        let wish = w.event(ASKED).await["access"].clone();
+        assert_eq!(
+            (&wish["action"], &wish["portals"]),
+            (&json!(action), &portals)
+        );
+        w.delete(&path).await;
+    }
+
+    // In again: nothing is remembered.
+    let member = member_event(ORG, RAVI, "member", &["crm"], 1);
+    w.h.send(member).await;
+    profile(ORG, "updated", "active").await;
+    assert_eq!(w.get(&path).await["blocked"], false);
+    wrong(&restore).await;
     w.h.drop().await;
 }
 
@@ -460,6 +576,85 @@ async fn papers_of_legal_are_handed_out_and_followed() {
 }
 
 #[tokio::test]
+async fn a_paper_is_taken_back_until_it_is_answered() {
+    let w = world_with(true).await;
+    let asha = w.hire("Asha Rao", ASHA, false).await;
+    let paper = json!({ "id": "p1", "title": "Code of conduct", "values": {} });
+    w.hear("legal.policies.created", paper).await;
+    let want = json!({ "employees": [asha], "papers": ["p1"] });
+    let ask = async || {
+        w.post("/legal", want.clone()).await;
+        w.event("hr.legal-assignments.created").await["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let legal = async |id: &str, source: Option<&str>, status: &str| {
+        let source = source.map(|s| format!("hr.legal-assignments:{s}"));
+        let data = json!({ "id": id, "title": "Code of conduct", "source": source, "values": { "kind": "policy",
+            "policy": "p1", "signerEmail": ASHA, "status": status } });
+        w.hear("legal.signature-requests.updated", data).await;
+    };
+    let hers = async || w.get(&format!("/employees/{asha}/legal")).await["asked"].clone();
+    let back = async |id: &str| w.post(&format!("/legal/{id}/withdraw"), json!({})).await;
+
+    let first = ask().await;
+    let theirs = format!("/api/o/other/hr/legal/{first}/withdraw");
+    w.h.send(org_event("other", 1, "Other")).await;
+    let owner = member_event("other", "hr@acme.com", "owner", &["hr"], 1);
+    w.h.send(owner).await;
+    let post = Method::POST;
+    let (s, _) = w.h.call(post.clone(), &theirs, None, Some(&w.hr)).await;
+    assert_eq!(s, NOT_FOUND);
+    let path = format!("/legal/{first}/withdraw");
+    let (s, _) = w.call(&w.member, post, &path, None).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    assert_eq!(back("none").await.0, NOT_FOUND);
+
+    assert_eq!(back(&first).await.0, OK);
+    let told = w.event("hr.legal-assignments.updated").await;
+    assert_eq!(told["id"], first.as_str());
+    assert_eq!(told["values"]["status"], "cancelled");
+    let v = hers().await;
+    assert_eq!(
+        (&v[0]["status"], &v[0]["ours"]),
+        (&json!("cancelled"), &json!(true))
+    );
+    assert_eq!(back(&first).await.0, CONFLICT, "once");
+    // Legal had sent it just before: the news that crosses ours belongs to the same request.
+    legal("s1", Some(&first), "sent").await;
+    legal("s1", Some(&first), "cancelled").await;
+    let v = hers().await;
+    assert_eq!(
+        (v.as_array().unwrap().len(), &v[0]["status"]),
+        (1, &json!("cancelled"))
+    );
+
+    let second = ask().await;
+    legal("s2", Some(&second), "signed").await;
+    assert_eq!(back(&second).await.0, CONFLICT, "it is signed");
+    legal("s3", None, "sent").await;
+    let v = hers().await;
+    let own = v.as_array().unwrap().iter().find(|a| a["id"] == "s3");
+    assert_eq!(own.unwrap()["ours"], false);
+    assert_eq!(back("s3").await.0, CONFLICT, "Legal asked for it");
+
+    // She accepts the policy on the Employee portal; Legal's older news does not open it again.
+    let yes = json!({ "id": "a1", "title": "Code of conduct", "values": { "employee": ASHA, "policy": "p1",
+        "acceptedAt": "2026-12-01T10:00:00Z" } });
+    w.hear("employee.policy-acceptances.created", yes).await;
+    legal("s3", None, "opened").await;
+    let v = hers().await;
+    let own = v.as_array().unwrap().iter().find(|a| a["id"] == "s3");
+    assert_eq!(own.unwrap()["status"], "signed");
+    assert_eq!(v.as_array().unwrap().len(), 3);
+    w.settings(json!({ "staffPolicies": ["security"] })).await;
+    let set = w.get("/settings").await;
+    assert_eq!(set["settings"]["values"]["staffPolicies"][0], "security");
+    w.h.drop().await;
+}
+
+#[tokio::test]
 async fn letters_are_made_from_the_organizations_templates() {
     let w = world_with(true).await;
     let asha = w.hire("Asha Rao", ASHA, false).await;
@@ -537,6 +732,20 @@ async fn reports_are_read_and_kept_as_csv_without_pay() {
     }
     let spring = json!({ "name": "Spring day", "date": "2024-03-20" });
     w.seed("holidays", spring).await;
+    for (org, kind, id, who, status) in [
+        (ORG, "created", "q1", ASHA, "open"),
+        (ORG, "updated", "q1", ASHA, "in-progress"),
+        (ORG, "updated", "q2", RAVI, "done"),
+        (ORG, "created", "q3", RAVI, "open"),
+        (ORG, "deleted", "q3", RAVI, "open"),
+        ("other", "created", "q4", ASHA, "open"),
+    ] {
+        let values = json!({ "title": "A chair", "type": "admin", "priority": "high", "status": status, "employee": who,
+            "details": "private words" });
+        let data = json!({ "id": id, "title": "A chair", "values": values });
+        w.hear_in(org, &format!("employee.requests.{kind}"), data)
+            .await;
+    }
     let all = w.get("/reports").await;
     for r in all["reports"].as_array().unwrap() {
         let path = format!("/reports/{}", r["id"].as_str().unwrap());
@@ -556,6 +765,20 @@ async fn reports_are_read_and_kept_as_csv_without_pay() {
     assert_eq!(total("/reports/employees?department=Design").await, 1);
     assert_eq!(total("/reports/exits").await, 0);
     assert_eq!(total("/reports/balances").await, 2);
+    let asked = w.get("/reports/requests?from=2024-01-01").await;
+    assert_eq!(asked["total"], 1, "the day of the other one is not known");
+    let row = &asked["rows"][0].as_array().unwrap()[..6];
+    let want = [
+        "Asha Rao",
+        "Design",
+        "A chair",
+        "Admin",
+        "High",
+        "In progress",
+    ];
+    assert_eq!(row, want);
+    assert_eq!(total("/reports/requests").await, 2);
+    assert_eq!(total("/reports/requests?department=Design").await, 1);
     let v = w
         .get("/reports/headcount?from=2024-01-01&to=2024-12-31")
         .await;
@@ -684,6 +907,11 @@ async fn tools_write_ask_and_report_without_showing_pay_or_codes() {
         let v = c.call(tool, args(extra)).await;
         assert_private(&v.unwrap_or_else(|e| panic!("{tool}: {e}")));
     }
+    let papers = json!({ "org": ORG, "employee_id": asha });
+    let papers = c.call("list_papers_to_sign", papers).await.unwrap();
+    let back = args(json!({ "request_id": papers["asked"][0]["id"], "confirm": true }));
+    let v = c.call("withdraw_signature_request", back).await.unwrap();
+    assert_eq!(v["withdrawn"], true);
     let wrong = args(json!({ "employee_id": asha, "which": "work", "code": "12" }));
     assert!(c.call("confirm_email_code", wrong).await.is_err());
     let open = args(json!({ "employee_id": asha, "template_id": "experience", "confirm": true }));

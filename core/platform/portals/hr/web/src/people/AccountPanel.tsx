@@ -1,6 +1,6 @@
 /** The account of an employee: what it opens, what HR asked Admin to change, and help to sign in. */
 import {
-  Card, errorMessage, FormAutocomplete, FormDialog, formatDateTime, FormSelect, FormText, KeyValues, notifyError, notifySuccess, StatusChip, useApi, useConfirm, useFormScope, useSchemaForm, rules, y,
+  Card, errorMessage, FormAutocomplete, FormDialog, formatDate, formatDateTime, FormSelect, FormText, KeyValues, notifyError, notifySuccess, StatusChip, useApi, useConfirm, useFormScope, useSchemaForm, rules, y,
   type FormOption,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
@@ -13,7 +13,7 @@ import { useState } from 'react';
 import { hrApi, hrDelete, hrPost, text, type Rec } from '../api.ts';
 import { Loaded } from '../common.tsx';
 import { label, picks } from '../labels.ts';
-import { ACCOUNT_ROLE, ACTION, ASK_STATUS, ASK_TONE, withPortals, type Access } from './access.ts';
+import { ACCOUNT_ROLE, ACTION, canTakeBack, standing, withPortals, type Access } from './access.ts';
 import { accountShape } from './schemas.ts';
 
 const ROLES = picks({ member: ACCOUNT_ROLE.member!, admin: ACCOUNT_ROLE.admin! });
@@ -48,7 +48,8 @@ type AskProps = Readonly<{ org: string; employee: Rec; access: Access; onClose: 
 
 function AskDialog({ org, employee, access, onClose, onDone }: AskProps) {
   const { member } = access;
-  const offered = picks(ACTION).filter((o) => (o.value === 'invite') === !member);
+  const outside = access.blocked ? 'restore' : 'invite';
+  const offered = picks(ACTION).filter((o) => (member ? !['invite', 'restore'].includes(o.value) : o.value === outside));
   const form = useSchemaForm(askSchema, {
     defaultValues: { action: offered[0]!.value, role: member?.role ?? 'member', portals: member?.portals ?? ['employee'], note: '' },
     onSubmit: async (values) => {
@@ -96,9 +97,9 @@ export function AccountPanel({ org, employee, onChanged }: Readonly<{ org: strin
             <Card title="Account">
               <Stack spacing={1.5}>
                 {member ? <KeyValues items={[['Signs in with', member.email], ['Role', label(ACCOUNT_ROLE, member.role)], ['Portals', names(member.portals) || 'None']]} />
-                  : <Alert severity="info">They have no account in this organization, so they cannot sign in.</Alert>}
+                  : <Alert severity="info">{access.blocked ? 'Their sign-in is blocked. Admin keeps what they could open.' : 'They have no account in this organization, so they cannot sign in.'}</Alert>}
                 <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap', alignItems: 'center' }}>
-                  <Button variant="outlined" color="inherit" disabled={waiting || member?.role === 'owner'} onClick={() => setAsking(true)}>{member ? 'Ask for a change' : 'Ask for an account'}</Button>
+                  <Button variant="outlined" color="inherit" disabled={waiting || member?.role === 'owner'} onClick={() => setAsking(true)}>{member || access.blocked ? 'Ask for a change' : 'Ask for an account'}</Button>
                   {member && <Button variant="outlined" color="inherit" onClick={() => void help()}>Send sign-in help</Button>}
                   <Link href={access.admin} variant="body2">Open Admin</Link>
                 </Stack>
@@ -107,17 +108,21 @@ export function AccountPanel({ org, employee, onChanged }: Readonly<{ org: strin
             <Card title="Asked for">
               {requests.length === 0 ? <Typography variant="body2" color="text.secondary">Nothing was asked yet.</Typography> : (
                 <Stack spacing={1.5}>
-                  {requests.map((r) => (
+                  {requests.map((r) => {
+                    const [state, tone] = standing(r);
+                    return (
                     <Box key={r.id}>
                       <Stack direction="row" sx={{ gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
                         <Typography variant="body2" sx={{ fontWeight: 600, flexGrow: 1 }}>{label(ACTION, r.action)}{r.portals.length > 0 && `: ${names(r.portals)}`}</Typography>
-                        <StatusChip label={label(ASK_STATUS, r.status)} tone={ASK_TONE[r.status]} />
-                        {r.status === 'asked' && <Button size="small" color="error" onClick={() => void act(() => hrDelete(org, path), 'The request is taken back.')}>Take back</Button>}
+                        <StatusChip label={state} tone={tone} />
+                        {canTakeBack(r) && <Button size="small" color="error" onClick={() => void act(() => hrDelete(org, `${path}?request=${encodeURIComponent(r.id)}`), 'The request is taken back.')}>Take back</Button>}
                       </Stack>
-                      <Typography variant="caption" color="text.secondary" component="p">{`${r.by}, ${formatDateTime(r.at)}`}{r.note && ` · ${r.note}`}</Typography>
+                      <Typography variant="caption" color="text.secondary" component="p">{`${r.by}, ${formatDateTime(r.at)}`}{r.due && ` · for ${formatDate(r.due)}`}{r.note && ` · ${r.note}`}</Typography>
                       {r.answeredBy && <Typography variant="caption" color="text.secondary" component="p">{`Answered by ${r.answeredBy}, ${formatDateTime(r.answeredAt)}`}{r.answer && ` · ${r.answer}`}</Typography>}
+                      {r.accessAnswer && <Typography variant="caption" color="text.secondary" component="p">{r.accessAnswer}</Typography>}
                     </Box>
-                  ))}
+                    );
+                  })}
                 </Stack>
               )}
             </Card>

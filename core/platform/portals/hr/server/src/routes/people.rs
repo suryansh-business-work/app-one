@@ -825,6 +825,8 @@ pub async fn record_exit(
     checklists::follow(records, org, actor, &saved, checklists::LEAVING).await;
     exits::exit_recorded(records, org, actor, &saved).await;
     let mut out = json!({ "employee": saved, "handedOver": moved });
+    // Asked for another last day before.
+    access::keep_account(records, org, actor, id).await?;
     if e.remove_access {
         let wish = AskInput::new("remove", &AccountInput::default());
         out["access"] = ask_beside(records, org, actor, (&saved, Some(last)), &wish).await;
@@ -990,7 +992,7 @@ pub async fn undo_exit(
     .await?;
     checklists::exit_cancelled(records, org, actor, id).await;
     exits::cancelled(records, org, actor, id).await;
-    access::take_back(records, org, actor, (id, Some("remove"))).await?;
+    access::keep_account(records, org, actor, id).await?;
     Ok(json!({ "employee": saved }))
 }
 
@@ -1103,8 +1105,10 @@ pub async fn rehire_person(
     exits::came_back(records, org, actor, id).await;
     checklists::follow(records, org, actor, &saved, checklists::JOINING).await;
     let mut out = json!({ "employee": saved });
-    if r.restore_access {
-        let wish = access::back_again(records, org, &saved).await?;
+    access::keep_account(records, org, actor, id).await?;
+    if r.restore_access
+        && let Some(wish) = access::back_again(records, org, &saved).await?
+    {
         out["access"] = ask_beside(records, org, actor, (&saved, Some(join)), &wish).await;
     }
     Ok(out)

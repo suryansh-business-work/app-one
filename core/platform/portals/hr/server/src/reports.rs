@@ -4,6 +4,7 @@
 use crate::routes::desk_user;
 use crate::routes::leave::{YearQuery, balances_of_year};
 use crate::rules::input::Check;
+use crate::staff_requests::{self, StaffRequest};
 use crate::store::{opt, s, today};
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -35,7 +36,7 @@ struct Report {
 }
 
 #[rustfmt::skip]
-const REPORTS: [Report; 13] = [
+const REPORTS: [Report; 14] = [
     Report { id: "employees", name: "Employees", about: "Everyone on record with their job. The period is when they joined.", module: "employees", who: "email", date: "joinDate",
         columns: &["employeeCode", "email", "jobTitle", "location", "manager", "employmentType", "status", "joinDate", "probationEndDate", "exitDate"] },
     Report { id: "headcount", name: "Headcount by department", about: "Who works in each department, and who joined and left in the period.", module: "employees", who: "email", date: "", columns: &[] },
@@ -58,6 +59,7 @@ const REPORTS: [Report; 13] = [
         columns: &["title", "category", "provider", "mandatory", "assignedOn", "dueDate", "status", "completedOn"] },
     Report { id: "documents", name: "Documents, benefits and equipment", about: "What people have, by the day it was given to them.", module: "documents", who: "employee", date: "issuedOn",
         columns: &["title", "area", "kind", "provider", "issuedOn", "expiresOn", "returnedOn"] },
+    Report { id: "requests", name: "Employee requests", about: "What people asked for on the Employee portal, by the day they asked.", module: "", who: "email", date: "", columns: &[] },
     Report { id: "candidates", name: "Candidates", about: "People who applied, by the day of their interview.", module: "candidates", who: "", date: "interviewDate",
         columns: &["name", "email", "role", "stage", "sourcedFrom", "interviewDate", "recruiter", "rating"] },
 ];
@@ -138,6 +140,11 @@ pub async fn run(st: &AppState, org: &str, actor: &Actor, id: &str, q: &Asked) -
         .iter()
         .map(|p| (s(&p.values, "email").to_lowercase(), p))
         .collect();
+    if r.id == "requests" {
+        let mut all = staff_requests::all(records, org).await?;
+        all.retain(|x| within(&x.asked_on, q) && wanted(by_email.get(&x.email).copied()));
+        return Ok(requests(r, &by_email, &all));
+    }
     let names: HashMap<&str, &str> = people
         .iter()
         .map(|p| (p.id.as_str(), s(&p.values, "name")))
@@ -246,6 +253,43 @@ fn headcount(r: &Report, people: &[RecordView], day: &str, q: &Asked) -> Sheet {
         "Left in the period",
     ];
     sheet(r, &head, rows.collect())
+}
+
+/// "in-progress" as people read it. The lists of the Employee portal are its own; HR knows the keys.
+fn words(key: &str) -> String {
+    let text = key.replace(['-', '_'], " ");
+    let mut letters = text.chars();
+    let first = letters.next().map(|c| c.to_uppercase().to_string());
+    first.unwrap_or_default() + letters.as_str()
+}
+
+fn requests(r: &Report, people: &HashMap<String, &RecordView>, all: &[StaffRequest]) -> Sheet {
+    let row = |x: &StaffRequest| {
+        let p = people.get(&x.email).copied();
+        vec![
+            json!(p.map_or(x.email.as_str(), |p| s(&p.values, "name"))),
+            json!(department(p)),
+            json!(x.title),
+            json!(words(&x.kind)),
+            json!(words(&x.priority)),
+            json!(words(&x.status)),
+            json!(x.asked_on),
+            json!(x.needed_by),
+            json!(x.handled_by),
+        ]
+    };
+    let head = [
+        "Name",
+        "Department",
+        "Request",
+        "For",
+        "Priority",
+        "Status",
+        "Asked on",
+        "Needed by",
+        "Handled by",
+    ];
+    sheet(r, &head, all.iter().map(row).collect())
 }
 
 /// One row for each person and kind of leave, from the answer of the balances page.

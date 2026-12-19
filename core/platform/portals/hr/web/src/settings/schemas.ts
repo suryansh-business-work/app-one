@@ -44,6 +44,7 @@ export const settingsSchema = y.object({
   managerDecides: y.boolean().required(),
   emailPayslips: y.boolean().required(),
   timeZone: y.string().default(''),
+  staffPolicies: y.array().of(y.string().required()).required(),
   targetReminders: y.boolean().required(),
   targetRemindBefore: whole(0, 28, 'Choose 0 to 28 days'),
   targetRemindAfter: whole(0, 28, 'Choose 0 to 28 days'),

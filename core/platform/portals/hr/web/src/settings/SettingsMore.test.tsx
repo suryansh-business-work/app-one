@@ -71,7 +71,7 @@ describe('HR settings, more', () => {
       values: {
         codePrefix: 'HR', codeDigits: 3, nextCode: 7, defaultNoticeDays: 45, probationMonths: 3, hoursPerDay: 7.5, country: 'gb', runFromDay: 25,
         weeklyOffDays: ['sun'], leaveYearStartMonth: '4', backdateDays: 10, trackingStartYear: 2024, payTiming: 'next-month', payDay: 5, draftLeadDays: 3, autoDraft: false, managerDecides: true, emailPayslips: false,
-        timeZone: 'Europe/London', targetReminders: true, targetRemindBefore: 5, targetRemindAfter: 0,
+        timeZone: 'Europe/London', staffPolicies: [], targetReminders: true, targetRemindBefore: 5, targetRemindAfter: 0,
         salaryTemplate: JSON.stringify([{ label: 'Basic', kind: 'earning', amount: 25000 }]),
       },
     });

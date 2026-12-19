@@ -79,6 +79,10 @@ pub fn router(ext: Arc<Hr>) -> Router<AppState> {
             get(legal_asks::list).post(legal_asks::send),
         )
         .route(
+            "/o/{org}/hr/legal/{id}/withdraw",
+            post(legal_asks::withdraw),
+        )
+        .route(
             "/o/{org}/hr/employees/{id}/legal",
             get(legal_asks::of_person),
         )

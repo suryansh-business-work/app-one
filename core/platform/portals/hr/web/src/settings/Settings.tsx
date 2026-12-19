@@ -32,10 +32,11 @@ const LINE = { label: '', kind: 'earning', calc: 'fixed', amount: '', targetLink
 /** The form's values from the stored record. */
 function settingsValues(rec: Rec) {
   const n = (key: string, fallback: number | '' = '') => String(typeof rec.values[key] === 'number' ? rec.values[key] : fallback);
+  const picked = (key: string) => (Array.isArray(rec.values[key]) ? (rec.values[key] as string[]) : []);
   return {
     codePrefix: text(rec, 'codePrefix') || 'EMP', codeDigits: n('codeDigits', 4), nextCode: n('nextCode', 1),
     defaultNoticeDays: n('defaultNoticeDays', 30), probationMonths: n('probationMonths', 6),
-    weeklyOffDays: Array.isArray(rec.values.weeklyOffDays) ? (rec.values.weeklyOffDays as string[]) : [],
+    weeklyOffDays: picked('weeklyOffDays'), staffPolicies: picked('staffPolicies'),
     hoursPerDay: n('hoursPerDay'), country: text(rec, 'country'), timeZone: text(rec, 'timeZone'),
     leaveYearStartMonth: text(rec, 'leaveYearStartMonth') || '1', backdateDays: n('backdateDays', 30), trackingStartYear: n('trackingStartYear'),
     payTiming: text(rec, 'payTiming') || 'same-month', payDay: n('payDay', 30), draftLeadDays: n('draftLeadDays', 5), runFromDay: n('runFromDay'),
@@ -50,6 +51,7 @@ function settingsValues(rec: Rec) {
 
 function SettingsForm({ org, settings, onSaved }: Readonly<{ org: string; settings: Rec; onSaved: () => void }>) {
   const countries = useChoices('settings', 'country');
+  const policies = useChoices('settings', 'staffPolicies');
   const form = useSchemaForm(settingsSchema, {
     defaultValues: settingsValues(settings),
     onSubmit: async ({ salaryTemplate, ...values }) => {
@@ -115,6 +117,11 @@ function SettingsForm({ org, settings, onSaved }: Readonly<{ org: string; settin
             <FormNumber name="targetRemindAfter" label="Stop (days after the due day)" disabled={!now.targetReminders} />
           </Row>
         </Stack>
+      </Card>
+
+      <Card title="Policies everyone accepts">
+        <FormCheckboxes name="staffPolicies" label="Policy categories" options={policies.options}
+          hint="Legal’s policies of these categories wait for everyone on the Employee portal when they must be accepted. Others wait only for the people you ask." />
       </Card>
 
       <Card title="Pay calendar">
