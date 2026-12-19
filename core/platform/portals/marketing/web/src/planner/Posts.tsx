@@ -22,6 +22,7 @@ const SHOWS: Array<[string, string, string[]]> = [
   ['queue', 'Queue', ['scheduled', 'queued']],
   ['published', 'Published', ['published']],
   ['failed', 'Failed', ['failed']],
+  ['removed', 'Deleted at the network', ['removing', 'removed']],
 ];
 const engagement = (r: PostRow) => ['likes', 'comments', 'shares'].reduce<number | null>((sum, k) => {
   const n = num(r.values[k]);
@@ -164,7 +165,7 @@ function PostTable({ rows, queue, planner, onOpen, onDialog, onChanged }: Readon
     ...(direct ? [{
       ...now('publish', 'Publish now', 'on the way'),
       run: async (s: TableSelection<PostRow>) => {
-        if (!(await confirm({ title: `Publish ${s.count} now?`, message: 'What is out on a network cannot be taken back from here.', confirmLabel: 'Publish' }))) return;
+        if (!(await confirm({ title: `Publish ${s.count} now?`, message: 'Not every network lets you take it back from here.', confirmLabel: 'Publish' }))) return;
         report(await bulkPosts(org.slug, { ids: idsOf(s), action: 'publish' }), 'on the way');
       },
     }] : []),

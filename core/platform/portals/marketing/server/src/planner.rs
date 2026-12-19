@@ -16,7 +16,21 @@ pub struct Rule {
     /// "any" (an image or a video), "video" or "" (none needed).
     pub media: &'static str,
     pub text: bool,
+    /// What it can be: "post", "carousel", "reel" or "story".
+    pub formats: &'static [&'static str],
+    /// The most pictures and videos of a carousel.
+    pub most: usize,
+    /// A carousel takes pictures only.
+    pub pictures: bool,
+    /// What it leaves out when it is published from here: "all" pictures and videos, "video" or "" (nothing).
+    pub drops: &'static str,
+    /// A first comment can be written under the post.
+    pub comment: bool,
+    /// A published post can be deleted from here.
+    pub removable: bool,
 }
+
+const ALL: [&str; 4] = ["post", "carousel", "reel", "story"];
 
 pub const RULES: [Rule; 6] = [
     Rule {
@@ -25,6 +39,12 @@ pub const RULES: [Rule; 6] = [
         max: 2200,
         media: "any",
         text: false,
+        formats: &ALL,
+        most: 10,
+        pictures: false,
+        drops: "",
+        comment: true,
+        removable: false,
     },
     Rule {
         id: "facebook",
@@ -32,6 +52,12 @@ pub const RULES: [Rule; 6] = [
         max: 63_206,
         media: "",
         text: false,
+        formats: &ALL,
+        most: 10,
+        pictures: true,
+        drops: "",
+        comment: true,
+        removable: true,
     },
     Rule {
         id: "threads",
@@ -39,6 +65,12 @@ pub const RULES: [Rule; 6] = [
         max: 500,
         media: "",
         text: false,
+        formats: &["post", "carousel"],
+        most: 20,
+        pictures: false,
+        drops: "",
+        comment: true,
+        removable: true,
     },
     Rule {
         id: "youtube",
@@ -46,6 +78,12 @@ pub const RULES: [Rule; 6] = [
         max: 5000,
         media: "video",
         text: true,
+        formats: &["post", "reel"],
+        most: 1,
+        pictures: false,
+        drops: "",
+        comment: false,
+        removable: true,
     },
     Rule {
         id: "linkedin",
@@ -53,6 +91,12 @@ pub const RULES: [Rule; 6] = [
         max: 3000,
         media: "",
         text: true,
+        formats: &["post", "carousel"],
+        most: 20,
+        pictures: true,
+        drops: "video",
+        comment: true,
+        removable: true,
     },
     Rule {
         id: "x",
@@ -60,6 +104,12 @@ pub const RULES: [Rule; 6] = [
         max: 280,
         media: "",
         text: false,
+        formats: &["post"],
+        most: 1,
+        pictures: false,
+        drops: "all",
+        comment: true,
+        removable: true,
     },
 ];
 
@@ -71,17 +121,121 @@ pub fn rule(network: &str) -> Option<&'static Rule> {
 pub fn rules_json() -> Value {
     RULES
         .iter()
-        .map(|r| json!({ "id": r.id, "name": r.name, "max": r.max, "media": r.media, "text": r.text }))
+        .map(|r| {
+            json!({
+                "id": r.id, "name": r.name, "max": r.max, "media": r.media, "text": r.text, "formats": r.formats,
+                "most": r.most, "pictures": r.pictures, "drops": r.drops, "comment": r.comment, "removable": r.removable,
+            })
+        })
         .collect()
 }
 
 const IMAGES: [&str; 6] = ["jpg", "jpeg", "png", "webp", "gif", "avif"];
 
-/// Does this address end like a picture? Nothing is known of one without an ending.
-fn is_picture(url: &str) -> bool {
+const VIDEOS: [&str; 4] = ["mp4", "mov", "m4v", "webm"];
+
+/// Does this address end like one of these? Nothing is known of one without an ending.
+fn ends(url: &str, with: &[&str]) -> bool {
     let path = url.split(['?', '#']).next().unwrap_or_default();
     path.rsplit_once('.')
-        .is_some_and(|(_, e)| IMAGES.contains(&e.to_lowercase().as_str()))
+        .is_some_and(|(_, e)| with.contains(&e.to_lowercase().as_str()))
+}
+
+fn is_picture(url: &str) -> bool {
+    ends(url, &IMAGES)
+}
+
+fn is_video(url: &str) -> bool {
+    ends(url, &VIDEOS)
+}
+
+/// Every picture and video of a post in order: its first one, then the list (one address a line).
+pub fn media(v: &Map<String, Value>) -> Vec<String> {
+    let more = text(v, "mediaUrls").unwrap_or_default();
+    let mut seen = HashSet::new();
+    text(v, "mediaUrl")
+        .iter()
+        .map(String::as_str)
+        .chain(more.lines())
+        .map(|l| l.trim().to_owned())
+        .filter(|l| !l.is_empty() && seen.insert(l.clone()))
+        .collect()
+}
+
+/// What the post goes out as: what was picked, else a carousel when it has several media and the network takes one.
+fn format_of(r: &Rule, v: &Map<String, Value>, media: &[String]) -> String {
+    text(v, "format").unwrap_or_else(|| {
+        let several = media.len() > 1 && r.formats.contains(&"carousel");
+        if several { "carousel" } else { "post" }.to_owned()
+    })
+}
+
+/// What is wrong with the format, the pictures and videos and the first comment.
+fn shape(r: &Rule, v: &Map<String, Value>, media: &[String]) -> Vec<(&'static str, String)> {
+    let format = format_of(r, v, media);
+    let mut out = Vec::new();
+    if !r.formats.contains(&format.as_str()) {
+        let name = &format;
+        out.push(("format", format!("{} takes no {name} from here", r.name)));
+        return out;
+    }
+    let comment = text(v, "firstComment").is_some();
+    if media
+        .iter()
+        .any(|m| !m.starts_with("https://") && !m.starts_with("http://"))
+    {
+        out.push((
+            "mediaUrls",
+            "Give every picture and video by its full https:// address, one a line".into(),
+        ));
+    }
+    match format.as_str() {
+        "carousel" if !(2..=r.most).contains(&media.len()) => out.push((
+            "mediaUrls",
+            format!("A carousel on {} has 2 to {} pictures", r.name, r.most),
+        )),
+        "carousel" if r.pictures && media.iter().any(|m| is_video(m)) => out.push((
+            "mediaUrls",
+            format!("A carousel on {} takes pictures only", r.name),
+        )),
+        "reel" if media.first().is_none_or(|m| is_picture(m)) => {
+            out.push(("mediaUrl", "A reel needs the address of a video".into()));
+        }
+        "story" if media.is_empty() => {
+            out.push(("mediaUrl", "A story needs a picture or a video".into()));
+        }
+        "story" if comment => out.push((
+            "firstComment",
+            "A story has no comments: leave the first comment out".into(),
+        )),
+        "post" | "reel" | "story" if media.len() > 1 && r.drops != "all" => out.push((
+            "mediaUrls",
+            format!("A {format} on {} takes one picture or video", r.name),
+        )),
+        _ => {}
+    }
+    if comment && !r.comment {
+        out.push((
+            "firstComment",
+            format!("{} takes no first comment from here", r.name),
+        ));
+    }
+    out
+}
+
+/// What the network leaves out of a post that can go out otherwise.
+pub fn left_out(v: &Map<String, Value>) -> Option<String> {
+    let r = rule(&text(v, "network").unwrap_or_default())?;
+    let media = media(v);
+    let what = match r.drops {
+        "all" if !media.is_empty() => "picture or video",
+        "video" if media.iter().any(|m| is_video(m)) => "video",
+        _ => return None,
+    };
+    Some(format!(
+        "{} takes no {what} from here: the post goes out without it",
+        r.name
+    ))
 }
 
 /// The statuses of a post that is on its way out; a draft may still be wrong.
@@ -95,9 +249,16 @@ pub fn problems(v: &Map<String, Value>) -> Vec<(&'static str, String)> {
         return vec![("network", "Pick a network".into())];
     };
     let words = text(v, "text");
-    let media = text(v, "mediaUrl");
+    let all = media(v);
+    let media = all.first();
     let mut out = Vec::new();
-    let length = words.as_deref().map_or(0, |t| t.chars().count());
+    let mut length = words.as_deref().map_or(0, |t| t.chars().count());
+    // Threads has no field of its own for a link: it goes under the text.
+    if let Some(l) = text(v, "link").filter(|_| r.id == "threads")
+        && !words.as_deref().unwrap_or_default().contains(&l)
+    {
+        length += l.chars().count() + 2;
+    }
     if length > r.max {
         out.push((
             "text",
@@ -106,7 +267,7 @@ pub fn problems(v: &Map<String, Value>) -> Vec<(&'static str, String)> {
     } else if words.is_none() && (r.text || media.is_none() && text(v, "link").is_none()) {
         out.push(("text", format!("Write the text for {}", r.name)));
     }
-    match (r.media, media.as_deref()) {
+    match (r.media, media) {
         ("any", None) => out.push(("mediaUrl", format!("{} needs an image or a video", r.name))),
         ("video", None) => out.push(("mediaUrl", format!("{} needs a video", r.name))),
         ("video", Some(m)) if is_picture(m) => out.push((
@@ -114,6 +275,12 @@ pub fn problems(v: &Map<String, Value>) -> Vec<(&'static str, String)> {
             format!("{} needs a video, not a picture", r.name),
         )),
         _ => {}
+    }
+    for (k, m) in shape(r, v, &all) {
+        // One reason for a field is enough.
+        if !out.iter().any(|(had, _)| *had == k) {
+            out.push((k, m));
+        }
     }
     out
 }
@@ -422,6 +589,12 @@ pub fn content_mark(v: &Map<String, Value>) -> String {
         h.update(text(v, k).unwrap_or_default().as_bytes());
         h.update([0]);
     }
+    // These came later: a post without them keeps the mark it had.
+    for k in ["format", "mediaUrls", "firstComment"] {
+        if let Some(t) = text(v, k) {
+            h.update(format!("{k}\0{t}\0").as_bytes());
+        }
+    }
     hex::encode(h.finalize())
 }
 
@@ -524,6 +697,131 @@ mod tests {
             assert!(p(ok).is_empty());
         }
         assert_eq!(rules_json().as_array().unwrap().len(), 6);
+    }
+
+    #[test]
+    fn each_network_takes_its_own_formats() {
+        let wrong = |network: &str, more: Value| {
+            let mut p = v(more);
+            p.insert("network".into(), json!(network));
+            p.insert("text".into(), json!("Hi"));
+            let all = problems(&p);
+            all.into_iter()
+                .map(|(k, m)| format!("{k}: {m}"))
+                .collect::<Vec<_>>()
+                .join("; ")
+        };
+        let jpg = |n: usize| {
+            let all: Vec<String> = (0..n).map(|i| format!("https://a.b/{i}.jpg")).collect();
+            all.join("\n")
+        };
+        let clip = "https://a.b/c.mp4";
+        for (network, more, said) in [
+            (
+                "x",
+                json!({ "format": "story" }),
+                "format: X takes no story from here",
+            ),
+            (
+                "youtube",
+                json!({ "format": "carousel", "mediaUrl": clip }),
+                "format: YouTube takes no carousel from here",
+            ),
+            (
+                "facebook",
+                json!({ "format": "carousel", "mediaUrl": clip }),
+                "mediaUrls: A carousel on Facebook has 2 to 10 pictures",
+            ),
+            (
+                "instagram",
+                json!({ "mediaUrls": jpg(11) }),
+                "mediaUrls: A carousel on Instagram has 2 to 10 pictures",
+            ),
+            (
+                "linkedin",
+                json!({ "mediaUrls": format!("{}\n{clip}", jpg(2)) }),
+                "mediaUrls: A carousel on LinkedIn takes pictures only",
+            ),
+            (
+                "instagram",
+                json!({ "format": "reel", "mediaUrl": "https://a.b/c.png" }),
+                "mediaUrl: A reel needs the address of a video",
+            ),
+            (
+                "facebook",
+                json!({ "format": "reel" }),
+                "mediaUrl: A reel needs the address of a video",
+            ),
+            (
+                "facebook",
+                json!({ "format": "story" }),
+                "mediaUrl: A story needs a picture or a video",
+            ),
+            (
+                "instagram",
+                json!({ "format": "story" }),
+                "mediaUrl: Instagram needs an image or a video",
+            ),
+            (
+                "facebook",
+                json!({ "format": "story", "mediaUrl": clip, "firstComment": "First" }),
+                "firstComment: A story has no comments: leave the first comment out",
+            ),
+            (
+                "facebook",
+                json!({ "format": "post", "mediaUrls": jpg(2) }),
+                "mediaUrls: A post on Facebook takes one picture or video",
+            ),
+            (
+                "youtube",
+                json!({ "mediaUrl": clip, "firstComment": "First" }),
+                "firstComment: YouTube takes no first comment from here",
+            ),
+            (
+                "facebook",
+                json!({ "mediaUrls": "a.jpg" }),
+                "mediaUrls: Give every picture and video by its full https:// address, one a line",
+            ),
+            (
+                "threads",
+                json!({ "link": format!("https://a.b/{}", "c".repeat(490)) }),
+                "text: Threads takes at most 500 characters",
+            ),
+            (
+                "facebook",
+                json!({ "mediaUrls": jpg(10), "firstComment": "First" }),
+                "",
+            ),
+            (
+                "threads",
+                json!({ "mediaUrl": clip, "mediaUrls": jpg(19), "link": "Hi" }),
+                "",
+            ),
+            (
+                "instagram",
+                json!({ "format": "reel", "mediaUrl": "https://a.b/c" }),
+                "",
+            ),
+            (
+                "x",
+                json!({ "mediaUrls": jpg(3), "firstComment": "First" }),
+                "",
+            ),
+        ] {
+            assert_eq!(wrong(network, more), said, "{network}");
+        }
+        let mut p = v(
+            json!({ "network": "x", "mediaUrl": clip, "mediaUrls": format!(" {clip} \n\n{}", jpg(1)) }),
+        );
+        assert_eq!(media(&p), [clip, "https://a.b/0.jpg"]);
+        assert!(left_out(&p).unwrap().contains("picture or video"));
+        p.insert("network".into(), json!("linkedin"));
+        assert!(left_out(&p).unwrap().contains("takes no video"));
+        p.insert("network".into(), json!("facebook"));
+        assert!(left_out(&p).is_none() && left_out(&Map::new()).is_none());
+        let mark = content_mark(&p);
+        p.insert("firstComment".into(), json!("First"));
+        assert_ne!(mark, content_mark(&p));
     }
 
     #[test]

@@ -66,11 +66,12 @@ describe('the list', () => {
     type('Thanks', 'Thank you');
     await userEvent.click(within(box).getByLabelText('Ask for the name'));
     await userEvent.click(within(box).getByLabelText('Ask for the phone number'));
+    await userEvent.click(within(box).getByLabelText('Offer a text box for a message'));
     await userEvent.click(within(box).getByLabelText('The same days every year'));
     type('Title', 'Half price');
     type('Text', 'Until Sunday');
     expect(within(box).queryByLabelText('Button goes to')).not.toBeInTheDocument();
-    expect(within(box).getByRole('img', { name: 'Preview: Half price' })).toHaveTextContent('Your phone');
+    expect(within(box).getByRole('img', { name: 'Preview: Half price' })).toHaveTextContent('Your phoneYour message');
     await press('Add a version to test');
     fireEvent.change(within(box).getAllByLabelText('Share')[1]!, { target: { value: '30' } });
     await userEvent.click(within(box).getAllByLabelText('Own colours')[1]!);
@@ -84,7 +85,7 @@ describe('the list', () => {
     const { campaign } = api.to(`POST ${API}`).at(-1)!.body as { campaign: Record<string, unknown> };
     expect(campaign).toMatchObject({
       kind: 'popup', device: 'mobile', trigger: 'scroll', triggerValue: 40, againHours: 24, yearly: true, pages: ['/shop/*', '/sale'],
-      startsAt: new Date('2026-12-20T10:00').toISOString(), form: { on: true, askName: false, askPhone: true, consent: 'Send me offers', thanks: 'Thank you' },
+      startsAt: new Date('2026-12-20T10:00').toISOString(), form: { on: true, askName: false, askPhone: true, askMessage: true, consent: 'Send me offers', thanks: 'Thank you' },
       variants: [{ title: 'Half price' }, { weight: 30, background: '#0b3d2e', color: '#ffffff', image: 'https://x.example/a.png' }],
     });
 
@@ -192,7 +193,7 @@ describe('one campaign', () => {
   }, 60_000);
 
   it('says when nothing is ahead, and how a form and a look appear', async () => {
-    const form = { on: true, askName: true, askPhone: false, consent: 'Send me offers', thanks: '' };
+    const form = { on: true, askName: true, askPhone: false, askMessage: false, consent: 'Send me offers', thanks: '' };
     const c = web({ variants: two, form, againHours: 0, pages: ['/a'], trigger: 'scroll', triggerValue: 50 });
     const api = mockApi({ [`GET ${API}/w1`]: webDetail(c), [`GET ${API}/w2`]: webDetail(look) });
     const first = show(owner, '/o/acme?web=w1&selectedtab=setup');

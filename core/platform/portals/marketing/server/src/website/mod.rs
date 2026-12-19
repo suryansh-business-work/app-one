@@ -60,6 +60,8 @@ pub struct Form {
     pub on: bool,
     pub ask_name: bool,
     pub ask_phone: bool,
+    /// Offers a text box for a message; nobody has to fill it in.
+    pub ask_message: bool,
     /// What a person agrees to, with a tick they set themselves.
     pub consent: String,
     /// What they read after sending it.

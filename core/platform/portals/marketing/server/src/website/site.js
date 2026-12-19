@@ -153,14 +153,19 @@
   }
   function field(form, name, type, label, must) {
     var wrap = el('label', { display: 'block', margin: '10px 0 0', fontSize: '14px' }, label);
-    var input = el('input', {
+    var input = el(type === 'textarea' ? 'textarea' : 'input', {
       display: 'block', width: '100%', boxSizing: 'border-box', minHeight: '44px', marginTop: '4px', padding: '8px 10px',
       border: '1px solid #767676', borderRadius: '8px', font: 'inherit', color: '#111111', background: '#ffffff'
     });
-    input.type = type;
+    if (type === 'textarea') {
+      input.rows = 3;
+      input.maxLength = 2000;
+    } else {
+      input.type = type;
+      input.autocomplete = { name: 'name', email: 'email', tel: 'tel' }[type === 'text' ? 'name' : type];
+    }
     input.name = name;
     input.required = must;
-    input.autocomplete = { name: 'name', email: 'email', tel: 'tel' }[type === 'text' ? 'name' : type];
     wrap.appendChild(input);
     form.appendChild(wrap);
     return input;
@@ -223,7 +228,7 @@
     function keys(e) {
       if (e.key === 'Escape') close();
       if (e.key !== 'Tab') return;
-      var all = box.querySelectorAll('a, button, input');
+      var all = box.querySelectorAll('a, button, input, textarea');
       var last = all[all.length - 1];
       if (e.shiftKey && document.activeElement === all[0]) {
         e.preventDefault();
@@ -276,6 +281,7 @@
     var name = item.form.askName && field(f, 'name', 'text', 'Your name', true);
     var email = field(f, 'email', 'email', 'Your email', true);
     var phone = item.form.askPhone && field(f, 'phone', 'tel', 'Your phone', true);
+    var message = item.form.askMessage && field(f, 'message', 'textarea', 'Your message (optional)', false);
     // People do not see this one; a machine fills it in.
     var trap = el('input', { position: 'absolute', left: '-9999px' });
     trap.name = 'website';
@@ -301,7 +307,7 @@
       note.textContent = '';
       post('web-leads', {
         campaign: item.id, variant: v.id, page: location.pathname, name: name ? name.value : '', email: email.value,
-        phone: phone ? phone.value : '', consent: tick.checked, website: trap.value
+        phone: phone ? phone.value : '', message: message ? message.value : '', consent: tick.checked, website: trap.value
       }).then(function (r) {
         return r.json().then(function (b) {
           if (!r.ok) throw new Error(Object.values(b.fields || {})[0] || b.error || 'It was not sent. Try again.');

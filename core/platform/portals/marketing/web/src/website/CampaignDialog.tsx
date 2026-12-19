@@ -85,6 +85,7 @@ export function CampaignDialog({ campaign, kind, onClose, onDone }: Readonly<{ c
             <>
               {toggle('Ask for the name', c.form.askName, (askName) => put({ form: { ...c.form, askName } }))}
               {toggle('Ask for the phone number', c.form.askPhone, (askPhone) => put({ form: { ...c.form, askPhone } }))}
+              {toggle('Offer a text box for a message', c.form.askMessage, (askMessage) => put({ form: { ...c.form, askMessage } }))}
               <TextField label="What people agree to" multiline value={c.form.consent} onChange={(e) => put({ form: { ...c.form, consent: e.target.value } })} error={Boolean(errors.form)} helperText={errors.form ?? 'They tick it themselves; it is kept with the lead'} />
               <TextField label="Thanks" value={c.form.thanks} onChange={(e) => put({ form: { ...c.form, thanks: e.target.value } })} />
             </>

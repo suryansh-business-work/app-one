@@ -52,6 +52,8 @@ const STATUS: Record<string, { label: string; tone: Tone }> = {
   queued: { label: 'Publishing', tone: 'info' },
   published: { label: 'Published', tone: 'good' },
   failed: { label: 'Failed', tone: 'bad' },
+  removing: { label: 'Being deleted', tone: 'info' },
+  removed: { label: 'Deleted at the network', tone: 'neutral' },
   approved: { label: 'Approved', tone: 'good' },
   'changes-requested': { label: 'Changes requested', tone: 'warn' },
   rejected: { label: 'Rejected', tone: 'bad' },

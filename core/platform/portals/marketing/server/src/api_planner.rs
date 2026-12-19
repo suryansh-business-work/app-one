@@ -11,6 +11,7 @@ use crate::common::{
 };
 use crate::planner::{self, Planner};
 use crate::rules::{self, Move};
+use crate::takedown;
 use crate::util::{instant, list, now_ms, parse_instant, text};
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
@@ -251,10 +252,15 @@ async fn guard_route(
 
 /// May this person send posts out (or only for approval), and is publishing on?
 async fn may_go(records: &Records, org: &str, who: &Viewer, status: &str) -> ApiResult<()> {
-    if !matches!(status, "scheduled" | "queued") {
+    if !matches!(status, "scheduled" | "queued" | "removing") {
         return Ok(());
     }
     if !who.manager && planner_settings(records, org).await?.approval_required {
+        if status == "removing" {
+            return Err(ApiError::forbidden(
+                "Posts need approval here: ask an owner or admin to delete it at the network.",
+            ));
+        }
         return Err(ApiError::forbidden(
             "Posts need approval here. Send it for approval instead.",
         ));
@@ -270,13 +276,22 @@ async fn may_go(records: &Records, org: &str, who: &Viewer, status: &str) -> Api
 
 /// Holds posts written by the generic forms, board, workflows and tools to the same rules as the composer.
 pub async fn check_write(records: &Records, draft: &mut Draft) -> ApiResult<()> {
-    if draft.module != "posts"
-        || draft.via == Via::Reaction
-        || !matches!(draft.kind, WriteKind::Create | WriteKind::Update)
-    {
+    if draft.module != "posts" || !matches!(draft.kind, WriteKind::Create | WriteKind::Update) {
         return Ok(());
     }
     let status = draft.text("status").to_owned();
+    if draft.via == Via::Reaction {
+        if takedown::settled(draft.was("status"), &json!(status)) {
+            return Err(conflict("This post is deleted at its network."));
+        }
+        return Ok(());
+    }
+    if status == "removing" && draft.was("status") != status {
+        return Err(fields(&[(
+            "status",
+            "Open the post in the planner and pick Delete at the network",
+        )]));
+    }
     if planner::going_out(&status) {
         let problems = planner::problems(&draft.values);
         if !problems.is_empty() {
@@ -325,6 +340,13 @@ pub struct Compose {
     pub targets: Vec<Target>,
     /// A public address of an image or video.
     pub media_url: String,
+    /// More public addresses, in order: several make a carousel where the network takes one.
+    pub media_urls: Vec<String>,
+    /// What it is on one network, by network id: "post", "carousel", "reel" or "story". Left out: a carousel when
+    /// there are several pictures, a post otherwise. get_post_planner says what each network takes.
+    pub formats: BTreeMap<String, String>,
+    /// Written under the post once it is out, on networks that take one.
+    pub first_comment: String,
     pub link: String,
     /// A `campaigns` record's id.
     pub campaign: String,
@@ -370,12 +392,20 @@ fn one(i: &Compose, t: &Target, labels: &[String]) -> Map<String, Value> {
         .map(|c| c.trim())
         .filter(|c| !c.is_empty())
         .unwrap_or(i.text.trim());
+    let format = i.formats.get(&t.network).map_or("", |f| f.trim());
+    // One text for every network: those without comments go out without it.
+    let comment = planner::rule(&t.network).is_some_and(|r| r.comment) && format != "story";
+    let comment = if comment { i.first_comment.trim() } else { "" };
+    let more: Vec<&str> = i.media_urls.iter().map(|m| m.trim()).collect();
     set(vec![
         ("title", json!(i.title.trim())),
         ("network", json!(t.network)),
         ("account", json!(opt(&json!(t.account)))),
         ("text", json!(words)),
         ("mediaUrl", json!(opt(&json!(i.media_url)))),
+        ("mediaUrls", json!(opt(&json!(more.join("\n"))))),
+        ("format", json!(opt(&json!(format)))),
+        ("firstComment", json!(opt(&json!(comment)))),
         ("link", json!(opt(&json!(i.link)))),
         ("campaign", json!(opt(&json!(i.campaign)))),
         ("labels", json!(labels)),
@@ -545,7 +575,7 @@ async fn close_approval(records: &Records, org: &str, post: &str, by: &str) -> A
     Ok(())
 }
 
-/// Publishes (again), takes back to draft, sends for approval, copies or deletes one post.
+/// Publishes (again), takes back to draft, sends for approval, deletes at the network, copies or deletes one post.
 pub async fn act(
     records: &Records,
     org: &str,
@@ -562,6 +592,9 @@ pub async fn act(
                 return Err(conflict(match status.as_str() {
                     "published" => "This post is out already.",
                     "queued" => "This post is on its way already.",
+                    "removing" | "removed" => {
+                        "This post was deleted at the network. Copy it to publish it again."
+                    }
                     _ => "This post waits for approval.",
                 }));
             }
@@ -592,6 +625,10 @@ pub async fn act(
                     .0,
             )
         }
+        "take-down" => {
+            may_go(records, org, who, "removing").await?;
+            takedown::ask(records, org, &p, by).await
+        }
         "copy" => {
             let mut v = p.values.clone();
             let title = format!("{} (copy)", text(&v, "title").unwrap_or_default());
@@ -611,6 +648,11 @@ pub async fn act(
             if status == "queued" {
                 return Err(conflict(
                     "This post is on its way. Take it back to draft first.",
+                ));
+            }
+            if status == "removing" {
+                return Err(conflict(
+                    "The network is deleting this post. Wait for its answer.",
                 ));
             }
             if status == "pending-approval" {
@@ -642,7 +684,8 @@ async fn action_route(
 pub struct Bulk {
     /// Ids of `posts` records, at most 100, in the order they should go out.
     pub ids: Vec<String>,
-    /// "schedule", "shift", "labels", "publish", "draft", "approval", "copy" or "delete".
+    /// "schedule", "shift", "labels", "publish", "draft", "approval", "copy", "take-down" (delete published posts at their
+    /// network) or "delete" (only the entry here).
     pub action: String,
     /// "schedule": when the first one goes out, e.g. 2027-01-05T09:30:00Z.
     pub at: String,
@@ -791,6 +834,7 @@ pub async fn detail(records: &Records, org: &str, id: &str) -> ApiResult<Value> 
     Ok(json!({
         "post": p.json(),
         "problems": problems,
+        "note": planner::left_out(&p.values),
         "facts": planner::facts(&p.values, &others, clock(records, org).await?),
         "check": check,
         "analysis": analysis,
@@ -854,16 +898,25 @@ pub async fn by_hand(
     .chars()
     .take(200)
     .collect();
+    let mut words = text(&p.values, "text").unwrap_or_default();
+    if let Some(c) = text(&p.values, "firstComment") {
+        words = format!("{words}\n\nFirst comment: {c}");
+    }
     let task = set(vec![
         ("title", json!(title)),
         ("kind", json!("todo")),
         ("status", json!("open")),
         ("assignee", json!(i.assignee.trim().to_lowercase())),
         ("dueDate", json!(opt(&json!(i.due)))),
-        ("body", json!(text(&p.values, "text"))),
+        ("body", json!(words)),
         (
             "link",
-            json!(text(&p.values, "mediaUrl").or_else(|| text(&p.values, "link"))),
+            json!(
+                planner::media(&p.values)
+                    .into_iter()
+                    .next()
+                    .or_else(|| text(&p.values, "link"))
+            ),
         ),
         ("note", json!(i.note.trim())),
         ("post", json!(id)),
@@ -888,7 +941,10 @@ pub async fn posted(
     }
     let p = live(records, org, "posts", id).await?;
     let status = text(&p.values, "status").unwrap_or_default();
-    if matches!(status.as_str(), "published" | "queued") {
+    if matches!(
+        status.as_str(),
+        "published" | "queued" | "removing" | "removed"
+    ) {
         return Err(conflict("This post is out or on its way already."));
     }
     if status == "pending-approval" {

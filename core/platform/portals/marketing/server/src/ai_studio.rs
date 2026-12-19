@@ -380,11 +380,13 @@ fn described(p: &RecordView) -> String {
         text(&p.values, k).map_or(String::new(), |v| format!("{label}: {v}\n"))
     };
     format!(
-        "{}{}{}{}",
+        "{}{}{}{}{}{}",
         line("title", "Title"),
         line("text", "Text"),
         line("mediaUrl", "Picture or video"),
-        line("link", "Link")
+        line("mediaUrls", "More pictures and videos"),
+        line("link", "Link"),
+        line("firstComment", "First comment")
     )
 }
 

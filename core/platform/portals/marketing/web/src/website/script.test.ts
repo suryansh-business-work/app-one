@@ -10,7 +10,7 @@ interface Tag {
 const tag = () => (window as unknown as { dashMarketing: Tag }).dashMarketing;
 
 const variant = { id: 'a', weight: 1, title: 'Sale', text: 'Half price', buttonLabel: 'Shop', buttonLink: '#sale', image: '', background: '', color: '' };
-const form = { on: false, askName: false, askPhone: false, consent: '', thanks: '' };
+const form = { on: false, askName: false, askPhone: false, askMessage: false, consent: '', thanks: '' };
 const item = (more: object) => ({
   id: 'c1', kind: 'popup', pages: [], exceptPages: [], device: 'any', trigger: 'load', triggerValue: 0, againHours: 24, variants: [variant], form, accent: '',
   ...more,
@@ -157,7 +157,7 @@ test('a seasonal look colours the page, with or without a ribbon', async () => {
 });
 
 test('a form says what is wrong, and thanks', async () => {
-  const asks = { on: true, askName: true, askPhone: true, consent: 'Send me offers', thanks: 'See you soon' };
+  const asks = { on: true, askName: true, askPhone: true, askMessage: true, consent: 'Send me offers', thanks: 'See you soon' };
   localStorage.setItem('dm.click', 'abc');
   await load(item({ form: asks, variants: [{ ...variant, image: 'https://x.example/a.png' }] }));
   const set = (name: string, value: string) => {
@@ -167,6 +167,9 @@ test('a form says what is wrong, and thanks', async () => {
   set('name', 'Asha');
   set('email', 'asha@example.com');
   set('phone', '98765 43210');
+  const message = document.querySelector('textarea');
+  expect(message?.required).toBe(false);
+  if (message) message.value = 'Do you cater?';
   const tick = document.querySelector<HTMLInputElement>('input[type="checkbox"]');
   expect(tick?.checked).toBe(false);
   tick?.click();
@@ -180,7 +183,7 @@ test('a form says what is wrong, and thanks', async () => {
   await settle();
   expect(box()?.textContent).toContain('See you soon');
   expect(sent.find((s) => s.path === 'web-leads')?.body).toEqual({
-    campaign: 'c1', variant: 'a', page: '/', name: 'Asha', email: 'asha@example.com', phone: '98765 43210', consent: true, website: '',
+    campaign: 'c1', variant: 'a', page: '/', name: 'Asha', email: 'asha@example.com', phone: '98765 43210', message: 'Do you cater?', consent: true, website: '',
   });
   expect(journeys()).toEqual([{ click: 'abc', kind: 'lead', page: '/' }]);
 });

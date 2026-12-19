@@ -21,6 +21,7 @@ mod campaign_engine;
 mod campaigns;
 mod common;
 mod competitors;
+mod contacts;
 mod coupons;
 mod drafts;
 mod engagement;
@@ -36,6 +37,7 @@ mod rules;
 mod sequences;
 mod series;
 mod store;
+mod takedown;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -273,6 +275,7 @@ impl Extension for Marketing {
             "communications.messages.updated".into(),
             push::EXPIRED.into(),
             push::SNAPSHOT.into(),
+            takedown::ANSWER.into(),
         ];
         bindings.extend(whatsapp::bindings());
         bindings
@@ -285,6 +288,7 @@ impl Extension for Marketing {
     ) -> BoxFuture<'a, ApiResult<()>> {
         Box::pin(async move {
             campaign_engine::guard(draft)?;
+            contacts::once(records, draft).await?;
             api_planner::check_write(records, draft).await
         })
     }
@@ -369,6 +373,12 @@ impl Extension for Marketing {
             if ev.kind == push::SNAPSHOT {
                 return push::on_snapshot(records, ev).await.map_err(|e| e.message);
             }
+            if ev.kind == takedown::ANSWER {
+                return takedown::on_answer(records, ev)
+                    .await
+                    .map_err(|e| e.message);
+            }
+            contacts::link(records, ev).await.map_err(|e| e.message)?;
             if ev.kind.starts_with("integrations.") {
                 return whatsapp::on_event(records, ev).await.map_err(|e| e.message);
             }

@@ -932,3 +932,214 @@ async fn the_planner_tools_do_the_same() {
     assert_eq!(left, json!({ "left": [] }));
     w.h.drop().await;
 }
+
+#[tokio::test]
+async fn each_network_gets_its_own_format_and_media() {
+    let w = world().await;
+    let clip = "https://cdn.example.com/a.mp4";
+    let all = |t: &[&str]| -> Value { t.iter().map(|n| json!({ "network": n })).collect() };
+    let base = json!({
+        "title": "Tour", "text": "Look", "media_url": PICTURE, "media_urls": ["https://cdn.example.com/b.jpg", " "],
+        "first_comment": " Book at our site ", "targets": all(&["instagram", "x", "facebook"]),
+        "formats": { "facebook": "carousel" }, "action": "now",
+    });
+    let path = "/planner/posts";
+    let made = w.post(&w.owner, path, base.clone()).await;
+    let at = |n: usize| made["posts"][n]["values"].clone();
+    for (n, network) in ["instagram", "x", "facebook"].iter().enumerate() {
+        let v = at(n);
+        assert_eq!(
+            (&v["network"], &v["mediaUrls"], &v["firstComment"]),
+            (
+                &json!(network),
+                &json!("https://cdn.example.com/b.jpg"),
+                &json!("Book at our site")
+            )
+        );
+    }
+    assert_eq!(at(2)["format"], "carousel");
+    assert!(at(0).get("format").is_none_or(Value::is_null));
+    let id = made["posts"][1]["id"].as_str().unwrap();
+    let d = w.get(&w.member, &format!("{path}/{id}")).await;
+    assert!(d["note"].as_str().unwrap().contains("X takes no"), "{d}");
+
+    // Each network says what does not fit; YouTube and stories go out without the comment.
+    let wrong = json!({ "targets": all(&["facebook", "linkedin", "x"]), "media_urls": [clip], "formats": { "facebook": "reel", "x": "story" } });
+    let bad = w
+        .no(&w.owner, path, with(&base, &wrong), S::UNPROCESSABLE_ENTITY)
+        .await;
+    for k in ["facebook.mediaUrl", "linkedin.mediaUrls", "x.format"] {
+        assert!(bad["fields"][k].is_string(), "{k}: {bad}");
+    }
+    let quiet = json!({ "targets": all(&["youtube", "facebook"]), "media_url": clip, "media_urls": [], "formats": { "facebook": "story" } });
+    let made = w.post(&w.owner, path, with(&base, &quiet)).await;
+    for p in made["posts"].as_array().unwrap() {
+        assert!(p["values"].get("firstComment").is_none_or(Value::is_null));
+    }
+    // Whoever publishes by hand reads the comment in the task.
+    let id = w
+        .seed(
+            "posts",
+            json!({ "title": "Reel", "network": "instagram", "text": "Look", "format": "reel", "mediaUrls": clip, "firstComment": "Hi", "status": "draft" }),
+        )
+        .await;
+    let task = json!({ "assignee": "sam@acme.com" });
+    let t = w
+        .post(&w.member, &format!("{path}/{id}/by-hand"), task)
+        .await;
+    assert_eq!(
+        (&t["task"]["values"]["body"], &t["task"]["values"]["link"]),
+        (&json!("Look\n\nFirst comment: Hi"), &json!(clip))
+    );
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn a_published_post_is_deleted_at_its_network() {
+    let w = world_of(true).await;
+    let seed = async |network: &str| {
+        let v = json!({ "title": "Out", "network": network, "text": "Hi", "status": "published", "postUrl": "https://x.com/1" });
+        w.seed("posts", v).await
+    };
+    let act = |id: &str, a: &str| format!("/planner/posts/{id}/do/{a}");
+    let outbox =
+        w.h.records
+            .db
+            .collection::<Document>(portal_engine::events::OUTBOX);
+    let asked = async || {
+        let f = doc! { "routingKey": "marketing.post-removals.created" };
+        let last = outbox
+            .find_one(f.clone())
+            .sort(doc! { "createdAt": -1 })
+            .await;
+        let n = outbox.count_documents(f).await.unwrap();
+        let body = last
+            .unwrap()
+            .map_or("null".into(), |d| d.get_str("body").unwrap().to_owned());
+        (n, serde_json::from_str::<Value>(&body).unwrap())
+    };
+    let event = |kind: &str, source: &str, values: Value| {
+        let data = json!({ "id": "d1", "title": "x", "values": values, "changed": ["status"], "source": source });
+        Envelope::new(kind, "integrations", ORG, "x@events", 1, data)
+    };
+    let answer = |v: Value| event(crate::takedown::ANSWER, "marketing.post-removals:r1", v);
+    let id = seed("x").await;
+    let go = act(&id, "take-down");
+    let source = format!("marketing.posts:{id}");
+
+    // With approval on, a member asks an owner. Instagram allows it only in its app.
+    w.planner(json!({ "approvalRequired": true })).await;
+    let no = w.no(&w.member, &go, json!({}), S::FORBIDDEN).await;
+    assert!(no["error"].as_str().unwrap().contains("owner or admin"));
+    w.planner(json!({ "approvalRequired": false })).await;
+    let insta = seed("instagram").await;
+    let no = w
+        .no(
+            &w.owner,
+            &act(&insta, "take-down"),
+            json!({}),
+            S::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+    assert!(no["error"].as_str().unwrap().contains("in its app"));
+    let draft = w.draft("x").await;
+    w.no(&w.owner, &act(&draft, "take-down"), json!({}), S::CONFLICT)
+        .await;
+    assert_eq!(asked().await.0, 0);
+
+    // Asked, refused by the network, asked again, deleted.
+    let p = w.post(&w.member, &go, json!({})).await;
+    assert_eq!(p["post"]["values"]["status"], "removing");
+    let (n, body) = asked().await;
+    assert_eq!(
+        (n, &body["data"]["values"]),
+        (1, &json!({ "status": "queued", "post": id }))
+    );
+    for a in ["publish", "delete", "draft"] {
+        w.no(&w.owner, &act(&id, a), json!({}), S::CONFLICT).await;
+    }
+    let said = json!({ "status": "failed", "post": id, "error": "Not allowed" });
+    w.h.send(answer(said.clone())).await;
+    let v = w.values("posts", &id).await;
+    assert_eq!(
+        (&v["status"], &v["error"]),
+        (&json!("published"), &json!("Not allowed"))
+    );
+    w.h.send(answer(json!({ "status": "failed", "post": id })))
+        .await;
+    assert_eq!(w.values("posts", &id).await["error"], "Not allowed");
+    for _ in 0..2 {
+        w.post(&w.owner, &go, json!({})).await;
+    }
+    assert_eq!(asked().await.0, 3);
+    let delivery = "integrations.deliveries.updated";
+    w.h.send(event(delivery, &source, json!({ "status": "removed" })))
+        .await;
+    assert_eq!(w.post_status(&id).await, "removed");
+    // What comes late changes nothing, and it cannot go out again as the same post.
+    w.h.send(answer(said)).await;
+    w.h.send(event(delivery, &source, json!({ "status": "published" })))
+        .await;
+    assert_eq!(w.post_status(&id).await, "removed");
+    for a in ["publish", "take-down"] {
+        w.no(&w.owner, &act(&id, a), json!({}), S::CONFLICT).await;
+    }
+    let link = json!({ "url": "https://x.com/2" });
+    let posted = format!("/planner/posts/{id}/posted");
+    w.no(&w.owner, &posted, link, S::CONFLICT).await;
+
+    // The answer alone is enough, and answers about nothing are left alone.
+    let other = seed("facebook").await;
+    w.post(&w.owner, &act(&other, "take-down"), json!({})).await;
+    for v in [
+        json!({}),
+        json!({ "status": "completed", "post": "gone" }),
+        json!({ "status": "completed", "post": other }),
+    ] {
+        w.h.send(answer(v)).await;
+    }
+    assert_eq!(w.post_status(&other).await, "removed");
+    let third = seed("x").await;
+    w.post(&w.owner, &act(&third, "take-down"), json!({})).await;
+    w.h.send(answer(json!({ "status": "failed", "post": third })))
+        .await;
+    assert_eq!(
+        w.values("posts", &third).await["error"],
+        "The post could not be deleted."
+    );
+
+    // The generic form cannot pretend that the network deletes it.
+    let row =
+        w.h.records
+            .get(ORG, "posts", &third)
+            .await
+            .unwrap()
+            .unwrap();
+    let mut v = row.values.clone();
+    v.insert("status".into(), json!("removing"));
+    let body = json!({ "values": v, "version": row.version });
+    let path = format!("/m/posts/{third}");
+    let bad = w
+        .refused(
+            &w.owner,
+            Method::PUT,
+            &path,
+            Some(body),
+            S::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+    assert!(bad["fields"]["status"].is_string());
+
+    // An AI app asks first.
+    let mut mcp = w.h.mcp().await;
+    let args = json!({ "org": ORG, "post_id": third, "reason": "Wrong price" });
+    let tool = "delete_post_at_network";
+    let err = mcp.call(tool, args.clone()).await;
+    assert!(err.is_err(), "{err:?}");
+    let done = mcp
+        .call(tool, with(&args, &json!({ "confirm": true })))
+        .await
+        .unwrap();
+    assert_eq!(done["post"]["values"]["status"], "removing");
+    w.h.drop().await;
+}

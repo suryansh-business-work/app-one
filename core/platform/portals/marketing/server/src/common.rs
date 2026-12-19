@@ -4,6 +4,7 @@ use axum::http::{HeaderMap, StatusCode};
 use mongodb::Database;
 use mongodb::bson::{Document, doc};
 use portal_engine::error::{ApiError, ApiResult};
+use portal_engine::events::{Envelope, OUTBOX};
 use portal_engine::http::{AppState, limited};
 use portal_engine::records::{Actor, Outcome, RecordView, Records};
 use portal_engine::values::FieldErrors;
@@ -85,6 +86,24 @@ pub async fn live(records: &Records, org: &str, module: &str, id: &str) -> ApiRe
         .await?
         .filter(|r| r.deleted_at.is_none())
         .ok_or_else(|| ApiError::not_found("That record no longer exists."))
+}
+
+/// Tells the other portals something that is no record change of this portal.
+pub async fn tell(
+    records: &Records,
+    org: &str,
+    kind: &str,
+    actor: &str,
+    data: Value,
+) -> ApiResult<()> {
+    if !records.events {
+        return Ok(());
+    }
+    let ev = Envelope::new(kind, "marketing", org, actor, 0, data);
+    let outbox = records.db.collection::<Document>(OUTBOX);
+    outbox.insert_one(ev.outbox_doc()).await?;
+    records.outbox_ready.notify_one();
+    Ok(())
 }
 
 /// Changes some values of a record, keeping the rest.

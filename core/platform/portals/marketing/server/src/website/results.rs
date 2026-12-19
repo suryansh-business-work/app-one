@@ -2,6 +2,7 @@
 //! than luck, the people who left their address, and whether the script is on the website at all.
 
 use super::{WebCampaign, all, safety, versions, view};
+use crate::common;
 use crate::store::{self, Kept, Row};
 use crate::util::{DAY_MS, day_key, instant, now_ms, percent};
 use futures::TryStreamExt;
@@ -30,6 +31,8 @@ pub struct Lead {
     pub name: String,
     pub email: String,
     pub phone: String,
+    /// What they wrote.
+    pub message: String,
     /// The path they were on.
     pub page: String,
     /// What they agreed to, word for word.
@@ -68,10 +71,30 @@ pub async fn handle(records: &Records, org: &str, id: &str, done: bool) -> ApiRe
     Ok(store::put(records, &row).await?.json())
 }
 
+/// Tells the other portals (`marketing.website-leads.created`, `.updated` when the same person sent it again,
+/// `.deleted`). Only what somebody needs to answer the person leaves: not what they agreed to or where they were counted.
+pub async fn tell(records: &Records, row: &Row<Lead>, what: &str) -> ApiResult<()> {
+    let l = &row.data;
+    let title = if l.name.is_empty() { &l.email } else { &l.name };
+    let values = if what == "deleted" {
+        json!({})
+    } else {
+        json!({
+            "name": l.name, "email": l.email, "phone": l.phone, "message": l.message,
+            "campaign": l.campaign, "campaignName": l.campaign_name, "page": l.page,
+        })
+    };
+    let data =
+        json!({ "id": row.id, "title": title, "values": values, "changed": [], "source": null });
+    let kind = format!("marketing.website-leads.{what}");
+    common::tell(records, &row.org, &kind, "website@marketing", data).await
+}
+
 /// Deletes what a person sent; the contact is a record of its own.
 pub async fn forget_lead(records: &Records, org: &str, id: &str) -> ApiResult<Value> {
     let row = store::get::<Lead>(records, org, id).await?;
     store::remove(records, org, LEADS, doc! { "_id": id }).await?;
+    tell(records, &row, "deleted").await?;
     Ok(json!({ "removed": row.data.email }))
 }
 

@@ -212,7 +212,7 @@ fn post_writes() -> Vec<McpTool> {
     vec![
         McpTool::write(
             "compose_social_post",
-            "Writes one post for one or more networks, each with its own text if wanted, and saves it as a draft, sends it for approval, schedules it or publishes it now. Show the user the text before \"schedule\" or \"now\".",
+            "Writes one post for one or more networks, each with its own text and format (post, carousel, reel or story) if wanted, with one or more pictures or videos and a first comment, and saves it as a draft, sends it for approval, schedules it or publishes it now. Show the user the text before \"schedule\" or \"now\".",
             |c: ToolCall, a: Compose| async move {
                 planner::compose(&c.state.records, &c.org, &a, &who(&c)).await
             },
@@ -220,7 +220,7 @@ fn post_writes() -> Vec<McpTool> {
         .confirmed(),
         McpTool::write(
             "change_social_posts",
-            "Changes up to 100 posts at once: schedule, shift their times, add or remove labels, publish, take back to draft, send for approval, copy or delete. Each post answers for itself.",
+            "Changes up to 100 posts at once: schedule, shift their times, add or remove labels, publish, take back to draft, send for approval, copy, delete published ones at their network, or delete the entries. Each post answers for itself.",
             |c: ToolCall, a: Bulk| async move {
                 planner::bulk(&c.state.records, &c.org, &a, &who(&c)).await
             },
@@ -254,6 +254,16 @@ fn post_writes() -> Vec<McpTool> {
                 ai_studio::analyse(&c.state.records, &c.org, &a.post_id, &c.actor.email).await
             },
         ),
+        McpTool::write(
+            "delete_post_at_network",
+            "Deletes a published post at its network, so nobody sees it there any more; its entry here stays. It cannot be undone. Instagram allows this only in its app. The answer comes after some seconds: get_post_detail then says \"removed\", or \"published\" with the reason in \"error\".",
+            |c: ToolCall, a: PostArgs| async move {
+                planner::act(&c.state.records, &c.org, &a.post_id, "take-down", &who(&c))
+                    .await
+                    .map(|p| json!({ "post": p.json() }))
+            },
+        )
+        .confirmed(),
         McpTool::write(
             "ask_to_publish_by_hand",
             "Gives somebody a task to publish a post on the network themselves; the post goes back to draft so it is not also sent.",

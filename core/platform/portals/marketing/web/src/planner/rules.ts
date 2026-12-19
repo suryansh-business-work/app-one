@@ -3,15 +3,52 @@ import type { BulkAnswer, NetworkRule, Planner, Target } from './api.ts';
 
 export const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
+export const FORMATS: Record<string, string> = { post: 'Post', carousel: 'Carousel', reel: 'Reel', story: 'Story' };
+
+/** A post as one network would get it; `media` are the addresses in order, `format` is empty when nothing was picked. */
+export type Draft = { text: string; media: string[]; link: string; format: string; comment: string };
+
+const ending = (address: string) => /\.(\w+)$/.exec(address.split(/[?#]/)[0]!)?.[1]?.toLowerCase() ?? '';
+const isPicture = (address: string) => ['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif'].includes(ending(address));
+const isVideo = (address: string) => ['mp4', 'mov', 'm4v', 'webm'].includes(ending(address));
+
+/** What it goes out as when nothing was picked: a carousel when there are several pictures and the network takes one. */
+export const formatOf = (rule: NetworkRule, d: Draft): string => d.format || (d.media.length > 1 && rule.formats.includes('carousel') ? 'carousel' : 'post');
+
+function shapeNeeds(rule: NetworkRule, d: Draft): string[] {
+  const format = formatOf(rule, d);
+  const first = d.media[0];
+  if (format === 'carousel') {
+    if (d.media.length < 2 || d.media.length > rule.most) return [`2 to ${rule.most} pictures for a carousel`];
+    return rule.pictures && d.media.some(isVideo) ? ['pictures only in a carousel'] : [];
+  }
+  if (format === 'reel' && (!first || isPicture(first))) return ['a video for a reel'];
+  if (format === 'story' && !first) return ['a picture or video for a story'];
+  return d.media.length > 1 && rule.drops !== 'all' ? ['only one picture or video'] : [];
+}
+
 /** What stands between this post and its network; the server checks the same before it goes out. */
-export function stillNeeds(rule: NetworkRule, text: string, media: string, link: string): string[] {
+export function stillNeeds(rule: NetworkRule, d: Draft): string[] {
   const out: string[] = [];
-  const length = [...text].length;
+  const under = rule.id === 'threads' && d.link && !d.text.includes(d.link) ? d.link.length + 2 : 0;
+  const length = [...d.text].length + under;
   if (length > rule.max) out.push(`${length - rule.max} characters too many`);
-  if (!text && (rule.text || (!media && !link))) out.push('a text');
-  if (rule.media && !media) out.push(rule.media === 'video' ? 'a video' : 'an image or a video');
+  if (!d.text && (rule.text || (d.media.length === 0 && !d.link))) out.push('a text');
+  if (rule.media && d.media.length === 0) out.push(rule.media === 'video' ? 'a video' : 'an image or a video');
+  return [...out, ...shapeNeeds(rule, d)];
+}
+
+/** What the network leaves out of the post. */
+export function staysOut(rule: NetworkRule, d: Draft): string[] {
+  const out: string[] = [];
+  if (rule.drops === 'all' && d.media.length > 0) out.push('the pictures and videos');
+  if (rule.drops === 'video' && d.media.some(isVideo)) out.push('the video');
+  if (d.comment && (!rule.comment || formatOf(rule, d) === 'story')) out.push('the first comment');
   return out;
 }
+
+/** Every address of a post in order, each once. */
+export const mediaOf = (first: string, more: string): string[] => [...new Set([first, ...more.split('\n')].map((m) => m.trim()).filter(Boolean))];
 
 /** The next moment a weekday (1 is Monday) and time come round on a clock `offset` minutes ahead of UTC. */
 export function nextAt(weekday: number, time: string, offset: number, now = new Date()): string {

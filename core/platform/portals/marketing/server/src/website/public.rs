@@ -2,7 +2,7 @@
 //! the form. Nobody is signed in, so everything is rate limited, checked against what is live, and kept as little as
 //! possible: a visitor is a random number the script made, and none when the browser asks not to be followed.
 
-use super::results::{Lead, PEOPLE, SITE, STATS};
+use super::results::{Lead, PEOPLE, SITE, STATS, tell};
 use super::{WebCampaign, all, safety};
 use crate::api_public::{client_ip, header_str, visitor_key};
 use crate::common::fields;
@@ -28,6 +28,7 @@ const FORMS: Limit = Limit::per_minute(6, 600);
 const MAX_EVENTS: usize = 20;
 /// Pages counted one by one per campaign.
 const MAX_PAGES: u64 = 200;
+const MAX_MESSAGE: usize = 2000;
 const WHO: &str = "website@marketing";
 
 pub fn public_router() -> Router<AppState> {
@@ -248,6 +249,7 @@ struct Sent {
     name: String,
     email: String,
     phone: String,
+    message: String,
     /// They ticked what the form asks them to agree to.
     consent: bool,
     page: String,
@@ -267,6 +269,9 @@ fn wrong(ask: &super::Form, i: &Sent, email: &str) -> Vec<(&'static str, &'stati
     let digits = i.phone.chars().filter(char::is_ascii_digit).count();
     if ask.ask_phone && (!(7..=15).contains(&digits) || i.phone.len() > 30) {
         out.push(("phone", "Give your phone number"));
+    }
+    if ask.ask_message && i.message.trim().chars().count() > MAX_MESSAGE {
+        out.push(("message", "Keep your message under 2,000 characters"));
     }
     if !i.consent {
         out.push(("consent", "Tick the box to send this"));
@@ -316,6 +321,7 @@ async fn form(
         name: typed(ask.ask_name, &i.name),
         email,
         phone: typed(ask.ask_phone, &i.phone),
+        message: typed(ask.ask_message, &i.message),
         page: path_of(&i.page),
         consent: ask.consent.clone(),
         contact: String::new(),
@@ -331,7 +337,8 @@ async fn form(
             times: old.data.times + 1,
             ..lead
         };
-        store::put(records, &old).await?;
+        let old = store::put(records, &old).await?;
+        tell(records, &old, "updated").await?;
         return Ok(done);
     }
     let at = Place {
@@ -341,7 +348,8 @@ async fn form(
         page: &lead.page.clone(),
     };
     let contact = contact_of(records, &org, &lead).await?;
-    store::add(records, &org, Lead { contact, ..lead }, WHO).await?;
+    let row = store::add(records, &org, Lead { contact, ..lead }, WHO).await?;
+    tell(records, &row, "created").await?;
     tally(records, &at, "submit").await?;
     Ok(done)
 }

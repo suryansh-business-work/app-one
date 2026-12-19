@@ -31,10 +31,11 @@ in development).
 
 ## Reactions
 
-- `integrations` deliveries update the post they published.
-- `crm.leads` created or updated → a contact (matched by email, then phone), keeping its stage; stage moves are
-  recorded for the funnel.
-- `website.subscribers` created → a contact.
+- `integrations` deliveries update the post they published, also when it is deleted at the network (`removed`). A post that
+  is out may carry a note in `error`: what the network left out, or why a deletion did not work.
+- `crm.leads` created or updated → a contact; stage moves are recorded for the funnel. Somebody who is a contact already
+  (the same email address, or phone number when there is no address) gets no second one: their contact is linked to the lead.
+- `website.subscribers` created → a contact, in the same way.
 - `integrations.templates` and `integrations.message-rates` → the WhatsApp templates and prices kept here for picking and
   estimates (`_whatsapp_mirror`; the newest word wins).
 - `communications.messages` created or updated → the campaign recipient the message belongs to (sent, delivered, read,
@@ -68,7 +69,7 @@ portal's own origin. Public routes (`/r/...`, `/p/...`) need no session.
 | `POST engagement/reach`, `POST notifications/:id/test` | How many people and devices a push would reach; send one to up to 10 people now, marked as a test. |
 | `GET/PUT planner`, `GET planner/times`, `POST planner/guard` | The post planner: settings, goals, best and next free times; stop or start all publishing (managers change). |
 | `GET/POST planner/posts`, `GET/PUT planner/posts/:id`, `POST planner/bulk` | Every post with its quality score; write one for several networks; one post in full; change one; change up to 100. |
-| `POST planner/posts/:id/do/{publish,draft,approval,copy,delete}`, `.../by-hand`, `.../posted` | Publish now or again, take back, send for approval, copy, delete; ask somebody to publish it by hand; note that it is out, with its link. |
+| `POST planner/posts/:id/do/{publish,draft,approval,take-down,copy,delete}`, `.../by-hand`, `.../posted` | Publish now or again, take back, send for approval, delete at the network, copy, delete the entry; ask somebody to publish it by hand; note that it is out, with its link. |
 | `POST planner/captions`, `planner/ideas`, `planner/check`, `planner/posts/:id/analysis` | AI: captions per network, content ideas, a quality check, why a post did well or not. |
 | `POST media/:id/address`, `GET /p/:org/media/:id/:sig/:name` | A signed public address of a picture in the media library, so a network can read it. |
 | `POST coupons/check`, `POST coupons/quote`, `POST coupons/redeem`, `GET coupons/:id/usage` | Check and price a code, redeem it once within its limits, usage. |
@@ -84,7 +85,7 @@ portal's own origin. Public routes (`/r/...`, `/p/...`) need no session.
 | `GET web-leads?campaign`, `POST web-leads/:id/{done,open,remove}`, `GET/PUT web-safety` | Leads of website forms; the switch that hides every website campaign at once, and whether the script reports. |
 | `GET /p/:org/site.js`, `GET /p/:org/web-campaigns`, `POST /p/:org/web-events`, `POST /p/:org/web-leads` | For the organization's website (CORS, limited per address), see "Website campaigns". |
 | `GET links/:id/journeys?days`, `POST /p/:org/journeys` | What people did after a click; the website or its server reports a step with the click's id. |
-| `GET/PUT alerts` | What needs attention; PUT notes what the person has seen and which kinds they do not want. |
+| `GET/PUT alerts` | What needs attention; PUT notes what the person has seen and which kinds they do not want. The bell in the header shows the same list on every page. |
 | `GET whatsapp/templates`, `GET/PUT whatsapp/price`, `GET campaigns/:id/cost` | The provider's templates; the organization's own price of a message; what a WhatsApp campaign costs, per country code. |
 | `GET/POST campaigns/:id/series`, `POST campaigns/:id/series/stop` | Repeat a campaign every few days, weeks or months (changes: managers). |
 | `POST sequences/draft` | AI writes one email or direct message of a sequence; nothing is saved (managers). |
@@ -121,7 +122,16 @@ newest in force) and the organization's own price for the rest; messages without
 One script tag on the organization's website shows what is live: a bar at the top, a pop-up, a corner card or a seasonal look,
 by page, device, trigger and time, once a year again if wanted. `Website` in the portal shows the tag. Visitors are told
 apart by a salted hash that is forgotten after 180 days; only counters stay. A form asks for consent, then makes a lead and a
-contact. The script draws text, never HTML of a campaign. Versions of a message run side by side until one is picked, by hand.
+contact; it can ask for a name, a phone number and a message too. The script draws text, never HTML of a campaign. Versions of a message run side by side until one is picked, by hand.
+
+A form tells the other portals (the CRM makes a lead of it). Only what is needed to answer the person is in the event, not
+the words they agreed to:
+
+| Event | Values |
+| --- | --- |
+| `marketing.website-leads.created` | `{ name, email, phone, message, campaign, campaignName, page }`; `campaign` is the website campaign's id, `page` the path they were on; `name`, `phone` and `message` are empty when the form does not ask for them. |
+| `marketing.website-leads.updated` | The same person sent the form of that campaign again: the same id, their latest words. |
+| `marketing.website-leads.deleted` | Somebody deleted the lead here: `values` is empty. |
 
 ## Link journeys
 
@@ -141,6 +151,16 @@ per network, approval when the organization asks for it (members then cannot sch
 while publishing is stopped nothing is queued, and scheduled posts wait. Settings per organization: approval, the AI's
 voice and quality list with its lowest good score, weekly posting times, labels, hashtag groups and goals per network.
 Quality checks and analyses are kept with the post's content mark, so a page can say that a post changed since.
+
+A post has a `format` (post, carousel, reel, story; empty picks a carousel for several pictures), one `mediaUrl` with more under
+it in `mediaUrls` (one address a line) and a `firstComment`. `planner.rs` holds what each network takes (the same table as
+`integrations/README.md`); `GET planner` gives it to the form, and nothing goes out, is scheduled or sent for approval
+against it. Written for several networks at once, the first comment is left out where there is none (YouTube, stories).
+
+"Delete at the network" (who may publish; not Instagram, which allows it only in its app) makes the post `removing` and
+publishes `marketing.post-removals.created` with `{ status: "queued", post: "<posts id>" }`. The delivery or
+`integrations.post-removal-answers.created` makes it `removed`, or `published` again with the reason in `error`. It may be
+asked again; a deleted post cannot go out again, only its copy.
 
 ## Customers' notifications
 
@@ -168,7 +188,7 @@ Next to the generic tools of every module: `check_campaign_audience`, `preview_c
 `save_campaign_audience`, `save_competitor`, `record_competitor_figures`, `refresh_competitor`, `analyse_competitor`, `find_competitors`,
 `decide_found_competitor`, `update_competitor_suggestion`, `save_web_campaign`, `handle_web_lead`,
 `mark_marketing_alerts_seen`, `set_whatsapp_price` and `draft_sequence_step` write with a reason; `send_campaign_test`, `launch_campaign`, `change_campaign_run`,
-`update_campaign_settings`, `decide_approval`, `send_customer_notification`, `compose_social_post`, `change_social_posts`,
+`update_campaign_settings`, `decide_approval`, `send_customer_notification`, `compose_social_post`, `change_social_posts`, `delete_post_at_network`,
 `stop_publishing`, `update_post_planner`, `send_push_test`, `add_campaign_followup`, `remove_competitor`, `update_competitor_settings`, `change_web_campaign`,
 `pick_web_campaign_version`, `update_website_safety`, `repeat_campaign` and `stop_campaign_series` also ask for a confirmation.
 

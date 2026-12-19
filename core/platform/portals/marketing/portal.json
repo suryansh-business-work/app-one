@@ -166,9 +166,12 @@
         { "key": "account", "label": "Account", "type": "ref", "module": "channels", "filter": true },
         { "key": "text", "label": "Text", "type": "longtext", "search": true },
         { "key": "mediaUrl", "label": "Image or video URL", "type": "url", "help": "A public URL. Instagram needs a JPEG; YouTube a video." },
+        { "key": "mediaUrls", "label": "More images and videos", "type": "longtext", "help": "One public URL a line. Several make a carousel where the network takes one." },
+        { "key": "format", "label": "Format", "type": "select", "help": "Empty: a carousel when there are several images, a post otherwise. Not every network takes every format.", "options": [{ "value": "post", "label": "Post" }, { "value": "carousel", "label": "Carousel" }, { "value": "reel", "label": "Reel" }, { "value": "story", "label": "Story" }] },
+        { "key": "firstComment", "label": "First comment", "type": "longtext", "help": "Written under the post once it is out. Not on YouTube or in stories." },
         { "key": "link", "label": "Link", "type": "url" },
         { "key": "campaign", "label": "Campaign", "type": "ref", "module": "campaigns", "filter": true },
-        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "pending-approval", "label": "Waiting for approval" }, { "value": "scheduled", "label": "Scheduled" }, { "value": "queued", "label": "Queued" }, { "value": "published", "label": "Published" }, { "value": "failed", "label": "Failed" }] },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "pending-approval", "label": "Waiting for approval" }, { "value": "scheduled", "label": "Scheduled" }, { "value": "queued", "label": "Queued" }, { "value": "published", "label": "Published" }, { "value": "failed", "label": "Failed" }, { "value": "removing", "label": "Being deleted" }, { "value": "removed", "label": "Deleted at the network" }] },
         { "key": "scheduledAt", "label": "Scheduled for", "type": "datetime", "list": true, "help": "A scheduled post is queued for publishing at this time." },
         { "key": "publishedAt", "label": "Published at", "type": "datetime", "list": true },
         { "key": "postUrl", "label": "Post link", "type": "url" },
@@ -580,7 +583,7 @@
     },
     {
       "on": "integrations.deliveries.updated",
-      "when": [{ "field": "status", "op": "in", "value": ["published", "failed"] }],
+      "when": [{ "field": "status", "op": "in", "value": ["published", "failed", "removed"] }],
       "action": "update",
       "module": "posts",
       "set": { "status": "$values.status", "error": "$values.error", "publishedAt": "$values.sentAt", "postUrl": "$values.link" }

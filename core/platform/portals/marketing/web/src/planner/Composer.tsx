@@ -23,7 +23,7 @@ import { useState, type ReactNode } from 'react';
 import { list, str, type Page } from '../api.ts';
 import { localInput, RecordSelect, useRun } from '../common.tsx';
 import { compose, editPost, mediaAddress, timesPath, writeCaptions, type Compose, type NetworkRule, type Planner, type PostRow } from './api.ts';
-import { nextAt, places, stillNeeds, WEEKDAYS, withTags } from './rules.ts';
+import { FORMATS, formatOf, mediaOf, nextAt, places, staysOut, stillNeeds, WEEKDAYS, withTags } from './rules.ts';
 
 /** What the composer starts with: a post to change, or the first words of a new one. */
 export type Start = { post?: PostRow; title?: string; text?: string; brief?: string; at?: string };
@@ -31,7 +31,7 @@ export type Start = { post?: PostRow; title?: string; text?: string; brief?: str
 const row = { display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center' } as const;
 const two = { display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' } } as const;
 
-type Form = { title: string; text: string; captions: Record<string, string>; picked: string[]; media: string; link: string; campaign: string; labels: string[]; action: string; at: string };
+type Form = { title: string; text: string; captions: Record<string, string>; picked: string[]; media: string; more: string; formats: Record<string, string>; comment: string; link: string; campaign: string; labels: string[]; action: string; at: string };
 
 export function formOf({ post, title = '', text = '', at = '' }: Start, options: ReturnType<typeof places>): Form {
   const v = post?.values ?? {};
@@ -43,6 +43,9 @@ export function formOf({ post, title = '', text = '', at = '' }: Start, options:
     captions: {},
     picked: place ? [place.key] : [],
     media: str(v.mediaUrl),
+    more: str(v.mediaUrls),
+    formats: network ? { [network]: str(v.format) } : {},
+    comment: str(v.firstComment),
     link: str(v.link),
     campaign: str(v.campaign),
     labels: list(v.labels),
@@ -64,7 +67,7 @@ export function Composer({ planner, start, onClose, onDone }: Readonly<{ planner
     const others = picked.map((p) => p.key).filter((k) => k !== key);
     put({ picked: on ? [...(post ? [] : others), key] : others });
   };
-  const text = (name: 'title' | 'text' | 'media' | 'link') => ({ value: form[name], onChange: (e: { target: { value: string } }) => put({ [name]: e.target.value }), fullWidth: true });
+  const text = (name: 'title' | 'text' | 'media' | 'more' | 'comment' | 'link') => ({ value: form[name], onChange: (e: { target: { value: string } }) => put({ [name]: e.target.value }), fullWidth: true });
   const direct = planner.manager || !planner.settings.approvalRequired;
 
   return (
@@ -78,8 +81,10 @@ export function Composer({ planner, start, onClose, onDone }: Readonly<{ planner
       onSubmit={async () => {
         setErrors({});
         const captions = Object.fromEntries(Object.entries(form.captions).filter(([n, t]) => t.trim() && rules.some((r) => r.id === n)));
+        const formats = Object.fromEntries(rules.flatMap((r) => (form.formats[r.id] ? [[r.id, form.formats[r.id]!]] : [])));
         const body: Compose = {
           title: form.title, text: form.text, captions, targets: picked.map(({ network, account }) => ({ network, account })), media_url: form.media.trim(),
+          media_urls: mediaOf('', form.more), formats, first_comment: form.comment.trim(),
           link: form.link.trim(), campaign: form.campaign, labels: form.labels, action: form.action, at: form.at ? new Date(form.at).toISOString() : '',
         };
         await (post ? editPost(org.slug, post.id, body) : compose(org.slug, body));
@@ -109,6 +114,13 @@ export function Composer({ planner, start, onClose, onDone }: Readonly<{ planner
         </Box>
       )}
       <Picture address={form.media} field={<TextField label="Image or video address" {...text('media')} helperText="A public address the network can read." />} onPicked={(media) => put({ media })} />
+      <Picture
+        pick="Add one from the media library"
+        address={form.more}
+        field={<TextField label="More images and videos" {...text('more')} multiline minRows={2} helperText="One address a line. Several make a carousel where the network takes one." />}
+        onPicked={(address) => put({ more: address && [form.more.trimEnd(), address].filter(Boolean).join('\n') })}
+      />
+      <TextField label="First comment" {...text('comment')} multiline helperText="Written under the post once it is out, for example with a link or hashtags." />
       <Box sx={two}>
         <TextField label="Link" {...text('link')} />
         <RecordSelect module="campaigns" label="Campaign" none="No campaign" value={form.campaign} onChange={(campaign) => put({ campaign })} />
@@ -128,7 +140,9 @@ export function Composer({ planner, start, onClose, onDone }: Readonly<{ planner
               key={r.id}
               rule={r}
               form={form}
-              problem={errors[`${r.id}.text`] ?? errors[`${r.id}.mediaUrl`]}
+              problem={['text', 'mediaUrl', 'mediaUrls', 'firstComment'].map((k) => errors[`${r.id}.${k}`]).find(Boolean)}
+              wrongFormat={errors[`${r.id}.format`]}
+              onFormat={(format) => put({ formats: { ...form.formats, [r.id]: format } })}
               onWords={(words) => put({ captions: { ...form.captions, [r.id]: words } })}
             />
           ))}
@@ -171,10 +185,22 @@ function Writer({ networks, brief: first, onWritten }: Readonly<{ networks: stri
 }
 
 /** The post as one network gets it, with room for that network's own words. */
-function Preview({ rule, form, problem, onWords }: Readonly<{ rule: NetworkRule; form: Form; problem?: string; onWords: (words: string) => void }>) {
+function Preview({ rule, form, problem, wrongFormat, onFormat, onWords }: Readonly<{
+  rule: NetworkRule;
+  form: Form;
+  problem?: string;
+  wrongFormat?: string;
+  onFormat: (format: string) => void;
+  onWords: (words: string) => void;
+}>) {
   const own = form.captions[rule.id] ?? '';
   const words = own.trim() || form.text.trim();
-  const needs = stillNeeds(rule, words, form.media.trim(), form.link.trim());
+  const format = form.formats[rule.id] ?? '';
+  const media = mediaOf(form.media, form.more);
+  const draft = { text: words, media, link: form.link.trim(), format, comment: form.comment.trim() };
+  const needs = stillNeeds(rule, draft);
+  const out = staysOut(rule, draft);
+  const automatic = formatOf(rule, { ...draft, format: '' });
   const length = [...words].length;
   return (
     <Paper variant="outlined" sx={{ p: 2, minWidth: 0 }}>
@@ -183,9 +209,17 @@ function Preview({ rule, form, problem, onWords }: Readonly<{ rule: NetworkRule;
           <Typography variant="h3" component="h3" sx={{ flexGrow: 1 }}>{rule.name}</Typography>
           <Typography variant="body2" color={length > rule.max ? 'error' : 'text.secondary'}>{formatValue(length, 'number')} of {formatValue(rule.max, 'number')}</Typography>
         </Box>
-        <Shown address={form.media.trim()} />
+        {rule.formats.length > 1 && (
+          <TextField select label={`Format on ${rule.name}`} value={format} onChange={(e) => onFormat(e.target.value)} error={Boolean(wrongFormat)} helperText={wrongFormat} fullWidth slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
+            <MenuItem value="">By itself: {FORMATS[automatic]}</MenuItem>
+            {rule.formats.map((f) => <MenuItem key={f} value={f}>{FORMATS[f]}</MenuItem>)}
+          </TextField>
+        )}
+        {media.map((m, n) => <Shown key={m} address={m} name={media.length > 1 ? `Picture or video ${n + 1}` : undefined} />)}
         <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{words || 'Nothing written yet.'}</Typography>
         {form.link.trim() && <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{form.link.trim()}</Typography>}
+        {form.comment.trim() && !out.includes('the first comment') && <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>First comment: {form.comment.trim()}</Typography>}
+        {out.length > 0 && <Typography variant="body2" color="text.secondary">{rule.name} takes this without {out.join(' and ')}.</Typography>}
         {needs.length > 0 && <Typography variant="body2" color="error">Before it can go out: {needs.join(', ')}.</Typography>}
         <TextField label={`Own text for ${rule.name}`} value={own} onChange={(e) => onWords(e.target.value)} error={Boolean(problem)} helperText={problem ?? 'Empty takes the text above.'} multiline fullWidth />
       </Stack>
@@ -194,13 +228,13 @@ function Preview({ rule, form, problem, onWords }: Readonly<{ rule: NetworkRule;
 }
 
 /** A picture of this portal, or a link: pages may not load pictures from other sites. */
-export function Shown({ address }: Readonly<{ address: string }>) {
+export function Shown({ address, name }: Readonly<{ address: string; name?: string }>) {
   if (!address) return null;
-  if (address.startsWith(`${window.location.origin}/`)) return <Box component="img" src={address} alt="The post's picture" sx={{ maxWidth: '100%', maxHeight: 240, objectFit: 'contain' }} />;
-  return <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}><Link href={address} target="_blank" rel="noreferrer" variant="body2">Open the picture or video</Link></Typography>;
+  if (address.startsWith(`${window.location.origin}/`)) return <Box component="img" src={address} alt={name ?? 'The post\'s picture'} sx={{ maxWidth: '100%', maxHeight: 240, objectFit: 'contain' }} />;
+  return <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}><Link href={address} target="_blank" rel="noreferrer" variant="body2">{name ? `Open ${name.toLowerCase()}` : 'Open the picture or video'}</Link></Typography>;
 }
 
-function Picture({ address, field, onPicked }: Readonly<{ address: string; field: ReactNode; onPicked: (address: string) => void }>) {
+function Picture({ address, field, pick = 'Pick from the media library', onPicked }: Readonly<{ address: string; field: ReactNode; pick?: string; onPicked: (address: string) => void }>) {
   const { org } = usePortal();
   const [open, setOpen] = useState(false);
   const [, run] = useRun();
@@ -212,8 +246,8 @@ function Picture({ address, field, onPicked }: Readonly<{ address: string; field
     <Stack spacing={1}>
       {field}
       <Box sx={row}>
-        <Button onClick={() => setOpen(true)}>Pick from the media library</Button>
-        {address && <Button onClick={() => onPicked('')}>Take it off</Button>}
+        <Button onClick={() => setOpen(true)}>{pick}</Button>
+        {address && <Button onClick={() => onPicked('')}>{address.includes('\n') ? 'Take them all off' : 'Take it off'}</Button>}
       </Box>
       {open && (
         <Dialog open onClose={() => setOpen(false)} maxWidth="md" fullWidth aria-labelledby="library-title">

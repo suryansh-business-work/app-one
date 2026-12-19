@@ -8,6 +8,7 @@ use crate::store;
 use crate::tests::{BROWSER, ORG, World, world};
 use crate::util::{DAY_MS, HOUR_MS, instant, now_ms, parse_instant};
 use axum::http::{Method, StatusCode as S};
+use futures::TryStreamExt;
 use mongodb::bson::{Document, doc};
 use serde_json::{Value, json};
 
@@ -51,6 +52,20 @@ impl World {
         let (s, _, b) = self.public(&path, &from).await;
         assert_eq!(s, S::OK, "{b}");
         serde_json::from_str(&b).unwrap()
+    }
+
+    /// What the other portals heard of website leads, in order.
+    async fn told(&self) -> Vec<Value> {
+        let outbox = self.h.records.coll("_outbox");
+        let f = doc! { "routingKey": { "$regex": "^marketing[.]website-leads[.]" } };
+        let found = outbox.find(f).sort(doc! { "createdAt": 1 }).await.unwrap();
+        let all: Vec<Document> = found.try_collect().await.unwrap();
+        let read = |d: &Document| {
+            let body: Value = serde_json::from_str(d.get_str("body").unwrap()).unwrap();
+            let kind = d.get_str("routingKey").unwrap().rsplit('.').next().unwrap();
+            json!({ "kind": kind, "data": body["data"] })
+        };
+        all.iter().map(read).collect()
     }
 
     async fn docs(&self, coll: &str, f: Document) -> u64 {
@@ -413,12 +428,12 @@ async fn a_visitor_sees_what_is_live_and_it_is_counted() {
 
 #[tokio::test]
 async fn a_form_becomes_a_lead_and_a_contact() {
-    let w = world().await;
-    let form = json!({ "on": true, "askName": true, "askPhone": true, "consent": "Send me offers", "thanks": "See you soon" });
+    let w = crate::tests::world_of(true).await;
+    let form = json!({ "on": true, "askName": true, "askPhone": true, "askMessage": true, "consent": "Send me offers", "thanks": "See you soon" });
     let id = w.web_on(json!({ "form": form })).await;
     let path = format!("{ORG}/web-leads");
     let sent = |more: Value| {
-        let mut v = json!({ "campaign": id, "variant": "a", "name": "Asha", "email": " Asha@Example.com", "phone": "+91 98765 43210", "consent": true, "page": "/shop#top" });
+        let mut v = json!({ "campaign": id, "variant": "a", "name": "Asha", "email": " Asha@Example.com", "phone": "+91 98765 43210", "message": " Do you cater? ", "consent": true, "page": "/shop#top" });
         for (k, x) in more.as_object().unwrap() {
             v[k] = x.clone();
         }
@@ -427,11 +442,11 @@ async fn a_form_becomes_a_lead_and_a_contact() {
     let (s, e) = w
         .app(
             &path,
-            sent(json!({ "name": "", "email": "x", "phone": "1", "consent": false })),
+            sent(json!({ "name": "", "email": "x", "phone": "1", "message": "x".repeat(2001), "consent": false })),
         )
         .await;
     assert_eq!(s, S::UNPROCESSABLE_ENTITY);
-    for k in ["name", "email", "phone", "consent"] {
+    for k in ["name", "email", "phone", "message", "consent"] {
         assert!(e["fields"][k].is_string(), "{k}: {e}");
     }
     assert_eq!(
@@ -493,6 +508,17 @@ async fn a_form_becomes_a_lead_and_a_contact() {
     w.ok(&w.owner, Method::POST, &gone, None).await;
     w.refused(&w.owner, Method::POST, &gone, None, S::NOT_FOUND)
         .await;
+    // The other portals heard each of it once, without what the person agreed to.
+    let told = w.told().await;
+    let kinds: Vec<&str> = told.iter().map(|t| t["kind"].as_str().unwrap()).collect();
+    assert_eq!(kinds, ["created", "updated", "deleted"]);
+    let first = &told[0]["data"];
+    assert_eq!(first["values"]["message"], "Do you cater?");
+    assert_eq!(first["values"]["email"], "asha@example.com");
+    assert_eq!(first["values"]["campaignName"], "Summer sale");
+    assert!(first["values"]["consent"].is_null());
+    assert_eq!(told[2]["data"]["id"], first["id"]);
+    assert_eq!(told[2]["data"]["values"], json!({}));
     // Stopping closes the form; deleting takes the figures along.
     w.web_do(&id, "stop").await;
     assert_eq!(w.app(&path, sent(json!({}))).await.0, S::NOT_FOUND);

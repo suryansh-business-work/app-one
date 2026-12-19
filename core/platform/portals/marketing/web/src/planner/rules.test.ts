@@ -1,16 +1,41 @@
 import { describe, expect, it } from 'vitest';
 import { qr, qrSvg } from '../qr.ts';
 import { planner } from './fixtures.ts';
-import { bulkText, nextAt, places, stillNeeds, withTags } from './rules.ts';
+import { bulkText, mediaOf, nextAt, places, staysOut, stillNeeds, withTags, type Draft } from './rules.ts';
 
 describe('planner rules', () => {
   it('says what a network still needs', () => {
     const [instagram, linkedin, x] = planner.rules as [typeof planner.rules[0], typeof planner.rules[0], typeof planner.rules[0]];
-    expect(stillNeeds(instagram, '', '', '')).toEqual(['a text', 'an image or a video']);
-    expect(stillNeeds({ ...instagram, media: 'video' }, 'Hi', '', '')).toEqual(['a video']);
-    expect(stillNeeds(instagram, '', 'https://x.example/a.jpg', '')).toEqual([]);
-    expect(stillNeeds(linkedin, '', '', 'https://a.example')).toEqual(['a text']);
-    expect(stillNeeds(x, 'a'.repeat(23), '', '')).toEqual(['3 characters too many']);
+    const draft = (more: Partial<Draft> = {}): Draft => ({ text: '', media: [], link: '', format: '', comment: '', ...more });
+    const jpg = (n: number) => Array.from({ length: n }, (_, i) => `https://x.example/${i}.jpg`);
+    const clip = 'https://x.example/a.mp4?w=1';
+    expect(stillNeeds(instagram, draft())).toEqual(['a text', 'an image or a video']);
+    expect(stillNeeds({ ...instagram, media: 'video' }, draft({ text: 'Hi' }))).toEqual(['a video']);
+    expect(stillNeeds(instagram, draft({ media: jpg(1) }))).toEqual([]);
+    expect(stillNeeds(linkedin, draft({ link: 'https://a.example' }))).toEqual(['a text']);
+    expect(stillNeeds(x, draft({ text: 'a'.repeat(23) }))).toEqual(['3 characters too many']);
+    // Threads puts the link under the text, unless it is in it.
+    const threads = { ...x, id: 'threads' };
+    expect(stillNeeds(threads, draft({ text: 'a'.repeat(10), link: 'https://a.b' }))).toEqual(['3 characters too many']);
+    expect(stillNeeds(threads, draft({ text: 'See https://a.b', link: 'https://a.b' }))).toEqual([]);
+    // The format: several pictures are a carousel where there is one.
+    expect(stillNeeds(instagram, draft({ media: jpg(3) }))).toEqual([]);
+    expect(stillNeeds(instagram, draft({ media: jpg(4) }))).toEqual(['2 to 3 pictures for a carousel']);
+    expect(stillNeeds(instagram, draft({ media: jpg(1), format: 'carousel' }))).toEqual(['2 to 3 pictures for a carousel']);
+    expect(stillNeeds(linkedin, draft({ text: 'Hi', media: [...jpg(1), clip] }))).toEqual(['pictures only in a carousel']);
+    expect(stillNeeds(instagram, draft({ media: jpg(1), format: 'reel' }))).toEqual(['a video for a reel']);
+    expect(stillNeeds(linkedin, draft({ text: 'Hi', format: 'reel' }))).toEqual(['a video for a reel']);
+    expect(stillNeeds(instagram, draft({ media: ['https://x.example/film'], format: 'reel' }))).toEqual([]);
+    expect(stillNeeds(linkedin, draft({ text: 'Hi', format: 'story' }))).toEqual(['a picture or video for a story']);
+    expect(stillNeeds(instagram, draft({ media: jpg(2), format: 'post' }))).toEqual(['only one picture or video']);
+    expect(stillNeeds(x, draft({ media: jpg(2) }))).toEqual([]);
+
+    expect(staysOut(x, draft({ media: jpg(1), comment: 'First' }))).toEqual(['the pictures and videos']);
+    expect(staysOut(linkedin, draft({ media: [clip] }))).toEqual(['the video']);
+    expect(staysOut(linkedin, draft({ media: jpg(1) }))).toEqual([]);
+    expect(staysOut(instagram, draft({ format: 'story', comment: 'First' }))).toEqual(['the first comment']);
+    expect(staysOut({ ...x, comment: false }, draft({ comment: 'First' }))).toEqual(['the first comment']);
+    expect(mediaOf(' a ', 'b\n\na\n c')).toEqual(['a', 'b', 'c']);
   });
 
   it('finds the next time of a weekday on the organization\'s clock', () => {

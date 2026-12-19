@@ -35,6 +35,7 @@ export function Preview({ campaign: c, variant: v }: Readonly<{ campaign: Campai
           {c.form.askName && <Box sx={field}>Your name</Box>}
           <Box sx={field}>Your email</Box>
           {c.form.askPhone && <Box sx={field}>Your phone</Box>}
+          {c.form.askMessage && <Box sx={field}>Your message</Box>}
           <Typography component="p" sx={{ fontSize: 13, mt: 1 }}>☐ {c.form.consent}</Typography>
         </>
       )}

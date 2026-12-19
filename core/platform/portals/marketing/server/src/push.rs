@@ -11,9 +11,9 @@ use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::{Json, Router, routing::post};
 use futures::TryStreamExt;
-use mongodb::bson::{Bson, Document, doc};
+use mongodb::bson::{Bson, doc};
 use portal_engine::error::ApiResult;
-use portal_engine::events::{Envelope, OUTBOX};
+use portal_engine::events::Envelope;
 use portal_engine::http::AppState;
 use portal_engine::records::{RecordView, Records};
 use serde::Deserialize;
@@ -217,20 +217,9 @@ pub async fn on_snapshot(records: &Records, ev: &Envelope) -> ApiResult<()> {
         .await?;
     while let Some(d) = all.try_next().await? {
         let r = RecordView::from_doc(&d);
-        let again = Envelope::new(
-            "marketing.push-devices.updated",
-            "marketing",
-            d.get_str("orgId").unwrap_or_default(),
-            ACTOR,
-            0,
-            json!({ "id": r.id, "title": r.values.get("title"), "values": r.values, "changed": [], "source": r.source }),
-        );
-        records
-            .db
-            .collection::<Document>(OUTBOX)
-            .insert_one(again.outbox_doc())
-            .await?;
+        let org = d.get_str("orgId").unwrap_or_default();
+        let data = json!({ "id": r.id, "title": r.values.get("title"), "values": r.values, "changed": [], "source": r.source });
+        crate::common::tell(records, org, "marketing.push-devices.updated", ACTOR, data).await?;
     }
-    records.outbox_ready.notify_one();
     Ok(())
 }

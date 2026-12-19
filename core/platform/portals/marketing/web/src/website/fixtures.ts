@@ -17,6 +17,6 @@ export const webDetail = (campaign = web(), more: Partial<Detail> = {}): Detail 
 });
 
 export const webLead = (more: Partial<Lead> = {}): Lead => ({
-  id: 'l1', createdAt: '2026-12-18T10:00:00Z', updatedAt: '2026-12-18T10:00:00Z', campaign: 'w1', campaignName: 'Summer sale', name: 'Asha', email: 'asha@example.com', phone: '',
+  id: 'l1', createdAt: '2026-12-18T10:00:00Z', updatedAt: '2026-12-18T10:00:00Z', campaign: 'w1', campaignName: 'Summer sale', name: 'Asha', email: 'asha@example.com', phone: '', message: 'Do you cater?',
   page: '/shop', consent: 'Send me offers', handled: false, times: 1, ...more,
 });

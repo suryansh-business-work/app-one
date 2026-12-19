@@ -7,6 +7,7 @@ const COLUMNS: DataColumn<Lead>[] = [
   { field: 'email', header: 'Email', hideable: false },
   { field: 'name', header: 'Name' },
   { field: 'phone', header: 'Phone' },
+  { field: 'message', header: 'Message' },
   { field: 'campaignName', header: 'Campaign' },
   { field: 'page', header: 'Page' },
   { field: 'times', header: 'Times sent', type: 'number', align: 'right', hidden: true },

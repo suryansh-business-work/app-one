@@ -4,7 +4,7 @@ import { orgApi, request } from '@dashapp/platform-ui';
 export type Variant = {
   id: string; weight: number; title: string; text: string; buttonLabel: string; buttonLink: string; image: string; background: string; color: string;
 };
-export type LeadForm = { on: boolean; askName: boolean; askPhone: boolean; consent: string; thanks: string };
+export type LeadForm = { on: boolean; askName: boolean; askPhone: boolean; askMessage: boolean; consent: string; thanks: string };
 export type CampaignInput = {
   name: string; kind: string; startsAt: string; endsAt: string; yearly: boolean; pages: string[]; exceptPages: string[]; device: string;
   trigger: string; triggerValue: number; againHours: number; priority: number; variants: Variant[]; form: LeadForm; accent: string; winner: string;
@@ -20,7 +20,7 @@ export type Detail = {
   pages: Array<Figures & { page: string }>; versions: Array<{ id: string; by: string; at: string; name: string }>;
 };
 export type Lead = {
-  id: string; createdAt: string; updatedAt: string; campaign: string; campaignName: string; name: string; email: string; phone: string; page: string;
+  id: string; createdAt: string; updatedAt: string; campaign: string; campaignName: string; name: string; email: string; phone: string; message: string; page: string;
   consent: string; handled: boolean; times: number;
 };
 export type Safety = { off: boolean; reason: string; maxPerVisit: number };
@@ -51,6 +51,6 @@ export const newVariant = (): Variant => ({ id: '', weight: 50, title: '', text:
 export const newCampaign = (kind: string): CampaignInput => ({
   name: '', kind, startsAt: '', endsAt: '', yearly: kind === 'look', pages: [], exceptPages: [], device: 'any', trigger: 'load', triggerValue: 0,
   againHours: 168, priority: 50, variants: [newVariant()],
-  form: { on: false, askName: true, askPhone: false, consent: 'Send me news and offers by email. I can stop it any time.', thanks: 'Thank you. We will be in touch.' },
+  form: { on: false, askName: true, askPhone: false, askMessage: false, consent: 'Send me news and offers by email. I can stop it any time.', thanks: 'Thank you. We will be in touch.' },
   accent: kind === 'look' ? '#b3261e' : '', winner: '',
 });

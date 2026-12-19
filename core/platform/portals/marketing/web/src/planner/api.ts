@@ -19,8 +19,13 @@ export type PlannerSettings = {
   voice: string;
   version: number;
 };
-/** What one network takes: `media` is "any", "video" or "" (none needed). */
-export type NetworkRule = { id: string; name: string; max: number; media: string; text: boolean };
+/**
+ * What one network takes: `media` is "any", "video" or "" (none needed); `most` pictures in a carousel, pictures only or not;
+ * `drops` is what it leaves out when published from here ("all" pictures and videos, "video" or "").
+ */
+export type NetworkRule = {
+  id: string; name: string; max: number; media: string; text: boolean; formats: string[]; most: number; pictures: boolean; drops: string; comment: boolean; removable: boolean;
+};
 export type Account = { id: string; name: string | null; network: string; status: string | null };
 export type Planner = {
   goals: Array<{ network: string; goal: number; published: number; planned: number }>;
@@ -49,6 +54,9 @@ export type Compose = {
   captions: Record<string, string>;
   targets: Target[];
   media_url: string;
+  media_urls: string[];
+  formats: Record<string, string>;
+  first_comment: string;
   link: string;
   campaign: string;
   labels: string[];
@@ -64,6 +72,8 @@ export type Kept<T> = { report: T; by: string; at: string; stale: boolean };
 export type PostDetail = {
   post: PortalRecord;
   problems: Record<string, string>;
+  /** What the network leaves out of it. */
+  note?: string | null;
   facts: { comparedWith: number; weekday: number | null; hour: number | null; characters: number; hashtags: number; figures: Array<{ key: string; value: number | null; average: number | null }> };
   check: Kept<Check> | null;
   analysis: Kept<Analysis> | null;
@@ -71,7 +81,7 @@ export type PostDetail = {
   tasks: PortalRecord[];
 };
 export const postPath = one;
-export type PostAction = 'publish' | 'draft' | 'approval' | 'copy' | 'delete';
+export type PostAction = 'publish' | 'draft' | 'approval' | 'take-down' | 'copy' | 'delete';
 export const actOn = (org: string, id: string, action: PostAction) => post<{ post: PortalRecord }>(`${one(org, id)}/do/${action}`, {});
 export const byHand = (org: string, id: string, body: { assignee: string; due: string; note: string }) => post<unknown>(`${one(org, id)}/by-hand`, body);
 export const markPosted = (org: string, id: string, url: string) => post<unknown>(`${one(org, id)}/posted`, { url });

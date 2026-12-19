@@ -50,17 +50,45 @@ describe('Composer', () => {
     await waitFor(() => expect(done).toHaveBeenCalled());
     expect(api.to(`POST ${API}/planner/posts`)[0]?.body).toEqual({
       title: 'Opening', text: 'We are open from today on\n\n#acme #new', captions: { x: 'Open now' }, targets: [{ network: 'instagram', account: 'a1' }, { network: 'x', account: '' }],
-      media_url: 'https://cdn.example/a.jpg', link: 'https://acme.example', campaign: 'c1', labels: ['launch'], action: 'schedule', at: '2999-01-04T04:00:00.000Z',
+      media_url: 'https://cdn.example/a.jpg', media_urls: [], formats: {}, first_comment: '', link: 'https://acme.example', campaign: 'c1', labels: ['launch'], action: 'schedule', at: '2999-01-04T04:00:00.000Z',
     });
   });
 
+  it('takes a format for each network, several pictures and a first comment', async () => {
+    const api = mockApi(base);
+    const { done } = open({ title: 'Tour', text: 'Look' });
+    await userEvent.click(screen.getByRole('checkbox', { name: 'X' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Instagram: Acme shop' }));
+    expect(screen.queryByLabelText('Format on X')).toBeNull();
+    await userEvent.type(screen.getByLabelText('Image or video address'), 'https://cdn.example/a.mp4');
+    expect(screen.getByText('X takes this without the pictures and videos.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Format on Instagram')).toHaveTextContent('By itself: Post');
+    await userEvent.type(screen.getByLabelText('More images and videos'), 'https://cdn.example/b.jpg{Enter}https://cdn.example/c.jpg');
+    expect(screen.getByLabelText('Format on Instagram')).toHaveTextContent('By itself: Carousel');
+    expect(screen.getAllByRole('link', { name: 'Open picture or video 2' })).toHaveLength(2);
+    await userEvent.type(screen.getByLabelText('First comment'), 'Book now');
+    expect(screen.getAllByText('First comment: Book now')).toHaveLength(2);
+    await choose('Format on Instagram', 'Story');
+    expect(screen.getByText('Before it can go out: only one picture or video.')).toBeInTheDocument();
+    expect(screen.getByText('Instagram takes this without the first comment.')).toBeInTheDocument();
+    await choose('Format on Instagram', 'Carousel');
+    await userEvent.click(button('Create post'));
+    await waitFor(() => expect(done).toHaveBeenCalled());
+    expect(api.to(`POST ${API}/planner/posts`)[0]?.body).toMatchObject({
+      media_url: 'https://cdn.example/a.mp4', media_urls: ['https://cdn.example/b.jpg', 'https://cdn.example/c.jpg'], formats: { instagram: 'carousel' }, first_comment: 'Book now',
+    });
+    await userEvent.click(button('Take them all off'));
+    expect(screen.getByLabelText('More images and videos')).toHaveValue('');
+  });
+
   it('shows what the server found, under its field', async () => {
-    const fields = { title: 'Give it a title', targets: 'Pick one or more networks', labels: 'Too many', at: 'Pick a time', action: 'Pick one', 'x.mediaUrl': 'X needs a picture' };
+    const fields = { title: 'Give it a title', targets: 'Pick one or more networks', labels: 'Too many', at: 'Pick a time', action: 'Pick one', 'x.mediaUrl': 'X needs a picture', 'linkedin.format': 'LinkedIn takes no reel' };
     mockApi({ ...base, [`POST ${API}/planner/posts`]: { status: 422, body: { error: 'Check the fields', fields } } });
     open({}, { ...planner, settings: { ...planner.settings, times: [], hashtagGroups: [] }, best: [] });
     expect(screen.queryByRole('group', { name: 'Times to pick' })).toBeNull();
     expect(screen.queryByRole('group', { name: 'Hashtag groups' })).toBeNull();
     await userEvent.click(screen.getByRole('checkbox', { name: 'X' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'LinkedIn' }));
     await userEvent.click(button('Create post'));
     for (const text of Object.values(fields)) expect(await screen.findByText(text)).toBeInTheDocument();
   });
@@ -153,6 +181,11 @@ describe('Composer', () => {
     await userEvent.click(button('Pick from the media library'));
     await userEvent.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Media library' })).toBeNull());
+    fireEvent.change(screen.getByLabelText('More images and videos'), { target: { value: 'https://cdn.example/a.jpg\n' } });
+    await userEvent.click(button('Add one from the media library'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Use' }));
+    await waitFor(() => expect(screen.getByLabelText('More images and videos')).toHaveValue(`https://cdn.example/a.jpg\n${url}`));
+    expect(await screen.findByRole('img', { name: 'Picture or video 2' })).toHaveAttribute('src', url);
   });
 
   it('shows nothing for a post without a picture', () => {

@@ -1,5 +1,5 @@
 /** One post in full: what it still needs, its figures next to the average, the AI's opinion, approvals and tasks. */
-import { Card, check, DetailDrawer, formatDateTime, FormDialog, KeyValues, PanelSection, ScoreRing, StaffPicker, useApi, useConfirm, usePortal, z, type PortalRecord } from '@dashapp/platform-ui';
+import { Card, check, DetailDrawer, formatDateTime, FormDialog, KeyValues, PanelSection, ScoreRing, StaffPicker, useApi, useConfirm, usePortal, z, type ConfirmOptions, type PortalRecord } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
@@ -16,12 +16,20 @@ import { list, num, str } from '../api.ts';
 import { Loading, networkName, Problem, Status, useRun } from '../common.tsx';
 import { actOn, analysePost, byHand, checkPosts, markPosted, postPath, type Analysis, type Check, type Kept, type Planner, type PostAction, type PostDetail } from './api.ts';
 import { Shown } from './Composer.tsx';
-import { WEEKDAYS } from './rules.ts';
+import { FORMATS, mediaOf, WEEKDAYS } from './rules.ts';
 
 const FIGURES: Record<string, string> = { views: 'Views', likes: 'Likes', comments: 'Comments', shares: 'Shares', engagement: 'Likes, comments and shares' };
 const DONE: Record<PostAction, string> = {
-  publish: 'The post is on its way.', draft: 'The post is a draft again.', approval: 'Sent for approval.', copy: 'Copied as a new draft.', delete: 'Post deleted.',
+  publish: 'The post is on its way.', draft: 'The post is a draft again.', approval: 'Sent for approval.', 'take-down': 'The network was asked to delete the post.', copy: 'Copied as a new draft.', delete: 'Post deleted.',
 };
+
+/** What is asked before something that cannot be taken back. */
+function questionFor(action: PostAction, status: string, network: string): ConfirmOptions | null {
+  if (action === 'publish') return { title: 'Publish this post now?', message: 'Not every network lets you take it back from here.', confirmLabel: 'Publish now' };
+  if (action === 'take-down') return { title: `Delete this post on ${network}?`, message: 'Nobody sees it there any more, with its likes and comments. This cannot be undone.', confirmLabel: 'Delete at the network', destructive: true };
+  if (action === 'delete') return { title: 'Delete this post?', message: status === 'published' ? 'It stays on the network; only this entry goes away.' : undefined, confirmLabel: 'Delete', destructive: true };
+  return null;
+}
 
 type Props = Readonly<{
   id: string;
@@ -52,8 +60,8 @@ export function PostDrawer({ id, planner, onClose, onEdit, onChanged }: Props) {
     changed();
   };
   const act = async (action: PostAction) => {
-    if (action === 'publish' && !(await confirm({ title: 'Publish this post now?', message: 'What is out on a network cannot be taken back from here.', confirmLabel: 'Publish now' }))) return;
-    if (action === 'delete' && !(await confirm({ title: 'Delete this post?', message: status === 'published' ? 'It stays on the network; only this entry goes away.' : undefined, confirmLabel: 'Delete', destructive: true }))) return;
+    const question = questionFor(action, status, networkName(v.network));
+    if (question && !(await confirm(question))) return;
     if (!(await run(() => actOn(org.slug, id, action), DONE[action]))) return;
     if (action === 'delete') onClose();
     else detail.reload();
@@ -61,6 +69,8 @@ export function PostDrawer({ id, planner, onClose, onEdit, onChanged }: Props) {
   };
   const direct = planner.manager || !planner.settings.approvalRequired;
   const open = ['draft', 'scheduled', 'failed'].includes(status);
+  const before = open || ['pending-approval', 'queued'].includes(status);
+  const removable = planner.rules.some((r) => r.id === v.network && r.removable);
   const button = (action: PostAction, label: string, color: 'primary' | 'error' = 'primary') => <Button key={action} color={color} disabled={busy} onClick={() => void act(action)}>{label}</Button>;
 
   return (
@@ -77,18 +87,18 @@ export function PostDrawer({ id, planner, onClose, onEdit, onChanged }: Props) {
             {open && direct && button('publish', status === 'failed' ? 'Try again' : 'Publish now')}
             {['draft', 'failed'].includes(status) && button('approval', 'Send for approval')}
             {['scheduled', 'queued', 'pending-approval'].includes(status) && button('draft', 'Back to draft')}
-            {status !== 'published' && <Button onClick={() => setDialog('hand')}>Publish by hand</Button>}
+            {before && <Button onClick={() => setDialog('hand')}>Publish by hand</Button>}
             {open && <Button onClick={() => setDialog('posted')}>It is out already</Button>}
+            {removable && direct && ['published', 'removing'].includes(status) && button('take-down', status === 'removing' ? 'Ask again to delete it' : 'Delete at the network', 'error')}
             {button('copy', 'Copy')}
-            {status !== 'queued' && button('delete', 'Delete', 'error')}
+            {!['queued', 'removing'].includes(status) && button('delete', 'Delete', 'error')}
           </>
         )}
       >
         {!d && (detail.error ? <Problem error={detail.error} retry={detail.reload} /> : <Loading />)}
         {d && (
           <Stack spacing={2}>
-            {str(v.error) && <Alert severity="error">{str(v.error)}</Alert>}
-            {status !== 'published' && Object.keys(d.problems).length > 0 && <Alert severity="warning">Before it can go out: {Object.values(d.problems).join('. ')}.</Alert>}
+            <Notes detail={d} before={before} />
             <Written values={v} />
             <Figures detail={d} />
             <Quality
@@ -112,16 +122,30 @@ export function PostDrawer({ id, planner, onClose, onEdit, onChanged }: Props) {
   );
 }
 
+/** What somebody has to know first: what went wrong, what is missing and what the network leaves out. */
+function Notes({ detail: { post: { values: v }, problems, note }, before }: Readonly<{ detail: PostDetail; before: boolean }>) {
+  const missing = Object.values(problems);
+  return (
+    <>
+      {str(v.error) && <Alert severity={v.status === 'published' ? 'warning' : 'error'}>{str(v.error)}</Alert>}
+      {before && missing.length > 0 && <Alert severity="warning">Before it can go out: {missing.join('. ')}.</Alert>}
+      {before && note && <Alert severity="info">{note}.</Alert>}
+      {v.status === 'removing' && <Alert severity="info">The network is asked to delete it. Open the post again in a moment to see the answer.</Alert>}
+    </>
+  );
+}
+
 function Written({ values: v }: Readonly<{ values: PortalRecord['values'] }>) {
   const at = (k: string) => (str(v[k]) ? formatDateTime(str(v[k])) : null);
   const labels = list(v.labels);
+  const media = mediaOf(str(v.mediaUrl), str(v.mediaUrls));
   return (
     <Stack spacing={1.5}>
       <div><Status value={v.status} /></div>
-      <Shown address={str(v.mediaUrl)} />
+      {media.map((m, n) => <Shown key={m} address={m} name={media.length > 1 ? `Picture or video ${n + 1}` : undefined} />)}
       <Typography variant="body1" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{str(v.text) || 'No text.'}</Typography>
       {labels.length > 0 && <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap' }}>{labels.map((l) => <Chip key={l} label={l} />)}</Stack>}
-      <KeyValues items={[['Planned for', at('scheduledAt')], ['Published', at('publishedAt')], ['Link in the post', str(v.link) || null]]} />
+      <KeyValues items={[['Format', FORMATS[str(v.format)] ?? null], ['First comment', str(v.firstComment) || null], ['Planned for', at('scheduledAt')], ['Published', at('publishedAt')], ['Link in the post', str(v.link) || null]]} />
       {str(v.postUrl) && <div><Button href={str(v.postUrl)} target="_blank" rel="noreferrer">Open it on the network</Button></div>}
     </Stack>
   );
