@@ -108,7 +108,7 @@ function JobList() {
                 />
                 <Stack direction="row" spacing={1}>
                   <Button variant="outlined" color="inherit" disabled={j.running} aria-label={`Run now: ${j.title}`} onClick={() => void run(j)}>Run now</Button>
-                  <Button color="inherit" aria-label={`Runs: ${j.title}`} onClick={() => setOpen(j)}>See runs</Button>
+                  <Button color="inherit" aria-label={`See runs: ${j.title}`} onClick={() => setOpen(j)}>See runs</Button>
                 </Stack>
               </Stack>
             </Card>
@@ -160,7 +160,7 @@ function AllStorage() {
     { field: 'countedAt', header: 'Counted', value: (o) => o.countedAt ?? '', render: (o) => when(o.countedAt) },
     {
       field: 'do', header: '', sortable: false, filterable: false, hideable: false, exportable: false,
-      render: (o) => <Button size="small" color="inherit" aria-label={`Set the limit of ${o.name}`} onClick={() => setOpen(o)}>Set limit</Button>,
+      render: (o) => <Button size="small" color="inherit" aria-label={`Set limit of ${o.name}`} onClick={() => setOpen(o)}>Set limit</Button>,
     },
   ], []);
   return (

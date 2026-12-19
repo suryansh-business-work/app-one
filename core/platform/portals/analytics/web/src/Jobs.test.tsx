@@ -48,7 +48,7 @@ describe('Jobs', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Refresh' }));
     await waitFor(() => expect(api.to(`GET ${API}/jobs`)).toHaveLength(4));
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Runs: Delete old data' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'See runs: Delete old data' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'Runs: Delete old data' }));
     expect(await dialog.findByText(/^took /)).toBeInTheDocument();
     expect(dialog.getByText('Running')).toBeInTheDocument();
@@ -56,7 +56,7 @@ describe('Jobs', () => {
     await waitFor(() => expect(api.to(RUNS).at(-1)!.query.get('page')).toBe('2'));
     await userEvent.click(dialog.getByRole('button', { name: 'Close' }));
     await gone();
-    await userEvent.click(screen.getByRole('button', { name: 'Runs: Send notices' }));
+    await userEvent.click(screen.getByRole('button', { name: 'See runs: Send notices' }));
     expect(await screen.findByText('It has not run yet.')).toBeInTheDocument();
   });
 
@@ -75,7 +75,7 @@ describe('Jobs', () => {
     }
 
     const open = async (name: string) => {
-      await userEvent.click(await screen.findByRole('button', { name: `Set the limit of ${name}` }));
+      await userEvent.click(await screen.findByRole('button', { name: `Set limit of ${name}` }));
       const dialog = within(await screen.findByRole('dialog', { name: `Storage limit of ${name}` }));
       const write = async (field: string, text: string) => {
         await userEvent.clear(dialog.getByRole('textbox', { name: field }));

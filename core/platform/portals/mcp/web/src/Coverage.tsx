@@ -1,6 +1,7 @@
 /** Coverage: what AI apps can do in each portal, and which tools or portals still fall short. For owners and admins. */
 import { Card, Empty, formatDateTime, Loading, numberText, Problem, ScrollBox, SectionHeader, Stat, StatusChip, t, useApi, usePortal } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
@@ -25,7 +26,8 @@ export function Coverage({ title }: Readonly<{ title: string }>) {
   const unclear = portals.flatMap((p) => p.unclear.map((u) => ({ ...u, place: p.name, key: `${p.id}.${u.tool}` })));
   return (
     <Stack spacing={2}>
-      <SectionHeader title={title} description={t('What AI apps can do in each portal, next to the tools every portal has, and where something is missing.')} />
+      <SectionHeader title={title} description={t('What AI apps can do in each portal, next to the tools every portal has, and where something is missing.')}
+        actions={<Button variant="outlined" color="inherit" onClick={reload}>{t('Look again')}</Button>} />
       {error ? <Problem error={error} retry={reload} /> : !data ? <Loading /> : (
         <>
           <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))' }}>

@@ -57,7 +57,7 @@ impl Pack {
     }
 }
 
-/// The parcels of an order, in the order of its lines.
+/// The parcels of an order, in the order of its lines. An order without products has one too, with nothing in it.
 pub fn packs(d: &Detail) -> Vec<Pack> {
     let mut at: HashMap<&str, usize> = HashMap::new();
     let mut out: Vec<Pack> = Vec::new();
@@ -71,6 +71,12 @@ pub fn packs(d: &Detail) -> Vec<Pack> {
             });
         }
         out[i].lines.push(l.clone());
+    }
+    if out.is_empty() {
+        out.push(Pack {
+            n: first(),
+            ..Pack::default()
+        });
     }
     let of = out.len();
     for p in &mut out {
@@ -131,6 +137,15 @@ mod tests {
             ("o1".into(), "o1:2".into())
         );
         assert!(pack(&d, 4).is_err() && pack(&d, 0).is_err());
+    }
+
+    #[test]
+    fn an_order_without_products_has_one_parcel() {
+        let d = order(&[]);
+        let all = packs(&d);
+        assert_eq!((all.len(), all[0].n, all[0].of), (1, 1, 1));
+        assert!(all[0].lines.is_empty() && pack(&d, 1).is_ok());
+        assert_eq!(share(&d, 1, 70), 70);
     }
 
     #[test]

@@ -72,11 +72,10 @@ test('coverage names the portals and tools that fall short', async () => {
   expect(screen.getByText('2 / 4')).toBeInTheDocument();
   expect(screen.getByText('Not explained: id, to')).toBeInTheDocument();
   expect(screen.getByText('It does not say what it does.')).toBeInTheDocument();
-  page.unmount();
   api.set(COVERAGE, { common: 20, portals: [portals[3]] });
-  const second = show(<Coverage title="Coverage" />);
+  await click('Look again');
   expect(await screen.findByText('Every tool says what it does and what it needs.')).toBeInTheDocument();
-  second.unmount();
+  page.unmount();
   api.set(COVERAGE, { status: 403, body: { error: 'Only owners and admins of Acme Corp see this.' } });
   show(<Coverage title="Coverage" />, 'member');
   expect(await screen.findByText('Only owners and admins of Acme Corp see this.')).toBeInTheDocument();
