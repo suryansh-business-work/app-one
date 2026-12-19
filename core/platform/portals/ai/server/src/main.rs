@@ -5,6 +5,7 @@
 //! reviews and public pages of prompts, the flow checks and test runs, and filing upload verdicts.
 
 mod allowances;
+mod assistant;
 mod automation;
 mod calls;
 mod desk;
@@ -18,6 +19,7 @@ mod prompts;
 mod reports;
 mod reviews;
 mod routes;
+mod runs;
 mod stats;
 #[cfg(test)]
 mod tests;
@@ -47,7 +49,9 @@ impl Extension for Ai {
             calls::ensure_indexes(records).await.map_err(fail)?;
             intake::ensure_indexes(records).await.map_err(fail)?;
             library::ensure_indexes(records).await.map_err(fail)?;
-            versions::ensure_indexes(records).await.map_err(fail)
+            versions::ensure_indexes(records).await.map_err(fail)?;
+            assistant::ensure_indexes(records).await.map_err(fail)?;
+            runs::ensure_indexes(records).await.map_err(fail)
         })
     }
 
@@ -72,7 +76,7 @@ impl Extension for Ai {
     }
 
     fn routes(self: Arc<Self>) -> axum::Router<AppState> {
-        routes::router()
+        routes::router().merge(assistant::routes::router())
     }
 
     fn mcp_tools(self: Arc<Self>) -> Vec<McpTool> {
@@ -81,11 +85,17 @@ impl Extension for Ai {
 
     fn schedules(self: Arc<Self>) -> Vec<Schedule> {
         let day = Duration::from_secs(24 * 3600);
-        vec![Schedule::every("ai.tidy-calls", day, calls::tidy)]
+        vec![
+            Schedule::every("ai.tidy-calls", day, calls::tidy),
+            Schedule::every("ai.flow-runs", Duration::from_secs(60), runs::resume),
+        ]
     }
 
     fn ai_prompts(&self) -> Vec<PromptDef> {
-        reviews::ai_prompts()
+        let mut all = reviews::ai_prompts();
+        all.extend(assistant::turn::ai_prompts());
+        all.extend(runs::ai_prompts());
+        all
     }
 
     fn public_pages(self: Arc<Self>) -> Vec<PublicPage> {

@@ -1,7 +1,6 @@
 //! One person's usage, the emails about requests, and the portal's MCP tools.
 
 use super::*;
-use portal_engine::events::Envelope;
 
 const WHY: &str = "Customer backlog this week";
 
@@ -152,16 +151,7 @@ async fn mcp_tools_follow_the_rules_of_the_person() {
         v
     };
 
-    let everyone = json!({ "keys": [], "connections": [], "settings": [{ "org": ORG, "who": "everyone", "version": 1 }] });
-    w.h.send(Envelope::new(
-        "mcp.access.snapshot",
-        "mcp",
-        "platform",
-        "system",
-        0,
-        everyone,
-    ))
-    .await;
+    w.opens_mcp().await;
     let mut dev = w.h.mcp_as(ORG, "dev@acme.com", true).await;
     for (tool, args, at, want) in [
         ("get_ai_overview", json!({}), "/totals/calls", json!(1)),

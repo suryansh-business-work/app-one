@@ -24,7 +24,7 @@ type Answer = ApiResult<Json<Value>>;
 type Made = ApiResult<(StatusCode, Json<Value>)>;
 
 pub fn router() -> Router<AppState> {
-    let routes: [(&str, MethodRouter<AppState>); 39] = [
+    let routes: [(&str, MethodRouter<AppState>); 41] = [
         ("overview", get(overview)),
         ("features/dashboard", get(features_dashboard)),
         ("features/{id}", get(feature_detail)),
@@ -61,6 +61,8 @@ pub fn router() -> Router<AppState> {
         ("flows/{id}/graph", post(flow_graph)),
         ("flows/{id}/status", post(flow_status)),
         ("flows/{id}/test", post(flow_test)),
+        ("flows/{id}/run", post(flow_run)),
+        ("runs/{id}/cancel", post(run_cancel)),
         ("monitoring/settings", get(monitoring_get)),
         ("monitoring/settings", put(monitoring_put)),
         ("checks/{id}/verdict", post(check_verdict)),
@@ -259,6 +261,14 @@ struct StatusInput {
 
 async fn flow_status(d: Desk, Json(input): Json<StatusInput>) -> Answer {
     Ok(Json(d.set_flow_status(&input.status).await?.json()))
+}
+
+async fn flow_run(d: Desk, Json(input): Json<TestInput>) -> Made {
+    made(d.run_flow(&input).await?.json())
+}
+
+async fn run_cancel(d: Desk) -> Answer {
+    Ok(Json(d.cancel_run().await?.json()))
 }
 
 async fn flow_test(d: Desk, Json(input): Json<TestInput>) -> Made {

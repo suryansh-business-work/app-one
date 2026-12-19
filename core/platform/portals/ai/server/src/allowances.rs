@@ -121,18 +121,18 @@ const USED_UP: &str = "used-up";
 const REQUEST: &str = "request";
 const DECISION: &str = "decision";
 
-struct Mail<'a> {
-    about: &'a str,
-    recipient: &'a str,
-    scope: &'a str,
-    target: &'a str,
-    period: &'a str,
-    subject: &'a str,
-    body: &'a str,
+pub struct Mail<'a> {
+    pub about: &'a str,
+    pub recipient: &'a str,
+    pub scope: &'a str,
+    pub target: &'a str,
+    pub period: &'a str,
+    pub subject: &'a str,
+    pub body: &'a str,
 }
 
 /// Queues one email (`limit-alerts`, sent by the Communications portal).
-async fn queue(records: &Records, org: &str, actor: &str, mail: Mail<'_>) -> ApiResult<()> {
+pub async fn queue(records: &Records, org: &str, actor: &str, mail: Mail<'_>) -> ApiResult<()> {
     let values = obj(json!({
         "about": mail.about, "recipient": mail.recipient, "scope": mail.scope, "target": mail.target,
         "period": mail.period, "subject": mail.subject, "body": mail.body, "status": "queued",
@@ -190,7 +190,7 @@ pub async fn warn_when_used_up(records: &Records, org: &str, call: &CallInput) -
 }
 
 /// Who hears about a new request: the addresses in the settings, else the owners and admins.
-async fn admins(records: &Records, org: &str, settings: &Settings) -> ApiResult<Vec<String>> {
+pub async fn admins(records: &Records, org: &str, settings: &Settings) -> ApiResult<Vec<String>> {
     if !settings.email_admins {
         return Ok(Vec::new());
     }

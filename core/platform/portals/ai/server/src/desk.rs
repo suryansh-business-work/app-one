@@ -31,6 +31,10 @@ pub struct Desk {
     pub manages: bool,
     /// The `{id}` of the address, when it has one.
     pub id: String,
+    /// The organization as people read it.
+    pub org_name: String,
+    /// The portals this person may open there; none for the operator.
+    pub portals: Vec<String>,
 }
 
 /// Any member of the organization; a bare [`Desk`] in a handler is for owners and admins only.
@@ -52,6 +56,8 @@ impl FromRequestParts<AppState> for Member {
             platform: user.admin,
             email: user.email.to_lowercase(),
             id: params.get("id").cloned().unwrap_or_default(),
+            org_name: access.name,
+            portals: access.portals,
         }))
     }
 }
@@ -97,6 +103,22 @@ impl Desk {
             platform: person.is_none_or(|p| p.user.admin),
             manages: person.is_none_or(|p| p.manages()),
             id: String::new(),
+            org_name: person.map_or_else(|| call.org.clone(), |p| p.access.name.clone()),
+            portals: person.map_or_else(Vec::new, |p| p.access.portals.clone()),
+        }
+    }
+
+    /// The desk of work that goes on without a request, for somebody who started it: `[org, email, org name, id]`.
+    pub fn background(records: &Records, [org, email, org_name, id]: [&str; 4]) -> Self {
+        Self {
+            records: records.clone(),
+            org: org.to_owned(),
+            email: email.to_owned(),
+            platform: false,
+            manages: true,
+            id: id.to_owned(),
+            org_name: org_name.to_owned(),
+            portals: Vec::new(),
         }
     }
 

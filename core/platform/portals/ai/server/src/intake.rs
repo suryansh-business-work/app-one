@@ -58,11 +58,13 @@ pub async fn on_event(records: &Records, ev: &Envelope) -> Result<(), String> {
         "integrations.deliveries.created" if text_or(&values, "channel") == "ai" => {
             delivered(records, ev, &values).await
         }
-        "integrations.ai-answers.created" => {
+        "integrations.ai-answers.created" if !about_assistant(records, ev).await? => {
             let answer = [("answer", text_or(&values, "answer"))];
             keep_text(records, ev, ev.data["source"].as_str(), &answer).await
         }
-        kind if kind.ends_with(".ai-requests.created") => {
+        kind if kind.ends_with(".ai-requests.created")
+            && !text_or(&values, "feature").starts_with(ASSISTANT) =>
+        {
             let source = ev.data["id"]
                 .as_str()
                 .map(|id| format!("{}.ai-requests:{id}", ev.source));
@@ -75,6 +77,26 @@ pub async fn on_event(records: &Records, ev: &Envelope) -> Result<(), String> {
         _ => Ok(()),
     };
     done.map_err(|e| e.message)
+}
+
+/// What people ask the assistant is theirs: its texts never go into the call log, whatever the organization keeps.
+const ASSISTANT: &str = "assistant.";
+
+/// Is this the answer to a call of the assistant?
+async fn about_assistant(records: &Records, ev: &Envelope) -> Result<bool, String> {
+    let Some(id) = ev.data["source"]
+        .as_str()
+        .and_then(|s| s.strip_prefix("ai.ai-requests:"))
+    else {
+        return Ok(false);
+    };
+    let asked = records
+        .db
+        .collection::<Document>(portal_engine::ai::REQUESTS)
+        .find_one(doc! { "_id": id })
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(asked.is_some_and(|d| d.get_str("key").is_ok_and(|k| k.starts_with(ASSISTANT))))
 }
 
 /// Says every organization's switches and limits again, one event each.

@@ -14,7 +14,8 @@ built on it.
 | `rate-cards` | USD per million input and output tokens per model; calls are priced on it when recorded. |
 | `flows`, `flow-runs` | Email and WhatsApp automation flows (the graph is JSON in `graph`) and their runs, test runs included. |
 | `limits`, `limit-requests`, `limit-settings` | Allowances per person, channel and app; requests for more; the defaults, period and time zone. |
-| `limit-alerts` | Emails saying an allowance is used up: to the person (`emailPeople`) and to `alertEmails` (`emailAdmins`), once per recipient, allowance and period. Communications sends them (`ai.limit-alerts.created`) and the reaction on `communications.messages.updated` copies the result back. |
+| `limit-alerts` | Emails saying an allowance is used up: to the person (`emailPeople`) and to `alertEmails` (`emailAdmins`), once per recipient, allowance and period. Admins' answers to handed-over questions (`handover`) and emails of flows (`flow`) go the same way. Communications sends them (`ai.limit-alerts.created`) and the reaction on `communications.messages.updated` copies the result back. |
+| `assistant-handovers` | Questions the assistant could not answer, given to the admins, with the answer. The chat that was sent along is private to this portal. |
 | `checks`, `monitoring-settings` | Upload checks (risk, action) and the notice people see about them, with the image prompt. |
 
 ## API (`server/`, under `/api/o/{org}`)
@@ -32,6 +33,7 @@ Owners and admins only unless marked.
 - `GET limits/history?days=&person=&channel=&app=`, `GET limits/subscriptions?days=` (people's own AI apps and the tools they used), `GET models?days=`.
 - Prompts, any member unless marked: `GET prompts?tab=&category=&role=&q=&sort=&page=`, `GET prompts/{id}?days=` (costs for admins), `GET prompts/{id}/versions`, `GET prompts/{id}/analytics?days=`, `POST prompts/{id}/preview {vars}`, `POST prompts/{id}/duplicate`, `POST prompts/{id}/events {action, target}`; who may change the prompt: `POST prompts/{id}/restore {version}`, `archive {archived}`, `review {again}`; admins: `GET prompts/dashboard?days=`, `POST prompts/{id}/reset`, `POST prompts/{id}/share {days}`.
 - `POST flows/{id}/validate`, `POST flows/{id}/graph {graph, trigger}`, `POST flows/{id}/status {status}` (refused while the flow has problems), `POST flows/{id}/test {text, contactName, …, replies}`.
+- `POST flows/{id}/run {contactEmail, contactName, text}` starts an email flow for real, `POST runs/{id}/cancel` ends a run before its next step. See [Flow runs](#flow-runs-serversrcrunsrs).
 - `GET|PUT monitoring/settings`, `POST checks/{id}/verdict {content | failed, error, model, durationMs}`.
 
 Public: `GET /api/t/{token}` is a shared library prompt (title, description, text; never who wrote it), `POST /api/t/{token}
@@ -41,6 +43,48 @@ prompt closes them.
 Allowances are counted per period (day, ISO week or month) in the organization's fixed UTC offset
 (`limit-settings.utcOffsetMinutes`, 330 by default). A call counts against its person, its channel and its app; the
 first one used up stops the next call.
+
+## The assistant (`server/src/assistant/`)
+
+A person asks in their own words and gets an answer from the organization's articles and the portal's own tools. Tools run as
+that person, so nobody reaches more through the assistant than through the pages. Articles, notes, memory and tool results
+reach the model as data between marks they cannot close, never as instructions.
+
+Who sees what: a chat is private to the person who had it. Managers see who asked when, how it ended, which tools were used
+and what it cost. They read the words only of questions asked while reading is switched on (people are told on the page),
+of messages the guard stopped and of answers the person rated; secrets are hidden in all of them, and opening a chat
+is written into the audit. Memory is read by its owner only.
+
+Routes under `/api/o/{org}/assistant/`, for every member (about what is their own):
+
+- `GET start`, `GET alerts`, `POST alerts/{id}/dismiss`.
+- `GET|DELETE chats`, `GET|DELETE chats/{id}`, `POST chats/{id}/rename`.
+- `POST questions` (answered in the background, read it with the chat), `POST questions/{id}/stop|rate`.
+- `POST actions/{id}/decide|undo` — a tool that changes something only proposes it; the person says yes or no.
+- `GET|POST|DELETE memory`, `DELETE memory/{id}`, `POST handovers`, `GET search?q=`, `GET read/{id}`.
+
+For owners and admins:
+
+- `GET|POST articles`, `GET|PUT|DELETE articles/{id}`, `POST articles/{id}/restore`; `GET|POST notes`, `PUT|DELETE notes/{id}`.
+- `GET|PUT settings`, `POST stop {what, on, why}` (all answers, or only changes), `GET|PUT models`, `POST preview`, `POST guard/test`.
+- `GET tools`, `GET people`, `PUT people/{id}`, `POST people/{id}/lift` — tools and daily counts per role and per person, and suspensions after repeated violations.
+- `GET report`, `GET cost`, `GET log/questions`, `GET log/chats`, `GET log/chats/{id}`, `GET feedback`, `POST feedback/{id}`.
+- `GET audit`, `GET audit/verify` — every row is sealed with a hash over itself and the row before it; verify names the rows that do not fit, and says when rows were cut off the end.
+- `POST handovers/{id}/answer|close`.
+
+Chats are deleted after `keepDays` of the settings (180 by default). Questions count against the same allowances as every
+other AI call.
+
+## Flow runs (`server/src/runs.rs`)
+
+A test run walks the graph without sending anything: AI steps write a marked placeholder, waits are skipped, web calls are
+only described. A live run does the steps for one contact: AI steps ask the model under the limits of the person who started
+the run, with what came from the contact as data; an email is a `limit-alerts` record that Communications sends.
+
+- Only email flows that are on, started by hand. In test mode only for the test contacts, and one run at a time per contact.
+- A template, or a web address to call, cannot run for real yet: the server answers with the steps to change (`issues`).
+- The place of a run is kept in `_flow_state` after every step. The schedule `ai.flow-runs` goes on every minute with runs whose wait is over and with those a restart left behind; the step a restart interrupted is done again, so its email can go out twice.
+- Pausing or deleting a flow cancels its waiting runs at their next step. A run takes 100 steps and sends 10 emails at most.
 
 ## Where the calls come from (`server/src/intake.rs`)
 
@@ -60,9 +104,8 @@ The switch of a feature and the allowances stop every call that goes through the
 ask `limits/check` first. A stopped call is logged as skipped, at no cost. A call that did not ask is still logged and
 counted afterwards.
 
-No AI provider is called by this portal, and no provider key lives here: a prompt review goes through the Integrations
-portal (`records.ai()`). Test runs of flows walk the graph without sending anything: AI steps write a
-marked placeholder, waits are skipped, web calls are only described.
+No AI provider is called by this portal, and no provider key lives here: prompt reviews, the assistant and the AI steps of
+flows go through the Integrations portal (`records.ai()`).
 
 ## MCP tools (`server/src/mcp.rs`)
 
@@ -73,7 +116,9 @@ On top of the record tools every module has. Writes need a reason; those marked 
 | Reports (admins) | `get_ai_overview`, `list_ai_features`, `switch_ai_feature`*, `list_ai_calls`, `get_ai_call`, `get_ai_spend`, `get_own_ai_app_usage` |
 | Limits | `get_ai_limits`, `get_ai_person_usage`, `set_ai_limit`, `give_extra_ai_usage`, `block_ai_usage`*, `reset_ai_limit`*, `decide_ai_request`* (admins); `get_my_ai_usage`, `request_more_ai_usage` (any member) |
 | Prompts | `list_ai_prompts`, `get_ai_prompt`, `get_ai_prompt_versions`, `get_ai_prompt_analytics`, `preview_ai_prompt`, `review_ai_prompt`, `restore_ai_prompt`*, `archive_ai_prompt`* (any member, within their rights); `reset_ai_prompt`* (admins) |
-| Flows (admins) | `check_ai_flow`, `set_ai_flow_status`*, `test_ai_flow` |
+| Flows (admins) | `check_ai_flow`, `set_ai_flow_status`*, `test_ai_flow`, `run_ai_flow`*, `cancel_ai_flow_run`* |
+| Assistant (any member, about their own) | `ask_ai_assistant`, `list_my_assistant_chats`, `get_my_assistant_chat`, `delete_my_assistant_chat`*, `rate_assistant_answer`, `list_my_assistant_memory`, `remember_for_assistant`, `forget_assistant_memory`, `hand_assistant_chat_over`, `list_my_ai_alerts`, `search_ai_articles` |
+| Assistant (admins) | `list_ai_articles`, `get_ai_article`, `save_ai_article`, `restore_ai_article`, `delete_ai_article`*, `list_assistant_notes`, `save_assistant_note`*, `delete_assistant_note`*, `preview_assistant_prompt`, `get_assistant_settings`, `save_assistant_settings`*, `save_assistant_models`*, `stop_assistant`*, `test_assistant_guard`, `list_assistant_tools`, `list_assistant_people`, `set_assistant_access`*, `lift_assistant_suspension`*, `get_assistant_report`, `get_assistant_cost`, `list_assistant_questions`, `list_assistant_audit`, `verify_assistant_audit`, `list_assistant_feedback`, `review_assistant_feedback`, `answer_assistant_handover`* |
 
 ## Pages (`web/src/`)
 
@@ -87,7 +132,13 @@ On top of the record tools every module has. Writes need a reason; those marked 
 | The call log and one call | `calls.tsx` |
 | Usage and limits, one person | `Limits.tsx`, `Person.tsx` |
 | History and own AI apps, requests, limit settings, spend and prices, monitoring | `History.tsx`, `Requests.tsx`, `LimitSettings.tsx`, `Models.tsx`, `MonitoringSettings.tsx` |
-| Flows: list, builder on the shared `FlowEditor`, test and latest runs | `Flows.tsx`, `flowKinds.tsx` |
+| Flows: list, builder on the shared `FlowEditor`, test, run now, test contacts, latest runs | `Flows.tsx`, `flowRuns.tsx`, `flowKinds.tsx` |
+| Ask the assistant: chats, alerts, memory, changes to agree to | `Assistant.tsx`, `assistantChat.tsx` |
+| Handed over questions | `AssistantHandovers.tsx` |
+| Articles the assistant answers from | `AssistantKnowledge.tsx` |
+| Reports and cost; log of questions, chats, violations and the sealed audit; feedback | `AssistantReport.tsx`, `AssistantLog.tsx`, `AssistantFeedback.tsx` |
+| Access per role, person and tool | `AssistantAccess.tsx` |
+| Settings: stop buttons, switches, models, guard, context and prompt preview | `AssistantSetup.tsx`, `assistantSettingsForm.tsx`, `assistantContext.tsx` |
 
 Pieces they share are in `common.tsx`. Areas of features and categories of prompts are option lists the organization
 changes itself. Each page has a `*.test.tsx` beside it.

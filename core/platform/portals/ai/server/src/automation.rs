@@ -24,7 +24,7 @@ fn issues_of(flow: &RecordView, graph: &Graph) -> Vec<flows::Issue> {
     flows::validate(&channel_of(flow), &text_or(&flow.values, "trigger"), graph)
 }
 
-fn graph_of(flow: &RecordView) -> ApiResult<Graph> {
+pub fn graph_of(flow: &RecordView) -> ApiResult<Graph> {
     Graph::parse(&text_or(&flow.values, "graph")).map_err(refuse)
 }
 
@@ -36,8 +36,10 @@ impl Desk {
     pub async fn check_flow(&self) -> ApiResult<Value> {
         let flow = self.flow().await?;
         let channel = channel_of(&flow);
+        let graph = graph_of(&flow)?;
         Ok(json!({
-            "issues": issues_of(&flow, &graph_of(&flow)?),
+            "issues": issues_of(&flow, &graph),
+            "live": flows::live_issues(&graph),
             "kinds": flows::kinds_for(&channel),
             "triggers": flows::triggers_for(&channel),
         }))

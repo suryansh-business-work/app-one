@@ -1,21 +1,19 @@
 import {
-  ApiError, Card, check, CodeBlock, DataTable, DetailDrawer, errorMessage, FlowEditor, FormDialog, KeyValues, SectionHeader, StatusChip, useApi, useConfirm, usePortal,
+  ApiError, Card, check, DataTable, errorMessage, FlowEditor, FormDialog, SectionHeader, StatusChip, useApi, useConfirm, usePortal,
   type DataColumn, type FlowGraph, type FlowIssue, type PortalRecord, type RecordPage, type Tone,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
-import List from '@mui/material/List';
-import ListItem from '@mui/material/ListItem';
-import ListItemText from '@mui/material/ListItemText';
 import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useEffect, useState } from 'react';
-import { deleteRecord, listPath, num, runsPath, saveGraph, saveRecord, setFlowStatus, str, testFlow, type TestRun } from './api.ts';
-import { AdminsOnly, count, Loaded, Loading, OpenName, Problem, Rows, RunChip, useAct, useIsAdmin, when } from './common.tsx';
+import { deleteRecord, listPath, num, saveGraph, saveRecord, setFlowStatus, str, testFlow, type TestRun } from './api.ts';
+import { AdminsOnly, Loading, OpenName, Problem, RunChip, useAct, useIsAdmin } from './common.tsx';
 import { exitsOf, Inspector, kindsFor, parseGraph, starter, summaryOf, TRIGGERS, type Channel } from './flowKinds.tsx';
+import { RunDialog, Runs, Steps, TestModeDialog } from './flowRuns.tsx';
 import { newFlowSchema, testSchema, type NewFlowForm, type TestForm } from './schemas.ts';
 
 const STATUS: Record<string, { label: string; tone: Tone }> = {
@@ -103,46 +101,6 @@ function TestDialog({ flow, onDone, onClose }: Readonly<{ flow: PortalRecord; on
   );
 }
 
-/** What a run did, step by step, and who it was with. */
-function RunDrawer({ run, onClose }: Readonly<{ run: PortalRecord; onClose: () => void }>) {
-  const v = run.values;
-  return (
-    <DetailDrawer open onClose={onClose} title={str(v.title)} subtitle={when(run.createdAt)}>
-      <Stack spacing={2}>
-        <Stack direction="row" sx={{ gap: 1 }}><RunChip status={str(v.status)} />{v.mode === 'test' && <StatusChip label="Test" />}</Stack>
-        {str(v.error) && <Alert severity="error">{str(v.error)}</Alert>}
-        <KeyValues items={[['Contact', str(v.contactName)], ['Email', str(v.contactEmail)], ['Phone', str(v.contactPhone)], ['Steps', count(num(v.steps))], ['Ended', when(str(v.finishedAt) || null)], ['Message', str(v.message)]]} />
-        {str(v.transcript) && <CodeBlock label="Step by step" text={str(v.transcript)} />}
-      </Stack>
-    </DetailDrawer>
-  );
-}
-
-/** The latest runs of one flow, kept fresh while it is open. */
-function Runs({ flow }: Readonly<{ flow: string }>) {
-  const { org } = usePortal();
-  const [open, setOpen] = useState<PortalRecord | null>(null);
-  return (
-    <Card title="Latest runs">
-      <Loaded<RecordPage> path={runsPath(org.slug, flow)} everySeconds={20}>
-        {({ items }) => (
-          <Rows
-            label="Latest runs" rows={items} id={(r) => r.id} empty="This flow has not run yet." onOpen={setOpen}
-            cols={[
-              { head: 'Started', cell: (r) => when(r.createdAt) },
-              { head: 'Result', cell: (r) => <RunChip status={str(r.values.status)} /> },
-              { head: 'Contact', cell: (r) => str(r.values.contactName) || str(r.values.contactEmail) || str(r.values.contactPhone) || '—' },
-              { head: 'Kind', cell: (r) => (r.values.mode === 'test' ? 'Test' : 'Live') },
-              { head: 'Steps', num: true, cell: (r) => count(num(r.values.steps)) },
-            ]}
-          />
-        )}
-      </Loaded>
-      {open && <RunDrawer run={open} onClose={() => setOpen(null)} />}
-    </Card>
-  );
-}
-
 /** The browser asks before the page closes or reloads while `unsaved` is true. */
 function useLeaveGuard(unsaved: boolean) {
   useEffect(() => {
@@ -165,9 +123,9 @@ export function FlowBuilder({ flow: initial, onBack }: Readonly<{ flow: PortalRe
   const [dirty, setDirty] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [testing, setTesting] = useState(false);
+  const [dialog, setDialog] = useState<'test' | 'run' | 'mode' | null>(null);
   const [run, setRun] = useState<TestRun | null>(null);
-  const [tests, setTests] = useState(0);
+  const [started, setStarted] = useState(0);
   const confirm = useConfirm();
   useLeaveGuard(dirty);
 
@@ -179,16 +137,20 @@ export function FlowBuilder({ flow: initial, onBack }: Readonly<{ flow: PortalRe
     setDirty(false);
     return res;
   };
+  /** Says what went wrong, and marks the steps the server names. */
+  const fail = (err: unknown) => {
+    if (err instanceof ApiError && typeof err.body === 'object' && err.body && Array.isArray((err.body as { issues?: unknown }).issues)) {
+      setIssues((err.body as { issues: FlowIssue[] }).issues);
+    }
+    setMessage({ ok: false, text: errorMessage(err) });
+  };
   const act = async (what: () => Promise<void>) => {
     setBusy(true);
     setMessage(null);
     try {
       await what();
     } catch (err) {
-      if (err instanceof ApiError && typeof err.body === 'object' && err.body && Array.isArray((err.body as { issues?: unknown }).issues)) {
-        setIssues((err.body as { issues: FlowIssue[] }).issues);
-      }
-      setMessage({ ok: false, text: errorMessage(err) });
+      fail(err);
     } finally {
       setBusy(false);
     }
@@ -204,6 +166,7 @@ export function FlowBuilder({ flow: initial, onBack }: Readonly<{ flow: PortalRe
     setMessage({ ok: true, text: status === 'active' ? 'The flow is on.' : 'The flow is paused.' });
   });
   const on = flow.values.status === 'active';
+  const testMode = flow.values.testMode === true;
   const leave = async () => {
     if (!dirty || await confirm({ title: 'Leave without saving?', message: 'The changes you made to this flow are lost.', confirmLabel: 'Leave', destructive: true })) onBack();
   };
@@ -218,10 +181,19 @@ export function FlowBuilder({ flow: initial, onBack }: Readonly<{ flow: PortalRe
           {TRIGGERS[channel].map(([v, l]) => <MenuItem key={v} value={v}>{l}</MenuItem>)}
         </TextField>
         <Button size="small" variant="contained" disabled={busy || !dirty} onClick={() => void onSave()}>{dirty ? 'Save' : 'Saved'}</Button>
-        <Button size="small" variant="outlined" color="inherit" disabled={busy} onClick={() => setTesting(true)}>Test</Button>
+        <Button size="small" variant="outlined" color="inherit" disabled={busy} onClick={() => setDialog('test')}>Test</Button>
+        <Button size="small" variant="outlined" color="inherit" disabled={busy} onClick={() => setDialog('mode')}>{`Test mode: ${testMode ? 'on' : 'off'}`}</Button>
+        {on && channel === 'email' && <Button size="small" variant="outlined" color="inherit" disabled={busy || dirty} onClick={() => setDialog('run')}>Run now</Button>}
         <Button size="small" variant="outlined" color={on ? 'warning' : 'inherit'} disabled={busy} onClick={() => void onStatus(on ? 'paused' : 'active')}>{on ? 'Pause' : 'Switch on'}</Button>
       </Stack>
       {message && <Alert severity={message.ok ? 'success' : 'error'} onClose={() => setMessage(null)}>{message.text}</Alert>}
+      {trigger !== 'manual' && (
+        <Alert severity="info">
+          {channel === 'email'
+            ? 'Incoming emails do not start flows yet. Switch the flow on and start it for a contact with Run now.'
+            : 'Incoming WhatsApp messages do not start flows yet. Draw the flow and test it until then.'}
+        </Alert>
+      )}
       <FlowEditor
         graph={graph}
         kinds={kindsFor(channel)}
@@ -236,28 +208,27 @@ export function FlowBuilder({ flow: initial, onBack }: Readonly<{ flow: PortalRe
       {run && (
         <Card title="Test run" action={<RunChip status={run.status} />}>
           {run.error && <Alert severity="error" sx={{ mb: 1 }}>{run.error}</Alert>}
-          <List dense disablePadding aria-label="Test run steps">
-            {run.steps.map((s, i) => (
-              <ListItem key={`${s.node}-${i}`} disableGutters>
-                <ListItemText primary={s.note || s.kind} secondary={`${i + 1}. ${s.node}${s.exit && s.exit !== 'next' ? ` → ${s.exit}` : ''}`} />
-              </ListItem>
-            ))}
-          </List>
+          <Steps steps={run.steps} label="Test run steps" />
         </Card>
       )}
-      <Runs key={tests} flow={flow.id} />
-      {testing && (
-        <TestDialog
+      <Runs key={started} flow={flow.id} />
+      {dialog === 'test' && (
+        <TestDialog flow={flow} onClose={() => setDialog(null)} onDone={(r) => { setDialog(null); setRun(r); setStarted(started + 1); }} />
+      )}
+      {dialog === 'run' && (
+        <RunDialog
           flow={flow}
-          onClose={() => setTesting(false)}
-          onDone={(r) => { setTesting(false); setRun(r); setTests(tests + 1); }}
+          onClose={() => setDialog(null)}
+          onStuck={(err) => { setDialog(null); fail(err); }}
+          onDone={() => { setDialog(null); setStarted(started + 1); setMessage({ ok: true, text: 'The flow is running. Follow it under Latest runs.' }); }}
         />
       )}
+      {dialog === 'mode' && <TestModeDialog flow={flow} onClose={() => setDialog(null)} onDone={(saved) => { setDialog(null); setFlow(saved); }} />}
     </Stack>
   );
 }
 
-const NO_FLOWS = 'No flows yet. Create one to answer messages automatically.';
+const NO_FLOWS = 'No flows yet. Create one to have emails written and sent step by step.';
 
 /** Open, copy, rename or delete a flow. */
 function FlowActions({ flow, onChanged, onRename }: Readonly<{ flow: PortalRecord; onChanged: () => void; onRename: () => void }>) {
@@ -310,7 +281,7 @@ export function Flows({ title }: Readonly<{ title: string }>) {
     <Stack spacing={2}>
       <SectionHeader
         title={title}
-        description="Answer WhatsApp messages and emails automatically: draw the steps, test them on a sample message, then switch the flow on."
+        description="Draw what happens step by step, test it on a sample message, then switch the flow on. Email flows can run for real."
         actions={admin && <Button variant="contained" onClick={() => setNaming({})}>New flow</Button>}
       />
       {!admin ? <AdminsOnly what="automation flows" /> : error ? <Problem error={error} retry={reload} /> : !data ? <Loading /> : (

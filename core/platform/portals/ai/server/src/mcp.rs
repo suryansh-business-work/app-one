@@ -17,15 +17,16 @@ macro_rules! args {
         #[derive(Debug, Deserialize, schemars::JsonSchema)]
         #[schemars(crate = "portal_engine::mcp::schemars")]
         #[serde(deny_unknown_fields)]
-        struct $name { $($body)* }
+        pub struct $name { $($body)* }
     };
 }
+pub(crate) use args;
 
 args!(None_ {});
 
 args!(Days {
     /// How many days back, 1 to 90 (default 30).
-    days: Option<f64>,
+    pub days: Option<f64>,
 });
 
 args!(CallsArgs {
@@ -50,7 +51,7 @@ args!(CallsArgs {
     page: u64,
 });
 
-args!(IdArgs { id: String });
+args!(IdArgs { pub id: String });
 
 args!(SwitchArgs {
     /// The id of the AI feature, from list_ai_features.
@@ -185,8 +186,20 @@ args!(FlowTestArgs {
     contact_name: String,
 });
 
+args!(FlowRunArgs {
+    /// The id of the flow, from the flows records.
+    id: String,
+    /// Who the emails go to.
+    contact_email: String,
+    #[serde(default)]
+    contact_name: String,
+    /// What the flow starts from, as {{ message }}.
+    #[serde(default)]
+    text: String,
+});
+
 /// A query as the routes read it, without the empty parts.
-fn query<const N: usize>(parts: [(&str, Option<String>); N]) -> HashMap<String, String> {
+pub fn query<const N: usize>(parts: [(&str, Option<String>); N]) -> HashMap<String, String> {
     parts
         .into_iter()
         .filter_map(|(k, v)| Some((k.to_owned(), v?)))
@@ -206,6 +219,7 @@ pub fn tools() -> Vec<McpTool> {
     all.extend(limit_tools());
     all.extend(prompt_tools());
     all.extend(flow_tools());
+    all.extend(crate::assistant::mcp::tools());
     all
 }
 
@@ -459,8 +473,25 @@ fn flow_tools() -> Vec<McpTool> {
             },
         )
         .confirmed(),
+        McpTool::write("run_ai_flow", "Runs an active email flow for one contact for real: AI steps call the model and emails go out.", run_flow).confirmed(),
+        McpTool::write(
+            "cancel_ai_flow_run",
+            "Ends a live run of a flow before its next step. Take the id from the flow-runs records.",
+            |c: ToolCall, a: IdArgs| async move { Ok(Desk::of(&c).with_id(a.id).cancel_run().await?.json()) },
+        )
+        .confirmed(),
         McpTool::write("test_ai_flow", "Walks an automation flow against a sample message and keeps the transcript. Nothing is sent and no model is called.", test_flow),
     ]
+}
+
+async fn run_flow(c: ToolCall, a: FlowRunArgs) -> ApiResult<Value> {
+    let input = TestInput {
+        contact_email: a.contact_email,
+        contact_name: a.contact_name,
+        text: a.text,
+        ..TestInput::default()
+    };
+    Ok(Desk::of(&c).with_id(a.id).run_flow(&input).await?.json())
 }
 
 async fn test_flow(c: ToolCall, a: FlowTestArgs) -> ApiResult<Value> {

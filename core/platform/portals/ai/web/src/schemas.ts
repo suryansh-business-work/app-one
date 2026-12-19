@@ -156,3 +156,11 @@ export const testSchema = z.object({
   replies: z.string(),
 });
 export type TestForm = z.input<typeof testSchema>;
+
+export const runSchema = testSchema.pick({ contactName: true }).extend({
+  contactEmail: z.string().trim().regex(/^[^@\s]+@[^@\s]+\.[^@\s]+$/, 'Enter an email address.'),
+  text: z.string().trim().max(4000, 'Use 4000 characters at most.'),
+});
+export type RunForm = z.input<typeof runSchema>;
+
+export const testContactsSchema = z.object({ testContacts: z.array(z.string()).max(50, 'List 50 contacts at most.') });

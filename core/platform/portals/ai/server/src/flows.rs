@@ -115,7 +115,12 @@ impl Graph {
         }
     }
 
-    fn node(&self, id: &str) -> Option<&Node> {
+    /// Where a run starts.
+    pub fn start(&self) -> Option<&Node> {
+        self.nodes.iter().find(|n| n.kind == "trigger")
+    }
+
+    pub fn node(&self, id: &str) -> Option<&Node> {
         self.nodes.iter().find(|n| n.id == id)
     }
 
@@ -125,7 +130,7 @@ impl Graph {
         lines.filter_map(|e| self.node(&e.to))
     }
 
-    fn next(&self, from: &str, exit: &str) -> Option<&Node> {
+    pub fn next(&self, from: &str, exit: &str) -> Option<&Node> {
         let leads = |e: &&Edge| e.from == from && e.exit == exit;
         self.node(&self.edges.iter().find(leads)?.to)
     }
@@ -151,7 +156,7 @@ fn n(config: &Map<String, Value>, key: &str) -> Option<f64> {
 }
 
 /// A list of texts: an array, or one text split on new lines.
-fn items(config: &Map<String, Value>, key: &str) -> Vec<String> {
+pub fn items(config: &Map<String, Value>, key: &str) -> Vec<String> {
     match config.get(key) {
         Some(Value::Array(a)) => a
             .iter()
@@ -219,6 +224,36 @@ fn is_https(url: &str) -> bool {
     })
 }
 
+/// Whether an email step has its own subject and text instead of a template.
+fn own_text(node: &Node) -> bool {
+    !s(&node.config, "subject").is_empty() && !s(&node.config, "text").is_empty()
+}
+
+/// What keeps a flow that is fine as it is drawn from running for real: steps this portal cannot do yet.
+pub fn live_issues(graph: &Graph) -> Vec<Issue> {
+    let why = |node: &Node| match node.kind.as_str() {
+        "send_email" if !own_text(node) => {
+            Some("Write a subject and a text: templates cannot be sent from a flow yet")
+        }
+        "http_request" => Some("Calling a web address cannot run for real yet"),
+        _ => None,
+    };
+    let found = graph.nodes.iter().filter_map(|n| Some((n, why(n)?)));
+    found.map(|(n, why)| issue(Some(&n.id), why)).collect()
+}
+
+/// How long a delay step waits, in milliseconds.
+pub fn wait_ms(config: &Map<String, Value>) -> i64 {
+    let minutes = match s(config, "unit").as_str() {
+        "days" => 24 * 60,
+        "hours" => 60,
+        _ => 1,
+    };
+    #[allow(clippy::cast_possible_truncation)]
+    let amount = n(config, "amount").unwrap_or(1.0).clamp(1.0, MAX_DELAY) as i64;
+    amount * minutes * 60_000
+}
+
 /// What is wrong with one step's settings.
 fn check_node(channel: &str, trigger: &str, node: &Node) -> Vec<&'static str> {
     let c = &node.config;
@@ -242,8 +277,8 @@ fn check_node(channel: &str, trigger: &str, node: &Node) -> Vec<&'static str> {
             }
         }
         "send_email" => {
-            if s(c, "template").is_empty() {
-                out.push("Pick an email template");
+            if !own_text(node) && s(c, "template").is_empty() {
+                out.push("Write a subject and a text, or name an email template");
             }
         }
         "send_whatsapp" => {
@@ -440,12 +475,27 @@ pub struct TestInput {
     pub replies: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Step {
     pub node: String,
     pub kind: String,
     pub exit: Option<String>,
     pub note: String,
+    /// When a live run took it; empty in a test run.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub at: String,
+}
+
+impl Step {
+    pub fn new(node: &Node, exit: Option<String>, note: impl Into<String>) -> Self {
+        Self {
+            node: node.id.clone(),
+            kind: node.kind.clone(),
+            exit,
+            note: note.into(),
+            at: String::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -457,7 +507,7 @@ pub struct TestRun {
     pub error: Option<String>,
 }
 
-fn vars_of(input: &TestInput) -> HashMap<String, String> {
+pub fn vars_of(input: &TestInput) -> HashMap<String, String> {
     HashMap::from([
         ("message".to_owned(), input.text.clone()),
         ("subject".to_owned(), input.subject.clone()),
@@ -465,6 +515,48 @@ fn vars_of(input: &TestInput) -> HashMap<String, String> {
         ("contact.email".to_owned(), input.contact_email.clone()),
         ("contact.phone".to_owned(), input.contact_phone.clone()),
     ])
+}
+
+/// What a step does that only looks at the values of the run: its exit and what to write down. None for a step that
+/// reaches outside.
+pub fn plain_step(
+    node: &Node,
+    vars: &mut HashMap<String, String>,
+) -> Option<(Option<String>, String)> {
+    let c = &node.config;
+    let r = |key: &str, vars: &HashMap<String, String>| render_vars(&s(c, key), vars);
+    Some(match node.kind.as_str() {
+        "keyword_router" => {
+            let message = vars.get("message").cloned().unwrap_or_default();
+            let hit = keyword_route(&items(c, "routes"), &message);
+            (
+                Some(hit.map_or_else(|| "other".into(), |i| format!("route:{i}"))),
+                hit.map_or_else(
+                    || "No keyword matched".into(),
+                    |i| format!("Matched route {}", i + 1),
+                ),
+            )
+        }
+        "condition" => {
+            let value = vars.get(&s(c, "variable")).cloned().unwrap_or_default();
+            let yes = condition(&s(c, "operator"), &value, &r("value", vars));
+            (
+                Some(if yes { "yes" } else { "no" }.into()),
+                format!(
+                    "{} {}",
+                    s(c, "variable"),
+                    if yes { "passed" } else { "did not pass" }
+                ),
+            )
+        }
+        "set_variable" => {
+            let value = r("value", vars);
+            vars.insert(s(c, "name"), value.clone());
+            (Some("next".into()), format!("{} = {value}", s(c, "name")))
+        }
+        "handover" => (None, "Handed over to a person".into()),
+        _ => return None,
+    })
 }
 
 /// Walk a flow in test mode. Nothing is sent and no model is called: a send step records what it would send, an AI
@@ -480,7 +572,7 @@ pub fn simulate(graph: &Graph, input: &TestInput) -> TestRun {
         vars,
         error: error.map(str::to_owned),
     };
-    let Some(mut node) = graph.nodes.iter().find(|n| n.kind == "trigger") else {
+    let Some(mut node) = graph.start() else {
         return finish(
             "failed",
             steps,
@@ -491,7 +583,9 @@ pub fn simulate(graph: &Graph, input: &TestInput) -> TestRun {
     for _ in 0..MAX_STEPS {
         let c = &node.config;
         let r = |key: &str, vars: &HashMap<String, String>| render_vars(&s(c, key), vars);
+        let plain = plain_step(node, &mut vars);
         let (exit, note): (Option<String>, String) = match node.kind.as_str() {
+            _ if plain.is_some() => plain.unwrap_or_default(),
             "trigger" => (Some("next".into()), "Started by a test message".into()),
             "send_text" => (
                 Some("next".into()),
@@ -499,7 +593,11 @@ pub fn simulate(graph: &Graph, input: &TestInput) -> TestRun {
             ),
             "send_email" => (
                 Some("next".into()),
-                format!("Would send the email template {}", s(c, "template")),
+                if own_text(node) {
+                    format!("Would send “{}”: {}", r("subject", &vars), r("text", &vars))
+                } else {
+                    format!("Would send the email template {}", s(c, "template"))
+                },
             ),
             "send_whatsapp" => (
                 Some("next".into()),
@@ -524,29 +622,6 @@ pub fn simulate(graph: &Graph, input: &TestInput) -> TestRun {
                     format!("Labelled {label}"),
                 )
             }
-            "keyword_router" => {
-                let message = vars.get("message").cloned().unwrap_or_default();
-                let hit = keyword_route(&items(c, "routes"), &message);
-                (
-                    Some(hit.map_or_else(|| "other".into(), |i| format!("route:{i}"))),
-                    hit.map_or_else(
-                        || "No keyword matched".into(),
-                        |i| format!("Matched route {}", i + 1),
-                    ),
-                )
-            }
-            "condition" => {
-                let value = vars.get(&s(c, "variable")).cloned().unwrap_or_default();
-                let yes = condition(&s(c, "operator"), &value, &r("value", &vars));
-                (
-                    Some(if yes { "yes" } else { "no" }.into()),
-                    format!(
-                        "{} {}",
-                        s(c, "variable"),
-                        if yes { "passed" } else { "did not pass" }
-                    ),
-                )
-            }
             "wait_for_reply" => match replies.next() {
                 Some(reply) => {
                     vars.insert("reply".into(), reply.clone());
@@ -554,12 +629,7 @@ pub fn simulate(graph: &Graph, input: &TestInput) -> TestRun {
                     (Some("reply".into()), format!("Reply: {reply}"))
                 }
                 None => {
-                    steps.push(Step {
-                        node: node.id.clone(),
-                        kind: node.kind.clone(),
-                        exit: None,
-                        note: "Waiting for a reply".into(),
-                    });
+                    steps.push(Step::new(node, None, "Waiting for a reply"));
                     return finish("waiting-reply", steps, vars, None);
                 }
             },
@@ -571,11 +641,6 @@ pub fn simulate(graph: &Graph, input: &TestInput) -> TestRun {
                     s(c, "unit")
                 ),
             ),
-            "set_variable" => {
-                let value = r("value", &vars);
-                vars.insert(s(c, "name"), value.clone());
-                (Some("next".into()), format!("{} = {value}", s(c, "name")))
-            }
             "http_request" => {
                 let output = s(c, "output");
                 if valid_variable(&output) {
@@ -590,14 +655,8 @@ pub fn simulate(graph: &Graph, input: &TestInput) -> TestRun {
                     ),
                 )
             }
-            "handover" => (None, "Handed over to a person".into()),
-            other => {
-                steps.push(Step {
-                    node: node.id.clone(),
-                    kind: other.to_owned(),
-                    exit: None,
-                    note: String::new(),
-                });
+            _ => {
+                steps.push(Step::new(node, None, ""));
                 return finish(
                     "failed",
                     steps,
@@ -606,12 +665,7 @@ pub fn simulate(graph: &Graph, input: &TestInput) -> TestRun {
                 );
             }
         };
-        steps.push(Step {
-            node: node.id.clone(),
-            kind: node.kind.clone(),
-            exit: exit.clone(),
-            note,
-        });
+        steps.push(Step::new(node, exit.clone(), note));
         match exit.and_then(|e| graph.next(&node.id, &e)) {
             Some(next) => node = next,
             None => return finish("completed", steps, vars, None),
@@ -727,7 +781,7 @@ mod tests {
             messages("email", "inbound-email", &g),
             vec![
                 "Pick the mailbox the flow listens on",
-                "Pick an email template",
+                "Write a subject and a text, or name an email template",
                 "This step is not available on an email flow"
             ]
         );
@@ -912,5 +966,32 @@ mod tests {
         );
         assert!(Graph::parse("not json").is_err());
         assert_eq!(Graph::parse(" ").unwrap(), Graph::default());
+    }
+
+    #[test]
+    fn names_the_steps_that_cannot_run_for_real_and_times_a_wait() {
+        let g = graph(json!({
+            "nodes": [
+                { "id": "t", "kind": "trigger" },
+                { "id": "own", "kind": "send_email", "config": { "subject": "Hi {{ contact.name }}", "text": "Welcome" } },
+                { "id": "tpl", "kind": "send_email", "config": { "template": "welcome" } },
+                { "id": "web", "kind": "http_request", "config": { "method": "GET", "url": "https://x.test" } }
+            ],
+            "edges": [{ "from": "t", "exit": "next", "to": "own" }]
+        }));
+        let stuck: Vec<_> = live_issues(&g).into_iter().filter_map(|i| i.node).collect();
+        assert_eq!(stuck, ["tpl", "web"]);
+        let input = TestInput {
+            contact_name: "Ravi".into(),
+            ..TestInput::default()
+        };
+        assert!(simulate(&g, &input).steps[1].note.contains("Hi Ravi"));
+        let wait = |v: Value| wait_ms(v.as_object().unwrap());
+        assert_eq!(
+            wait(json!({ "amount": "2", "unit": "days" })),
+            2 * 86_400_000
+        );
+        assert_eq!(wait(json!({ "amount": 3, "unit": "hours" })), 3 * 3_600_000);
+        assert_eq!(wait(json!({ "unit": "minutes" })), 60_000);
     }
 }

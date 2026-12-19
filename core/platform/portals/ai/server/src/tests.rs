@@ -2,12 +2,15 @@
 //! members see their own allowance and ask for more. No AI provider is called anywhere: calls are recorded as a
 //! service would report them, and flow test runs never send or call a model.
 
+mod assistant;
 mod library;
 mod log;
 mod people;
+mod runs;
 
 use crate::Ai;
 use axum::http::{Method, StatusCode};
+use portal_engine::events::Envelope;
 use portal_engine::records::Actor;
 use portal_engine::testing::{Harness, member_event, org_event, sso};
 use serde_json::{Map, Value, json};
@@ -42,6 +45,20 @@ impl World {
 
     async fn get(&self, who: &str, path: &str) -> (StatusCode, Value) {
         self.call(who, Method::GET, path, None).await
+    }
+
+    /// Lets every member use AI apps, not only owners and admins.
+    async fn opens_mcp(&self) {
+        let everyone = json!({ "keys": [], "connections": [], "settings": [{ "org": ORG, "who": "everyone", "version": 1 }] });
+        let ev = Envelope::new(
+            "mcp.access.snapshot",
+            "mcp",
+            "platform",
+            "system",
+            0,
+            everyone,
+        );
+        self.h.send(ev).await;
     }
 
     async fn seed(&self, module: &str, values: Value) -> String {

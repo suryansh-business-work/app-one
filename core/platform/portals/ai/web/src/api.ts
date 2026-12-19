@@ -339,7 +339,7 @@ export type OwnTools = {
 export type Subscriptions = { rangeDays: number; totals: Totals; daily: Day[]; byPerson: Group[]; byModel: Group[]; tools: OwnTools };
 export type Models = { rangeDays: number; totals: Totals; allTime: { calls: number; totalTokens: number; costUsd: number }; daily: Day[]; byTask: Group[]; byModel: Group[]; unpricedModels: string[]; rates: PortalRecord[] };
 
-export type TestStep = { node: string; kind: string; exit: string | null; note: string };
+export type TestStep = { node: string; kind: string; exit: string | null; note: string; at?: string };
 export type TestRun = { status: string; steps: TestStep[]; vars: Record<string, string>; error: string | null };
 
 export type MonitoringView = {
@@ -351,7 +351,7 @@ export type MonitoringView = {
 
 const api = (org: string) => orgApi(org);
 const days = (n: number) => `?days=${n}`;
-const query = (path: string, values: Record<string, string | number>) => {
+export const query = (path: string, values: Record<string, string | number>) => {
   const q = new URLSearchParams();
   for (const [k, v] of Object.entries(values)) if (String(v).trim()) q.set(k, String(v).trim());
   return `${path}?${q.toString()}`;
@@ -415,6 +415,11 @@ export const setFlowStatus = (org: string, id: string, status: 'draft' | 'active
   request<PortalRecord>(`${api(org)}/flows/${encodeURIComponent(id)}/status`, { method: 'POST', body: { status } });
 export const testFlow = (org: string, id: string, body: { contactName: string; contactEmail: string; contactPhone: string; text: string; subject: string; replies: string[] }) =>
   request<{ run: TestRun; record: PortalRecord }>(`${api(org)}/flows/${encodeURIComponent(id)}/test`, { method: 'POST', body });
+/** Starts an email flow for one contact, for real. */
+export const runFlow = (org: string, id: string, body: { contactEmail: string; contactName: string; text: string }) =>
+  request<PortalRecord>(`${api(org)}/flows/${encodeURIComponent(id)}/run`, { method: 'POST', body });
+export const cancelRun = (org: string, id: string) => request<PortalRecord>(`${api(org)}/runs/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: {} });
+export const getFlow = (org: string, id: string) => request<PortalRecord>(recordApi(org, 'flows', id));
 
 export const saveMonitoring = (org: string, body: Record<string, unknown>) => request<MonitoringView>(monitoringPath(org), { method: 'PUT', body });
 

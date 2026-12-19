@@ -11,7 +11,7 @@ const ALL: Array<FlowKind & { channels: Channel[] }> = [
   { kind: 'trigger', label: 'Start', description: 'What starts the flow: a message coming in, or starting it by hand.', single: true, channels: ['whatsapp', 'email'] },
   { kind: 'send_text', label: 'Send a message', description: 'Sends a WhatsApp message. {{ contact.name }} and other variables are filled in.', channels: ['whatsapp'] },
   { kind: 'send_whatsapp', label: 'Send a template', description: 'Sends an approved WhatsApp template.', channels: ['whatsapp'] },
-  { kind: 'send_email', label: 'Send an email', description: 'Sends an email template.', channels: ['email'] },
+  { kind: 'send_email', label: 'Send an email', description: 'Sends an email you write here. {{ contact.name }} and other variables are filled in.', channels: ['email'] },
   { kind: 'ai_compose', label: 'AI writes', description: 'The model writes text from your instruction into a variable.', channels: ['whatsapp', 'email'] },
   { kind: 'ai_classify', label: 'AI sorts', description: 'The model picks one of your labels for the message; each label is an exit.', channels: ['whatsapp', 'email'] },
   { kind: 'keyword_router', label: 'Keyword menu', description: 'Goes one way per set of keywords the message contains.', channels: ['whatsapp'] },
@@ -59,7 +59,7 @@ export function summaryOf(node: FlowNode): string {
   switch (node.kind) {
     case 'trigger': return 'Start';
     case 'send_text': return text(c.text);
-    case 'send_email':
+    case 'send_email': return text(c.subject) || text(c.template);
     case 'send_whatsapp': return text(c.template);
     case 'ai_compose': return text(c.output) ? `→ ${text(c.output)}` : text(c.instruction);
     case 'ai_classify': return lines(c.labels).join(' / ');
@@ -111,7 +111,11 @@ export function Inspector({ node, trigger, update }: Readonly<{ node: FlowNode; 
     trigger: trigger === 'inbound-email' ? [field('mailbox', 'Mailbox', { help: 'The address the flow listens on.' })] : [],
     send_text: [field('text', 'Message', { rows: 3, help: 'Use {{ contact.name }}, {{ message }} or your own variables.' })],
     send_whatsapp: [field('template', 'WhatsApp template')],
-    send_email: [field('template', 'Email template')],
+    send_email: [
+      field('subject', 'Subject'),
+      field('text', 'Text', { rows: 5, help: 'Use {{ contact.name }}, {{ message }} or your own variables.' }),
+      field('template', 'Email template', { help: 'For test runs only: a template cannot be sent from a flow yet, so write a subject and a text.' }),
+    ],
     ai_compose: [field('instruction', 'Tell the model what to write', { rows: 3 }), output],
     ai_classify: [field('instruction', 'What to sort by', { rows: 2 }), field('labels', 'Labels', { rows: 3, help: 'One per line, at least two.' }), output],
     keyword_router: [field('routes', 'Routes', { rows: 3, help: 'One route per line; its keywords separated by commas.' })],

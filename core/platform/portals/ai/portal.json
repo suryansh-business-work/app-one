@@ -269,7 +269,29 @@
         { "key": "checkedAt", "label": "Checked", "type": "datetime", "list": true }
       ]
     },
-    {"id":"limit-alerts","owner":"recipient","name":"Limit alerts","singular":"Limit alert","description":"Emails about AI limits: an allowance is used up, somebody asks for more, a request is answered. Sent by the Communications portal.","titleField":"subject","writes":"extension","defaultSort":{"field":"createdAt","dir":"desc"},"fields":[{"key":"subject","label":"Subject","type":"text","required":true,"list":true,"search":true},{"key":"about","label":"About","type":"select","defaultValue":"used-up","list":true,"filter":true,"options":[{"value":"used-up","label":"Limit used up"},{"value":"request","label":"New request"},{"value":"decision","label":"Request answered"}]},{"key":"recipient","label":"To","type":"email","required":true,"list":true,"search":true},{"key":"scope","label":"Scope","type":"select","required":true,"list":true,"filter":true,"options":[{"value":"person","label":"Person"},{"value":"channel","label":"Channel"},{"value":"app","label":"App"}]},{"key":"target","label":"Target","type":"text","required":true,"list":true,"search":true},{"key":"period","label":"Period","type":"text","required":true,"help":"The allowance period the alert is for; one alert per target, recipient and period."},{"key":"body","label":"Message","type":"longtext","required":true},{"key":"status","label":"Status","type":"select","required":true,"defaultValue":"queued","list":true,"filter":true,"options":[{"value":"queued","label":"Queued"},{"value":"sent","label":"Sent"},{"value":"skipped","label":"Skipped"},{"value":"failed","label":"Failed"}]},{"key":"sentAt","label":"Sent at","type":"datetime","list":true},{"key":"error","label":"Error","type":"text"}]},
+    {"id":"limit-alerts","owner":"recipient","name":"Limit alerts","singular":"Limit alert","description":"Emails of this portal: an allowance is used up, somebody asks for more, a request is answered, an admin helped, or a flow wrote to a contact. Sent by the Communications portal.","titleField":"subject","writes":"extension","defaultSort":{"field":"createdAt","dir":"desc"},"fields":[{"key":"subject","label":"Subject","type":"text","required":true,"list":true,"search":true},{"key":"about","label":"About","type":"select","defaultValue":"used-up","list":true,"filter":true,"options":[{"value":"used-up","label":"Limit used up"},{"value":"request","label":"New request"},{"value":"decision","label":"Request answered"},{"value":"handover","label":"Help from an admin"},{"value":"flow","label":"Email of a flow"}]},{"key":"recipient","label":"To","type":"email","required":true,"list":true,"search":true},{"key":"scope","label":"Scope","type":"select","required":true,"list":true,"filter":true,"options":[{"value":"person","label":"Person"},{"value":"channel","label":"Channel"},{"value":"app","label":"App"}]},{"key":"target","label":"Target","type":"text","required":true,"list":true,"search":true},{"key":"period","label":"Period","type":"text","required":true,"help":"The allowance period the alert is for; one alert per target, recipient and period."},{"key":"body","label":"Message","type":"longtext","required":true},{"key":"status","label":"Status","type":"select","required":true,"defaultValue":"queued","list":true,"filter":true,"options":[{"value":"queued","label":"Queued"},{"value":"sent","label":"Sent"},{"value":"skipped","label":"Skipped"},{"value":"failed","label":"Failed"}]},{"key":"sentAt","label":"Sent at","type":"datetime","list":true},{"key":"error","label":"Error","type":"text"}]},
+    {
+      "id": "assistant-handovers",
+      "name": "Handed over",
+      "singular": "Handed over question",
+      "description": "Questions the assistant could not answer, that people gave to the admins, and the answers they got.",
+      "titleField": "title",
+      "writes": "extension",
+      "owner": "person",
+      "boardField": "status",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [
+        { "key": "title", "label": "Question", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "person", "label": "Asked by", "type": "email", "required": true, "list": true, "search": true },
+        { "key": "need", "label": "What is needed", "type": "longtext", "required": true, "search": true },
+        { "key": "conversation", "label": "The chat up to then", "type": "longtext", "private": true, "help": "Only when the person sent it along." },
+        { "key": "chat", "label": "Chat", "type": "text" },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "open", "list": true, "filter": true, "options": [{ "value": "open", "label": "Waiting" }, { "value": "answered", "label": "Answered" }, { "value": "closed", "label": "Closed" }] },
+        { "key": "answer", "label": "Answer", "type": "longtext" },
+        { "key": "answeredBy", "label": "Answered by", "type": "email", "list": true },
+        { "key": "answeredAt", "label": "Answered at", "type": "datetime", "list": true }
+      ]
+    },
     {
       "id": "monitoring-settings",
       "name": "Monitoring settings",
@@ -315,6 +337,14 @@
   "sections": [
     { "id": "overview", "label": "Overview", "kind": "overview" },
     { "id": "dashboard", "label": "Dashboard", "kind": "custom" },
+    { "id": "assistant", "label": "Ask", "kind": "custom", "group": "Assistant" },
+    { "id": "assistant-handovers", "label": "Handed over", "kind": "custom", "module": "assistant-handovers", "group": "Assistant" },
+    { "id": "assistant-knowledge", "label": "Articles", "kind": "custom", "group": "Assistant" },
+    { "id": "assistant-report", "label": "Reports", "kind": "custom", "group": "Assistant" },
+    { "id": "assistant-log", "label": "Log", "kind": "custom", "group": "Assistant" },
+    { "id": "assistant-feedback", "label": "Feedback", "kind": "custom", "group": "Assistant" },
+    { "id": "assistant-access", "label": "Access", "kind": "custom", "group": "Assistant" },
+    { "id": "assistant-setup", "label": "Settings", "kind": "custom", "group": "Assistant" },
     { "id": "features-dashboard", "label": "Dashboard", "kind": "custom", "group": "AI features" },
     { "id": "features", "label": "Features", "kind": "module", "module": "features", "group": "AI features" },
     { "id": "library-dashboard", "label": "Dashboard", "kind": "custom", "group": "Prompt library" },
