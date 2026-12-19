@@ -5,6 +5,7 @@
 //! and, when there is an employee record, to its history (an event the Logs portal keeps).
 
 use crate::rules::employee::masked_account;
+use crate::rules::now;
 use crate::store::{self, employee_by_email, history, opt, s};
 use axum::Json;
 use axum::extract::{Path, State};
@@ -228,6 +229,42 @@ async fn revealer(st: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<Ac
         ));
     }
     Ok(Actor::person(&user.email))
+}
+
+/// `POST /o/{org}/hr/bank-requests/{id}/proof`: the proof of a bank change. Who looked at it stays on the request and
+/// in the person's history.
+pub async fn show_proof(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    let actor = revealer(&st, &headers, &org).await?;
+    let records = &st.records;
+    let req = store::live(records, &org, "bank-requests", &id, "No such bank change.").await?;
+    let Some(url) = opt(&req.values, "proofUrl").map(str::to_owned) else {
+        return Err(ApiError::not_found("No proof was attached."));
+    };
+    let seen = json!({ "by": actor.email, "at": now() });
+    let mut patch = Map::new();
+    let views = store::push_json(req.values.get("proofViews"), seen);
+    patch.insert("proofViews".into(), views.clone());
+    store::save(records, &org, "bank-requests", &req, patch, &actor).await?;
+    if let Some(emp) = employee_by_email(records, &org, s(&req.values, "employee")).await? {
+        let what = format!("Proof of a requested bank change viewed by {}", actor.email);
+        history(
+            records,
+            &org,
+            &emp.id,
+            "bank-revealed",
+            &what,
+            None,
+            None,
+            &[],
+            &actor,
+        )
+        .await?;
+    }
+    Ok(Json(json!({ "proofUrl": url, "proofViews": views })))
 }
 
 /// Writes the reveal to `_bank_reveals` and, when there is one, the employee's history.

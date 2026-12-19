@@ -11,7 +11,7 @@ use crate::rules::payroll::{
     earn_month, employed_window, is_fixed, is_payable, is_target_linked, issues_for, line_totals,
     months_due_for_draft, pay_date_for, variable_for,
 };
-use crate::rules::{now, to_paise, to_rupees, today};
+use crate::rules::{now, to_paise, to_rupees};
 use crate::store::{
     self, LeaveData, Settings, b, conflict, event, leave_data, n, opt, push_json, s, save,
 };
@@ -517,10 +517,11 @@ pub async fn list_runs(st: &AppState, org: &str, actor: &Actor) -> ApiResult<Val
     let mut runs = records.all(org, "payroll-runs", &Map::new()).await?;
     runs.sort_by(|a, b| s(&b.values, "month").cmp(s(&a.values, "month")));
     let settings = Settings::from(&store::settings(records, org, actor).await?);
-    let due: Vec<String> = months_due_for_draft(&today(), &settings.schedule)
-        .into_iter()
-        .filter(|m| !runs.iter().any(|r| s(&r.values, "month") == m))
-        .collect();
+    let due: Vec<String> =
+        months_due_for_draft(&store::today(records, org).await, &settings.schedule)
+            .into_iter()
+            .filter(|m| !runs.iter().any(|r| s(&r.values, "month") == m))
+            .collect();
     Ok(json!({ "runs": runs, "dueMonths": due }))
 }
 
@@ -553,7 +554,7 @@ pub async fn prepare_month(
     let mut c = Check::default();
     if !is_month(&month) {
         c.fail("month", "Use a YYYY-MM month");
-    } else if month > shift_month(&today()[..7], 1) {
+    } else if month > shift_month(&store::today(records, org).await[..7], 1) {
         c.fail("month", "Prepare payroll at most one month ahead");
     }
     c.done()?;
@@ -867,7 +868,10 @@ pub async fn draft_due(records: &Records, org: &str, actor: &Actor) -> ApiResult
         return Ok(0);
     }
     let mut made = 0;
-    for month in months_due_for_draft(&today(), &Settings::from(&rec).schedule) {
+    for month in months_due_for_draft(
+        &store::today(records, org).await,
+        &Settings::from(&rec).schedule,
+    ) {
         let ever = records
             .coll("payroll-runs")
             .count_documents(doc! { "orgId": org, "values.month": &month })

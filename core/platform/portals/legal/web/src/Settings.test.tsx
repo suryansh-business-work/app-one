@@ -8,27 +8,31 @@ import { Settings } from './Settings.tsx';
 
 const settings: LegalSettings = {
   allowDraw: true, allowType: true, allowUpload: false, expiryDays: 30, reminderDays: 3, renewalDays: 30, alertEmails: ['legal@acme.com'], receipts: true,
-  publicPages: false, publicGrievances: false, publicAppeals: false, publicRequests: false,
+  publicPages: false, publicGrievances: false, publicAppeals: false, publicRequests: false, publicReports: false, detailsReasons: ['fraud'],
 };
+const KEYS = `${LEGAL}/api-keys`;
 const answer = { settings, version: 2, publicUrl: 'https://legal.example.com/p/acme' };
 const AT = `${LEGAL}/settings`;
 const open = (session = owner) => renderPage(<Settings title="Legal settings" />, { definition, session });
 
 describe('Settings', () => {
   it('saves what an owner changes and shows the public page once something is open', async () => {
-    const api = mockApi({ [`GET ${AT}`]: answer, [`PUT ${AT}`]: { ...answer, version: 3, settings: { ...settings, publicPages: true } } });
+    const api = mockApi({ [`GET ${KEYS}`]: { keys: [] }, [`GET ${AT}`]: answer, [`PUT ${AT}`]: { ...answer, version: 3, settings: { ...settings, publicPages: true } } });
     open();
     expect(screen.getByLabelText('Loading')).toBeInTheDocument();
     expect(await screen.findByLabelText('Draw a signature')).toBeChecked();
     expect(screen.queryByRole('link')).not.toBeInTheDocument();
     await userEvent.click(screen.getByLabelText('Upload a picture of a signature'));
     await userEvent.click(screen.getByLabelText('Published policies and the grievance officer'));
+    expect(screen.queryByLabelText('Something else')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByLabelText('Fraud or scam'));
+    await userEvent.click(screen.getByLabelText('Copyright or trademark'));
     fireEvent.change(screen.getByLabelText('Alert addresses'), { target: { value: 'legal@acme.com\ndesk@acme.com' } });
     fireEvent.change(screen.getByLabelText('Remind every (days)'), { target: { value: '5' } });
     await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
     expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
     expect(api.to(`PUT ${AT}`)[0]?.body).toEqual({
-      settings: { ...settings, allowUpload: true, publicPages: true, alertEmails: ['legal@acme.com', 'desk@acme.com'], reminderDays: 5 }, version: 2,
+      settings: { ...settings, allowUpload: true, publicPages: true, detailsReasons: ['copyright'], alertEmails: ['legal@acme.com', 'desk@acme.com'], reminderDays: 5 }, version: 2,
     });
     expect(screen.getByRole('link', { name: answer.publicUrl })).toHaveAttribute('href', answer.publicUrl);
     await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
@@ -37,6 +41,7 @@ describe('Settings', () => {
 
   it('puts an error on its field, and says when nothing was saved', async () => {
     const api = mockApi({
+      [`GET ${KEYS}`]: { keys: [] },
       [`GET ${AT}`]: answer,
       [`PUT ${AT}`]: { status: 422, body: { error: 'Check the fields', fields: { allowDraw: 'Allow at least one way to sign', expiryDays: 'Between 1 and 90 days' } } },
     });
@@ -56,6 +61,8 @@ describe('Settings', () => {
     expect(await screen.findByText('Only owners and admins can change these.')).toBeInTheDocument();
     expect(screen.getByLabelText('Draw a signature')).toBeDisabled();
     expect(screen.getByLabelText('Alert addresses')).toBeDisabled();
+    expect(screen.getByLabelText('Fraud or scam')).toBeDisabled();
+    expect(screen.queryByText('Keys for your apps')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Save settings' })).not.toBeInTheDocument();
   });
 

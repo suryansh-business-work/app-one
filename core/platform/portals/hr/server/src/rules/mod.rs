@@ -19,7 +19,7 @@ pub fn to_rupees(paise: i64) -> f64 {
     paise as f64 / 100.0
 }
 
-/// Today's day key (UTC).
+/// Today's day key in UTC; the desk works by the organization's own day (`store::today`).
 pub fn today() -> String {
     now()[..10].to_owned()
 }

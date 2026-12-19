@@ -51,6 +51,36 @@
       ]
     },
     {
+      "id": "report-reasons", "name": "Reasons to report content",
+      "description": "What people can say is wrong with a post, a comment or a listing.",
+      "options": [
+        { "value": "spam", "label": "Spam" },
+        { "value": "fraud", "label": "Fraud or scam" },
+        { "value": "harassment", "label": "Harassment or bullying" },
+        { "value": "hate", "label": "Hate" },
+        { "value": "sexual", "label": "Sexual content" },
+        { "value": "violence", "label": "Violence or self-harm" },
+        { "value": "illegal", "label": "Illegal goods or acts" },
+        { "value": "copyright", "label": "Copyright or trademark" },
+        { "value": "privacy", "label": "Shows private information" },
+        { "value": "other", "label": "Something else" }
+      ]
+    },
+    {
+      "id": "report-content-kinds", "name": "Kinds of reported content",
+      "description": "What people put on your app or website that others can report.",
+      "options": [
+        { "value": "post", "label": "Post" },
+        { "value": "comment", "label": "Comment" },
+        { "value": "photo", "label": "Photo or video" },
+        { "value": "review", "label": "Review" },
+        { "value": "profile", "label": "Profile" },
+        { "value": "listing", "label": "Listing" },
+        { "value": "message", "label": "Message" },
+        { "value": "other", "label": "Other" }
+      ]
+    },
+    {
       "id": "regulations", "name": "Regulations",
       "description": "The laws and filings you track.",
       "options": [
@@ -110,6 +140,8 @@
         { "key": "signatories", "label": "Signatories", "type": "longtext", "help": "Kept by the signing workflow." },
         { "key": "signatures", "label": "Signature images", "type": "file", "multiple": true, "accept": ["image/png", "image/jpeg", "image/webp"], "maxSizeMb": 5 },
         { "key": "versionCount", "label": "Versions", "type": "number", "list": true },
+        { "key": "editedBy", "label": "Updated by", "type": "text" },
+        { "key": "editedAt", "label": "Updated at", "type": "datetime" },
         { "key": "attachment", "label": "File", "help": "The file people sign, or a scan of the signed paper.", "type": "file", "accept": ["application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/msword", "image/*"], "maxSizeMb": 25 }
       ]
     },
@@ -216,7 +248,8 @@
         { "key": "surface", "label": "Where", "type": "select", "defaultValue": "unknown", "list": true, "filter": true, "options": [{ "value": "mobile-web", "label": "Mobile web" }, { "value": "app", "label": "App" }, { "value": "portal", "label": "Portal" }, { "value": "website", "label": "Website" }, { "value": "unknown", "label": "Unknown" }] },
         { "key": "signedName", "label": "Signed as", "type": "text", "help": "The name typed when a consent form was signed." },
         { "key": "organization", "label": "For organization", "type": "text", "search": true },
-        { "key": "acceptedAt", "label": "Accepted at", "type": "datetime", "required": true, "list": true }
+        { "key": "acceptedAt", "label": "Accepted at", "type": "datetime", "required": true, "list": true },
+        { "key": "accountDeletedAt", "label": "Account deleted at", "type": "datetime", "help": "Set when Tech deletes the person's account. What they accepted stays on record." }
       ]
     },
     {
@@ -232,7 +265,7 @@
         { "key": "name", "label": "Name", "type": "text", "list": true },
         { "key": "policy", "label": "Policy", "type": "ref", "module": "policies", "list": true, "filter": true },
         { "key": "policyTitle", "label": "Subject", "type": "text", "list": true, "search": true },
-        { "key": "kind", "label": "About", "type": "select", "list": true, "filter": true, "defaultValue": "policy", "options": [{ "value": "policy", "label": "Policy change" }, { "value": "signature", "label": "Signature request" }, { "value": "copy", "label": "Signed copy" }, { "value": "receipt", "label": "Receipt" }, { "value": "reminder", "label": "Reminder" }, { "value": "grievance", "label": "Grievance" }, { "value": "appeal", "label": "Appeal" }, { "value": "request", "label": "Request to legal" }, { "value": "alert", "label": "Team alert" }] },
+        { "key": "kind", "label": "About", "type": "select", "list": true, "filter": true, "defaultValue": "policy", "options": [{ "value": "policy", "label": "Policy change" }, { "value": "signature", "label": "Signature request" }, { "value": "copy", "label": "Signed copy" }, { "value": "receipt", "label": "Receipt" }, { "value": "reminder", "label": "Reminder" }, { "value": "grievance", "label": "Grievance" }, { "value": "appeal", "label": "Appeal" }, { "value": "request", "label": "Request to legal" }, { "value": "report", "label": "Reported content" }, { "value": "alert", "label": "Team alert" }] },
         { "key": "summary", "label": "Message", "type": "longtext", "private": true },
         { "key": "policyUrl", "label": "Policy link", "type": "url" },
         { "key": "contentHash", "label": "Wording fingerprint", "type": "text" },
@@ -450,7 +483,63 @@
         { "key": "publicPages", "label": "Public legal pages", "type": "boolean", "defaultValue": false, "help": "Published policies and the grievance officer, readable by anyone." },
         { "key": "publicGrievances", "label": "Public grievance form", "type": "boolean", "defaultValue": false },
         { "key": "publicAppeals", "label": "Public appeal form", "type": "boolean", "defaultValue": false },
-        { "key": "publicRequests", "label": "Public request form", "type": "boolean", "defaultValue": false }
+        { "key": "publicRequests", "label": "Public request form", "type": "boolean", "defaultValue": false },
+        { "key": "publicReports", "label": "Public form to report content", "type": "boolean", "defaultValue": false },
+        { "key": "detailsReasons", "label": "Reasons that need details", "type": "longtext", "help": "Reasons to report content that must come with details, one on each line." }
+      ]
+    },
+    {
+      "id": "reports",
+      "name": "Reported content",
+      "singular": "Report",
+      "description": "Posts, comments, photos and listings people reported, and what was decided about each.",
+      "titleField": "title", "writes": "extension",
+      "boardField": "status",
+      "unique": [["reportNo"]],
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [
+        { "key": "title", "label": "Content", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "reportNo", "label": "Report ID", "type": "text", "list": true, "search": true },
+        { "key": "contentKind", "label": "Kind", "type": "select", "required": true, "list": true, "filter": true, "optionList": "report-content-kinds" },
+        { "key": "contentId", "label": "Content ID", "type": "text", "search": true, "help": "Its id in the app it is in." },
+        { "key": "contentUrl", "label": "Address", "type": "url", "search": true },
+        { "key": "contentText", "label": "What it said", "type": "longtext", "search": true, "help": "As it was when it was reported." },
+        { "key": "contentImage", "label": "Picture", "type": "url" },
+        { "key": "contentKey", "label": "Same content", "type": "text", "required": true, "help": "The same for every report about one piece of content." },
+        { "key": "ownerId", "label": "Owner's account", "type": "text", "search": true },
+        { "key": "ownerName", "label": "Owner", "type": "text", "list": true, "search": true },
+        { "key": "ownerEmail", "label": "Owner's email", "type": "email", "search": true },
+        { "key": "reporterId", "label": "Reporter's account", "type": "text" },
+        { "key": "reporterName", "label": "Reported by", "type": "text", "list": true, "search": true },
+        { "key": "reporterEmail", "label": "Reporter's email", "type": "email", "search": true },
+        { "key": "reason", "label": "Reason", "type": "select", "required": true, "list": true, "filter": true, "optionList": "report-reasons" },
+        { "key": "details", "label": "Details", "type": "longtext", "search": true },
+        { "key": "raisedVia", "label": "Came through", "type": "select", "list": true, "filter": true, "options": [{ "value": "app", "label": "App" }, { "value": "website", "label": "Public form" }, { "value": "portal", "label": "Team" }] },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "received", "list": true, "filter": true, "options": [{ "value": "received", "label": "Received" }, { "value": "in-review", "label": "In review" }, { "value": "taken-down", "label": "Taken down" }, { "value": "dismissed", "label": "Looks fine" }] },
+        { "key": "note", "label": "Why", "type": "longtext", "help": "Internal. It is not emailed." },
+        { "key": "decidedBy", "label": "Decided by", "type": "email" },
+        { "key": "decidedAt", "label": "Decided at", "type": "datetime" },
+        { "key": "history", "label": "History", "type": "longtext", "private": true, "maxLength": 100000 }
+      ]
+    },
+    {
+      "id": "blocked-accounts",
+      "name": "Blocked accounts",
+      "singular": "Block",
+      "description": "Which account of your app blocked which other, since when, and when it stopped. Your app writes it down with a key.",
+      "titleField": "title", "writes": "extension",
+      "defaultSort": { "field": "blockedAt", "dir": "desc" },
+      "fields": [
+        { "key": "title", "label": "Who blocked whom", "type": "text", "required": true, "list": true },
+        { "key": "blockerName", "label": "Blocked by", "type": "text", "search": true },
+        { "key": "blockerId", "label": "Account that blocks", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "blockerEmail", "label": "Email of who blocks", "type": "email", "search": true },
+        { "key": "blockedName", "label": "Who is blocked", "type": "text", "search": true },
+        { "key": "blockedId", "label": "Blocked account", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "blockedEmail", "label": "Email of who is blocked", "type": "email", "search": true },
+        { "key": "active", "label": "Still blocked", "type": "boolean", "defaultValue": true, "list": true, "filter": true },
+        { "key": "blockedAt", "label": "Blocked at", "type": "datetime", "list": true },
+        { "key": "unblockedAt", "label": "Unblocked at", "type": "datetime", "list": true }
       ]
     }
   ],
@@ -458,6 +547,7 @@
     { "id": "compliance-overdue", "label": "Compliance overdue", "module": "compliance", "kind": "count", "where": [{ "field": "status", "op": "in", "value": ["pending", "in-progress"] }, { "field": "dueDate", "op": "lte", "value": "$today" }], "format": "number", "hint": "Open compliance tasks due today or earlier", "featured": true },
     { "id": "open-grievances", "label": "Open grievances", "module": "grievances", "kind": "count", "where": [{ "field": "status", "op": "in", "value": ["received", "in-review"] }], "format": "number", "hint": "Grievances received or in review", "featured": true },
     { "id": "pending-appeals", "label": "Appeals to decide", "module": "appeals", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "pending" }], "format": "number", "hint": "Appeals nobody has accepted or denied yet", "featured": true },
+    { "id": "open-reports", "label": "Reports to answer", "module": "reports", "kind": "count", "where": [{ "field": "status", "op": "in", "value": ["received", "in-review"] }], "format": "number", "hint": "Reported content nobody has decided on yet" },
     { "id": "awaiting-signature", "label": "Awaiting signature", "module": "contracts", "kind": "count", "where": [{ "field": "signingStatus", "op": "eq", "value": "unsigned" }, { "field": "status", "op": "in", "value": ["in-review", "sent-for-signature"] }], "format": "number", "hint": "Unsigned contracts in review or out for signature", "featured": true },
     { "id": "obligations-overdue", "label": "Obligations overdue", "module": "obligations", "kind": "count", "where": [{ "field": "status", "op": "in", "value": ["pending", "in-progress"] }, { "field": "dueDate", "op": "lte", "value": "$today" }], "format": "number", "hint": "Open contract obligations due today or earlier" },
     { "id": "open-requests", "label": "Requests waiting", "module": "legal-requests", "kind": "count", "where": [{ "field": "status", "op": "in", "value": ["new", "in-progress", "waiting"] }], "format": "number", "hint": "Requests to legal nobody has closed" },
@@ -475,6 +565,7 @@
     { "id": "policies-by-category", "title": "Policies by category", "module": "policies", "kind": "group", "field": "category", "chart": "bar", "description": "Policies of each kind." },
     { "id": "grievances-by-status", "title": "Grievances by status", "module": "grievances", "kind": "group", "field": "status", "chart": "bar", "description": "How the grievance queue is doing." },
     { "id": "appeals-by-status", "title": "Appeals by status", "module": "appeals", "kind": "group", "field": "status", "chart": "doughnut", "description": "Appeals pending, accepted and denied." },
+    { "id": "reports-by-reason", "title": "Reports by reason", "module": "reports", "kind": "group", "field": "reason", "chart": "bar", "description": "What people report content for." },
     { "id": "acceptances-daily", "title": "Acceptances per day", "module": "acceptances", "kind": "trend", "field": "acceptedAt", "chart": "line", "description": "Policy acceptances recorded each day." },
     { "id": "requests-by-kind", "title": "Requests by kind", "module": "legal-requests", "kind": "group", "field": "kind", "chart": "bar", "description": "What the business asks legal for." },
     { "id": "obligations-due", "title": "Obligation due dates", "module": "obligations", "kind": "trend", "field": "dueDate", "chart": "bar", "description": "Contract obligations due each day." },
@@ -488,6 +579,7 @@
     { "id": "templates", "label": "Templates", "kind": "custom", "module": "templates", "group": "Documents" },
     { "id": "signatures", "label": "Signature requests", "kind": "custom", "module": "signature-requests", "group": "Documents" },
     { "id": "document-history", "label": "Version history", "kind": "module", "module": "document-versions", "group": "Documents" },
+    { "id": "types", "label": "By type", "kind": "custom", "module": "documents", "group": "Documents" },
     { "id": "requests", "label": "Requests to legal", "kind": "custom", "module": "legal-requests", "group": "Requests" },
     { "id": "policies", "label": "Policies", "kind": "custom", "module": "policies", "group": "Policies" },
     { "id": "consents", "label": "Consents", "kind": "custom", "module": "policies", "group": "Policies" },
@@ -497,6 +589,8 @@
     { "id": "grievances", "label": "Grievance tickets", "kind": "custom", "module": "grievances", "group": "Grievances" },
     { "id": "grievance-officer", "label": "Grievance officer", "kind": "custom", "module": "grievance-officer", "group": "Grievances" },
     { "id": "appeals", "label": "Appeals", "kind": "custom", "module": "appeals", "group": "Grievances" },
+    { "id": "reports", "label": "Reported content", "kind": "custom", "module": "reports", "group": "Content" },
+    { "id": "blocked-accounts", "label": "Blocked accounts", "kind": "module", "module": "blocked-accounts", "group": "Content" },
     { "id": "obligations", "label": "Obligations", "kind": "module", "module": "obligations", "group": "Compliance" },
     { "id": "compliance", "label": "Compliance", "kind": "module", "module": "compliance", "group": "Compliance" },
     { "id": "settings", "label": "Legal settings", "kind": "custom", "module": "legal-settings", "group": "Settings" },

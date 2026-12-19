@@ -14,7 +14,7 @@ use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
 const DEFINITION: &str = include_str!("../../portal.json");
-const ORG: &str = "acme";
+pub const ORG: &str = "acme";
 
 /// The extension with the transit key that the HR portal would hold too.
 fn test_employee() -> Employee {
@@ -23,15 +23,15 @@ fn test_employee() -> Employee {
     }
 }
 
-struct World {
-    h: Harness,
-    asha: String,
-    ravi: String,
-    meera: String,
+pub struct World {
+    pub h: Harness,
+    pub asha: String,
+    pub ravi: String,
+    pub meera: String,
 }
 
 impl World {
-    async fn call(
+    pub async fn call(
         &self,
         who: &str,
         method: Method,
@@ -44,7 +44,7 @@ impl World {
     }
 
     /// The one record of `module` whose `field` holds `value`.
-    async fn only(&self, module: &str, field: &str, value: &str) -> RecordView {
+    pub async fn only(&self, module: &str, field: &str, value: &str) -> RecordView {
         let matching: Map<String, Value> = [(field.to_owned(), json!(value))].into_iter().collect();
         let mut all = self
             .h
@@ -57,7 +57,7 @@ impl World {
     }
 
     /// An admin of the organization.
-    async fn boss(&self) -> String {
+    pub async fn boss(&self) -> String {
         self.h
             .send(member_event(ORG, "boss@acme.com", "admin", &[], 1))
             .await;
@@ -65,7 +65,7 @@ impl World {
     }
 
     /// The subjects of a person's notices, oldest first.
-    async fn told(&self, email: &str) -> Vec<String> {
+    pub async fn told(&self, email: &str) -> Vec<String> {
         let matching: Map<String, Value> = [("to".to_owned(), json!(email))].into_iter().collect();
         self.h
             .records
@@ -78,7 +78,7 @@ impl World {
     }
 
     /// An event of another portal about a record that came from one of ours.
-    async fn event(
+    pub async fn event(
         &self,
         kind: &str,
         changed: &[&str],
@@ -99,7 +99,7 @@ impl World {
     }
 
     /// A record as a reaction (from HR) would write it.
-    async fn seed(&self, module: &str, values: Value) -> String {
+    pub async fn seed(&self, module: &str, values: Value) -> String {
         let values: Map<String, Value> = values.as_object().unwrap().clone();
         self.h
             .records
@@ -111,7 +111,7 @@ impl World {
 }
 
 /// Asha reports to Meera, Ravi too; Saturdays and Sundays off; casual leave with 2 days left, unpaid leave.
-async fn world() -> World {
+pub async fn world() -> World {
     let h = Harness::with_ext(DEFINITION, true, false, Some(Arc::new(test_employee()))).await;
     h.send(org_event(ORG, 1, "Acme")).await;
     for (email, role) in [

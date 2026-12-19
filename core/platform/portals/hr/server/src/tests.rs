@@ -269,6 +269,31 @@ async fn bank_requests_are_approved_onto_the_record() {
         .await;
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(bad["fields"]["note"], "Say why the request is rejected");
+    // The proof opens for owners and admins only, and who looked is kept.
+    let proof = format!("/bank-requests/{id}/proof");
+    let (s, _) = w.call(&w.member, Method::POST, &proof, None).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, none) = w.call(&w.hr, Method::POST, &proof, None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "{none}");
+    let mut req =
+        w.h.records
+            .get(ORG, "bank-requests", &id)
+            .await
+            .unwrap()
+            .unwrap();
+    let url = "https://employee.dashapp.cloud/api/o/acme/files/f1";
+    req.values.insert("proofUrl".into(), json!(url));
+    let by = Actor::person("employee@events");
+    w.h.records
+        .update(ORG, "bank-requests", &id, &req.values, req.version, &by)
+        .await
+        .unwrap();
+    let (s, seen) = w.call(&w.hr, Method::POST, &proof, None).await;
+    assert_eq!((s, &seen["proofUrl"]), (StatusCode::OK, &json!(url)));
+    assert!(
+        seen["proofViews"].as_str().unwrap().contains("hr@acme.com"),
+        "{seen}"
+    );
     let (s, ok) = w
         .post(
             &format!("/bank-requests/{id}/decision"),
@@ -287,6 +312,11 @@ async fn bank_requests_are_approved_onto_the_record() {
         .await;
     assert_eq!(p["employee"]["values"]["ifsc"], "ICIC0000001");
     assert_eq!(p["employee"]["values"]["bankAccountMasked"], "•••• 7777");
+    assert!(
+        p["history"]
+            .to_string()
+            .contains("Proof of a requested bank change viewed by hr@acme.com")
+    );
     w.h.drop().await;
 }
 

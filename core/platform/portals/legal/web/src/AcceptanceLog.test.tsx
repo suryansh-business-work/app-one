@@ -17,6 +17,8 @@ const detail = (over: Partial<AcceptanceDetail> = {}): AcceptanceDetail => ({
   policyHistory: [wording(1, false, 'abc123', 'We keep a lot.'), wording(2, true, 'def456', 'We keep little.')],
   personAcceptances: [acceptance],
   outstanding: [privacy],
+  sameWordingCount: 0,
+  sameWording: [],
   ...over,
 });
 
@@ -77,6 +79,22 @@ describe('Acceptance log', () => {
     renderPage(<AcceptanceDetailDialog acceptance={acceptance} onClose={() => {}} />, { definition, session: member });
     expect(await screen.findByText('Accepted the current wording (version 2).')).toBeInTheDocument();
     expect(screen.getByText('Nothing: every published policy is accepted in its current wording.')).toBeInTheDocument();
+  });
+
+  it('names others who accepted the same wording, and says when the account is gone', async () => {
+    const gone = record({ ...acceptance.values, accountDeletedAt: '2026-11-01T09:00:00Z' }, { id: 'a1' });
+    const other = record({ email: 'b@x.com', name: 'Bina', acceptedAt: '2026-10-02T09:00:00Z' }, { id: 'a2' });
+    const api = mockApi({ [`GET ${LEGAL}/acceptances/a1/detail`]: detail() });
+    const first = renderPage(<AcceptanceDetailDialog acceptance={acceptance} onClose={() => {}} />, { definition, session: member });
+    expect(await screen.findByText('Nobody else has accepted this wording.')).toBeInTheDocument();
+    expect(screen.queryByText(/deleted their account/)).not.toBeInTheDocument();
+    first.unmount();
+    api.set(`GET ${LEGAL}/acceptances/a1/detail`, detail({ acceptance: gone, sameWording: [other], sameWordingCount: 60 }));
+    renderPage(<AcceptanceDetailDialog acceptance={gone} onClose={() => {}} />, { definition, session: member });
+    expect(await screen.findByText('Others who accepted this wording (60)')).toBeInTheDocument();
+    expect(screen.getByText(/^Bina · b@x.com · /)).toBeInTheDocument();
+    expect(screen.getByText('The latest 1 are shown.')).toBeInTheDocument();
+    expect(screen.getByText(/This person deleted their account on/)).toBeInTheDocument();
   });
 
   it('shows a failed load', async () => {

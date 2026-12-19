@@ -1,6 +1,6 @@
 /**
  * An organization's legal pages for everyone (`/p/<org>`): its published policies, its grievance officer, and the
- * forms for a grievance, an appeal and a request to legal, each only when its settings opened it.
+ * forms for a grievance, an appeal, a request to legal and a report of content, each only when its settings opened it.
  */
 import { Empty, formatDate, KeyValues, Loading, useApi } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
@@ -16,13 +16,15 @@ import { DAY, useDraft } from './common.tsx';
 import { NotOpen, PaperText, PublicShell, useSend, type PublicOrg } from './publicKit.tsx';
 
 type Option = { value: string; label: string };
-type FormName = 'grievance' | 'appeal' | 'request';
+type FormName = 'grievance' | 'appeal' | 'request' | 'report';
 type Centre = {
   org: PublicOrg;
   policies: Array<{ slug: string; title: string; category: string | null; effectiveDate: string | null; updatedAt: string }>;
   officer: { name: string; email: string; phone: string; address: string | null } | null;
   forms: Record<FormName, boolean>;
   requestKinds: Option[];
+  /** The kinds of content and the reasons of the report form, while it is open. */
+  reporting: { contentKinds: Option[]; reasons: Array<Option & { needsDetails: boolean }> } | null;
 };
 type Policy = { slug: string; title: string; revision: string | null; effectiveDate: string | null; content: string; updatedAt: string };
 
@@ -78,19 +80,37 @@ const FORMS: Record<FormName, { title: string; intro: string; link: string; send
     fields: [
       { key: 'name', label: 'Your name', complete: 'name' },
       { key: 'email', label: 'Email', type: 'email', complete: 'email' },
-      { key: 'kind', label: 'What is it about?', options: [] },
+      { key: 'kind', label: 'What is it about?' },
       { key: 'subject', label: 'What do you need?' },
       { key: 'neededBy', label: 'Needed by (optional)', type: 'date' },
       { key: 'description', label: 'Details', lines: 5 },
     ],
   },
+  report: {
+    title: 'Report content',
+    intro: 'Tell us what should not be there. We look at every report.',
+    link: 'Report content',
+    send: 'Send report',
+    fields: [
+      { key: 'contentUrl', label: 'Address of the content', help: 'Open it and copy the address from your browser.' },
+      { key: 'contentKind', label: 'What is it?' },
+      { key: 'reason', label: 'What is wrong with it?' },
+      { key: 'details', label: 'Tell us more', lines: 4 },
+      { key: 'reporterName', label: 'Your name (optional)', complete: 'name' },
+      { key: 'reporterEmail', label: 'Email (optional)', type: 'email', complete: 'email', help: 'We can only answer you with one.' },
+    ],
+  },
 };
 
+/** The choices the organization made itself, by form and field. */
+const ownChoices = (name: FormName, centre: Centre): Record<string, Option[] | undefined> =>
+  name === 'report' ? { contentKind: centre.reporting?.contentKinds, reason: centre.reporting?.reasons } : { kind: centre.requestKinds };
+
 /** A form anyone can send. `website` is hidden from people: only robots fill it in. */
-function OpenForm({ org, name, kinds }: Readonly<{ org: string; name: FormName; kinds: Option[] }>) {
+function OpenForm({ org, name, own }: Readonly<{ org: string; name: FormName; own: Record<string, Option[] | undefined> }>) {
   const { title, intro, send: sendLabel, fields } = FORMS[name];
   const { draft, errors, setErrors, put, text } = useDraft<Record<string, string>>(() =>
-    Object.fromEntries([...fields.map((f): [string, string] => [f.key, f.key === 'kind' ? kinds[0]?.value ?? '' : f.options?.[0]?.value ?? '']), ['website', '']]));
+    Object.fromEntries([...fields.map((f): [string, string] => [f.key, (own[f.key] ?? f.options)?.[0]?.value ?? '']), ['website', '']]));
   const { busy, problem, send } = useSend<{ reference: string }>(`${apiOf(org)}/forms/${name}`);
   const [reference, setReference] = useState<string | null>(null);
 
@@ -102,11 +122,13 @@ function OpenForm({ org, name, kinds }: Readonly<{ org: string; name: FormName; 
     else setErrors(sent.fields);
   };
 
+  // Only a report of content can be sent without an address to answer.
+  const answered = name !== 'report' || Boolean(draft.reporterEmail);
   if (reference !== null) {
     return (
       <Stack spacing={2}>
         <Typography variant="h1">{title}</Typography>
-        <Alert severity="success">We have it.{reference && <> Your reference is <strong>{reference}</strong>.</>} A confirmation is on its way to your email.</Alert>
+        <Alert severity="success">We have it.{reference && <> Your reference is <strong>{reference}</strong>.</>}{answered && ' A confirmation is on its way to your email.'}</Alert>
         <Link href={homeOf(org)}>Back</Link>
       </Stack>
     );
@@ -116,7 +138,7 @@ function OpenForm({ org, name, kinds }: Readonly<{ org: string; name: FormName; 
       <Typography variant="h1">{title}</Typography>
       <Typography variant="body2" color="text.secondary">{intro}</Typography>
       {fields.map((f) => {
-        const options = f.key === 'kind' ? kinds : f.options;
+        const options = own[f.key] ?? f.options;
         return (
           <Box key={f.key}>
             {text(f.key, f.label, {
@@ -207,7 +229,7 @@ export function PublicCentre({ page }: Readonly<{ page: CentrePage }>) {
     if (!data) return <Loading />;
     if (page.policy) return <PolicyText org={page.org} slug={page.policy} />;
     if (!page.form) return <Overview org={page.org} centre={data} />;
-    return data.forms[page.form] ? <OpenForm org={page.org} name={page.form} kinds={data.requestKinds} /> : <Alert severity="info">This page is not available.</Alert>;
+    return data.forms[page.form] ? <OpenForm org={page.org} name={page.form} own={ownChoices(page.form, data)} /> : <Alert severity="info">This page is not available.</Alert>;
   };
   return <PublicShell org={data?.org ?? null} home={homeOf(page.org)}>{inside()}</PublicShell>;
 }

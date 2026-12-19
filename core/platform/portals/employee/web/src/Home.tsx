@@ -37,6 +37,7 @@ function Payslip({ slip }: Readonly<{ slip: PortalRecord | null }>) {
       <Typography variant="body2" color="text.secondary">
         {`${dates.formatMonth(str(v.month))}${str(v.payOn) ? `, pay date ${formatDate(str(v.payOn))}` : ''}`}
       </Typography>
+      {str(v.payStatus) && <Status value={v.payStatus} />}
     </>
   );
 }
@@ -74,6 +75,8 @@ function widgetsOf(h: Answer, go: (section: string) => string, kindOf: (v: unkno
 /** What waits: the manager's team leave, my targets to report, my claims at Finance. */
 function Waiting({ h, go }: Readonly<{ h: Answer; go: (section: string) => string }>) {
   const reports = h.targets.filter((t) => t.values.status === 'assigned').length;
+  const due = h.targetsDue;
+  const late = due.some((t) => t.late);
   const claims = h.claims.submitted + h.claims.approved;
   return (
     <>
@@ -82,7 +85,12 @@ function Waiting({ h, go }: Readonly<{ h: Answer; go: (section: string) => strin
           {`${h.teamWaiting} leave ${h.teamWaiting === 1 ? 'request' : 'requests'} of your team ${h.teamWaiting === 1 ? 'waits' : 'wait'} for you.`}
         </Alert>
       )}
-      {reports > 0 && (
+      {due.length > 0 && (
+        <Alert severity={late ? 'error' : 'warning'} action={<Button color="inherit" size="small" href={go('targets')}>Report</Button>}>
+          {`Report on your ${due.length === 1 ? 'target' : 'targets'}: ${due.map((t) => `${t.title} (${t.late ? 'was due' : 'due'} ${formatDate(t.date)})`).join(', ')}.`}
+        </Alert>
+      )}
+      {due.length === 0 && reports > 0 && (
         <Alert severity="warning" action={<Button color="inherit" size="small" href={go('targets')}>Report</Button>}>
           {`${reports} ${reports === 1 ? 'target' : 'targets'} of this month ${reports === 1 ? 'waits' : 'wait'} for your report.`}
         </Alert>

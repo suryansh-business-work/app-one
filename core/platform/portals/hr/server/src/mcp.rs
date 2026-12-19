@@ -16,6 +16,7 @@ use crate::routes::payroll::{
 use crate::routes::people::{
     change_job, hire_person, read_profile, record_exit, rehire_person, undo_exit,
 };
+use crate::routes::shares;
 use crate::rules::input::{
     Decision, ExitInput, HireInput, JobInput, LeaveAdjustInput, RehireInput, Said,
 };
@@ -192,6 +193,31 @@ struct AnalyticsArgs {
     /// 30, 90 (default), 180 or 365.
     #[serde(default)]
     days: Option<i64>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[schemars(crate = "portal_engine::mcp::schemars")]
+#[serde(deny_unknown_fields)]
+struct ShareArgs {
+    /// The team's id (a `team-structures` record).
+    team_id: String,
+    /// Who the link is for.
+    #[serde(default)]
+    label: Option<String>,
+    /// true also shows each seat's key results and measures.
+    #[serde(default)]
+    scorecard: bool,
+    /// Days until it stops working (1 to 365). Omit for a link that works until it is stopped.
+    #[serde(default)]
+    expires_in_days: Option<u64>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[schemars(crate = "portal_engine::mcp::schemars")]
+#[serde(deny_unknown_fields)]
+struct ShareIdArgs {
+    /// The link's id, from list_team_shares.
+    share_id: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -501,6 +527,36 @@ fn org_chart() -> Vec<McpTool> {
                 Ok(out)
             },
         ),
+        McpTool::read(
+            "list_team_shares",
+            "The public links to a team's org chart: who they are for, whether they show pay and scorecards, until when they work. The address itself is only told when a link is made.",
+            |call: ToolCall, a: TeamArgs| async move {
+                shares::list_of(&call.state.records, &call.org, &a.team_id).await
+            },
+        ),
+        McpTool::write(
+            "share_team_structure",
+            "Makes a public link to a team's org chart: anyone with it sees the seats and who sits in them, without sign-in. The answer holds the address, which is shown only once. A link that shows pay is made on the org chart page.",
+            |call: ToolCall, a: ShareArgs| async move {
+                let input = shares::ShareInput {
+                    label: a.label.unwrap_or_default(),
+                    pay: false,
+                    scorecard: a.scorecard,
+                    expires_in_days: a.expires_in_days,
+                };
+                let st = &call.state.records;
+                shares::make(st, &call.org, &call.actor, &a.team_id, &input).await
+            },
+        )
+        .confirmed(),
+        McpTool::write(
+            "stop_team_share",
+            "Stops a public link to a team's org chart. The link cannot be opened again.",
+            |call: ToolCall, a: ShareIdArgs| async move {
+                shares::stop(&call.state.records, &call.org, &a.share_id).await
+            },
+        )
+        .confirmed(),
         McpTool::write(
             "remove_team_seat",
             "Removes a seat from the org chart. The seats under it move up to where it sat, or go with it (with_team).",

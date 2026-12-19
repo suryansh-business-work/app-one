@@ -3,8 +3,10 @@
 
 use crate::leave;
 use crate::notices;
+use crate::pay;
 use crate::rules::{self, ContactInput, same_email, text};
 use crate::store::{self, Me, changed_under_you, status_is, view, views};
+use crate::targets;
 use portal_engine::calendar::add_days;
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::records::RecordView;
@@ -75,14 +77,24 @@ pub async fn save_contact(me: &Me<'_>, input: &ContactInput) -> ApiResult<Value>
     Ok(own_view(&me.save("profiles", &profile, set).await?))
 }
 
+/// A target that waits for its report, on the home page and the calendar.
+fn due_view(t: &RecordView, day: &str, late: bool) -> Value {
+    json!({ "id": t.id, "title": text(&t.values, "title"), "date": day, "late": late })
+}
+
 pub async fn home(me: &Me<'_>) -> ApiResult<Value> {
-    let today = rules::today();
+    let today = store::today(me.records, me.org).await;
     let profile = me.profile().await?;
     let (all_notices, unread) = notices::list(me).await?;
     let month = &today[..7];
-    let targets: Vec<RecordView> = me
-        .mine("targets")
-        .await?
+    let all_targets = me.mine("targets").await?;
+    let window = store::work_rules(me.records, me.org).await?.reminders;
+    let due: Vec<Value> = targets::waiting(&all_targets)
+        .into_iter()
+        .filter(|(_, day)| window.is_some_and(|w| rules::remind_on(&today, day, w)))
+        .map(|(t, day)| due_view(t, &day, day < today))
+        .collect();
+    let targets: Vec<RecordView> = all_targets
         .into_iter()
         .filter(|t| text(&t.values, "month").as_deref() == Some(month))
         .collect();
@@ -109,6 +121,7 @@ pub async fn home(me: &Me<'_>) -> ApiResult<Value> {
         "unread": unread,
         "notices": views(&all_notices[..all_notices.len().min(FEW)]),
         "targets": views(&targets),
+        "targetsDue": due,
         "payslip": payslip.as_ref().map(view),
         "upcoming": views(&upcoming[..upcoming.len().min(FEW)]),
         "teamWaiting": team.iter().filter(|r| leave::waits_for_manager(r)).count(),
@@ -118,9 +131,11 @@ pub async fn home(me: &Me<'_>) -> ApiResult<Value> {
     }))
 }
 
-/// One month: holidays, weekly offs, leave of the person, their reports and their manager's other reports.
+/// One month: holidays, weekly offs, leave of the person, their reports and their manager's other reports, and the
+/// person's own pay days and targets to report on.
 pub async fn calendar(me: &Me<'_>, month: Option<String>) -> ApiResult<Value> {
-    let month = month.unwrap_or_else(|| rules::today()[..7].to_owned());
+    let today = store::today(me.records, me.org).await;
+    let month = month.unwrap_or_else(|| today[..7].to_owned());
     let (from, to) = rules::month_range(&month).ok_or_else(|| {
         let mut e = portal_engine::values::FieldErrors::new();
         e.insert("month".into(), "Use a YYYY-MM month".into());
@@ -175,8 +190,16 @@ pub async fn calendar(me: &Me<'_>, month: Option<String>) -> ApiResult<Value> {
         .collect();
     leave.sort_by(|a, b| a["from"].as_str().cmp(&b["from"].as_str()));
     let holidays = rules::holidays_between(&store::holiday_values(records, org).await?, &from, &to);
+    let targets: Vec<Value> = targets::waiting(&me.mine("targets").await?)
+        .into_iter()
+        .filter(|(_, day)| *day >= from && *day <= to)
+        .map(|(t, day)| due_view(t, &day, day < today))
+        .collect();
     Ok(json!({
         "month": month,
+        "today": today,
+        "payDays": pay::days(me, mine, &rules, &month).await?,
+        "targets": targets,
         "weeklyOffs": rules.weekly_offs,
         "holidays": holidays.iter().map(|(date, name, optional)| json!({ "date": date, "name": name, "optional": optional })).collect::<Vec<_>>(),
         "leave": leave,

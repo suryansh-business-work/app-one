@@ -6,6 +6,7 @@ import { Card, errorMessage, notifySuccess, useApi, usePortal } from '@dashapp/p
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import Checkbox from '@mui/material/Checkbox';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import FormHelperText from '@mui/material/FormHelperText';
 import Link from '@mui/material/Link';
@@ -14,8 +15,9 @@ import Switch from '@mui/material/Switch';
 import Typography from '@mui/material/Typography';
 import { useState, type FormEvent } from 'react';
 import { ApiError } from '@dashapp/platform-ui';
+import { ApiKeys } from './ApiKeys.tsx';
 import { api, type LegalSettings, type SettingsAnswer } from './api.ts';
-import { Loading, Problem, useDraft, useManager } from './common.tsx';
+import { Loading, Problem, useDraft, useManager, useOptions } from './common.tsx';
 import { addresses } from './Signing.tsx';
 
 type Flag = { [K in keyof LegalSettings]: LegalSettings[K] extends boolean ? K : never }[keyof LegalSettings];
@@ -30,17 +32,20 @@ const PUBLIC: Array<[Flag, string, string]> = [
   ['publicGrievances', 'A form to raise a grievance', 'The person gets its number and the officer by email.'],
   ['publicAppeals', 'A form to appeal a decision', 'One appeal at a time about the same thing.'],
   ['publicRequests', 'A form to ask legal for something', 'It lands in Requests to legal.'],
+  ['publicReports', 'A form to report content', 'It lands in Reported content.'],
 ];
 
 export function Settings({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
   const loaded = useApi<SettingsAnswer>(api.settings(org.slug));
+  const manager = useManager();
   return (
     <Stack spacing={2}>
       <Typography variant="h1">{title}</Typography>
       {loaded.error && <Problem error={loaded.error} retry={loaded.reload} />}
       {!loaded.data && !loaded.error && <Loading />}
       {loaded.data && <SettingsForm loaded={loaded.data} />}
+      {loaded.data && manager && <ApiKeys />}
     </Stack>
   );
 }
@@ -60,6 +65,7 @@ function SettingsForm({ loaded }: Readonly<{ loaded: SettingsAnswer }>) {
   );
   const days = (key: 'expiryDays' | 'reminderDays' | 'renewalDays', label: string, helperText: string) =>
     text(key, label, { type: 'number', helperText, disabled: !manager });
+  const reasons = useOptions('reports', 'reason').filter((o) => o.value !== 'other');
   const open = PUBLIC.some(([key]) => saved.settings[key]);
 
   const save = async (event: FormEvent) => {
@@ -98,7 +104,7 @@ function SettingsForm({ loaded }: Readonly<{ loaded: SettingsAnswer }>) {
       </Card>
       <Card title="Emails">
         <Stack spacing={2}>
-          {text('alertEmails', 'Alert addresses', { multiline: true, minRows: 3, disabled: !manager, helperText: 'Told about new grievances, appeals and requests, and about what is due with nobody named. One on each line.' })}
+          {text('alertEmails', 'Alert addresses', { multiline: true, minRows: 3, disabled: !manager, helperText: 'Told about new grievances, appeals, requests and reports, and about what is due with nobody named. One on each line.' })}
           {days('renewalDays', 'Warn before a contract ends (days)', 'Its reminder address is emailed, else the alert addresses.')}
           {toggle('receipts', 'Email people what they accepted')}
         </Stack>
@@ -113,6 +119,22 @@ function SettingsForm({ loaded }: Readonly<{ loaded: SettingsAnswer }>) {
             </Box>
           ))}
           {open && <Typography variant="body2">Your public page: <Link href={saved.publicUrl} target="_blank" rel="noreferrer" sx={{ overflowWrap: 'anywhere' }}>{saved.publicUrl}</Link></Typography>}
+        </Stack>
+      </Card>
+      <Card title="Reports of content">
+        <Stack component="fieldset" sx={{ border: 0, m: 0, p: 0 }}>
+          <Typography component="legend" variant="body2" color="text.secondary">Reasons people must explain, besides “something else”</Typography>
+          <Box>
+            {reasons.map((r) => (
+              <FormControlLabel
+                key={r.value} label={r.label}
+                control={<Checkbox
+                  checked={draft.detailsReasons.includes(r.value)} disabled={!manager}
+                  onChange={(e) => put('detailsReasons', e.target.checked ? [...draft.detailsReasons, r.value] : draft.detailsReasons.filter((v) => v !== r.value))}
+                />}
+              />
+            ))}
+          </Box>
         </Stack>
       </Card>
       {problem && <Alert severity="error">{problem}</Alert>}

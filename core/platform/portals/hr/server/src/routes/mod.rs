@@ -8,6 +8,7 @@ pub mod leave;
 pub mod org;
 pub mod payroll;
 pub mod people;
+pub mod shares;
 
 use crate::Hr;
 use axum::Router;
@@ -28,6 +29,11 @@ pub fn router(ext: Arc<Hr>) -> Router<AppState> {
         .route("/o/{org}/hr/analytics", get(analytics::analytics))
         .route("/o/{org}/hr/org/teams", get(org::teams))
         .route("/o/{org}/hr/org/teams/{id}", delete(org::remove_team))
+        .route(
+            "/o/{org}/hr/org/teams/{id}/shares",
+            get(shares::list).post(shares::create),
+        )
+        .route("/o/{org}/hr/org/shares/{id}", delete(shares::revoke))
         .route("/o/{org}/hr/org/seats/{id}/remove", post(org::remove_seat))
         .route("/o/{org}/hr/hire", post(people::hire))
         .route("/o/{org}/hr/employees", get(directory::list))
@@ -45,6 +51,10 @@ pub fn router(ext: Arc<Hr>) -> Router<AppState> {
         .route(
             "/o/{org}/hr/bank-requests/{id}/reveal",
             post(crate::bank::reveal_request),
+        )
+        .route(
+            "/o/{org}/hr/bank-requests/{id}/proof",
+            post(crate::bank::show_proof),
         )
         .route("/o/{org}/hr/employees/{id}/exit", post(people::exit))
         .route(

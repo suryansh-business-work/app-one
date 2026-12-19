@@ -126,6 +126,7 @@ export function AcceptanceDetailDialog({ acceptance, onClose }: Readonly<{ accep
           />
           {detail.loading && !d && <Loading />}
           {detail.error && <Problem error={detail.error} retry={detail.reload} />}
+          {str(a.values.accountDeletedAt) && <Alert severity="info">This person deleted their account on {formatDateTime(str(a.values.accountDeletedAt))}. What they accepted is kept as evidence.</Alert>}
           {d && !d.policy && <Alert severity="warning">This policy has been deleted.</Alert>}
           {d?.policy && (
             d.acceptedVersion
@@ -154,6 +155,16 @@ export function AcceptanceDetailDialog({ acceptance, onClose }: Readonly<{ accep
               {d.outstanding.length === 0
                 ? <Empty>Nothing: every published policy is accepted in its current wording.</Empty>
                 : d.outstanding.map((p) => <Typography key={p.id} variant="body2">{str(p.values.title)}</Typography>)}
+            </Card>
+          )}
+          {d && (
+            <Card title={`Others who accepted this wording (${d.sameWordingCount})`}>
+              {d.sameWording.length === 0
+                ? <Empty>Nobody else has accepted this wording.</Empty>
+                : d.sameWording.map((p) => (
+                  <Typography key={p.id} variant="body2" sx={{ overflowWrap: 'anywhere' }}>{[str(p.values.name), str(p.values.email), formatDateTime(str(p.values.acceptedAt))].filter(Boolean).join(' · ')}</Typography>
+                ))}
+              {d.sameWordingCount > d.sameWording.length && <Typography variant="caption" color="text.secondary">The latest {d.sameWording.length} are shown.</Typography>}
             </Card>
           )}
           {d && (

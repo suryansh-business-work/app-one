@@ -1,6 +1,7 @@
 /** HR settings: employee codes, new-hire defaults, the working week, the leave year, the pay calendar and the salary template. */
 import { Card, SectionHeader, check, errorMessage, useApi } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
+import Autocomplete from '@mui/material/Autocomplete';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
@@ -20,6 +21,7 @@ import { CALC, type Calc, type TemplateLine } from '../people/template.ts';
 import { SETTINGS_LIMITS as S, settingsSchema, type SettingsValues, type TemplateRow } from './schemas.ts';
 
 type Errors = Record<string, string>;
+const ZONES = Intl.supportedValuesOf('timeZone');
 
 export function Settings({ title }: Readonly<{ title: string }>) {
   const { org, canAct } = useHr();
@@ -58,6 +60,10 @@ export function settingsValues(rec: Rec): SettingsValues {
     draftLeadDays: n('draftLeadDays', 5),
     autoDraft: rec.values.autoDraft === true,
     managerDecides: rec.values.managerDecides === true,
+    timeZone: text(rec, 'timeZone'),
+    targetReminders: rec.values.targetReminders !== false,
+    targetRemindBefore: n('targetRemindBefore', 3),
+    targetRemindAfter: n('targetRemindAfter', 3),
     salaryTemplate: parseJson<TemplateLine[]>(rec.values.salaryTemplate, []).map((l) => ({
       label: l.label, kind: l.kind, calc: l.calc ?? 'fixed', amount: l.amount ? String(l.amount) : '', targetLinked: l.targetLinked === true,
     })),
@@ -142,6 +148,26 @@ function SettingsForm({ org, settings, onSaved }: Readonly<{ org: string; settin
               <FormControlLabel label="A manager’s answer decides leave" control={<Checkbox checked={value.managerDecides} onChange={(e) => set({ managerDecides: e.target.checked })} />} />
               <FormHelperText>Otherwise HR sees what the manager answered and decides. Leave the balance does not cover always waits for HR.</FormHelperText>
             </Box>
+          </Stack>
+        </Card>
+
+        <Card title="Time zone">
+          <Autocomplete size="small" options={value.timeZone && !ZONES.includes(value.timeZone) ? [value.timeZone, ...ZONES] : ZONES} value={value.timeZone || null}
+            onChange={(_, timeZone) => set({ timeZone: timeZone ?? '' })}
+            renderInput={(params) => (
+              <TextField {...params} label="Time zone" error={!!errors.timeZone}
+                helperText={errors.timeZone ?? 'Decides which day it is for joiners, leavers, leave and pay. It follows the app settings of Admin when they change; empty is UTC.'} />
+            )} />
+        </Card>
+
+        <Card title="Target reminders">
+          <Stack spacing={1.5}>
+            <FormControlLabel label="Remind people to report on their targets" control={<Checkbox checked={value.targetReminders} onChange={(e) => set({ targetReminders: e.target.checked })} />} />
+            <Row>
+              <Field label="Start (days before the due day)" value={value.targetRemindBefore} onChange={(targetRemindBefore) => set({ targetRemindBefore })} error={errors.targetRemindBefore} type="number" disabled={!value.targetReminders} />
+              <Field label="Stop (days after the due day)" value={value.targetRemindAfter} onChange={(targetRemindAfter) => set({ targetRemindAfter })} error={errors.targetRemindAfter} type="number" disabled={!value.targetReminders} />
+            </Row>
+            <FormHelperText>Once a day on the Employee portal and by email, until the report is in. A target without a due day is due when its month ends.</FormHelperText>
           </Stack>
         </Card>
 

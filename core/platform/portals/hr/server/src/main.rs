@@ -4,12 +4,16 @@
 
 mod bank;
 #[cfg(test)]
+mod day_tests;
+#[cfg(test)]
 mod desk_tests;
 mod mcp;
 #[cfg(test)]
 mod org_tests;
 mod routes;
 mod rules;
+#[cfg(test)]
+mod share_tests;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -19,6 +23,7 @@ use mongodb::bson::{Bson, doc};
 use portal_engine::error::ApiResult;
 use portal_engine::events::Envelope;
 use portal_engine::extension::{BoxFuture, Draft, Extension};
+use portal_engine::links::PublicPage;
 use portal_engine::mcp::McpTool;
 use portal_engine::records::{Actor, Records};
 use portal_engine::schedule::Schedule;
@@ -33,8 +38,14 @@ const LEAVE_EVENTS: [&str; 2] = [
     "employee.leave-requests.updated",
 ];
 
+/// Someone changed their own contact details on the Employee portal.
+const CONTACT_CHANGED: &str = "employee.profiles.updated";
+
 /// What Finance did with the payroll of an approved run.
 const FINANCE_PAYROLL: &str = "finance.payroll.updated";
+
+/// Admin's app settings, which hold the time zone of the organization (the engine binds them for every portal).
+const ADMIN_SETTINGS: &str = "admin.app-settings.";
 
 /// Who the background work acts as.
 const SYSTEM: &str = "hr@events";
@@ -67,7 +78,7 @@ impl Extension for Hr {
     fn bindings(&self) -> Vec<String> {
         LEAVE_EVENTS
             .iter()
-            .chain([&bank::CHANGE_UPDATED])
+            .chain([&bank::CHANGE_UPDATED, &CONTACT_CHANGED])
             .map(|e| (*e).to_owned())
             .collect()
     }
@@ -95,6 +106,16 @@ impl Extension for Hr {
                 email: SYSTEM.into(),
                 hops: ev.hops + 1,
             };
+            if ev.kind.starts_with(ADMIN_SETTINGS) {
+                return store::admin_settings(records, ev, &actor)
+                    .await
+                    .map_err(|e| e.message);
+            }
+            if ev.kind == CONTACT_CHANGED {
+                return routes::people::contact_changed(records, ev)
+                    .await
+                    .map_err(|e| e.message);
+            }
             if ev.kind == bank::CHANGE_UPDATED {
                 return bank::on_withdrawn(records, ev, &actor)
                     .await
@@ -137,7 +158,14 @@ impl Extension for Hr {
             Schedule::every("payroll-draft", HOUR, |records| async move {
                 draft_all(&records).await
             }),
+            Schedule::every("pay-structures", HOUR, |records| async move {
+                name_all(&records).await
+            }),
         ]
+    }
+
+    fn public_pages(self: Arc<Self>) -> Vec<PublicPage> {
+        vec![routes::shares::page()]
     }
 
     fn mcp_tools(self: Arc<Self>) -> Vec<McpTool> {
@@ -164,6 +192,24 @@ async fn sweep_all(records: &Records) -> Result<(), String> {
         store::sweep_exits(records, org, &actor)
             .await
             .map_err(|e| e.message)?;
+    }
+    Ok(())
+}
+
+/// Pay revisions without their employee's email, in every organization that still has one.
+async fn name_all(records: &Records) -> Result<(), String> {
+    let orgs = records
+        .coll("compensation")
+        .distinct(
+            "orgId",
+            doc! { "values.employeeEmail": Bson::Null, "deletedAt": Bson::Null },
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    for org in orgs.iter().filter_map(Bson::as_str) {
+        if let Err(e) = store::name_structures(records, org, &Actor::person(SCHEDULE)).await {
+            tracing::warn!(org, error = %e.message, "pay structures not named");
+        }
     }
     Ok(())
 }

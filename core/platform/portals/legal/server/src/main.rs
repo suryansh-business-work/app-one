@@ -1,14 +1,18 @@
 //! The Legal portal (legal.dashapp.cloud). The definition (`../portal.json`) holds the records; this crate adds what
 //! a plain record write cannot express: reference numbers, the versions every edit of a document or policy keeps,
 //! templates with variables, signing by email with its evidence (and the lock that follows), PDFs, acceptances per
-//! wording, the emails people get, the grievance and appeal decisions, reminders, and the public legal pages.
+//! wording, the emails people get, the grievance and appeal decisions, the verdicts on reported content, reminders, the
+//! public legal pages, and what the organization's own apps ask with a key.
 
+mod apikeys;
+mod apps;
 mod copies;
 mod from_support;
 mod html;
 mod intake;
 mod mail;
 mod pdf;
+mod reports;
 mod routes;
 mod rules;
 mod settings;
@@ -16,6 +20,7 @@ mod signing;
 #[cfg(test)]
 mod tests;
 mod tools;
+mod types;
 mod work;
 
 use axum::Router;
@@ -32,6 +37,9 @@ use std::sync::Arc;
 
 pub struct Legal;
 
+/// Tech closed somebody's account: what they accepted says so.
+const ACCOUNT_DELETED: &str = "tech.deletion-requests.updated";
+
 impl Extension for Legal {
     fn on_event<'a>(
         &'a self,
@@ -39,17 +47,28 @@ impl Extension for Legal {
         ev: &'a Envelope,
     ) -> BoxFuture<'a, Result<(), String>> {
         Box::pin(async move {
-            if from_support::EVENTS.contains(&ev.kind.as_str()) {
-                from_support::take(records, ev)
-                    .await
-                    .map_err(|e| format!("{e:?}"))?;
-            }
-            Ok(())
+            let done = match ev.kind.as_str() {
+                ACCOUNT_DELETED => {
+                    let get = |k: &str| ev.data["values"][k].as_str().unwrap_or_default();
+                    if get("status") != "completed" || get("email").is_empty() {
+                        return Ok(());
+                    }
+                    let email = get("email").to_lowercase();
+                    routes::account_deleted(records, &ev.org_id, &email, "legal@events").await
+                }
+                kind if from_support::EVENTS.contains(&kind) => {
+                    from_support::take(records, ev).await
+                }
+                _ => Ok(()),
+            };
+            done.map_err(|e| format!("{e:?}"))
         })
     }
 
     fn bindings(&self) -> Vec<String> {
-        from_support::EVENTS.map(Into::into).to_vec()
+        let mut all = from_support::EVENTS.to_vec();
+        all.push(ACCOUNT_DELETED);
+        all.into_iter().map(Into::into).collect()
     }
 
     fn routes(self: Arc<Self>) -> Router<AppState> {
@@ -60,6 +79,7 @@ impl Extension for Legal {
         signing::public_router()
             .merge(copies::public_router())
             .merge(intake::router())
+            .merge(apps::router())
     }
 
     fn public_pages(self: Arc<Self>) -> Vec<PublicPage> {

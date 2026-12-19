@@ -2,7 +2,8 @@
 //! it costs, contact details, a target report, an expense claim and a bank-account change. Messages are the ones the pages show.
 
 use portal_engine::calendar::{
-    add_days, calendar_days, each_day, parse_month, round_days, weekday_numbers, working_days,
+    add_days, calendar_days, days_in_month, each_day, parse_month, round_days, shift_month,
+    weekday_numbers, working_days,
 };
 use portal_engine::values::{FieldErrors, is_date, is_email};
 use serde::{Deserialize, Serialize};
@@ -36,7 +37,7 @@ fn since_epoch() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// Today (UTC) as a day key.
+/// Today in UTC as a day key; people work by the organization's own day (`store::today`).
 pub fn today() -> String {
     let days = i64::try_from(since_epoch() / SECONDS_A_DAY).unwrap_or(0);
     add_days("1970-01-01", days)
@@ -77,6 +78,11 @@ pub struct WorkRules {
     pub weekly_offs: Vec<u32>,
     pub leave_year_start_month: u32,
     pub backdate_days: i64,
+    /// The day of the month salaries are paid, when HR has told us.
+    pub pay_day: Option<u32>,
+    pub pays_next_month: bool,
+    /// Days before and after a target's due day with a reminder; None: no reminders.
+    pub reminders: Option<(i64, i64)>,
 }
 
 impl Default for WorkRules {
@@ -85,6 +91,9 @@ impl Default for WorkRules {
             weekly_offs: vec![0, 6],
             leave_year_start_month: 1,
             backdate_days: 30,
+            pay_day: None,
+            pays_next_month: false,
+            reminders: Some((3, 3)),
         }
     }
 }
@@ -112,12 +121,44 @@ impl WorkRules {
             .get("backdateDays")
             .and_then(Value::as_i64)
             .map_or(30, |d| d.clamp(0, 90));
+        let days = |key: &str| whole(v, key).map_or(3, |d| d.clamp(0, 28));
+        let off = v.get("targetReminders").and_then(Value::as_bool) == Some(false);
         Self {
             weekly_offs: weekday_numbers(&names),
             leave_year_start_month: start,
             backdate_days: backdate,
+            pay_day: whole(v, "payDay").and_then(|d| u32::try_from(d.clamp(1, 31)).ok()),
+            pays_next_month: text(v, "payTiming").as_deref() == Some("next-month"),
+            reminders: (!off).then(|| (days("targetRemindBefore"), days("targetRemindAfter"))),
         }
     }
+
+    /// The salaries whose pay day falls in `month`: the month worked and the date.
+    pub fn pay_dates_in(&self, month: &str) -> Option<(String, String)> {
+        let day = self.pay_day?;
+        let (y, m) = parse_month(month)?;
+        let worked = shift_month(month, if self.pays_next_month { -1 } else { 0 });
+        Some((
+            worked,
+            format!("{month}-{:02}", day.min(days_in_month(y, m))),
+        ))
+    }
+}
+
+/// A whole number of a stored value (a number may come back as a float).
+#[allow(clippy::cast_possible_truncation)]
+fn whole(v: &Map<String, Value>, key: &str) -> Option<i64> {
+    v.get(key).and_then(Value::as_f64).map(|n| n as i64)
+}
+
+/// When a target is due: the day HR chose, else the last day of its month.
+pub fn due_day(target: &Map<String, Value>) -> Option<String> {
+    text(target, "dueDate").or_else(|| Some(month_range(&text(target, "month")?)?.1))
+}
+
+/// Is it time to remind someone of something due on `due`?
+pub fn remind_on(today: &str, due: &str, (before, after): (i64, i64)) -> bool {
+    today >= add_days(due, -before).as_str() && today <= add_days(due, after).as_str()
 }
 
 /// A leave request as the apply form (and the preview) sends it.
@@ -1229,6 +1270,46 @@ mod tests {
     #[test]
     fn knows_today_and_months() {
         assert!(is_date(&today()));
+    }
+
+    #[test]
+    fn a_pay_day_fits_the_month_and_belongs_to_the_month_worked() {
+        let rules = |timing: &str, day: i64| {
+            let v = serde_json::json!({ "payDay": day, "payTiming": timing });
+            WorkRules::from_values(v.as_object())
+        };
+        let pair = |a: &str, b: &str| Some((a.to_owned(), b.to_owned()));
+        assert_eq!(
+            rules("same-month", 31).pay_dates_in("2026-02"),
+            pair("2026-02", "2026-02-28")
+        );
+        assert_eq!(
+            rules("next-month", 5).pay_dates_in("2026-01"),
+            pair("2025-12", "2026-01-05")
+        );
+        assert_eq!(WorkRules::default().pay_dates_in("2026-01"), None);
+        assert_eq!(rules("same-month", 5).pay_dates_in("soon"), None);
+    }
+
+    #[test]
+    fn a_target_is_due_on_its_day_or_at_the_end_of_its_month_and_reminded_around_it() {
+        let due = |v: serde_json::Value| due_day(v.as_object().unwrap());
+        assert_eq!(
+            due(serde_json::json!({ "month": "2026-02" })).unwrap(),
+            "2026-02-28"
+        );
+        let own = serde_json::json!({ "month": "2026-02", "dueDate": "2026-02-10" });
+        assert_eq!(due(own).unwrap(), "2026-02-10");
+        assert_eq!(due(serde_json::json!({})), None);
+        let on = |today: &str| remind_on(today, "2026-02-28", (3, 1));
+        assert!(!on("2026-02-24") && on("2026-02-25") && on("2026-03-01") && !on("2026-03-02"));
+        let off = serde_json::json!({ "targetReminders": false, "targetRemindBefore": 9 });
+        assert_eq!(WorkRules::from_values(off.as_object()).reminders, None);
+        let nine = serde_json::json!({ "targetRemindBefore": 9, "targetRemindAfter": 90 });
+        assert_eq!(
+            WorkRules::from_values(nine.as_object()).reminders,
+            Some((9, 28))
+        );
         assert!(now_rfc3339().ends_with('Z'));
         assert_eq!(
             month_range("2026-02"),

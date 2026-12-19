@@ -9,7 +9,7 @@ import { definition, meAnswer, member, ME, profile } from './fixtures.ts';
 const Home = custom.overview!;
 const HOME = `GET ${ME}/home`;
 const quiet = {
-  profile, balances: null, unread: 0, notices: [], targets: [], payslip: null, upcoming: [], teamWaiting: 0, nextHoliday: null, claims: { submitted: 0, approved: 0 },
+  profile, balances: null, unread: 0, notices: [], targets: [], targetsDue: [], payslip: null, upcoming: [], teamWaiting: 0, nextHoliday: null, claims: { submitted: 0, approved: 0 },
 };
 const full = {
   ...quiet,
@@ -56,6 +56,20 @@ describe('Home', () => {
     expect(await screen.findByText('2 leave requests of your team wait for you.')).toBeInTheDocument();
     expect(screen.getByText('2 targets of this month wait for your report.')).toBeInTheDocument();
     expect(screen.getByText('November 2026')).toBeInTheDocument();
+  });
+
+  it('names the targets to report on now, stronger once one is late, and how the salary is being paid', async () => {
+    const due = { id: 'a', title: 'Ten deals', date: '2026-11-30', late: false };
+    const api = mockApi({ [HOME]: { ...full, targetsDue: [due], payslip: record({ month: '2026-11', net: 1, payStatus: 'processing' }, { id: 's' }) } });
+    const { unmount } = page();
+    expect(await screen.findByText(`Report on your target: Ten deals (due ${formatDate('2026-11-30')}).`)).toBeInTheDocument();
+    expect(screen.getByText('Being paid')).toBeInTheDocument();
+    expect(screen.queryByText(/of this month waits/)).not.toBeInTheDocument();
+    unmount();
+    api.set(HOME, { ...full, targetsDue: [{ id: 'b', title: 'Five calls', date: '2026-11-15', late: true }, due] });
+    page();
+    const text = `Report on your targets: Five calls (was due ${formatDate('2026-11-15')}), Ten deals (due ${formatDate('2026-11-30')}).`;
+    expect((await screen.findByText(text)).closest('[role="alert"]')).toHaveClass('MuiAlert-colorError');
   });
 
   it('shows an admin the organization too, even without a record of their own', async () => {

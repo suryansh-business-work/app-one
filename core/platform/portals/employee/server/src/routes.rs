@@ -4,7 +4,7 @@
 use crate::Employee;
 use crate::rules::{BankInput, ContactInput, LeaveInput, TargetInput, TeamDecision, text};
 use crate::store::{Me, view, views};
-use crate::{bank, expenses, home, leave, notices, targets};
+use crate::{bank, expenses, home, leave, notices, pay, targets};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -25,6 +25,7 @@ pub fn router(ext: Arc<Employee>) -> Router<AppState> {
         .route("/o/{org}/me", get(me))
         .route("/o/{org}/me/home", get(my_home))
         .route("/o/{org}/me/contact", put(contact))
+        .route("/o/{org}/me/pay", get(my_pay))
         .route("/o/{org}/me/notices", get(my_notices))
         .route("/o/{org}/me/notices/read", post(read_all))
         .route("/o/{org}/me/notices/{id}/read", post(read_one))
@@ -81,6 +82,11 @@ async fn contact(
     let email = viewer(&s, &headers, &org).await?;
     let profile = home::save_contact(&who(&s, &org, &email), &input).await?;
     Ok(Json(json!({ "profile": profile })))
+}
+
+async fn my_pay(State(s): State<AppState>, headers: HeaderMap, Path(org): Path<String>) -> Answer {
+    let email = viewer(&s, &headers, &org).await?;
+    Ok(Json(pay::structure(&who(&s, &org, &email)).await?))
 }
 
 async fn my_notices(

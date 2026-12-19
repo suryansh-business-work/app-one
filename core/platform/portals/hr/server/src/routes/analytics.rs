@@ -2,7 +2,6 @@
 //! before, with the make-up of the team. Counts and days only, never an amount.
 
 use super::desk_user;
-use crate::rules::today;
 use crate::store::{self, LeaveData, Settings, leave_data, opt, s};
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -52,7 +51,7 @@ pub async fn read(
         bank: records.all(org, "bank-requests", &none).await?,
         data: leave_data(records, org).await?,
         settings,
-        today: today(),
+        today: store::today(records, org).await,
     };
     Ok(facts.answer(days))
 }

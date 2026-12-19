@@ -15,7 +15,7 @@ export const profile: PortalRecord = record({
   name: 'Asha Rao', email: 'asha@acme.com', employeeCode: 'EMP-0042', jobTitle: 'Designer', department: 'Product',
   managerEmail: 'meera@acme.com', employmentType: 'full-time', status: 'active', joinDate: '2024-04-01', noticePeriodDays: 30,
   phone: '+91 98765 43210', personalEmail: 'asha@home.in', address: '12 MG Road', emergencyContact: 'Ravi 98765 00000',
-  bankAccountName: 'Asha Rao', bankAccountMasked: '••••9012', ifsc: 'HDFC0001234', bankName: 'HDFC Bank',
+  bankAccountName: 'Asha Rao', bankAccountMasked: '••••9012', ifsc: 'HDFC0001234', bankName: 'HDFC Bank', panMasked: '•••• 234F',
 }, { id: 'p1' });
 
 export function meAnswer(over: Partial<Me> = {}): Me {

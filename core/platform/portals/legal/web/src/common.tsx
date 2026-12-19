@@ -48,6 +48,8 @@ const TONES: Record<string, Tone> = {
   received: 'warn', resolved: 'good', rejected: 'bad',
   // Appeals
   pending: 'warn', accepted: 'good', denied: 'bad',
+  // Reported content
+  'taken-down': 'bad', dismissed: 'good',
   // Notices
   queued: 'info', sent: 'good', failed: 'bad',
   // Signature requests

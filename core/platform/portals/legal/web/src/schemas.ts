@@ -136,6 +136,46 @@ export const decisionSchema = z
   .object({ decision: z.enum(['accept', 'deny']), note: z.string().trim().max(1000, 'Please keep the note under 1000 characters') })
   .refine((v) => v.decision === 'accept' || v.note, { message: 'Say why the appeal is denied', path: ['note'] });
 
+const address = z.string().trim().refine((v) => !v || /^https?:\/\/\S+$/.test(v), 'Enter a web address (https://…)');
+const emailIfAny = z.string().trim().refine((v) => !v || EMAIL.test(v), 'Enter a valid email address');
+
+export const reportSchema = z
+  .object({
+    contentKind: z.string(),
+    contentUrl: address,
+    contentId: z.string().trim().max(200, 'Keep it under 200 characters'),
+    contentText: z.string().trim(),
+    contentImage: address,
+    ownerId: z.string().trim(),
+    ownerName: z.string().trim(),
+    ownerEmail: emailIfAny,
+    reporterName: z.string().trim(),
+    reporterEmail: emailIfAny,
+    reason: z.string().min(1, 'Pick a reason'),
+    details: z.string().trim().max(2000, 'Keep it under 2000 characters'),
+  })
+  .refine((v) => v.contentUrl || v.contentId, { message: 'Say which content it is about', path: ['contentUrl'] });
+
+const teamNote = z.string().trim().max(5000, 'Keep it under 5000 characters');
+/** A note alone needs words; a report that is taken into review or put back does not. */
+export const reportNoteSchema = z.object({ note: teamNote, move: z.boolean() }).refine((v) => v.move || v.note, { message: 'Write a note', path: ['note'] });
+
+export const verdictSchema = z.object({
+  verdict: z.string().min(1, 'Choose to take it down or to keep it'),
+  note: teamNote,
+  message: z.string().trim().max(1000, 'Keep it under 1000 characters'),
+});
+
+export const mailSchema = z.object({
+  subject: z.string().trim().min(1, 'Write a subject').max(200, 'Keep it under 200 characters'),
+  message: z.string().trim().min(1, 'Write a message').max(5000, 'Keep it under 5000 characters'),
+});
+
+export const keySchema = z.object({
+  name: z.string().trim().min(1, 'Give the key a name').max(80, 'Keep it under 80 characters'),
+  opens: z.array(z.string()).min(1, 'Pick what it opens'),
+});
+
 /** Policy types offered when a policy is made (any other may be typed). */
 export const POLICY_TYPES = [
   'Privacy policy', 'Terms of use', 'Cookie policy', 'Refund and cancellation', 'Shipping and delivery', 'Acceptable use', 'Community guidelines',

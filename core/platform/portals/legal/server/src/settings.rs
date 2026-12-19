@@ -16,6 +16,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 const MODULE: &str = "legal-settings";
+/// Settings that are lists, kept one on each line.
+const LISTS: [&str; 2] = ["alertEmails", "detailsReasons"];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[schemars(crate = "portal_engine::mcp::schemars")]
@@ -40,6 +42,9 @@ pub struct Settings {
     pub public_grievances: bool,
     pub public_appeals: bool,
     pub public_requests: bool,
+    pub public_reports: bool,
+    /// Reasons to report content that must come with details, besides `other` (values of the list `report-reasons`).
+    pub details_reasons: Vec<String>,
 }
 
 impl Default for Settings {
@@ -57,6 +62,8 @@ impl Default for Settings {
             public_grievances: false,
             public_appeals: false,
             public_requests: false,
+            public_reports: false,
+            details_reasons: Vec::new(),
         }
     }
 }
@@ -66,8 +73,10 @@ impl Settings {
     fn of(record: Option<&RecordView>) -> Self {
         let mut v = record.map(|r| r.values.clone()).unwrap_or_default();
         v.retain(|_, x| !x.is_null());
-        let emails = text(&v, "alertEmails").unwrap_or_default();
-        v.insert("alertEmails".into(), emails.lines().collect());
+        for key in LISTS {
+            let lines = text(&v, key).unwrap_or_default();
+            v.insert(key.into(), lines.lines().collect());
+        }
         for key in ["expiryDays", "reminderDays", "renewalDays"] {
             if let Some(n) = v.get(key).and_then(Value::as_f64) {
                 v.insert(key.into(), json!(n.round() as i64));
@@ -87,7 +96,11 @@ impl Settings {
 
     /// Whether any page is open to people who are not signed in.
     pub fn any_public(&self) -> bool {
-        self.public_pages || self.public_grievances || self.public_appeals || self.public_requests
+        self.public_pages
+            || self.public_grievances
+            || self.public_appeals
+            || self.public_requests
+            || self.public_reports
     }
 
     fn check(mut self) -> Result<Self, FieldErrors> {
@@ -123,6 +136,10 @@ impl Settings {
             e.insert("alertEmails".into(), "List at most 20 addresses".into());
         }
         self.alert_emails = emails;
+        self.details_reasons.retain(|r| !r.trim().is_empty());
+        if self.details_reasons.len() > 100 {
+            e.insert("detailsReasons".into(), "Choose at most 100".into());
+        }
         if e.is_empty() { Ok(self) } else { Err(e) }
     }
 
@@ -132,7 +149,12 @@ impl Settings {
             _ => Map::new(),
         };
         v.insert("name".into(), json!("Legal settings"));
-        v.insert("alertEmails".into(), json!(self.alert_emails.join("\n")));
+        for (key, lines) in LISTS
+            .iter()
+            .zip([&self.alert_emails, &self.details_reasons])
+        {
+            v.insert((*key).into(), json!(lines.join("\n")));
+        }
         v
     }
 }

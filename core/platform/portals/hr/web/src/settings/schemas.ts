@@ -19,6 +19,7 @@ export const SETTINGS_LIMITS = {
   payDayMax: 31,
   leadDaysMin: 0,
   leadDaysMax: 25,
+  remindMax: 28,
 } as const;
 const S = SETTINGS_LIMITS;
 
@@ -27,6 +28,7 @@ export type SettingsValues = {
   codePrefix: string; codeDigits: string; nextCode: string; defaultNoticeDays: string; probationMonths: string;
   departments: string[]; locations: string[]; weeklyOffDays: string[]; leaveYearStartMonth: string; backdateDays: string;
   trackingStartYear: string; payTiming: string; payDay: string; draftLeadDays: string; autoDraft: boolean; managerDecides: boolean; salaryTemplate: TemplateRow[];
+  timeZone: string; targetReminders: boolean; targetRemindBefore: string; targetRemindAfter: string;
 };
 
 const whole = (min: number, max: number, message: string) =>
@@ -78,6 +80,10 @@ export const settingsSchema = z
     draftLeadDays: whole(S.leadDaysMin, S.leadDaysMax, `Choose ${S.leadDaysMin} to ${S.leadDaysMax} days`),
     autoDraft: z.boolean(),
     managerDecides: z.boolean(),
+    timeZone: z.string(),
+    targetReminders: z.boolean(),
+    targetRemindBefore: whole(0, S.remindMax, `Choose 0 to ${S.remindMax} days`),
+    targetRemindAfter: whole(0, S.remindMax, `Choose 0 to ${S.remindMax} days`),
     salaryTemplate: z.array(templateRow).max(S.templateMax, `At most ${S.templateMax} pay lines`),
   })
   .superRefine((v, ctx) => {

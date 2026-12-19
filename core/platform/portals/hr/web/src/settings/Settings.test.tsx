@@ -41,6 +41,7 @@ describe('HR settings', () => {
       values: {
         codePrefix: 'ACM', codeDigits: 4, nextCode: 3, defaultNoticeDays: 30, probationMonths: 6, departments: ['Tech', 'Sales'], locations: ['Pune', 'Mumbai'],
         weeklyOffDays: ['sun'], leaveYearStartMonth: '1', backdateDays: 30, trackingStartYear: null, payTiming: 'same-month', payDay: 30, draftLeadDays: 5, autoDraft: true, managerDecides: false,
+        timeZone: '', targetReminders: true, targetRemindBefore: 3, targetRemindAfter: 3,
         salaryTemplate: JSON.stringify([{ label: 'Basic', kind: 'earning', amount: 0 }, { label: 'Incentive', kind: 'earning', amount: 5000, targetLinked: true }]),
       },
     });

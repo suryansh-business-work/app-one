@@ -11,10 +11,10 @@ use crate::rules::input::{
     PersonalInput, RehireInput, Said, bank_values, check_bank, check_compensation, check_exit,
     check_hire, check_job, check_personal, clean, personal_values, text_value,
 };
-use crate::rules::{to_rupees, today};
+use crate::rules::to_rupees;
 use crate::store::{
     self, Change, Entry, Settings, b, changes, conflict, employee, history, leave_data, opt,
-    refresh_balances, s, save,
+    refresh_balances, s, save, today,
 };
 use axum::Json;
 use axum::extract::{Path, State};
@@ -22,6 +22,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use portal_engine::calendar::{days_in_month, parse_month, shift_month};
 use portal_engine::error::{ApiError, ApiResult};
+use portal_engine::events::Envelope;
 use portal_engine::http::AppState;
 use portal_engine::records::{Actor, RecordView, Records};
 use portal_engine::seal::Sealer;
@@ -202,6 +203,7 @@ async fn create_compensation(
     let mut v = Map::new();
     v.insert("title".into(), json!(format!("Pay from {from}")));
     v.insert("employee".into(), json!(emp.id));
+    v.insert("employeeEmail".into(), json!(s(&emp.values, "email")));
     v.insert("effectiveFrom".into(), json!(from));
     v.insert("reason".into(), json!(p.reason));
     v.insert("currency".into(), json!(p.currency.trim().to_uppercase()));
@@ -326,7 +328,10 @@ pub async fn hire_person(
     v.insert("employeeCode".into(), json!(code));
     v.extend(job_values(&job, manager.as_ref()));
     v.insert("joinDate".into(), json!(join));
-    v.insert("status".into(), json!(status_on_joining(&join, &today())));
+    v.insert(
+        "status".into(),
+        json!(status_on_joining(&join, &today(records, org).await)),
+    );
     if let Some(bank) = &h.bank {
         v.extend(bank_values(bank));
     }
@@ -388,12 +393,14 @@ pub async fn read_profile(st: &AppState, org: &str, actor: &Actor, id: &str) -> 
     hist.reverse();
     let mut comp = records.all(org, "compensation", &of_employee).await?;
     comp.sort_by_key(by_key("effectiveFrom"));
-    let current = effective_on(&comp, &today(), |r| s(&r.values, "effectiveFrom"))
-        .map(|r| compensation_totals(&lines_of(r.values.get("lines"))).json());
+    let current = effective_on(&comp, &today(records, org).await, |r| {
+        s(&r.values, "effectiveFrom")
+    })
+    .map(|r| compensation_totals(&lines_of(r.values.get("lines"))).json());
     comp.reverse();
     let settings = Settings::from(&store::settings(records, org, actor).await?);
     let data = leave_data(records, org).await?;
-    let balances = data.balances(&emp, &settings, None, &today());
+    let balances = data.balances(&emp, &settings, None, &today(records, org).await);
     let mut adjustments = records.all(org, "leave-adjustments", &of_employee).await?;
     adjustments.reverse();
     let mut leave = records.all(org, "leave", &of_email).await?;
@@ -523,12 +530,61 @@ pub async fn personal(
         &PERSONAL_LABELS,
         "personal-updated",
         "Personal details changed",
-        Some(&today()),
+        Some(&today(records, &org).await),
         None,
         &actor,
     )
     .await?;
     Ok(Json(json!({ "employee": saved })))
+}
+
+/// What a person may change about themselves on the Employee portal.
+const CONTACT: [&str; 4] = ["phone", "personalEmail", "address", "emergencyContact"];
+
+/// A contact detail changed on the Employee portal: onto the record, with a history entry that says who changed what.
+pub async fn contact_changed(records: &Records, ev: &Envelope) -> ApiResult<()> {
+    let changed = ev.data.get("changed").and_then(Value::as_array);
+    if !changed.is_some_and(|c| c.iter().any(|k| k == "contactUpdatedAt")) {
+        return Ok(());
+    }
+    let source = ev.data.get("source").and_then(Value::as_str);
+    let Some(id) = source.and_then(|s| s.strip_prefix("hr.employees:")) else {
+        return Ok(());
+    };
+    let found = records.get(&ev.org_id, "employees", id).await?;
+    let Some(emp) = found.filter(|r| r.deleted_at.is_none()) else {
+        return Ok(());
+    };
+    let patch: Map<String, Value> = CONTACT
+        .iter()
+        .map(|k| ((*k).to_owned(), ev.data["values"][*k].clone()))
+        .filter(|(k, v)| emp.values.get(k).unwrap_or(&Value::Null) != v)
+        .collect();
+    if patch.is_empty() {
+        return Ok(());
+    }
+    let actor = Actor {
+        email: if ev.actor.is_empty() {
+            "employee@events".into()
+        } else {
+            ev.actor.clone()
+        },
+        hops: ev.hops + 1,
+    };
+    change(
+        records,
+        &ev.org_id,
+        &emp,
+        patch,
+        &PERSONAL_LABELS,
+        "contact-updated",
+        "Contact details changed by the employee",
+        Some(&today(records, &ev.org_id).await),
+        None,
+        &actor,
+    )
+    .await?;
+    Ok(())
 }
 
 pub async fn bank(
@@ -573,7 +629,7 @@ pub async fn bank(
         &BANK_LABELS,
         "bank-updated",
         "Bank account changed",
-        Some(&today()),
+        Some(&today(records, &org).await),
         clean(bk.reason.as_ref()).as_deref(),
         &actor,
     )
@@ -621,7 +677,7 @@ pub async fn record_exit(
     c.done()?;
     let moved = hand_over(records, org, &emp, e.hand_over_to.as_ref(), actor).await?;
     let last = e.exit_date.trim();
-    let status = exit_status_for(last, &today());
+    let status = exit_status_for(last, &today(records, org).await);
     let mut patch = Map::new();
     patch.insert("status".into(), json!(status));
     patch.insert("exitType".into(), json!(e.exit_type));
@@ -743,7 +799,7 @@ async fn hand_over(
             &JOB_LABELS,
             "job-changed",
             &format!("Moved from {}, who is leaving", s(&leaver.values, "name")),
-            Some(&today()),
+            Some(&today(records, org).await),
             Some("manager-change"),
             actor,
         )
@@ -791,7 +847,10 @@ pub async fn undo_exit(
     let mut patch = Map::new();
     patch.insert(
         "status".into(),
-        json!(status_on_joining(s(&emp.values, "joinDate"), &today())),
+        json!(status_on_joining(
+            s(&emp.values, "joinDate"),
+            &today(records, org).await
+        )),
     );
     for k in [
         "exitType",
@@ -810,7 +869,7 @@ pub async fn undo_exit(
         &EXIT_LABELS,
         "exit-cancelled",
         "Exit cancelled",
-        Some(&today()),
+        Some(&today(records, org).await),
         clean(r.reason.as_ref()).as_deref(),
         actor,
     )
@@ -894,7 +953,10 @@ pub async fn rehire_person(
     let join = r.join_date.trim();
     let mut patch = Map::new();
     patch.insert("joinDate".into(), json!(join));
-    patch.insert("status".into(), json!(status_on_joining(join, &today())));
+    patch.insert(
+        "status".into(),
+        json!(status_on_joining(join, &today(records, org).await)),
+    );
     for k in [
         "exitType",
         "resignationDate",
@@ -966,8 +1028,10 @@ pub async fn add_compensation(
     let mut of_employee = Map::new();
     of_employee.insert("employee".into(), json!(id));
     let comp = records.all(&org, "compensation", &of_employee).await?;
-    let current = effective_on(&comp, &today(), |r| s(&r.values, "effectiveFrom"))
-        .map(|r| compensation_totals(&lines_of(r.values.get("lines"))).json());
+    let current = effective_on(&comp, &today(records, &org).await, |r| {
+        s(&r.values, "effectiveFrom")
+    })
+    .map(|r| compensation_totals(&lines_of(r.values.get("lines"))).json());
     Ok((
         StatusCode::CREATED,
         Json(json!({ "compensation": json_record(&rec), "current": current })),

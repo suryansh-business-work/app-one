@@ -10,6 +10,9 @@ mod home;
 mod leave;
 mod mcp;
 mod notices;
+mod pay;
+#[cfg(test)]
+mod pay_tests;
 mod routes;
 mod rules;
 mod store;
@@ -24,9 +27,11 @@ use portal_engine::events::Envelope;
 use portal_engine::extension::{BoxFuture, Draft, Extension, Via};
 use portal_engine::mcp::McpTool;
 use portal_engine::records::Records;
+use portal_engine::schedule::{self, Schedule};
 use portal_engine::seal::{self, Sealer};
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 pub struct Employee {
     /// `BANK_TRANSIT_KEY`, shared with the HR portal only: seals a new account number for HR's vault.
@@ -66,6 +71,16 @@ fn keep_withdrawn(draft: &mut Draft) {
     }
 }
 
+/// One organization's problem does not stop the rest.
+async fn remind_all(records: &Records) -> Result<(), String> {
+    for org in schedule::orgs(records).await? {
+        if let Err(e) = targets::remind(records, &org).await {
+            tracing::warn!(org, error = %e.message, "targets not reminded");
+        }
+    }
+    Ok(())
+}
+
 impl Extension for Employee {
     fn before_write<'a>(
         &'a self,
@@ -77,6 +92,10 @@ impl Extension for Employee {
                 "expense-claims" => expenses::before_write(records, draft).await,
                 "bank-changes" => {
                     keep_withdrawn(draft);
+                    Ok(())
+                }
+                "profiles" => {
+                    pay::mask_numbers(draft);
                     Ok(())
                 }
                 _ => Ok(()),
@@ -91,6 +110,21 @@ impl Extension for Employee {
         ev: &'a Envelope,
     ) -> BoxFuture<'a, Result<(), String>> {
         events::on_event(records, ev).boxed()
+    }
+
+    fn bindings(&self) -> Vec<String> {
+        vec![
+            events::PAYROLL_DRAFTED.to_owned(),
+            events::PAYROLL_CHANGED.to_owned(),
+        ]
+    }
+
+    fn schedules(self: Arc<Self>) -> Vec<Schedule> {
+        vec![Schedule::every(
+            "target-reminders",
+            Duration::from_secs(3600),
+            |records| async move { remind_all(&records).await },
+        )]
     }
 
     fn mcp_tools(self: Arc<Self>) -> Vec<McpTool> {

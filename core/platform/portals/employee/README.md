@@ -8,7 +8,8 @@ Self-service for every member: their record, leave, payslips, bank details, targ
 | --- | --- | --- |
 | profiles | email | HR (`hr.employees.created` and `.updated`). The person edits their contact details. |
 | leave-requests | employee | The person. HR's decision comes back from `hr.leave.updated`. |
-| payslips | owner | HR (`hr.payroll-lines.updated` with `published` = true) |
+| payslips | owner | HR (`hr.payroll-lines.updated` with `published` = true), with the state, date and bank reference of the payment |
+| pay-structures | employee | HR (`hr.compensation.created`, `.updated`, `.deleted`): what was agreed, from each date on |
 | bank-changes | owner | The person, with a proof file (PDF or image, up to 5 MB). HR's decision comes back from `hr.bank-requests.updated`. |
 | targets | owner | HR (`hr.targets.*`). The person reports progress. |
 | expense-claims | employee | The person. Finance's status comes back from `finance.expenses.updated`. |
@@ -41,10 +42,11 @@ creates it. The portal does not start without it; `PORTAL_DEV=1` uses a developm
 | `POST me/leave/preview` | The working days a request would take, what is left after it and why it would be refused |
 | `POST me/leave` | Apply for leave |
 | `POST me/leave/{id}/cancel` | Cancel my leave |
+| `GET me/pay` | My salary structure: the one of now, a later one and those before. Nobody else's, an owner's included |
 | `GET me/records/{module}` | My own records of an owned module |
 | `GET me/team` | The people who report to me and their leave |
 | `POST me/team/leave/{id}/decision` | A manager's answer (`approved` or `declined` with a `note`) on a report's pending leave. HR has the last word. |
-| `GET me/calendar` | Team calendar |
+| `GET me/calendar` | Team calendar of a `month`: holidays, leave, my pay days (paid, dated by a payslip, or expected from HR's pay calendar) and the days my targets are due |
 | `POST me/targets/{id}/submit` | Report on a target, or correct the report until HR reviews it |
 | `POST me/bank-changes` | Ask HR to change my bank details, one request at a time |
 | `POST me/bank-changes/{id}/withdraw` | Take back a change HR has not decided |
@@ -61,15 +63,27 @@ Leave checks:
 Weekly offs and holidays are skipped. One person's requests are saved one at a time, so two quick ones cannot take the same
 day.
 
+"Today" is the day in HR's time zone (`work-rules.timeZone`, from `hr.settings`), and the UTC day until HR has one.
+
+PAN and UAN arrive from HR and are kept as their last four characters (`profiles.panMasked`, `uanMasked`).
+
+## Target reminders
+
+Every hour the portal looks for targets without a report and writes one notice a day for each, from
+`targetRemindBefore` days before the due day to `targetRemindAfter` days after it. A target without a due date is due at
+the end of its month. HR sets the days and the switch in its settings. The same targets are on the home page
+(`targetsDue`).
+
 ## Notices
 
 A notice is written for the employee when HR decides on leave or a bank change, releases a payslip, sets or reviews a
-target, and when Finance decides on or pays a claim. The manager and the organization's owners and admins are told about
-leave that is asked for or cancelled; owners and admins also about bank changes and a manager's answer. Texts never carry an
+target, when a salary is paid, and when Finance decides on or pays a claim. The manager and the organization's owners and admins are told about
+leave that is asked for or cancelled; owners and admins also about bank changes, a manager's answer, and a payroll run that
+was drafted by itself, came back from Finance or is paid in full. Texts never carry an
 amount or an account number. An event that arrives twice tells once (`_notice_keys`).
 
-Each notice has `channel: email`, `status: queued`, `to`, `subject` and `body`, for a Communications reaction on
-`employee.notices.created`. Until Communications has it, notices show only in the portal.
+Each notice has `channel: email`, `status: queued`, `to`, `subject` and `body`, and Communications
+emails it when it hears `employee.notices.created`.
 
 ## Events other portals can use
 
@@ -95,9 +109,10 @@ Custom pages:
 - notices
 - my record
 - leave (mine and my team's)
-- team calendar
+- team calendar, with the month as a list; `?month=2026-11` opens a month
 - targets
 - payslips
+- salary (the structure HR agreed)
 - bank change
 - expenses (editable until Finance decides)
 

@@ -1,6 +1,6 @@
 # Legal portal
 
-Documents and their versions, contracts and their obligations, templates, signatures by email, policies with acceptance logs, consent forms, requests to legal, grievances and the grievance officer, appeals, and compliance tasks.
+Documents and their versions, contracts and their obligations, templates, signatures by email, policies with acceptance logs, consent forms, requests to legal, grievances and the grievance officer, appeals, reported content, blocked accounts, and compliance tasks. The organization's own apps reach policies, reports and blocks with a key.
 
 ## Modules (portal.json)
 
@@ -20,10 +20,12 @@ Documents and their versions, contracts and their obligations, templates, signat
 | grievances | Grievance tickets (`GRV-000001`): who raised them, how, the status and resolution. |
 | grievance-officer | The one grievance officer the organization publishes. |
 | appeals | Appeals (`APL-000001`) against an action taken on an account; accepted or denied once. |
+| reports | Reported content (`RPT-000001`): what it said then, whose it is, who reported it and why, the verdict and the history (private). The reasons and the kinds of content are option lists the organization changes. |
+| blocked-accounts | Which account of the organization's app blocked which other, since when, and when it stopped. Written by the app with a key. |
 | obligations | What a contract makes somebody do, by when and how often, with who is reminded and how many days before. |
 | compliance | Compliance tasks by regulation and due date, with the same reminders. |
 
-Pages: Documents, Contracts, Templates, Signature requests, Requests to legal, Policies, Consents, Acceptance log, Grievances, Grievance officer, Appeals and Legal settings are custom pages (`web/src/`). Document history, policy history, emails sent, obligations and compliance use the generic module pages. `?open=<id>` in the address of Documents, Contracts, Templates, Policies and Requests opens that record.
+Pages: Documents, Contracts, Templates, Signature requests, Requests to legal, Policies, Consents, Acceptance log, Grievances, Grievance officer, Appeals, By type, Reported content and Legal settings (with the keys of the apps) are custom pages (`web/src/`). Document history, policy history, emails sent, blocked accounts, obligations and compliance use the generic module pages. `?open=<id>` in the address of Documents, Contracts, Templates, Policies, Requests and Reported content opens that record.
 
 ## Extension API (`server/`, under `/api/o/{org}/legal`)
 
@@ -54,17 +56,26 @@ Pages: Documents, Contracts, Templates, Signature requests, Requests to legal, P
 | `GET policies/{id}/reach` | How many people a change notice would reach |
 | `POST policies/{id}/notify` | Owners and admins: queue a change notice, once per wording |
 | `POST acceptances` | Record that someone accepted the current wording of published policies; the same wording again refreshes the record |
-| `GET acceptances/{id}/detail` | The accepted wording, the policy's history, the person's other acceptances and what they still have to accept |
+| `GET acceptances/{id}/detail` | The accepted wording, the policy's history, the person's other acceptances, what they still have to accept, and who else accepted the same wording |
+| `GET types` | How many documents and policies there are of each type, how many are signed or published, and the first hundred of each |
 | `GET`, `PUT grievance-officer` | Read the officer; owners and admins publish it |
 | `POST grievances` | Log a grievance (phone optional only when it came by email) |
 | `POST grievances/{id}/status` | Owners and admins: change the status; closing stamps when and by whom |
 | `POST appeals` | Log an appeal (a points deduction must be negative) |
 | `POST appeals/{id}/decide` | Owners and admins: accept or deny, once; a denial needs a note |
+| `POST reports` | Report content that reached the team. The same person and the same open content give the report that is there already. |
+| `GET reports/{id}/detail` | The report, its history, the other reports about the same content, and how much of its owner's content is taken down |
+| `POST reports/{id}/review` | Take an open report into review or put it back (`looking`), or add a `note` |
+| `POST reports/{id}/verdict` | Owners and admins: `take-down` or `keep`. It answers every report about the same content, emails the reporters and the owner when asked to, and may be changed later. |
+| `POST reports/{id}/mail` | Owners and admins: write to the reporter or the owner; the history keeps it |
+| `GET`, `POST api-keys`, `DELETE api-keys/{id}` | Owners and admins: the keys of the organization's apps (at most 20). A key is shown once, when it is made. |
 
 Every module but `obligations` and `compliance` is `"writes": "extension"`: the generic records API and MCP refuse to create, change,
 delete or restore its records (403), so the signing lock, numbering, versions, acceptances once per wording and
 appeals decided once cannot be bypassed. Only the routes above (and the reactions) write them; the generic module
 pages for document history, policy history and notices are read-only.
+
+A verdict does not touch the content itself: the portal or app that keeps it takes it down or puts it back when it hears `legal.reports.updated` with `status` `taken-down` or `dismissed`, or asks for the verdicts with a key.
 
 Numbers are never reused: the next one counts from the highest ever handed out, deleted records included.
 
@@ -73,23 +84,38 @@ Numbers are never reused: the next one counts from the highest ever handed out, 
 `web/src/PublicApp.tsx` opens these instead of the portal:
 
 - `/s/<token>`: the emailed link. A person reads the wording, the file and the PDF, then signs (drawn, typed or uploaded), accepts, or says no and why. The link of a signed copy shows the copy. Answers go to `POST /api/signing/{token}`; `GET /api/signing/{token}/pdf` and `/file` give the papers. The server refuses an answer to a wording that has changed since the page was opened.
-- `/p/<org>`: the organization's published policies (`/policies/<slug>`, old slugs go on working), its grievance officer, and the forms `/grievance`, `/appeal` and `/request`. Everything is closed until Legal settings opens it. Its API can be called from the organization's own website or app:
+- `/p/<org>`: the organization's published policies (`/policies/<slug>`, old slugs go on working), its grievance officer, and the forms `/grievance`, `/appeal`, `/request` and `/report` (of content). Everything is closed until Legal settings opens it. Its API can be called from the organization's own website or app:
 
 | Route | What it does |
 | --- | --- |
-| `GET /api/public/legal/{org}` | Policies (never consent forms), officer, open forms, kinds of request |
+| `GET /api/public/legal/{org}` | Policies (never consent forms), officer, open forms, kinds of request, and the reasons and kinds of content of the report form |
 | `GET /api/public/legal/{org}/policies/{slug}`, `…/pdf` | One policy, and its PDF |
-| `POST /api/public/legal/{org}/forms/{grievance, appeal or request}` | Send a form; answers `{ reference }`. 5 a minute per address; a filled-in `website` field is a robot and is dropped. |
+| `POST /api/public/legal/{org}/forms/{grievance, appeal, request or report}` | Send a form; answers `{ reference }`. 5 a minute per address; a filled-in `website` field is a robot and is dropped. |
+
+## For the organization's own apps
+
+`/api/legal/v1` answers the server of an app that sends a key made in Legal settings (`Authorization: Bearer lgk_…` or `x-api-key`). A key opens only what it was made for; the keys of a suspended organization do not work. At most 300 calls a minute from one address and 6,000 for one organization.
+
+| Route | What it does |
+| --- | --- |
+| `POST policies/pending` `{ email }` | The published policies that person still has to accept, in order, with their wording and `contentHash`; `acceptedBefore` when only the wording is new. Show them before the app goes on. |
+| `POST policies/accept` `{ email, name, policies: [{ id, contentHash }], method, surface }` | Write down that they accepted those wordings, and what is still left. 409 when a wording changed while they read it: ask for the pending ones again. |
+| `GET reports/reasons` | The reasons and the kinds of content to offer |
+| `POST reports` | Report content: `contentKind`, `contentId` or `contentUrl`, `contentText`, `contentImage`, `owner…`, `reporter…`, `reason`, `details`; answers `{ reference }` |
+| `GET reports/verdicts?after=` | What was decided since `after` (the `next` of the last answer), at most once a verdict and content |
+| `POST blocks` `{ action, blockerId, blockedId, … }` | Write down that one account blocked or unblocked another |
 
 ## Emails and reminders
 
-Emails leave through `notices`. A schedule goes over each organization every hour and says everything once: it reminds people who have not signed (at most five times), ends requests whose time is up, warns before a contract ends and before an obligation or a compliance task is due, and expires a contract past its end that does not renew by itself. Where a record names nobody the alert addresses are told. A repeating obligation or compliance task that is done gets its next one. New grievances, appeals and requests alert them at once, and the person gets a receipt and an email for every change of status.
+Emails leave through `notices`. A schedule goes over each organization every hour and says everything once: it reminds people who have not signed (at most five times), ends requests whose time is up, warns before a contract ends and before an obligation or a compliance task is due, and expires a contract past its end that does not renew by itself. Where a record names nobody the alert addresses are told. A repeating obligation or compliance task that is done gets its next one. New grievances, appeals, requests and reports of content alert them at once (a report only the first time its content is reported), and the person gets a receipt and an email for every change of status.
 
 A support ticket in the category `grievance` opens a grievance here by itself, also when an agent moves it there later: one per ticket, with the ticket number as its reference. A ticket without an email stays with Support.
 
+When the Tech portal finishes deleting somebody's account (`tech.deletion-requests.updated`, status `completed`), their acceptances say since when the account is gone; they are kept as evidence.
+
 ## MCP tools
 
-Reading the modules works through the generic tools. Besides them: `create_document`, `edit_document`, `copy_document`, `create_contract`, `edit_contract`, `archive_contract`, `delete_legal_record`, `template_variables`, `save_template`, `use_template`, `create_policy`, `edit_policy`, `tell_policy_change`, `signing_status`, `ask_signatures`, `remind_signer`, `cancel_signature_request`, `stop_signing`, `send_signed_copy`, `record_acceptance`, `log_grievance`, `set_grievance_status`, `log_appeal`, `decide_appeal`, `log_legal_request`, `update_legal_request`, `legal_settings` and `save_legal_settings`. Whatever emails somebody, deletes, or decides asks for a confirmation first. Nobody can sign through MCP.
+Reading the modules works through the generic tools. Besides them: `create_document`, `edit_document`, `copy_document`, `create_contract`, `edit_contract`, `archive_contract`, `delete_legal_record`, `template_variables`, `save_template`, `use_template`, `create_policy`, `edit_policy`, `tell_policy_change`, `signing_status`, `ask_signatures`, `remind_signer`, `cancel_signature_request`, `stop_signing`, `send_signed_copy`, `record_acceptance`, `log_grievance`, `set_grievance_status`, `log_appeal`, `decide_appeal`, `log_legal_request`, `update_legal_request`, `content_report`, `report_content`, `review_content_report`, `decide_content_report`, `write_about_content_report`, `count_legal_types`, `legal_api_keys`, `revoke_legal_api_key`, `legal_settings` and `save_legal_settings`. Whatever emails somebody, deletes, or decides asks for a confirmation first. Nobody can sign through MCP, and keys are made only on the settings page, so that no chat ever holds one.
 
 ## Known gaps
 
@@ -101,5 +127,5 @@ Reading the modules works through the generic tools. Besides them: `create_docum
 ## Tests
 
 - `server/src/rules.rs`: unit tests for every rule (numbers, fingerprints, slugs, signatures, policy history, acceptances, grievances, appeals).
-- `server/src/tests.rs`, `tests/flows.rs` (signing, templates, requests, reminders, MCP) and `tests/public.rs` (pages without sign-in): the routes end to end against MongoDB (`TEST_MONGODB_URI`).
+- `server/src/tests.rs`, `tests/flows.rs` (signing, templates, requests, reminders, MCP), `tests/content.rs` (reports, keys, the API for apps, blocks, types) and `tests/public.rs` (pages without sign-in): the routes end to end against MongoDB (`TEST_MONGODB_URI`).
 - `web/src/*.test.tsx`: every custom page (`npx vitest run --root portals/legal/web` from `core/platform`).

@@ -6,8 +6,8 @@ use crate::rules::input::{
     check_leave_adjustment, clean,
 };
 use crate::rules::leave::leave_year_of;
+use crate::rules::now;
 use crate::rules::payroll::NOTE_MAX;
-use crate::rules::{now, today};
 use crate::store::{
     self, Change, LeaveData, Settings, conflict, employee_by_email, history, leave_data,
     refresh_balances, s, save,
@@ -49,7 +49,7 @@ pub async fn balances_of_year(
     let records = &st.records;
     let settings = Settings::from(&store::settings(records, org, actor).await?);
     let data = leave_data(records, org).await?;
-    let day = today();
+    let day = store::today(records, org).await;
     let mut people = records.all(org, "employees", &Map::new()).await?;
     people.retain(|p| s(&p.values, "status") != "exited");
     people.sort_by_key(|p| s(&p.values, "name").to_lowercase());
@@ -444,7 +444,7 @@ pub async fn bank_decision(
             &emp.id,
             "bank-updated",
             "Bank account changed at the employee's request",
-            Some(&today()),
+            Some(&store::today(records, &org).await),
             store::opt(v, "reason"),
             &details,
             &actor,

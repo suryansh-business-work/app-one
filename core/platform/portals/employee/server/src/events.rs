@@ -9,13 +9,19 @@ use portal_engine::events::Envelope;
 use portal_engine::records::{RecordView, Records};
 use serde_json::{Map, Value};
 
+/// HR's payroll runs; no record here follows them, so the extension binds them itself.
+pub const PAYROLL_DRAFTED: &str = "hr.payroll-runs.created";
+pub const PAYROLL_CHANGED: &str = "hr.payroll-runs.updated";
+/// Who HR's own schedule writes as.
+const DRAFTED_BY: &str = "hr@schedule";
+
 pub async fn on_event(records: &Records, ev: &Envelope) -> Result<(), String> {
     if let Some((to, notice)) = notice_of(records, ev).await.map_err(|e| e.message)? {
         notices::tell(
             records,
             &ev.org_id,
             &format!("event:{}", ev.id),
-            &[to],
+            &to,
             &notice,
             ev.hops + 1,
         )
@@ -50,7 +56,54 @@ fn note(values: &Map<String, Value>, key: &str) -> String {
     text(values, key).map_or(String::new(), |n| format!(" Note: {n}"))
 }
 
-async fn notice_of(records: &Records, ev: &Envelope) -> ApiResult<Option<(String, Notice)>> {
+/// Who is told what.
+type Told = (Vec<String>, Notice);
+
+/// Owners and admins hear what happens to a payroll run without them: a draft made on schedule, and what Finance
+/// answered.
+async fn run_notice(records: &Records, ev: &Envelope) -> ApiResult<Option<Told>> {
+    let values = &ev.data["values"];
+    let said = |key: &str| values[key].as_str().unwrap_or_default();
+    let month = rules::month_name(said("month"));
+    let (subject, text) = if ev.kind == PAYROLL_DRAFTED {
+        if ev.actor != DRAFTED_BY {
+            return Ok(None);
+        }
+        (
+            format!("The payroll of {month} is drafted"),
+            format!("HR prepared the payroll of {month} on schedule. Check and approve it."),
+        )
+    } else if changed(ev, "paidAt") && !said("paidAt").is_empty() {
+        (
+            format!("Every salary of {month} is paid"),
+            format!("Finance has paid every salary of the payroll of {month}."),
+        )
+    } else if changed(ev, "returnNote") && !said("returnNote").is_empty() {
+        (
+            format!("The payroll of {month} came back"),
+            format!(
+                "The payroll of {month} was returned and is a draft again. Note: {}",
+                said("returnNote")
+            ),
+        )
+    } else {
+        return Ok(None);
+    };
+    let id = ev.data["id"].as_str().unwrap_or_default();
+    let n = Notice {
+        kind: "salary",
+        subject,
+        text,
+        link: format!("{}?run={id}", notices::link("hr", &ev.org_id, "payroll")),
+    };
+    let to = notices::admins(records, &ev.org_id, &ev.actor).await?;
+    Ok(Some((to, n)))
+}
+
+async fn notice_of(records: &Records, ev: &Envelope) -> ApiResult<Option<Told>> {
+    if [PAYROLL_DRAFTED, PAYROLL_CHANGED].contains(&ev.kind.as_str()) {
+        return run_notice(records, ev).await;
+    }
     let empty = Map::new();
     let values = ev
         .data
@@ -95,6 +148,22 @@ async fn notice_of(records: &Records, ev: &Envelope) -> ApiResult<Option<(String
                 kind: "salary",
                 subject: format!("Your payslip for {month} is ready"),
                 text: format!("HR released your payslip for {month}. Open it in the portal."),
+                link: page("payslips"),
+            };
+            (text(values, "employeeEmail").unwrap_or_default(), n)
+        }
+        "hr.payroll-lines.updated"
+            if changed(ev, "payStatus")
+                && text(values, "payStatus").as_deref() == Some("paid")
+                && values.get("published").and_then(Value::as_bool) == Some(true) =>
+        {
+            let month = rules::month_name(&text(values, "month").unwrap_or_default());
+            let n = Notice {
+                kind: "salary",
+                subject: format!("Your salary for {month} is paid"),
+                text: format!(
+                    "Your salary for {month} was sent to your account. The payslip in the portal has the bank's reference."
+                ),
                 link: page("payslips"),
             };
             (text(values, "employeeEmail").unwrap_or_default(), n)
@@ -168,5 +237,6 @@ async fn notice_of(records: &Records, ev: &Envelope) -> ApiResult<Option<(String
         }
         _ => return Ok(None),
     };
-    Ok(Some(found).filter(|(to, _)| !to.is_empty()))
+    let (to, n) = found;
+    Ok((!to.is_empty()).then(|| (vec![to], n)))
 }

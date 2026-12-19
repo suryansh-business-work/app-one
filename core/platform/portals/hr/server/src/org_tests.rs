@@ -25,7 +25,7 @@ impl World {
         self.h.call(method, &path, body, Some(&self.hr)).await
     }
 
-    async fn team(&self, name: &str) -> String {
+    pub async fn team(&self, name: &str) -> String {
         self.seed("team-structures", json!({ "name": name, "active": true }))
             .await
     }
@@ -42,7 +42,7 @@ impl World {
         self.records(Method::POST, "team-seats", body).await
     }
 
-    async fn seated(&self, team: &str, title: &str, more: Value) -> String {
+    pub async fn seated(&self, team: &str, title: &str, more: Value) -> String {
         let (s, v) = self.seat(team, title, more).await;
         assert_eq!(s, CREATED, "{v}");
         v["id"].as_str().unwrap().to_owned()

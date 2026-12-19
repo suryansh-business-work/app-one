@@ -84,7 +84,8 @@ pub async fn before_write(records: &Records, draft: &mut Draft) -> ApiResult<()>
             "Only Finance decides an expense claim, on the Finance portal.",
         ));
     }
-    rules::check_claim(&draft.values, &rules::today()).map_err(ApiError::invalid)?;
+    rules::check_claim(&draft.values, &store::today(records, &draft.org).await)
+        .map_err(ApiError::invalid)?;
     for key in MANAGED {
         let kept = draft
             .current
@@ -139,7 +140,7 @@ pub async fn withdraw(me: &Me<'_>, id: &str) -> ApiResult<RecordView> {
     // Finance follows a claim only while it is submitted: the note reaches its copy first, then the claim closes.
     let warning = format!(
         "Withdrawn by the employee on {}. Do not pay.",
-        rules::day_name(&rules::today())
+        rules::day_name(&store::today(me.records, me.org).await)
     );
     let notes = match text(&claim.values, "notes") {
         Some(n) => format!("{warning}\n{n}"),

@@ -8,7 +8,7 @@ use crate::rules::{
     self, AcceptanceInput, AppealInput, ContractInput, DocumentInput, GrievanceInput, OfficerInput,
     PolicyInput, Wording, text,
 };
-use crate::{Legal, copies, settings, signing, work};
+use crate::{Legal, apikeys, copies, reports, settings, signing, types, work};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{delete, get, post, put};
@@ -68,6 +68,9 @@ pub fn router(_ext: Arc<Legal>) -> Router<AppState> {
             "/o/{org}/legal/settings",
             get(settings::get).put(settings::put),
         )
+        .route("/o/{org}/legal/types", get(types::show))
+        .merge(apikeys::router())
+        .merge(reports::router())
         .merge(signing::router())
         .merge(copies::router())
         .merge(work::router())
@@ -121,6 +124,7 @@ fn name_of(module: &str) -> &'static str {
         "grievances" => "Grievance",
         "appeals" => "Appeal",
         "acceptances" => "Acceptance",
+        "reports" => "Report",
         "templates" => "Template",
         "signature-requests" => "Signature request",
         _ => "Request",
@@ -212,6 +216,7 @@ pub async fn create_numbered(
         "policies" => ("policyNo", "POL"),
         "grievances" => ("grievanceNo", "GRV"),
         "appeals" => ("appealNo", "APL"),
+        "reports" => ("reportNo", "RPT"),
         _ => ("requestNo", "REQ"),
     };
     let mut tries = 0;
@@ -305,6 +310,14 @@ pub async fn new_document(
     unsigned_document(records, org, by, values).await
 }
 
+/// Who changed a document last, and when: columns of its list.
+fn edited(by: &str) -> Map<String, Value> {
+    Map::from_iter([
+        ("editedBy".to_owned(), json!(by)),
+        ("editedAt".to_owned(), json!(rules::now_rfc3339())),
+    ])
+}
+
 async fn unsigned_document(
     records: &Records,
     org: &str,
@@ -314,6 +327,7 @@ async fn unsigned_document(
     values.insert("active".into(), json!(true));
     values.insert("signingStatus".into(), json!("unsigned"));
     values.insert("versionCount".into(), json!(0));
+    values.extend(edited(by));
     create_numbered(records, org, "documents", values, by).await
 }
 
@@ -347,6 +361,7 @@ pub async fn change_document(
     let edits = json!(count(&current.values, "versionCount") + 1);
     if changed {
         set.insert("versionCount".into(), edits.clone());
+        set.extend(edited(by));
     }
     let saved = save(records, org, "documents", &current, set, input.version, by).await?;
     if changed {
@@ -389,7 +404,8 @@ async fn set_active(
     let email = viewer(&state, &headers, &org).await?;
     let records = &state.records;
     let current = find(records, &org, "documents", &id).await?;
-    let set = Map::from_iter([("active".to_owned(), json!(input.active))]);
+    let mut set = edited(&email);
+    set.insert("active".into(), json!(input.active));
     let version = input.version;
     let saved = save(records, &org, "documents", &current, set, version, &email).await?;
     Ok(Json(saved.json()))
@@ -912,6 +928,8 @@ pub async fn record_acceptance(
             ("signedName".to_owned(), json!(clean.signed_name)),
             ("organization".to_owned(), json!(clean.organization)),
             ("acceptedAt".to_owned(), json!(now)),
+            // Whoever accepts has an account, whatever was asked before.
+            ("accountDeletedAt".to_owned(), Value::Null),
         ]);
         saved.push(
             match accepted(records, org, &clean.email, &p.id, &hash).await? {
@@ -975,8 +993,45 @@ async fn accept(
     Ok((StatusCode::CREATED, Json(items(&saved))))
 }
 
-/// One acceptance in full: the wording that was accepted, every wording since, the person's other acceptances and
-/// the published policies they have not accepted in their current wording.
+/// The published policies that must be accepted and are not, in their current wording, among the acceptances `mine` of
+/// one person.
+pub async fn outstanding(
+    records: &Records,
+    org: &str,
+    mine: &[RecordView],
+) -> ApiResult<Vec<RecordView>> {
+    let accepted: Vec<String> = mine
+        .iter()
+        .map(|a| {
+            rules::acceptance_key(
+                &text(&a.values, "policy").unwrap_or_default(),
+                &text(&a.values, "contentHash").unwrap_or_default(),
+            )
+        })
+        .collect();
+    let mut left = having(records, org, "policies", "status", "published").await?;
+    left.retain(|p| {
+        let hash = rules::content_hash(wording(&p.values));
+        p.values.get("requiresAcceptance").and_then(Value::as_bool) != Some(false)
+            && !accepted.contains(&rules::acceptance_key(&p.id, &hash))
+    });
+    Ok(left)
+}
+
+/// Writes on everything a person accepted that their account is gone; what they accepted stays on record.
+pub async fn account_deleted(records: &Records, org: &str, email: &str, by: &str) -> ApiResult<()> {
+    let now = rules::now_rfc3339();
+    for a in having(records, org, "acceptances", "email", email).await? {
+        if text(&a.values, "accountDeletedAt").is_none() {
+            let set = Map::from_iter([("accountDeletedAt".to_owned(), json!(now))]);
+            save(records, org, "acceptances", &a, set, None, by).await?;
+        }
+    }
+    Ok(())
+}
+
+/// One acceptance in full: the wording that was accepted, every wording since, who else accepted the same one, the
+/// person's other acceptances and the published policies they have not accepted in their current wording.
 async fn acceptance_detail(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1005,25 +1060,14 @@ async fn acceptance_detail(
         .cloned();
     let mut mine = having(records, &org, "acceptances", "email", &email).await?;
     mine.sort_by_key(|a| std::cmp::Reverse(text(&a.values, "acceptedAt")));
-    let accepted: Vec<String> = mine
-        .iter()
-        .map(|a| {
-            rules::acceptance_key(
-                &text(&a.values, "policy").unwrap_or_default(),
-                &text(&a.values, "contentHash").unwrap_or_default(),
-            )
-        })
-        .collect();
-    let outstanding: Vec<Value> = having(records, &org, "policies", "status", "published")
-        .await?
-        .iter()
-        .filter(|p| p.values.get("requiresAcceptance").and_then(Value::as_bool) != Some(false))
-        .filter(|p| {
-            let h = rules::content_hash(wording(&p.values));
-            !accepted.contains(&rules::acceptance_key(&p.id, &h))
-        })
-        .map(RecordView::json)
-        .collect();
+    let left = outstanding(records, &org, &mine).await?;
+    let mut others = having(records, &org, "acceptances", "contentHash", &hash).await?;
+    others.retain(|a| {
+        a.id != acceptance.id && a.values.get("policy") == acceptance.values.get("policy")
+    });
+    others.sort_by_key(|a| std::cmp::Reverse(text(&a.values, "acceptedAt")));
+    let same_wording = others.len();
+    others.truncate(rules::PERSON_ACCEPTANCES);
     mine.truncate(rules::PERSON_ACCEPTANCES);
     Ok(Json(json!({
         "acceptance": acceptance.json(),
@@ -1032,7 +1076,9 @@ async fn acceptance_detail(
         "isCurrent": accepted_version.as_ref().is_some_and(|w| w.is_current),
         "policyHistory": versions,
         "personAcceptances": mine.iter().map(RecordView::json).collect::<Vec<_>>(),
-        "outstanding": outstanding,
+        "outstanding": left.iter().map(RecordView::json).collect::<Vec<_>>(),
+        "sameWordingCount": same_wording,
+        "sameWording": others.iter().map(RecordView::json).collect::<Vec<_>>(),
     })))
 }
 
@@ -1108,40 +1154,54 @@ pub fn page_url(org: &str, section: &str) -> String {
 }
 
 /// A person's letter about their grievance, appeal or request, then the alert to the team when it is new.
-struct Arrived<'a> {
-    kind: &'static str,
-    what: &'static str,
-    section: &'static str,
-    number: String,
-    subject: &'a str,
-    name: &'a str,
-    email: &'a str,
-    story: &'a str,
-    facts: Vec<(&'static str, String)>,
+pub struct Arrived<'a> {
+    pub kind: &'static str,
+    pub what: &'static str,
+    pub section: &'static str,
+    pub number: String,
+    pub subject: &'a str,
+    pub name: &'a str,
+    /// Blank when they gave none: then only the team is told.
+    pub email: &'a str,
+    pub story: &'a str,
+    pub facts: Vec<(&'static str, String)>,
+    /// Whether the team is alerted.
+    pub alert: bool,
 }
 
 impl Arrived<'_> {
-    async fn tell(self, records: &Records, org: &str, by: &str) -> ApiResult<()> {
+    pub async fn tell(self, records: &Records, org: &str, by: &str) -> ApiResult<()> {
         let mut facts = vec![("Reference", self.number.clone())];
         facts.extend(self.facts);
-        Letter {
-            kind: self.kind,
-            subject: format!("We received your {} {}", self.what, self.number),
-            name: self.name.to_owned(),
-            lines: vec![format!(
-                "Your {} “{}” has reached us. We will write to this address when there is news.",
-                self.what, self.subject
-            )],
-            facts,
-            ..Letter::default()
+        if !self.email.is_empty() {
+            Letter {
+                kind: self.kind,
+                subject: format!("We received your {} {}", self.what, self.number),
+                name: self.name.to_owned(),
+                lines: vec![format!(
+                    "Your {} “{}” has reached us. We will write to this address when there is news.",
+                    self.what, self.subject
+                )],
+                facts,
+                ..Letter::default()
+            }
+            .send(records, org, self.email, &[], by)
+            .await?;
         }
-        .send(records, org, self.email, &[], by)
-        .await?;
+        if !self.alert {
+            return Ok(());
+        }
+        let from = [self.name, self.email].map(str::trim).join(" ");
+        let who = if from.trim().is_empty() {
+            "Somebody"
+        } else {
+            from.trim()
+        };
         let chosen = settings::read(records, org).await?;
         Letter {
             kind: "alert",
             subject: format!("New {} {}: {}", self.what, self.number, self.subject),
-            lines: vec![format!("{} <{}> wrote:", self.name, self.email)],
+            lines: vec![format!("{who} wrote:")],
             quote: self.story.to_owned(),
             button: Some(("Open it", page_url(org, self.section))),
             ..Letter::default()
@@ -1185,6 +1245,7 @@ pub async fn tell_arrived(
         email: &email,
         story: &story,
         facts,
+        alert: true,
     }
     .tell(records, org, by)
     .await
@@ -1329,6 +1390,7 @@ pub async fn new_appeal(
         email: &email,
         story: &story,
         facts: Vec::new(),
+        alert: true,
     }
     .tell(records, org, by)
     .await?;

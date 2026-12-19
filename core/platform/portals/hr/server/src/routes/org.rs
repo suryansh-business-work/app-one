@@ -17,9 +17,9 @@ use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap};
 
 const SEATS: &str = "team-seats";
-const TEAMS: &str = "team-structures";
+pub const TEAMS: &str = "team-structures";
 
-async fn seats_in(records: &Records, org: &str, team: &str) -> ApiResult<Vec<RecordView>> {
+pub async fn seats_in(records: &Records, org: &str, team: &str) -> ApiResult<Vec<RecordView>> {
     let mut of_team = Map::new();
     of_team.insert("structure".into(), json!(team));
     records.all(org, SEATS, &of_team).await
@@ -172,7 +172,7 @@ pub async fn remove_team(
     take_team(&st.records, &org, &actor, &id).await.map(Json)
 }
 
-/// Removes a team with every seat in it.
+/// Removes a team with every seat in it, and its public links.
 pub async fn take_team(records: &Records, org: &str, actor: &Actor, id: &str) -> ApiResult<Value> {
     store::live(records, org, TEAMS, id, "No such team structure.").await?;
     let seats = seats_in(records, org, id).await?;
@@ -180,6 +180,7 @@ pub async fn take_team(records: &Records, org: &str, actor: &Actor, id: &str) ->
         store::remove(records, org, SEATS, &seat.id, actor).await?;
     }
     store::remove(records, org, TEAMS, id, actor).await?;
+    super::shares::stop_all(records, org, id).await?;
     Ok(json!({ "seats": seats.len() }))
 }
 

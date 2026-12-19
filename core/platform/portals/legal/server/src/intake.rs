@@ -1,10 +1,11 @@
 //! What anyone can read and send without signing in, as far as the organization opened it in its settings: its
-//! published policies, its grievance officer, and the forms for a grievance, an appeal and a request to legal. The
+//! published policies, its grievance officer, and the forms for a grievance, an appeal, a request to legal and a report of content. The
 //! hosted pages are at `/p/{org}`; an organization's own website or app may call the same addresses (any origin).
 
 use crate::copies::{file_answer, pdf_of};
 use crate::mail::org_name;
-use crate::routes::{OFFICER, find_one, having, new_appeal, new_grievance, wording};
+use crate::reports::{self, ReportInput};
+use crate::routes::{OFFICER, field_error, find_one, having, new_appeal, new_grievance, wording};
 use crate::rules::{self, AppealInput, GrievanceInput, text};
 use crate::settings::{self, Settings};
 use crate::work::{ASKS, RequestInput, new_request};
@@ -131,8 +132,10 @@ async fn center(
             "grievance": chosen.public_grievances,
             "appeal": chosen.public_appeals,
             "request": chosen.public_requests,
+            "report": chosen.public_reports,
         },
         "requestKinds": if chosen.public_requests { kinds } else { Vec::new() },
+        "reporting": if chosen.public_reports { reports::choices(records, &org).await? } else { Value::Null },
     })))
 }
 
@@ -204,12 +207,12 @@ async fn policy_pdf(
     Ok(file_answer(&name, "application/pdf", bytes))
 }
 
-fn read_form<T: DeserializeOwned>(body: Value) -> ApiResult<T> {
+pub fn read_form<T: DeserializeOwned>(body: Value) -> ApiResult<T> {
     serde_json::from_value(body)
         .map_err(|_| ApiError::bad_request("This form could not be read. Reload the page."))
 }
 
-/// A grievance, an appeal or a request sent from a public form. `website` is a field people never see: whatever
+/// A grievance, an appeal, a request or a report of content sent from a public form. `website` is a field people never see: whatever
 /// fills it in is a robot, which gets a thank-you and nothing else.
 async fn form(
     State(state): State<AppState>,
@@ -222,6 +225,7 @@ async fn form(
         "grievance" => s.public_grievances,
         "appeal" => s.public_appeals,
         "request" => s.public_requests,
+        "report" => s.public_reports,
         _ => false,
     })
     .await?;
@@ -243,6 +247,25 @@ async fn form(
             let input: AppealInput = read_form(body)?;
             let a = new_appeal(records, &org, VISITOR, &input).await?;
             (a, "appealNo")
+        }
+        "report" => {
+            let mut input: ReportInput = read_form(body)?;
+            // Whose content it is, and what it said, is not for a visitor to claim.
+            input = ReportInput {
+                content_kind: input.content_kind,
+                content_url: input.content_url,
+                reporter_name: input.reporter_name,
+                reporter_email: input.reporter_email,
+                reason: input.reason,
+                details: input.details,
+                ..ReportInput::default()
+            };
+            if input.content_url.trim().is_empty() {
+                let say = "Paste the address of what you report";
+                return Err(field_error("contentUrl", say));
+            }
+            let r = reports::receive(records, &org, VISITOR, &input, "website").await?;
+            (r, "reportNo")
         }
         _ => {
             let input: RequestInput = read_form(body)?;

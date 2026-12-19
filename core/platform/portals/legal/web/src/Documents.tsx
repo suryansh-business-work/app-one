@@ -44,7 +44,7 @@ export function Documents({ title }: Readonly<{ title: string }>) {
         module={module}
         tabs={{ field: 'category', all: 'All documents' }}
         filters={['signingStatus']}
-        columns={['title', 'documentNo', 'documentType', 'category', 'signingStatus', 'signedAt', 'versionCount', 'active']}
+        columns={['title', 'documentNo', 'documentType', 'category', 'signingStatus', 'signedAt', 'editedBy', 'editedAt', 'versionCount', 'active']}
         tone={toneOf}
         reloadKey={reloadKey}
         onOpen={setOpen}

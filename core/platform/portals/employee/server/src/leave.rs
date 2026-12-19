@@ -66,7 +66,7 @@ async fn check(me: &Me<'_>, c: &Costed, profile: &RecordView) -> ApiResult<()> {
     }
     rules::check_window(
         &c.dates,
-        &rules::today(),
+        &store::today(me.records, me.org).await,
         c.rules.backdate_days,
         text(&profile.values, "joinDate").as_deref(),
         text(&profile.values, "exitDate").as_deref(),
@@ -204,9 +204,8 @@ pub async fn cancel(me: &Me<'_>, id: &str) -> ApiResult<RecordView> {
     if !is_live(&r) {
         return Err(refuse("This request is already closed"));
     }
-    if status_is(&r, "approved")
-        && text(&r.values, "startDate").is_some_and(|s| s <= rules::today())
-    {
+    let today = store::today(me.records, me.org).await;
+    if status_is(&r, "approved") && text(&r.values, "startDate").is_some_and(|s| s <= today) {
         return Err(refuse(
             "Leave that has already started can only be cancelled by HR",
         ));

@@ -13,8 +13,12 @@ const centre = {
     { slug: 'terms', title: 'Terms', category: null, effectiveDate: null, updatedAt: '2026-11-02T10:00:00Z' },
   ],
   officer: { name: 'Nisha Rao', email: 'officer@acme.com', phone: '+91 98765 43210', address: null },
-  forms: { grievance: true, appeal: true, request: true },
+  forms: { grievance: true, appeal: true, request: true, report: true },
   requestKinds: [{ value: 'review', label: 'Review a contract' }, { value: 'other', label: 'Something else' }],
+  reporting: {
+    contentKinds: [{ value: 'post', label: 'Post' }, { value: 'photo', label: 'Photo or video' }],
+    reasons: [{ value: 'spam', label: 'Spam', needsDetails: false }, { value: 'other', label: 'Something else', needsDetails: true }],
+  },
 };
 const open = (page: Omit<CentrePage, 'org'> = {}) => renderPage(<PublicCentre page={{ org: 'acme', ...page }} />);
 
@@ -25,6 +29,7 @@ describe('The public address', () => {
     expect(visitOf('/p/acme/policies')).toEqual({ org: 'acme' });
     expect(visitOf('/p/acme/policies/privacy%20policy')).toEqual({ org: 'acme', policy: 'privacy policy' });
     expect(visitOf('/p/acme/grievance')).toEqual({ org: 'acme', form: 'grievance' });
+    expect(visitOf('/p/acme/report')).toEqual({ org: 'acme', form: 'report' });
     for (const other of ['/', '/o/acme', '/s', '/s/a.b', '/s/abc/more', '/p/acme/other', '/p/acme/appeal/x', '/p/acme/policies/a/b']) expect(visitOf(other)).toBeNull();
     expect(visitOf('/p/%E0%A4%A')).toEqual({ org: '%E0%A4%A' });
   });
@@ -54,7 +59,7 @@ describe('The legal pages of an organization', () => {
   });
 
   it('says when nothing is published, and when the page is closed', async () => {
-    const api = mockApi({ [`GET ${AT}`]: { ...centre, policies: [], officer: null, forms: { grievance: false, appeal: false, request: false } } });
+    const api = mockApi({ [`GET ${AT}`]: { ...centre, policies: [], officer: null, forms: { grievance: false, appeal: false, request: false, report: false } } });
     const { unmount } = open();
     expect(await screen.findByText('Nothing is published here yet.')).toBeInTheDocument();
     unmount();
@@ -121,6 +126,26 @@ describe('The legal pages of an organization', () => {
     expect(await screen.findByText(/We have it\./)).toBeInTheDocument();
     expect(screen.queryByText(/Your reference is/)).not.toBeInTheDocument();
     expect(api.to(`POST ${AT}/forms/request`)[0]?.body).toMatchObject({ kind: 'review', website: 'http://spam' });
+  });
+
+  it('takes a report of content, with or without an address to answer', async () => {
+    const api = mockApi({ [`GET ${AT}`]: centre, [`POST ${AT}/forms/report`]: { reference: 'RPT-000004' } });
+    const first = open({ form: 'report' });
+    fireEvent.change(await screen.findByLabelText('Address of the content'), { target: { value: 'https://acme.com/p/1' } });
+    await userEvent.click(screen.getByRole('combobox', { name: 'What is it?' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Photo or video' }));
+    expect(screen.getByRole('combobox', { name: 'What is wrong with it?' })).toHaveTextContent('Spam');
+    await userEvent.click(screen.getByRole('button', { name: 'Send report' }));
+    expect(await screen.findByText('RPT-000004')).toBeInTheDocument();
+    expect(screen.queryByText(/on its way to your email/)).not.toBeInTheDocument();
+    expect(api.to(`POST ${AT}/forms/report`)[0]?.body).toEqual({
+      contentUrl: 'https://acme.com/p/1', contentKind: 'photo', reason: 'spam', details: '', reporterName: '', reporterEmail: '', website: '',
+    });
+    first.unmount();
+    open({ form: 'report' });
+    fireEvent.change(await screen.findByLabelText('Email (optional)'), { target: { value: 'ravi@x.com' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Send report' }));
+    expect(await screen.findByText(/on its way to your email/)).toBeInTheDocument();
   });
 
   it('keeps a closed form closed, and opens one without any kinds', async () => {

@@ -67,13 +67,15 @@ export function MyRecord({ title }: Readonly<{ title: string }>) {
           ]}
         />
       </Card>
-      <Card title="Salary account">
+      <Card title="Salary account and tax">
         <KeyValues
           items={[
             ['Account holder', str(v.bankAccountName)],
             ['Account', str(v.bankAccountMasked)],
             ['IFSC', str(v.ifsc)],
             ['Bank', str(v.bankName)],
+            ['PAN', str(v.panMasked)],
+            ['UAN (provident fund)', str(v.uanMasked)],
           ]}
         />
       </Card>

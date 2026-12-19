@@ -99,7 +99,7 @@ describe('settings', () => {
   const values: SettingsValues = {
     codePrefix: 'emp', codeDigits: '4', nextCode: '12', defaultNoticeDays: '30', probationMonths: '6',
     departments: ['Sales', 'Sales', 'Ops'], locations: [], weeklyOffDays: ['sat', 'sun'], leaveYearStartMonth: '4',
-    backdateDays: '30', trackingStartYear: '', payTiming: 'same-month', payDay: '30', draftLeadDays: '5', autoDraft: false, managerDecides: false,
+    backdateDays: '30', trackingStartYear: '', payTiming: 'same-month', payDay: '30', draftLeadDays: '5', autoDraft: false, managerDecides: false, timeZone: '', targetReminders: true, targetRemindBefore: '3', targetRemindAfter: '0',
     salaryTemplate: [{ label: 'Basic', kind: 'earning', calc: 'fixed', amount: '', targetLinked: false }],
   };
 
@@ -107,7 +107,7 @@ describe('settings', () => {
     expect(check(settingsSchema, values).value).toEqual({
       codePrefix: 'EMP', codeDigits: 4, nextCode: 12, defaultNoticeDays: 30, probationMonths: 6, departments: ['Sales', 'Ops'], locations: [],
       weeklyOffDays: ['sat', 'sun'], leaveYearStartMonth: '4', backdateDays: 30, trackingStartYear: null, payTiming: 'same-month', payDay: 30,
-      draftLeadDays: 5, autoDraft: false, managerDecides: false, salaryTemplate: '[{"label":"Basic","kind":"earning","amount":0}]',
+      draftLeadDays: 5, autoDraft: false, managerDecides: false, timeZone: '', targetReminders: true, targetRemindBefore: 3, targetRemindAfter: 0, salaryTemplate: '[{"label":"Basic","kind":"earning","amount":0}]',
     });
     expect(check(settingsSchema, { ...values, trackingStartYear: '2024' }).value).toMatchObject({ trackingStartYear: 2024 });
     expect(check(settingsSchema, { ...values, trackingStartYear: '2200' }).errors).toEqual({ trackingStartYear: 'Between 2000 and 2100' });
@@ -116,13 +116,13 @@ describe('settings', () => {
   it('checks each rule', () => {
     const errors = check(settingsSchema, {
       ...values, codePrefix: 'EMP1', codeDigits: '9', defaultNoticeDays: '400', probationMonths: '25', backdateDays: '91',
-      weeklyOffDays: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], trackingStartYear: '1999', payDay: '32', draftLeadDays: '26',
+      weeklyOffDays: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], trackingStartYear: '1999', payDay: '32', draftLeadDays: '26', targetRemindBefore: '29', targetRemindAfter: '',
       salaryTemplate: [{ label: '', kind: 'deduction', calc: 'fixed', amount: '-1', targetLinked: true }],
     }).errors;
     expect(errors).toEqual({
       codePrefix: 'Capital letters only, at most 6', codeDigits: 'Between 2 and 8', defaultNoticeDays: 'Between 0 and 365', probationMonths: 'Between 0 and 24',
       backdateDays: 'Choose 0 to 90 days', weeklyOffDays: 'Keep at least one working day in the week', trackingStartYear: 'Between 2000 and 2100',
-      payDay: 'Choose a day from 1 to 31', draftLeadDays: 'Choose 0 to 25 days',
+      payDay: 'Choose a day from 1 to 31', draftLeadDays: 'Choose 0 to 25 days', targetRemindBefore: 'Choose 0 to 28 days', targetRemindAfter: 'Choose 0 to 28 days',
       'salaryTemplate.0.label': 'Name this pay line', 'salaryTemplate.0.amount': 'Enter an amount from 0 to 100000000', 'salaryTemplate.0.targetLinked': 'Only an earning can be linked to targets',
     });
   });

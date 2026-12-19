@@ -3,6 +3,7 @@
 //! Whatever emails people, locks a record or cannot be taken back needs `confirm: true`.
 
 use crate::copies::{self, ShareInput};
+use crate::reports::{self, MailInput, ReportInput, ReviewInput, VerdictInput};
 use crate::routes::{self, DecisionInput, StatusInput};
 use crate::rules::{
     AcceptanceInput, AppealInput, ContractInput, DocumentInput, GrievanceInput, PolicyInput,
@@ -10,6 +11,7 @@ use crate::rules::{
 use crate::settings::{self, Settings};
 use crate::signing::{self, AskInput};
 use crate::work::{self, RequestChange, RequestInput, TemplateInput, UseInput};
+use crate::{apikeys, types};
 use portal_engine::error::ApiResult;
 use portal_engine::mcp::{McpTool, ToolCall, schemars};
 use portal_engine::records::RecordView;
@@ -66,6 +68,13 @@ arguments! {
         #[serde(flatten)]
         appeal: AppealInput,
     }
+    Report {
+        /// A value of the organization's list of reasons, such as `spam`.
+        #[serde(rename = "reportReason")]
+        report_reason: String,
+        #[serde(flatten)]
+        report: ReportInput,
+    }
     SaveTemplate {
         /// The template to change; left out to make a new one.
         #[serde(default)]
@@ -111,7 +120,59 @@ pub fn tools() -> Vec<McpTool> {
     let mut all = records();
     all.extend(signatures());
     all.extend(people());
+    all.extend(content());
     all
+}
+
+fn content() -> Vec<McpTool> {
+    vec![
+        McpTool::read(
+            "content_report",
+            "A report of content with its history, the other reports about the same content and how often its owner had content taken down.",
+            |c: ToolCall, a: Id| async move { reports::detail(&c.state.records, &c.org, &a.id).await },
+        ),
+        McpTool::write(
+            "report_content",
+            "Logs that somebody reported content. The person who reported it gets a receipt when their email is given.",
+            |c: ToolCall, a: Report| async move {
+                let mut input = a.report;
+                input.reason = a.report_reason;
+                let (r, by) = (&c.state.records, &c.actor.email);
+                shown(reports::receive(r, &c.org, by, &input, "portal").await)
+            },
+        )
+        .confirmed(),
+        changes!("review_content_report", ReviewInput, reports::review, "Says that a report is being looked at (`looking`), puts it back in the queue, or adds an internal note."),
+        McpTool::write(
+            "decide_content_report",
+            "Takes reported content down (`take-down`) or finds it fine (`keep`). It answers every report about the same content and tells the app the content is in.",
+            |c: ToolCall, a: With<VerdictInput>| async move {
+                let (r, by) = (&c.state.records, &c.actor.email);
+                reports::decide(r, &c.org, by, &a.id, &a.what).await
+            },
+        )
+        .confirmed(),
+        changes!("write_about_content_report", MailInput, reports::write_to, "Emails the person who reported content, or its owner, about it.")
+            .confirmed(),
+        McpTool::read(
+            "legal_api_keys",
+            "The keys the organization's own apps call Legal with: names, what they open and when they were last used. New ones are made on the settings page.",
+            |c: ToolCall, _: Nothing| async move { apikeys::working(&c.state.records, &c.org).await },
+        ),
+        McpTool::write(
+            "revoke_legal_api_key",
+            "Ends a key at once: the app that uses it stops working with Legal.",
+            |c: ToolCall, a: Id| async move {
+                apikeys::revoke(&c.state.records, &c.org, &a.id, &c.actor.email).await
+            },
+        )
+        .confirmed(),
+        McpTool::read(
+            "count_legal_types",
+            "How many documents and policies there are of each type, and which ones.",
+            |c: ToolCall, _: Nothing| async move { types::count(&c.state.records, &c.org).await },
+        ),
+    ]
 }
 
 fn records() -> Vec<McpTool> {

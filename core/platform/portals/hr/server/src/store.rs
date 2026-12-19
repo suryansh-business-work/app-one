@@ -5,10 +5,12 @@ use crate::rules::leave::{
     Accrual, Booked, GrantRule, Ledger, available_of, closing_of, leave_year_of, leave_year_range,
 };
 use crate::rules::payroll::{PayTiming, Schedule};
-use crate::rules::{now, today};
+use crate::rules::{self, now};
 use axum::http::StatusCode;
+use mongodb::bson::{Bson, Document, doc};
 use portal_engine::calendar::{weekday_numbers, working_days};
 use portal_engine::error::{ApiError, ApiResult};
+use portal_engine::events::Envelope;
 use portal_engine::records::{Actor, Outcome, RecordView, Records};
 use serde_json::{Map, Value, json};
 
@@ -251,7 +253,7 @@ pub async fn settings(records: &Records, org: &str, actor: &Actor) -> ApiResult<
     {
         return Ok(r);
     }
-    let year: i64 = today()[..4].parse().unwrap_or(2026);
+    let year: i64 = rules::today()[..4].parse().unwrap_or(2026);
     let mut v = Map::new();
     v.insert("name".into(), json!("default"));
     v.insert("weeklyOffDays".into(), json!(["sat", "sun"]));
@@ -267,6 +269,61 @@ pub async fn settings(records: &Records, org: &str, actor: &Actor) -> ApiResult<
             .ok_or(e),
         Err(e) => Err(e),
     }
+}
+
+/// The day it is in `zone` (a value or an expression over the settings document), read by the database, which knows
+/// the world's time zones. None without a settings document, or when the zone is not one.
+async fn day_in(records: &Records, org: &str, zone: Bson) -> Option<String> {
+    let day = doc! { "$dateToString": { "date": "$$NOW", "format": "%Y-%m-%d", "timezone": zone } };
+    let mut rows = records
+        .coll("settings")
+        .aggregate([
+            doc! { "$match": { "orgId": org, "deletedAt": Bson::Null } },
+            doc! { "$limit": 1 },
+            doc! { "$project": { "_id": 0, "day": day } },
+        ])
+        .await
+        .ok()?;
+    if !rows.advance().await.ok()? {
+        return None;
+    }
+    let row: Document = rows.deserialize_current().ok()?;
+    row.get_str("day").ok().map(str::to_owned)
+}
+
+/// Today's day key where the organization is: the time zone of its settings, UTC without one.
+pub async fn today(records: &Records, org: &str) -> String {
+    let set = doc! { "$gt": ["$values.timeZone", ""] };
+    let zone = doc! { "$cond": [set, "$values.timeZone", "UTC"] };
+    day_in(records, org, zone.into())
+        .await
+        .unwrap_or_else(rules::today)
+}
+
+/// Is `zone` a time zone the database can work with? (The settings document exists by now.)
+pub async fn is_zone(records: &Records, org: &str, zone: &str) -> bool {
+    !zone.starts_with('$') && day_in(records, org, zone.into()).await.is_some()
+}
+
+/// Admin's app settings: HR's day follows the time zone of the organization. A zone set here stays until Admin
+/// changes its own.
+pub async fn admin_settings(records: &Records, ev: &Envelope, actor: &Actor) -> ApiResult<()> {
+    let zone = ev.data.pointer("/values/timeZone").and_then(Value::as_str);
+    let Some(zone) = zone.map(str::trim).filter(|z| !z.is_empty()) else {
+        return Ok(());
+    };
+    let current = settings(records, &ev.org_id, actor).await?;
+    let changed = ev.data.get("changed").and_then(Value::as_array);
+    let chosen = changed.is_some_and(|c| c.iter().any(|k| k == "timeZone"));
+    let own = opt(&current.values, "timeZone");
+    if own == Some(zone) || (own.is_some() && !chosen) || !is_zone(records, &ev.org_id, zone).await
+    {
+        return Ok(());
+    }
+    let mut patch = Map::new();
+    patch.insert("timeZone".into(), json!(zone));
+    save(records, &ev.org_id, "settings", &current, patch, actor).await?;
+    Ok(())
 }
 
 /// Everything leave balances and unpaid days are worked out from, loaded once per request.
@@ -403,7 +460,7 @@ pub async fn refresh_balances(
     let rec = employee(records, org, employee_id).await?;
     let settings = Settings::from(&settings(records, org, actor).await?);
     let data = leave_data(records, org).await?;
-    let balances = data.balances(&rec, &settings, None, &today());
+    let balances = data.balances(&rec, &settings, None, &today(records, org).await);
     let text = balances.to_string();
     if s(&rec.values, "leaveBalances") != text {
         let mut patch = Map::new();
@@ -436,7 +493,7 @@ pub async fn employee_by_email(
 pub async fn sweep_exits(records: &Records, org: &str, actor: &Actor) -> ApiResult<usize> {
     let mut m = Map::new();
     m.insert("status".into(), json!("on-notice"));
-    let day = today();
+    let day = today(records, org).await;
     let mut closed = 0;
     for rec in records.all(org, "employees", &m).await? {
         let Some(last) = opt(&rec.values, "exitDate") else {
@@ -467,6 +524,26 @@ pub async fn sweep_exits(records: &Records, org: &str, actor: &Actor) -> ApiResu
         }
     }
     Ok(closed)
+}
+
+/// Pay revisions from before they named their employee's email: named now, so that the Employee portal hears of them.
+pub async fn name_structures(records: &Records, org: &str, actor: &Actor) -> ApiResult<()> {
+    let all = records.all(org, "compensation", &Map::new()).await?;
+    for rec in all {
+        if opt(&rec.values, "employeeEmail").is_some() {
+            continue;
+        }
+        let emp = records
+            .get(org, "employees", s(&rec.values, "employee"))
+            .await?;
+        let Some(email) = emp.as_ref().and_then(|e| opt(&e.values, "email")) else {
+            continue;
+        };
+        let mut patch = Map::new();
+        patch.insert("employeeEmail".into(), json!(email));
+        save(records, org, "compensation", &rec, patch, actor).await?;
+    }
+    Ok(())
 }
 
 /// Appends an entry to a JSON list kept in a longtext value.

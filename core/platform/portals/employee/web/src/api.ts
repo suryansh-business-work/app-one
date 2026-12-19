@@ -48,8 +48,16 @@ export type CalendarLeave = {
   halfDay: string | null;
   mine: boolean;
 };
+/** A day a salary comes: paid, dated by a released payslip, or expected from HR's pay calendar. */
+export type PayDay = { date: string; month: string; status: 'paid' | 'scheduled' | 'expected' };
+/** A target without a report yet, and the day it is due. */
+export type DueTarget = { id: string; title: string; date: string; late: boolean };
+export type PayStructures = { current: PortalRecord | null; next: PortalRecord | null; past: PortalRecord[] };
 export type MonthView = {
   month: string;
+  today: string;
+  payDays: PayDay[];
+  targets: DueTarget[];
   weeklyOffs: number[];
   holidays: Array<{ date: string; name: string; optional: boolean }>;
   leave: CalendarLeave[];
@@ -84,6 +92,8 @@ export type Home = {
   unread: number;
   notices: PortalRecord[];
   targets: PortalRecord[];
+  /** Targets to report on around now, late ones first; empty when HR switched reminders off. */
+  targetsDue: DueTarget[];
   payslip: PortalRecord | null;
   upcoming: PortalRecord[];
   teamWaiting: number;

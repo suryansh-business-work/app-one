@@ -28,6 +28,9 @@ export type AcceptanceDetail = {
   policyHistory: Wording[];
   personAcceptances: PortalRecord[];
   outstanding: PortalRecord[];
+  /** Other people who accepted the same wording: how many, and the first of them. */
+  sameWordingCount: number;
+  sameWording: PortalRecord[];
 };
 export type Officer = { officer: PortalRecord | null };
 
@@ -53,9 +56,26 @@ export type LegalSettings = {
   allowDraw: boolean; allowType: boolean; allowUpload: boolean;
   expiryDays: number; reminderDays: number; renewalDays: number;
   alertEmails: string[]; receipts: boolean;
-  publicPages: boolean; publicGrievances: boolean; publicAppeals: boolean; publicRequests: boolean;
+  publicPages: boolean; publicGrievances: boolean; publicAppeals: boolean; publicRequests: boolean; publicReports: boolean;
+  /** Reasons to report content that need details, besides "other". */
+  detailsReasons: string[];
 };
 export type SettingsAnswer = { settings: LegalSettings; version: number | null; publicUrl: string };
+
+export type Verdict = 'take-down' | 'keep';
+/** A report of content, what happened to it, and the other reports about the same content. */
+export type ReportDetail = {
+  report: PortalRecord;
+  history: Array<{ at: string; by: string; action: string; note: string }>;
+  sameCount: number;
+  same: Array<{ id: string; reportNo: string; reason: string; details: string; reporterName: string; status: string; createdAt: string }>;
+  ownerTakenDown: number;
+};
+/** What a key of the organization's own app may ask. */
+export type Opens = 'policies' | 'reports' | 'blocks';
+export type ApiKey = { id: string; name: string; opens: Opens[]; ending: string; createdBy: string; createdAt: string; usedAt: string | null };
+/** One type of document or policy, with the first hundred of them. */
+export type TypeCount = { module: 'documents' | 'policies'; type: string; count: number; done: number; items: Array<{ id: string; title: string; number: string | null }> };
 
 const post = <T>(path: string, body: unknown = {}) => request<T>(path, { method: 'POST', body });
 const put = <T>(path: string, body: unknown) => request<T>(path, { method: 'PUT', body });
@@ -91,6 +111,15 @@ export const api = {
   createAppeal: (org: string, body: unknown) => post<PortalRecord>(`${legalPath(org)}/appeals`, body),
   decide: (org: string, appeal: string, decision: 'accept' | 'deny', note: string) =>
     post<PortalRecord>(`${legalPath(org)}/appeals/${id(appeal)}/decide`, { decision, note }),
+  createReport: (org: string, body: unknown) => post<PortalRecord>(`${legalPath(org)}/reports`, body),
+  reportDetail: (org: string, report: string) => `${legalPath(org)}/reports/${id(report)}/detail`,
+  reviewReport: (org: string, report: string, body: { note: string; looking: boolean | null }) => post<PortalRecord>(`${legalPath(org)}/reports/${id(report)}/review`, body),
+  decideReport: (org: string, report: string, body: unknown) => post<{ report: PortalRecord; closed: number }>(`${legalPath(org)}/reports/${id(report)}/verdict`, body),
+  mailAboutReport: (org: string, report: string, body: unknown) => post<PortalRecord>(`${legalPath(org)}/reports/${id(report)}/mail`, body),
+  types: (org: string) => `${legalPath(org)}/types`,
+  keys: (org: string) => `${legalPath(org)}/api-keys`,
+  makeKey: (org: string, body: unknown) => post<ApiKey & { key: string }>(`${legalPath(org)}/api-keys`, body),
+  revokeKey: (org: string, key: string) => request<unknown>(`${legalPath(org)}/api-keys/${id(key)}`, { method: 'DELETE' }),
   standing: (org: string, module: Signable, record: string) => `${legalPath(org)}/${module}/${id(record)}/signing`,
   ask: (org: string, module: Signable, record: string, body: unknown) => post<Asked>(`${legalPath(org)}/${module}/${id(record)}/ask`, body),
   stopSigning: (org: string, module: Signable, record: string) => post<PortalRecord>(`${legalPath(org)}/${module}/${id(record)}/signing/stop`),

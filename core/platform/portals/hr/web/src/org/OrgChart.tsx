@@ -9,6 +9,7 @@ import { useSearchParams } from 'react-router-dom';
 import { text, useEvery, type Rec } from '../api.ts';
 import { Choice, Loaded, NoAccess, useHr } from '../common.tsx';
 import { Seats } from './Seats.tsx';
+import { ShareDialog } from './ShareDialog.tsx';
 import { RemoveTeamDialog, TeamDialog } from './TeamDialogs.tsx';
 import { Teams } from './Teams.tsx';
 
@@ -42,7 +43,7 @@ export function OrgChart({ title }: Readonly<{ title: string }>) {
 
 function Chart({ org, teams, onOpen, reload }: Readonly<{ org: string; teams: Rec[]; onOpen: (id: string) => void; reload: () => void }>) {
   const [params, setParams] = useSearchParams();
-  const [dialog, setDialog] = useState<'edit' | 'remove' | null>(null);
+  const [dialog, setDialog] = useState<'edit' | 'share' | 'remove' | null>(null);
   const team = teams.find((s) => s.id === params.get('structure')) ?? teams.find((s) => s.values.active !== false) ?? teams[0]!;
   const select = (seat: string | null) => setParams({ structure: team.id, ...(seat ? { seat } : {}) }, { replace: true });
   const close = () => setDialog(null);
@@ -54,11 +55,13 @@ function Chart({ org, teams, onOpen, reload }: Readonly<{ org: string; teams: Re
             options={teams.map((s) => [s.id, `${text(s, 'name')}${s.values.active === false ? ' (not current)' : ''}`])} />
         </Box>
         <Button color="inherit" onClick={() => setDialog('edit')}>Edit team</Button>
+        <Button color="inherit" onClick={() => setDialog('share')}>Share</Button>
         <Button color="error" onClick={() => setDialog('remove')}>Remove team</Button>
       </Stack>
       {text(team, 'description') && <Typography color="text.secondary">{text(team, 'description')}</Typography>}
       <Seats key={team.id} org={org} structure={team.id} selected={params.get('seat')} onSelect={select} />
       {dialog === 'edit' && <TeamDialog org={org} team={team} onClose={close} onDone={() => { close(); reload(); }} />}
+      {dialog === 'share' && <ShareDialog org={org} team={team} onClose={close} />}
       {dialog === 'remove' && <RemoveTeamDialog org={org} team={team} onClose={close} onDone={() => { close(); setParams({}); reload(); }} />}
     </Stack>
   );

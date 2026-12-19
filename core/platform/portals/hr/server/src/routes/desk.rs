@@ -3,7 +3,6 @@
 use super::desk_user;
 use crate::rules::employee::{TemplateLine, template_problem};
 use crate::rules::payroll::{BLOCKING, months_due_for_draft};
-use crate::rules::today;
 use crate::store::{self, Settings, b, n, opt, s, save, sweep_exits};
 use axum::Json;
 use axum::extract::{Path, State};
@@ -83,7 +82,7 @@ pub async fn overview(
 pub async fn desk_overview(st: &AppState, org: &str, actor: &Actor) -> ApiResult<Value> {
     let records = &st.records;
     sweep_exits(records, org, actor).await?;
-    let day = today();
+    let day = store::today(records, org).await;
     let none = Map::new();
     let people = records.all(org, "employees", &none).await?;
     let count = |status: &str| {
@@ -171,7 +170,7 @@ pub struct SettingsBody {
 }
 
 /// The settings a save may change.
-const KEYS: [&str; 18] = [
+const KEYS: [&str; 22] = [
     "codePrefix",
     "codeDigits",
     "nextCode",
@@ -189,6 +188,10 @@ const KEYS: [&str; 18] = [
     "autoDraft",
     "managerDecides",
     "salaryTemplate",
+    "timeZone",
+    "targetReminders",
+    "targetRemindBefore",
+    "targetRemindAfter",
     "name",
 ];
 
@@ -290,6 +293,16 @@ pub async fn put_settings(
         28.0,
         "Draft 0 to 28 days ahead",
     );
+    for key in ["targetRemindBefore", "targetRemindAfter"] {
+        whole_in(&mut c, &patch, key, 0.0, 28.0, "Choose 0 to 28 days");
+    }
+    if let Some(zone) = patch.get("timeZone").and_then(Value::as_str) {
+        let zone = zone.trim().to_owned();
+        if !zone.is_empty() && !store::is_zone(records, &org, &zone).await {
+            c.fail("timeZone", "Use a time zone such as Asia/Kolkata");
+        }
+        patch.insert("timeZone".into(), json!(zone));
+    }
     if patch
         .get("weeklyOffDays")
         .and_then(Value::as_array)

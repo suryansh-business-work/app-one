@@ -88,6 +88,8 @@
         { "key": "bankAccountMasked", "label": "Account", "type": "text", "private": true },
         { "key": "ifsc", "label": "IFSC", "type": "text", "private": true },
         { "key": "bankName", "label": "Bank", "type": "text", "private": true },
+        { "key": "panMasked", "label": "PAN", "type": "text", "private": true, "help": "Only its last four characters are kept here." },
+        { "key": "uanMasked", "label": "UAN", "type": "text", "private": true, "help": "Only its last four digits are kept here." },
         { "key": "leaveBalances", "label": "Leave balances", "type": "longtext" }
       ]
     },
@@ -139,7 +141,37 @@
         { "key": "deductions", "label": "Deductions", "type": "currency", "currency": "INR", "private": true },
         { "key": "net", "label": "Net pay", "type": "number", "list": true, "private": true },
         { "key": "breakdown", "label": "Breakdown", "type": "longtext", "private": true },
-        { "key": "adjustments", "label": "Adjustments", "type": "longtext", "private": true }
+        { "key": "adjustments", "label": "Adjustments", "type": "longtext", "private": true },
+        { "key": "payStatus", "label": "Payment", "type": "select", "list": true, "filter": true, "help": "What Finance says about paying this salary.", "options": [
+          { "value": "waiting", "label": "To be paid" }, { "value": "held", "label": "On hold" }, { "value": "processing", "label": "Being paid" },
+          { "value": "paid", "label": "Paid" }, { "value": "failed", "label": "Payment failed" }] },
+        { "key": "paidAt", "label": "Paid at", "type": "datetime" },
+        { "key": "payReference", "label": "Bank reference", "type": "text", "private": true }
+      ]
+    },
+    {
+      "id": "pay-structures",
+      "name": "Salary structure",
+      "singular": "Salary structure",
+      "description": "What HR agreed to pay you, from each date on.",
+      "titleField": "title", "writes": "extension",
+      "owner": "employee",
+      "defaultSort": { "field": "effectiveFrom", "dir": "desc" },
+      "fields": [
+        { "key": "title", "label": "Revision", "type": "text", "required": true, "list": true },
+        { "key": "employee", "label": "Employee", "type": "email", "required": true },
+        { "key": "effectiveFrom", "label": "From", "type": "date", "required": true, "list": true },
+        { "key": "reason", "label": "Reason", "type": "select", "list": true, "options": [{ "value": "hire", "label": "On hire" }, { "value": "revision", "label": "Revision" }, { "value": "promotion", "label": "Promotion" }, { "value": "correction", "label": "Correction" }] },
+        { "key": "currency", "label": "Currency", "type": "text" },
+        { "key": "fixedMonthly", "label": "Fixed a month", "type": "number", "private": true },
+        { "key": "variableMonthly", "label": "Variable a month", "type": "number", "private": true },
+        { "key": "deductionsMonthly", "label": "Deductions a month", "type": "number", "private": true },
+        { "key": "employerMonthly", "label": "Employer's part a month", "type": "number", "private": true },
+        { "key": "grossMonthly", "label": "Gross a month", "type": "number", "private": true },
+        { "key": "netMonthly", "label": "Net a month", "type": "number", "private": true },
+        { "key": "annualCtc", "label": "Annual CTC", "type": "number", "private": true },
+        { "key": "lines", "label": "Salary lines", "type": "longtext", "private": true, "help": "Line by line, as JSON." },
+        { "key": "removed", "label": "Withdrawn by HR", "type": "boolean" }
       ]
     },
     {
@@ -283,7 +315,13 @@
         { "key": "name", "label": "Name", "type": "text", "required": true, "list": true },
         { "key": "weeklyOffDays", "label": "Weekly days off", "type": "multiselect", "list": true, "options": [{ "value": "sun", "label": "Sunday" }, { "value": "mon", "label": "Monday" }, { "value": "tue", "label": "Tuesday" }, { "value": "wed", "label": "Wednesday" }, { "value": "thu", "label": "Thursday" }, { "value": "fri", "label": "Friday" }, { "value": "sat", "label": "Saturday" }] },
         { "key": "leaveYearStartMonth", "label": "Leave year starts in", "type": "select", "options": [{ "value": "1", "label": "January" }, { "value": "2", "label": "February" }, { "value": "3", "label": "March" }, { "value": "4", "label": "April" }, { "value": "5", "label": "May" }, { "value": "6", "label": "June" }, { "value": "7", "label": "July" }, { "value": "8", "label": "August" }, { "value": "9", "label": "September" }, { "value": "10", "label": "October" }, { "value": "11", "label": "November" }, { "value": "12", "label": "December" }] },
-        { "key": "backdateDays", "label": "Leave can be backdated by (days)", "type": "number" }
+        { "key": "backdateDays", "label": "Leave can be backdated by (days)", "type": "number" },
+        { "key": "timeZone", "label": "Time zone", "type": "text", "help": "Where a day starts and ends; empty is UTC." },
+        { "key": "payTiming", "label": "Salary is paid", "type": "select", "options": [{ "value": "same-month", "label": "In the month worked" }, { "value": "next-month", "label": "In the next month" }] },
+        { "key": "payDay", "label": "Pay day", "type": "number" },
+        { "key": "targetReminders", "label": "Reminders to report on targets", "type": "boolean" },
+        { "key": "targetRemindBefore", "label": "Reminders start (days before the due day)", "type": "number" },
+        { "key": "targetRemindAfter", "label": "Reminders stop (days after the due day)", "type": "number" }
       ]
     },
     {
@@ -328,6 +366,7 @@
     { "id": "calendar", "label": "Team calendar", "kind": "custom", "module": "holidays", "group": "Me" },
     { "id": "targets", "label": "Targets", "kind": "custom", "module": "targets", "group": "Me" },
     { "id": "payslips", "label": "Payslips", "kind": "custom", "module": "payslips", "group": "Money" },
+    { "id": "salary", "label": "Salary", "kind": "custom", "module": "pay-structures", "group": "Money" },
     { "id": "bank", "label": "Bank account", "kind": "custom", "module": "bank-changes", "group": "Money" },
     { "id": "expenses", "label": "Expense claims", "kind": "custom", "module": "expense-claims", "group": "Money" },
     { "id": "requests", "label": "Requests", "kind": "module", "module": "requests", "group": "Help" },
@@ -348,7 +387,7 @@
         "phone": "$values.phone", "personalEmail": "$values.personalEmail", "address": "$values.address",
         "emergencyContact": "$values.emergencyContact", "bankAccountName": "$values.bankAccountName",
         "bankAccountMasked": "$values.bankAccountMasked", "ifsc": "$values.ifsc", "bankName": "$values.bankName",
-        "leaveBalances": "$values.leaveBalances"
+        "panMasked": "$values.pan", "uanMasked": "$values.uan", "leaveBalances": "$values.leaveBalances"
       }
     },
     {
@@ -363,7 +402,7 @@
         "phone": "$values.phone", "personalEmail": "$values.personalEmail", "address": "$values.address",
         "emergencyContact": "$values.emergencyContact", "bankAccountName": "$values.bankAccountName",
         "bankAccountMasked": "$values.bankAccountMasked", "ifsc": "$values.ifsc", "bankName": "$values.bankName",
-        "leaveBalances": "$values.leaveBalances"
+        "panMasked": "$values.pan", "uanMasked": "$values.uan", "leaveBalances": "$values.leaveBalances"
       }
     },
     {
@@ -382,7 +421,7 @@
         "month": "$values.month", "employee": "$values.employeeEmail", "employeeName": "$title", "employeeCode": "$values.employeeCode",
         "payOn": "$values.payOn", "daysInMonth": "$values.daysInMonth", "payableDays": "$values.payableDays", "lopDays": "$values.lopDays",
         "gross": "$values.gross", "deductions": "$values.deductions", "net": "$values.net", "breakdown": "$values.breakdown",
-        "adjustments": "$values.adjustments"
+        "adjustments": "$values.adjustments", "payStatus": "$values.payStatus", "paidAt": "$values.paidAt", "payReference": "$values.payReference"
       }
     },
     {
@@ -443,16 +482,50 @@
       "set": { "name": "$title", "code": "$values.code", "paid": "$values.paid", "annualQuota": "$values.annualQuota", "allowHalfDay": "$values.allowHalfDay", "active": "$values.active" }
     },
     {
+      "on": "hr.compensation.created",
+      "when": [{ "field": "employeeEmail", "op": "ne", "value": null }],
+      "action": "create",
+      "module": "pay-structures",
+      "set": {
+        "title": "$title", "employee": "$values.employeeEmail", "effectiveFrom": "$values.effectiveFrom", "reason": "$values.reason", "currency": "$values.currency",
+        "fixedMonthly": "$values.fixedMonthly", "variableMonthly": "$values.variableMonthly", "deductionsMonthly": "$values.deductionsMonthly",
+        "employerMonthly": "$values.employerMonthly", "grossMonthly": "$values.grossMonthly", "netMonthly": "$values.netMonthly",
+        "annualCtc": "$values.annualCtc", "lines": "$values.lines", "removed": false
+      }
+    },
+    {
+      "on": "hr.compensation.updated",
+      "when": [{ "field": "employeeEmail", "op": "ne", "value": null }],
+      "action": "create",
+      "module": "pay-structures",
+      "set": {
+        "title": "$title", "employee": "$values.employeeEmail", "effectiveFrom": "$values.effectiveFrom", "reason": "$values.reason", "currency": "$values.currency",
+        "fixedMonthly": "$values.fixedMonthly", "variableMonthly": "$values.variableMonthly", "deductionsMonthly": "$values.deductionsMonthly",
+        "employerMonthly": "$values.employerMonthly", "grossMonthly": "$values.grossMonthly", "netMonthly": "$values.netMonthly",
+        "annualCtc": "$values.annualCtc", "lines": "$values.lines", "removed": false
+      }
+    },
+    {
+      "on": "hr.compensation.deleted",
+      "action": "update",
+      "module": "pay-structures",
+      "set": { "removed": true }
+    },
+    {
       "on": "hr.settings.created",
       "action": "create",
       "module": "work-rules",
-      "set": { "name": "$title", "weeklyOffDays": "$values.weeklyOffDays", "leaveYearStartMonth": "$values.leaveYearStartMonth", "backdateDays": "$values.backdateDays" }
+      "set": { "name": "$title", "weeklyOffDays": "$values.weeklyOffDays", "leaveYearStartMonth": "$values.leaveYearStartMonth", "backdateDays": "$values.backdateDays",
+        "timeZone": "$values.timeZone", "payTiming": "$values.payTiming", "payDay": "$values.payDay", "targetReminders": "$values.targetReminders",
+        "targetRemindBefore": "$values.targetRemindBefore", "targetRemindAfter": "$values.targetRemindAfter" }
     },
     {
       "on": "hr.settings.updated",
       "action": "create",
       "module": "work-rules",
-      "set": { "name": "$title", "weeklyOffDays": "$values.weeklyOffDays", "leaveYearStartMonth": "$values.leaveYearStartMonth", "backdateDays": "$values.backdateDays" }
+      "set": { "name": "$title", "weeklyOffDays": "$values.weeklyOffDays", "leaveYearStartMonth": "$values.leaveYearStartMonth", "backdateDays": "$values.backdateDays",
+        "timeZone": "$values.timeZone", "payTiming": "$values.payTiming", "payDay": "$values.payDay", "targetReminders": "$values.targetReminders",
+        "targetRemindBefore": "$values.targetRemindBefore", "targetRemindAfter": "$values.targetRemindAfter" }
     },
     {
       "on": "finance.expenses.updated",

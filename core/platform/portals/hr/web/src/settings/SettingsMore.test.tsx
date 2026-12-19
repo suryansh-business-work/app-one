@@ -54,6 +54,10 @@ describe('HR settings, more', () => {
     await userEvent.click(screen.getByRole('checkbox', { name: 'Sunday' }));
     await userEvent.click(screen.getByRole('checkbox', { name: 'A manager’s answer decides leave' }));
     await pick(screen.getByLabelText('Leave year starts in'), 'April');
+    await userEvent.type(screen.getByRole('combobox', { name: 'Time zone' }), 'Europe/London');
+    await userEvent.click(await screen.findByRole('option', { name: 'Europe/London' }));
+    await retype('Start (days before the due day)', '5');
+    await retype('Stop (days after the due day)', '0');
     await retype('Leave can be backdated by (days)', '10');
     await retype('Balances tracked from leave year', '2024');
     await pick(screen.getByLabelText('Salary is paid'), 'In the next month');
@@ -74,9 +78,27 @@ describe('HR settings, more', () => {
       values: {
         codePrefix: 'HR', codeDigits: 3, nextCode: 7, defaultNoticeDays: 45, probationMonths: 3, departments: ['Ops'], locations: [],
         weeklyOffDays: ['sun'], leaveYearStartMonth: '4', backdateDays: 10, trackingStartYear: 2024, payTiming: 'next-month', payDay: 5, draftLeadDays: 3, autoDraft: false, managerDecides: true,
+        timeZone: 'Europe/London', targetReminders: true, targetRemindBefore: 5, targetRemindAfter: 0,
         salaryTemplate: JSON.stringify([{ label: 'Basic', kind: 'earning', amount: 25000 }]),
       },
     });
+  }, SLOW);
+
+  it('keeps a time zone the list does not have, clears it, and shows what the server says about it', async () => {
+    const saved = record({ name: 'default', timeZone: 'UTC', targetReminders: false }, { id: 's1' });
+    const api = mockApi({
+      [`GET ${HR}/settings`]: { settings: saved },
+      [`PUT ${HR}/settings`]: { status: 422, body: { error: 'Some values are not valid', fields: { timeZone: 'Use a time zone such as Asia/Kolkata' } } },
+    });
+    open();
+    expect(await screen.findByRole('combobox', { name: 'Time zone' })).toHaveValue('UTC');
+    expect(screen.getByLabelText('Start (days before the due day)')).toBeDisabled();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Remind people to report on their targets' }));
+    expect(screen.getByLabelText('Stop (days after the due day)')).toBeEnabled();
+    await userEvent.click(screen.getByTitle('Clear'));
+    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Use a time zone such as Asia/Kolkata')).toBeInTheDocument();
+    expect(api.to(`PUT ${HR}/settings`)[0]!.body).toMatchObject({ values: { timeZone: '', targetReminders: true } });
   }, SLOW);
 
   it('loads template amounts and shows a field error the server puts on the template', async () => {

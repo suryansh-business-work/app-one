@@ -1,5 +1,5 @@
 /** Payslips: every month HR has released, and one payslip in full (earnings, deductions, adjustments), printable. */
-import { Card, dates, formatDate, formatMoney, KeyValues, ScrollBox, SectionHeader, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import { Card, dates, formatDate, formatDateTime, formatMoney, KeyValues, ScrollBox, SectionHeader, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
@@ -10,7 +10,7 @@ import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { jsonList, minePath, num, str, type Mine } from './api.ts';
-import { Empty, Loading, Problem } from './common.tsx';
+import { Empty, Loading, Problem, Status } from './common.tsx';
 
 export type PayLine = { label: string; kind: 'earning' | 'deduction' | 'employer'; amount: number; targetLinked?: boolean; percent?: number };
 export type Adjustment = { label: string; kind: 'earning' | 'deduction'; amount: number; note?: string };
@@ -38,7 +38,8 @@ export function Payslips({ title }: Readonly<{ title: string }>) {
               <TableHead>
                 <TableRow>
                   <TableCell>Month</TableCell>
-                  <TableCell>Paid on</TableCell>
+                  <TableCell>Pay date</TableCell>
+                  <TableCell>Payment</TableCell>
                   <TableCell align="right">Days paid</TableCell>
                   <TableCell align="right">Gross</TableCell>
                   <TableCell align="right">Net pay</TableCell>
@@ -50,6 +51,7 @@ export function Payslips({ title }: Readonly<{ title: string }>) {
                   <TableRow key={p.id}>
                     <TableCell>{dates.formatMonth(str(p.values.month))}</TableCell>
                     <TableCell>{str(p.values.payOn) ? formatDate(str(p.values.payOn)) : '—'}</TableCell>
+                    <TableCell>{str(p.values.payStatus) ? <Status value={p.values.payStatus} /> : '—'}</TableCell>
                     <TableCell align="right">{num(p.values.payableDays) ?? '—'}</TableCell>
                     <TableCell align="right">{formatMoney(num(p.values.gross))}</TableCell>
                     <TableCell align="right">{formatMoney(num(p.values.net))}</TableCell>
@@ -65,7 +67,7 @@ export function Payslips({ title }: Readonly<{ title: string }>) {
   );
 }
 
-function Lines({ rows }: Readonly<{ rows: Array<{ label: string; amount: number; note?: string }> }>) {
+function Lines({ rows, currency }: Readonly<{ rows: Array<{ label: string; amount: number; note?: string }>; currency?: string }>) {
   return (
     <ScrollBox label="Amounts">
       <Table size="small" aria-label="Amounts">
@@ -73,13 +75,21 @@ function Lines({ rows }: Readonly<{ rows: Array<{ label: string; amount: number;
           {rows.map((r, i) => (
             <TableRow key={`${r.label}-${i}`}>
               <TableCell>{r.label}{r.note && <Typography variant="caption" color="text.secondary" component="div">{r.note}</Typography>}</TableCell>
-              <TableCell align="right">{formatMoney(r.amount)}</TableCell>
+              <TableCell align="right">{formatMoney(r.amount, currency)}</TableCell>
             </TableRow>
           ))}
         </TableBody>
       </Table>
     </ScrollBox>
   );
+}
+
+/** A card for each kind of line: earnings, deductions and what the employer pays. */
+export function LineCards({ lines, labelOf, currency }: Readonly<{ lines: PayLine[]; labelOf: (line: PayLine) => string; currency?: string }>) {
+  return (['earning', 'deduction', 'employer'] as const).map((kind) => {
+    const rows = lines.filter((l) => l.kind === kind).map((l) => ({ label: labelOf(l), amount: l.amount }));
+    return rows.length ? <Card key={kind} title={KIND_TITLE[kind]}><Lines rows={rows} currency={currency} /></Card> : null;
+  });
 }
 
 export function PayslipDetail({ slip, onBack }: Readonly<{ slip: PortalRecord; onBack: () => void }>) {
@@ -102,7 +112,10 @@ export function PayslipDetail({ slip, onBack }: Readonly<{ slip: PortalRecord; o
         <KeyValues
           columns={3}
           items={[
-            ['Paid on', str(v.payOn) ? formatDate(str(v.payOn)) : null],
+            ['Pay date', str(v.payOn) ? formatDate(str(v.payOn)) : null],
+            ['Payment', str(v.payStatus) ? <Status key="pay" value={v.payStatus} /> : null],
+            ['Paid at', str(v.paidAt) ? formatDateTime(str(v.paidAt)) : null],
+            ['Bank reference', str(v.payReference)],
             ['Days in month', num(v.daysInMonth)],
             ['Days paid', num(v.payableDays)],
             ['Unpaid days', num(v.lopDays)],
@@ -112,13 +125,7 @@ export function PayslipDetail({ slip, onBack }: Readonly<{ slip: PortalRecord; o
           ]}
         />
       </Card>
-      {(['earning', 'deduction', 'employer'] as const).map((kind) => {
-        const rows = lines.filter((l) => l.kind === kind).map((l) => ({
-          label: l.targetLinked && l.percent !== undefined ? `${l.label} (${l.percent}% of target)` : l.label,
-          amount: l.amount,
-        }));
-        return rows.length ? <Card key={kind} title={KIND_TITLE[kind]}><Lines rows={rows} /></Card> : null;
-      })}
+      <LineCards lines={lines} labelOf={(l) => (l.targetLinked && l.percent !== undefined ? `${l.label} (${l.percent}% of target)` : l.label)} />
       {adjustments.length > 0 && (
         <Card title="Adjustments">
           <Lines rows={adjustments.map((a) => ({ label: `${a.label} (${a.kind === 'earning' ? 'added' : 'taken off'})`, amount: a.amount, note: a.note }))} />

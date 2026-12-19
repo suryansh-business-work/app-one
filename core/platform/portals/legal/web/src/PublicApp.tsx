@@ -5,7 +5,7 @@ import { SignPage } from './SignPage.tsx';
 
 export type Visit = { token: string } | CentrePage;
 
-const FORM_NAMES = ['grievance', 'appeal', 'request'] as const;
+const FORM_NAMES = ['grievance', 'appeal', 'request', 'report'] as const;
 
 const plain = (part: string): string => {
   try {

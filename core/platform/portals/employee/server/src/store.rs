@@ -3,7 +3,7 @@
 
 use crate::rules::{self, WorkRules, same_email, text};
 use axum::http::StatusCode;
-use mongodb::bson::{DateTime, Document, doc};
+use mongodb::bson::{Bson, DateTime, Document, doc};
 use mongodb::error::{Error, ErrorKind, WriteFailure};
 use portal_engine::def::Dir;
 use portal_engine::error::{ApiError, ApiResult};
@@ -206,6 +206,30 @@ pub async fn profile_of(
 
 pub fn exited(p: &RecordView) -> bool {
     text(&p.values, "status").as_deref() == Some("exited")
+}
+
+/// Today's day key where the organization is (the time zone of HR's settings; UTC without one, or with one that the
+/// database does not know).
+pub async fn today(records: &Records, org: &str) -> String {
+    let set = doc! { "$gt": ["$values.timeZone", ""] };
+    let zone = doc! { "$cond": [set, "$values.timeZone", "UTC"] };
+    let day = doc! { "$dateToString": { "date": "$$NOW", "format": "%Y-%m-%d", "timezone": zone } };
+    let read = async {
+        let mut rows = records
+            .coll("work-rules")
+            .aggregate([
+                doc! { "$match": { "orgId": org, "deletedAt": Bson::Null } },
+                doc! { "$sort": { "createdAt": 1 } },
+                doc! { "$limit": 1 },
+                doc! { "$project": { "_id": 0, "day": day } },
+            ])
+            .await
+            .ok()?;
+        rows.advance().await.ok()?.then_some(())?;
+        let row: Document = rows.deserialize_current().ok()?;
+        row.get_str("day").ok().map(str::to_owned)
+    };
+    read.await.unwrap_or_else(rules::today)
 }
 
 pub async fn work_rules(records: &Records, org: &str) -> ApiResult<WorkRules> {

@@ -6,6 +6,7 @@ import { Leave } from './Leave.tsx';
 import { MyRecord } from './MyRecord.tsx';
 import { Notices } from './Notices.tsx';
 import { Payslips } from './Payslips.tsx';
+import { Salary } from './Salary.tsx';
 import { Targets } from './Targets.tsx';
 import { TeamCalendar } from './TeamCalendar.tsx';
 
@@ -18,6 +19,7 @@ export const custom: CustomSections = {
   calendar: TeamCalendar,
   targets: Targets,
   payslips: Payslips,
+  salary: Salary,
   bank: Bank,
   expenses: Expenses,
 };

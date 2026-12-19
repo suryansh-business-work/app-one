@@ -8,13 +8,13 @@ The HR desk: people, pay, leave and payroll. Only the organization's owners and 
 | --- | --- |
 | employees | One record per person. Holds job, manager (`ref`), exit fields, bank details (only the masked number, `bankAccountMasked`; see "Bank account numbers"), PAN and UAN, personal details (gender from the organization's own `genders` list, home and permanent address, emergency contact), plus `leaveBalances` (JSON kept up to date by the extension). |
 | employee-history | Every hire, job change, exit, cancelled exit, rehire, pay change and bank change, with what changed. `details` holds the old and new values, so it is `private`: HR reads it on the web, MCP tools and workflows never show it. |
-| compensation | Pay revisions: `lines` (JSON `{label, kind: earning, deduction or employer, amount, targetLinked}`), totals, CTC and the date each revision takes effect. |
+| compensation | Pay revisions: `lines` (JSON `{label, kind: earning, deduction or employer, amount, targetLinked}`), totals, CTC and the date each revision takes effect. `employeeEmail` names the person, so the Employee portal shows them their own. |
 | team-structures, team-seats | Org-chart editor: seats form a tree. Each seat is filled, vacant or optional, may name who is joining (`incomingName`), and has a monthly cost, pay lines (`payLines`, JSON) and a scorecard (`kras`, JSON: key result areas with KPIs and weights). |
 | leave, leave-types, holidays, leave-adjustments | Leave requests come in from the Employee portal. A request also keeps what the manager answered (`managerDecision`, note, who and when) and when it was decided. HR also keeps the leave types, holidays and manual balance changes. |
 | payroll-runs, payroll-lines | One run per month. Each run has one line per employee, with breakdown, adjustments, holds, issues and published status. |
 | bank-requests | Bank-detail changes people ask for on the Employee portal, with a proof file. `accountNumber` holds the masked number; the full one is in the vault. One the employee takes back before HR decides becomes `withdrawn`. |
 | targets, candidates, reviews | Monthly targets, the hiring pipeline (every careers-page application from the Website portal arrives as an `applied` candidate) and reviews. |
-| settings | Employee codes, notice and probation defaults, departments and locations, weekly offs, leave-year start, backdating, pay timing and pay day, whether runs are drafted on their own (`autoDraft`, off by default), whether a manager's answer decides leave (`managerDecides`, off by default), and the salary template. |
+| settings | Employee codes, notice and probation defaults, departments and locations, weekly offs, leave-year start, backdating, pay timing and pay day, whether runs are drafted on their own (`autoDraft`, off by default), whether a manager's answer decides leave (`managerDecides`, off by default), the time zone "today" is in, the reminders of targets (on or off, how many days before and after the due day) and the salary template. |
 
 Modules whose records follow the rules below are `"writes": "extension"`: employees, employee-history,
 compensation, leave, leave-adjustments, payroll-runs, payroll-lines, bank-requests and settings. The generic records
@@ -27,10 +27,13 @@ plain records; every write of a seat or a team structure is still checked (`rout
 - `employee.leave-requests.created` creates a `leave` record. `employee.leave-requests.updated` with status `cancelled` cancels it. When the manager's answer changes, it is copied to the HR record; with
   `managerDecides` on it also decides the request, unless HR has, or the balance does not cover it.
 - `employee.bank-changes.created` creates a `bank-requests` record. `proofUrl` is `$file.proof`.
-- `employee.profiles.updated` (when `contactUpdatedAt` changes) updates the contact fields on `employees`.
 - `employee.targets.updated` (when `submittedAt` changes) marks the target `submitted`.
 
-The extension also listens to the leave-request events and refreshes that person's `leaveBalances`, to
+The extension also takes contact details from `employee.profiles.updated` (when `contactUpdatedAt` changed) into
+`employees`, with an entry in the history that names the person, and Admin's time zone from `admin.app-settings.*`: it is
+HR's until HR chooses its own, and a later change in Admin replaces it.
+
+It also listens to the leave-request events and refreshes that person's `leaveBalances`, to
 `employee.bank-changes.updated` (status `withdrawn`) and closes that request unless HR has decided, and to
 `finance.payroll.updated`: when Finance releases the payroll of an approved run, its payslips are published as if HR had
 pressed Release; a release or return by Finance is written in the run's history.
@@ -42,6 +45,7 @@ Hourly, on one replica at a time (`portal_engine::schedule`), in every organizat
 - `exit-sweep` exits people whose last working day has passed.
 - `payroll-draft` prepares the run of every due month when `settings.autoDraft` is on and pay is recorded. A month that ever
   had a run, even a deleted one, is left alone. Nothing is approved on its own.
+- `pay-structures` names the employee on pay revisions from before `employeeEmail`.
 
 ## Extension API (`server/`, all under `/api/o/{org}/hr`)
 
@@ -51,9 +55,9 @@ Hourly, on one replica at a time (`portal_engine::schedule`), in every organizat
 | Settings | `GET` (with `nextCode`, the next free employee code) and `PUT settings` |
 | People | `GET employees` (the directory: `q`, `status`, `department`, `type`, `manager`, `sort`, `dir`, `page`)<br>`POST hire`<br>`GET employees/{id}/profile`<br>`POST employees/{id}/{job, personal, bank, exit, exit/cancel, rehire, compensation}`<br>`DELETE compensation/{id}` |
 | Analytics | `GET analytics?days` (30, 90, 180 or 365): the period's figures and the ones before it, twelve months, departments, and the team's make-up; counts and days, no amounts |
-| Org chart | `GET org/teams`: every team with its seats counted and their monthly cost<br>`POST org/seats/{id}/remove` (`withTeam`): the seats under it move up or go too<br>`DELETE org/teams/{id}`: a team with its seats |
+| Org chart | `GET org/teams`: every team with its seats counted and their monthly cost<br>`POST org/seats/{id}/remove` (`withTeam`): the seats under it move up or go too<br>`DELETE org/teams/{id}`: a team with its seats and its links<br>`GET` and `POST org/teams/{id}/shares` (`label`, `pay`, `scorecard`, `expiresInDays`): public links to a team's chart, 20 at most<br>`DELETE org/shares/{id}`: stops a link |
 | Leave | `GET leave/balances?year`<br>`POST leave/adjustments`<br>`POST leave/{id}/{decision, cancel}` |
-| Bank requests | `POST bank-requests/{id}/decision` |
+| Bank requests | `POST bank-requests/{id}/decision`<br>`POST bank-requests/{id}/proof`: the proof's address; who opened it and when is kept on the request and in the history |
 | Bank numbers (owners and admins) | `POST employees/{id}/bank/reveal`<br>`POST bank-requests/{id}/reveal` |
 | Payroll runs | `GET` and `POST payroll/runs`<br>`GET` and `DELETE payroll/runs/{id}`<br>`POST payroll/runs/{id}/{recompute, approve, return, release}` |
 | Payroll lines | `POST payroll/lines/{id}/adjustments`<br>`DELETE payroll/lines/{id}/adjustments/{index}`<br>`POST payroll/lines/{id}/{hold, unhold}` |
@@ -61,6 +65,12 @@ Hourly, on one replica at a time (`portal_engine::schedule`), in every organizat
 Nobody in HR decides about themselves: their own bank change or account, pay, leave, leave balance and salary line (adjustments, hold) answer 403 and wait for another owner or admin. When the organization has no other owner or admin, they may.
 
 Members get 403 on every route. Only the organization's owners and admins (and platform admins) can use the two reveal routes to see full account numbers.
+
+### Public org chart
+
+A link opens `/s/<token>` without signing in and shows one team as it is now: seats, names and, when the person who made
+the link chose so, pay and scorecards. The address is shown once; only its hash is kept. A stopped, expired or unknown
+link shows nothing. The engine serves it (`GET /api/t/{token}`, page kind `org-chart`) with a limit per address.
 
 ### MCP tools (`server/src/mcp.rs`)
 
@@ -70,7 +80,7 @@ Beside the generic record tools, with the same rules as the routes. Writes take 
 | --- | --- |
 | Read | `get_hr_overview`, `get_hr_analytics`, `find_employees`, `get_employee_profile`, `list_team_structures`, `list_leave_balances`, `list_payroll_runs`, `get_payroll_run` |
 | People | `hire_employee`, `change_employee_job`, `record_employee_exit`*, `cancel_employee_exit`, `rehire_employee`* |
-| Org chart | `remove_team_seat`*, `remove_team_structure`* (seats are added and changed with the generic record tools, with the same checks) |
+| Org chart | `list_team_shares`, `share_team_structure`* (never with pay), `stop_team_share`*, `remove_team_seat`*, `remove_team_structure`* (seats are added and changed with the generic record tools, with the same checks) |
 | Leave | `decide_leave_request`*, `cancel_leave_request`*, `adjust_leave_balance`* |
 | Payroll | `prepare_payroll_run`, `recompute_payroll_run`, `approve_payroll_run`*, `return_payroll_run`*, `release_payroll_run`*, `delete_payroll_draft`*, `hold_salary`*, `release_salary_hold`* |
 
@@ -143,9 +153,9 @@ Every page has a Vitest file next to it.
 
 ## Not ported, and why
 
-- Some reference features are not part of dashapp: pods, clubs, venues, hosts, coins, accounts that were never recorded, and public share links.
+- Some reference features are not part of dashapp: pods, clubs, venues, hosts, coins, and accounts that were never recorded.
 - HR "release" publishes payslips. Finance's own release or return of the payroll it got from an approved run comes back
   through reactions on `finance.payroll.updated` (released: status and `releasedAt`; returned: back to draft with
   the note; completed: when every salary was paid, and the reference). `finance.salaries.updated` brings back each salary's
   payment (to pay, held, being paid, paid, failed with the reason).
-- "Today" is the UTC date.
+- "Today" is the day in `settings.timeZone`, and the UTC day until there is one.

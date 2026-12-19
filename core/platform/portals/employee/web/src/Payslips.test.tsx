@@ -1,3 +1,4 @@
+import { formatDateTime } from '@dashapp/platform-ui';
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -41,6 +42,18 @@ describe('Payslips', () => {
     expect(screen.getByRole('button', { name: 'View' })).toBeInTheDocument();
   });
 
+  it('shows the payment: its state, when it was made and the bank reference', async () => {
+    const paidAt = '2026-11-30T09:00:00Z';
+    const paid = record({ ...slip.values, payStatus: 'paid', paidAt, payReference: 'UTR-7' }, { id: 's4' });
+    const failed = record({ ...slip.values, month: '2026-10', payStatus: 'failed' }, { id: 's5' });
+    mockApi({ [`GET ${ME}/records/payslips`]: { items: [paid, failed] } });
+    page();
+    expect(await screen.findByText('Payment failed')).toBeInTheDocument();
+    await userEvent.click(within(screen.getByText('Paid').closest('tr')!).getByRole('button', { name: 'View' }));
+    expect(screen.getByText(formatDateTime(paidAt))).toBeInTheDocument();
+    expect(screen.getByText('UTR-7')).toBeInTheDocument();
+  });
+
   it('shows a failed load with a retry', async () => {
     const api = mockApi({ [`GET ${ME}/records/payslips`]: { status: 500, body: { error: 'The server is down.' } } });
     page();
@@ -64,7 +77,7 @@ describe('Payslips', () => {
     mockApi({ [`GET ${ME}/records/payslips`]: { items: [bare] } });
     page();
     const row = (await screen.findByRole('button', { name: 'View' })).closest('tr')!;
-    expect(within(row).getAllByText('—')).toHaveLength(2);
+    expect(within(row).getAllByText('—')).toHaveLength(3);
     await userEvent.click(within(row).getByRole('button', { name: 'View' }));
     expect(screen.getByText('HR sent no line-by-line breakdown for this month.')).toBeInTheDocument();
     expect(screen.queryByText('Earnings')).not.toBeInTheDocument();

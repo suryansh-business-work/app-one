@@ -72,7 +72,7 @@ async fn the_public_pages_show_what_the_organization_opened() {
     assert_eq!(titles, ["Privacy", "Terms"]);
     assert_eq!(shown[0]["category"], "Privacy");
     assert_eq!(v["officer"]["phone"], "9876543210");
-    let closed = json!({ "grievance": false, "appeal": false, "request": false });
+    let closed = json!({ "grievance": false, "appeal": false, "request": false, "report": false });
     assert_eq!(v["forms"], closed);
     assert_eq!(v["requestKinds"], json!([]));
 
@@ -278,6 +278,30 @@ async fn an_ai_app_answers_people() {
     let done = json!({ "id": r["id"], "status": "done" });
     let r = ai.confirmed("update_legal_request", done).await;
     assert_eq!(r["values"]["status"], "done");
+
+    let new = json!({ "contentId": "p1", "reportReason": "spam", "reporterEmail": "r@x.com" });
+    let r = ai.confirmed("report_content", new).await;
+    let id = r["id"].clone();
+    let look = json!({ "id": id, "looking": true });
+    let r = ai.run("review_content_report", look).await;
+    assert_eq!(r["values"]["status"], "in-review");
+    let mail = json!({ "id": id, "to": "reporter", "subject": "Which", "message": "Which one?" });
+    ai.confirmed("write_about_content_report", mail).await;
+    let down = json!({ "id": id, "verdict": "take-down" });
+    let r = ai.confirmed("decide_content_report", down).await;
+    assert_eq!(r["closed"], 1);
+    let r = ai.run("content_report", json!({ "id": id })).await;
+    assert_eq!(r["history"][2]["action"], "taken-down");
+    let keys = ai.run("legal_api_keys", json!({})).await;
+    assert_eq!(keys["keys"], json!([]));
+    let mut gone = json!({ "id": "none", "confirm": true });
+    assert!(
+        ai.try_run("revoke_legal_api_key", gone.take())
+            .await
+            .is_err()
+    );
+    let types = ai.run("count_legal_types", json!({})).await;
+    assert_eq!(types["types"][0]["module"], "policies");
 
     let mut now = ai.run("legal_settings", json!({})).await["settings"].clone();
     now["expiryDays"] = json!(12);

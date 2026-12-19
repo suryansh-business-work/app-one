@@ -1,11 +1,9 @@
 /** Salary-account changes employees asked for: search them, check each against its proof, then approve or decline it; `?request=<id>` opens one, `?status=` filters. */
 import { Card, FormDialog, KeyValues, SectionHeader, StatusChip, check, formatDateTime, listQuery, moduleApi, OpenRow, recordApi, ScrollBox, useApi, useDebounced, withQuery, z, type RecordPage } from '@dashapp/platform-ui';
 import ArrowBack from '@mui/icons-material/ArrowBack';
-import OpenInNew from '@mui/icons-material/OpenInNew';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import Link from '@mui/material/Link';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
@@ -20,6 +18,7 @@ import { hrPost, text, type Rec } from '../api.ts';
 import { Choice, Field, LoadError, Loaded, Loading, NoAccess, PAGE_SIZE, Pager, useHr, useParam } from '../common.tsx';
 import { BANK_STATUS, BANK_TONE, label, options } from '../labels.ts';
 import { employeesPath } from '../people/fields.tsx';
+import { Proof } from './Proof.tsx';
 import { RevealNumber } from './Reveal.tsx';
 
 export const bankDecisionSchema = z
@@ -123,7 +122,7 @@ function Detail({ org, rec, onBack, onDecided }: Readonly<{ org: string; rec: Re
       </Box>
       <Card title="Proof">
         {proof
-          ? <Link href={proof} target="_blank" rel="noopener noreferrer">Open the proof <OpenInNew fontSize="inherit" /></Link>
+          ? <Proof org={org} rec={rec} />
           : <Typography variant="body2" color="text.secondary">No proof was attached.</Typography>}
       </Card>
       {text(rec, 'decidedBy') && <Alert severity="info">Decided by {text(rec, 'decidedBy')}.{text(rec, 'decisionNote') ? ` ${text(rec, 'decisionNote')}` : ''}</Alert>}
