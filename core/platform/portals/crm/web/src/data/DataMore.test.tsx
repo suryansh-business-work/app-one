@@ -118,7 +118,7 @@ describe('Call prompts, more', () => {
     await pick('Language', 'English (India)', dialog);
     await pick('For', 'Partner', dialog);
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }));
-    expect(await within(dialog).findByText('Saving failed')).toBeInTheDocument();
+    expect(await within(dialog).findByText('Something went wrong')).toBeInTheDocument();
 
     api.set(`PUT ${M}/call-scripts/p1`, {});
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }));
@@ -135,7 +135,8 @@ describe('Call prompts, more', () => {
     const api = mockApi({ [`POST ${C}/call-prompts/table`]: { rows: [], total: 0 } });
     renderPage(<CallPrompts title="Call prompts" />, { session: member, definition, path: '/o/acme/call-scripts' });
     await userEvent.click(await screen.findByRole('button', { name: 'Add Static Content' }));
-    fireEvent.submit(screen.getByTestId('call-prompt-form'));
+    await userEvent.type(screen.getByLabelText(/^Name/), '{Enter}');
+    expect(await screen.findByText('Name must be at least 2 characters')).toBeInTheDocument();
     expect(api.to(`POST ${M}/call-scripts`)).toHaveLength(0);
     expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
@@ -180,7 +181,7 @@ describe('Services offered, more', () => {
     expect(within(dialog).getByText('Events')).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('switch', { name: 'Active' }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
-    expect(await within(dialog).findByText('Saving failed')).toBeInTheDocument();
+    expect(await within(dialog).findByText('Something went wrong')).toBeInTheDocument();
     api.set(`PUT ${C}/services-offered/s1`, service({ active: false }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('Service saved')).toBeInTheDocument();
@@ -199,7 +200,7 @@ describe('Services offered, more', () => {
     await userEvent.type(within(dialog).getByLabelText(/^Group/), 'Food');
     await userEvent.type(within(dialog).getByLabelText(/^Service titles/), 'Snacks{Enter}');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Add' }));
-    expect(await within(dialog).findByText('Adding failed')).toBeInTheDocument();
+    expect(await within(dialog).findByText('Something went wrong')).toBeInTheDocument();
     api.set(`POST ${C}/services-offered`, { status: 201, body: { created: [service()], skipped: 0 } });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Add' }));
     expect(await screen.findByText('1 added')).toBeInTheDocument();
@@ -285,7 +286,7 @@ describe('Option lists, more', () => {
     expect(api.to(`POST ${L}`)[0]!.body).toEqual({ name: 'Vibes', key: 'moods', itemName: '', description: 'How it feels', starter: [] });
     api.set(`POST ${L}`, offline);
     await userEvent.click(within(dialog).getByRole('button', { name: 'Create' }));
-    expect(await within(dialog).findByText('Saving failed')).toBeInTheDocument();
+    expect(await within(dialog).findByText('Something went wrong')).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await userEvent.click(screen.getByRole('button', { name: 'New list' }));
@@ -311,11 +312,12 @@ describe('Managed option list, more', () => {
     expect(await screen.findByText('Loading failed')).toBeInTheDocument();
   });
 
-  it('adds an inactive entry, cancels a new row, and dismisses a save error', async () => {
+  it('adds an inactive entry, cancels a new row, shows why one was not saved, and dismisses a failed switch', async () => {
     const api = mockApi({
       [`GET ${L}`]: { items: [list()] },
       [`GET ${L}/amenities/values`]: { items: [option()] },
       [`POST ${L}/amenities/values`]: offline,
+      [`PUT ${L}/amenities/values/o1`]: offline,
     });
     renderPage(<OptionLists title="Option lists" />, { session: member, definition, path: '/o/acme/option-lists' });
     expect(await screen.findByText('Parking')).toBeInTheDocument();
@@ -327,10 +329,15 @@ describe('Managed option list, more', () => {
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Wifi' } });
     await userEvent.click(screen.getByRole('switch', { name: 'Active' }));
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByText('Saving failed')).toBeInTheDocument();
+    expect(await screen.findByText('Something went wrong')).toBeInTheDocument();
     expect(api.to(`POST ${L}/amenities/values`)[0]!.body).toEqual({ name: 'Wifi', sortOrder: 1, active: false });
-    await userEvent.click(within(screen.getByText('Saving failed').closest('[role="alert"]') as HTMLElement).getByRole('button', { name: 'Close' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await userEvent.click(screen.getByRole('switch', { name: 'Active: Parking' }));
+    await userEvent.click(within((await screen.findByText('Saving failed')).closest('[role="alert"]') as HTMLElement).getByRole('button', { name: 'Close' }));
     expect(screen.queryByText('Saving failed')).not.toBeInTheDocument();
+    api.set(`PUT ${L}/amenities/values/o1`, { status: 409, body: { error: 'Someone else changed this entry.' } });
+    await userEvent.click(screen.getByRole('switch', { name: 'Active: Parking' }));
+    expect(await screen.findByText('Someone else changed this entry.')).toBeInTheDocument();
   });
 
   it('keeps an entry when its delete is cancelled', async () => {
@@ -356,7 +363,8 @@ describe('Managed option list, more', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Delete Parking' }));
     const dialog = await screen.findByRole('dialog', { name: 'Delete "Parking"' });
     expect(within(dialog).getByText(/^1 lead has it\./)).toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: 'Delete' })).toBeDisabled();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    expect(await within(dialog).findByText('Pick what they get instead.')).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('combobox', { name: 'Change it on those leads to' }));
     expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Wifi', 'Other']);
     await userEvent.click(screen.getByRole('option', { name: 'Wifi' }));

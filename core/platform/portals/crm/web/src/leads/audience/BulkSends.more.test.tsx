@@ -226,7 +226,7 @@ describe('Safety, more', () => {
     fireEvent.change(screen.getByLabelText('Quiet from'), { target: { value: '9pm' } });
     fireEvent.change(screen.getByLabelText('Quiet until'), { target: { value: 'nine' } });
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(screen.getByText('Use HH:mm, such as 21:00.')).toBeInTheDocument();
+    expect(await screen.findByText('Use HH:mm, such as 21:00.')).toBeInTheDocument();
     expect(screen.getByText('Use HH:mm, such as 09:00.')).toBeInTheDocument();
     expect(api.to(`PUT ${CRM}/broadcast-safety`)).toHaveLength(0);
     fireEvent.change(screen.getByLabelText('Quiet from'), { target: { value: '22:00' } });
@@ -234,7 +234,7 @@ describe('Safety, more', () => {
     fireEvent.change(screen.getByLabelText('Most an hour'), { target: { value: 'x' } });
     await userEvent.click(screen.getByRole('switch', { name: /Pause a send by itself/ }));
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await dismiss('Cannot save');
+    expect(await screen.findByText('Cannot save')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(api.to(`PUT ${CRM}/broadcast-safety`)).toHaveLength(2));
     expect(api.to(`PUT ${CRM}/broadcast-safety`)[1]!.body).toMatchObject({ quietStart: '22:00', quietEnd: '08:00', hourlyCap: 0, autoPause: false });

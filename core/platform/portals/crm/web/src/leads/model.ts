@@ -2,9 +2,10 @@
  * The lead form's rules in the browser: the same limits and messages the CRM server checks (`leads::model::check`),
  * so the form shows a mistake as it is typed and the server refuses only what changed meanwhile (duplicates).
  */
-import { duplicateRowErrors, phoneKey, type PortalRecord } from '@dashapp/platform-ui';
+import { duplicateRowErrors, phoneKey, y, type PortalRecord } from '@dashapp/platform-ui';
 import { stagesFor, type CustomField, type Option, type GroupId, type Shown } from '../api.ts';
-import type { Contact, FormMeta, LeadValues, Profile, Service, SocialLink } from './api.ts';
+import { each, leadPhone } from '../schemas.ts';
+import type { Contact, FormMeta, LeadValues, Profile } from './api.ts';
 
 export const LIMITS = {
   nameMin: 2, nameMax: 120, contactText: 80, phone: 20, link: 2048, handle: 80, rateCard: 500, socialLinks: 20, socialName: 60,
@@ -12,7 +13,11 @@ export const LIMITS = {
 } as const;
 export const OTHER_SERVICE = 'Other';
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const PHONE = /^[0-9+\-\s()]{0,20}$/;
+const ENGAGEMENT = 'Engagement rate must be a number from 0 to 100';
+
+/** The fields that show on a lead of `leadType` (active, and for every type or this one). */
+export const fieldsFor = (fields: readonly CustomField[], leadType: string) =>
+  fields.filter((f) => f.active && (f.leadTypes.length === 0 || f.leadTypes.includes(leadType)));
 
 export const blankContact = (): Contact => ({ name: '', role: '', phone: '', whatsapp: '', email: '' });
 export const blankProfile = (): Profile => ({
@@ -97,50 +102,6 @@ export function cleanTags(tags: readonly string[]): string[] {
   return out.slice(0, LIMITS.tags);
 }
 
-function contactErrors(contacts: readonly Contact[]): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (contacts.length === 0) out.contacts = 'Add at least one contact';
-  contacts.forEach((c, i) => {
-    const at = (f: string, m: string) => {
-      out[`contacts.${i}.${f}`] = m;
-    };
-    if (c.name.trim().length > LIMITS.contactText) at('name', 'Name is too long');
-    if (c.role.trim().length > LIMITS.contactText) at('role', 'Role is too long');
-    for (const f of ['phone', 'whatsapp'] as const) {
-      const v = c[f].trim();
-      if (v && (!PHONE.test(v) || v.replace(/\D/g, '').length < 7)) at(f, 'Enter a valid number');
-    }
-    if (c.email.trim() && !EMAIL.test(c.email.trim())) at('email', 'Enter a valid email');
-  });
-  const digits = (v: string) => (v.replace(/\D/g, '').length >= 7 ? phoneKey(v) : '');
-  Object.assign(out, duplicateRowErrors(contacts, 'contacts', 'phone', (c) => digits(c.phone), 'This number is already on another contact of this lead'));
-  Object.assign(out, duplicateRowErrors(contacts, 'contacts', 'email', (c) => c.email.trim().toLowerCase(), 'This email is already on another contact of this lead'));
-  return out;
-}
-
-function socialErrors(links: readonly SocialLink[]): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (links.length > LIMITS.socialLinks) out['profile.socialLinks'] = 'Up to 20 social links';
-  links.forEach((l, i) => {
-    if (l.name.trim().length > LIMITS.socialName) out[`profile.socialLinks.${i}.name`] = 'Keep the name under 60 characters';
-    if (l.name.trim() && !l.url.trim()) out[`profile.socialLinks.${i}.url`] = 'Add the link for this name';
-    else if (l.url.trim() && !isFullUrl(l.url)) out[`profile.socialLinks.${i}.url`] = 'Enter a full link starting with https://';
-    else if (l.url.length > LIMITS.link) out[`profile.socialLinks.${i}.url`] = 'This link is too long';
-  });
-  return out;
-}
-
-function serviceErrors(services: readonly Service[]): Record<string, string> {
-  const out: Record<string, string> = {};
-  services.forEach((s, i) => {
-    if (!s.service.trim()) out[`profile.services.${i}.service`] = 'Pick a service';
-    if (s.service === OTHER_SERVICE && !s.customName.trim()) out[`profile.services.${i}.customName`] = 'Enter a custom service name';
-    if (s.customName.trim().length > LIMITS.serviceName) out[`profile.services.${i}.customName`] = 'Name is too long';
-    if (s.description.trim().length > LIMITS.serviceDescription) out[`profile.services.${i}.description`] = 'Description is too long';
-  });
-  return out;
-}
-
 const filled = (...xs: ReadonlyArray<string | number | null | readonly unknown[]>) => xs.some((x) => x !== null && x !== '' && !(Array.isArray(x) && x.length === 0));
 
 /** Does the lead have something in a group of the form's built-in details? */
@@ -163,58 +124,92 @@ export function groupOn(groups: Record<GroupId, Shown>, id: GroupId, v: Pick<Lea
 /** The choices a lead holds in a select field (one value, or several). */
 const picks = (v: unknown): string[] => (Array.isArray(v) ? (v as string[]) : typeof v === 'string' && v ? [v] : []);
 
-/**
- * Required dynamic fields of this lead type, numbers and options. `saved` is what the lead already has: a choice that
- * is no longer offered may stay there.
- */
-export function customErrors(fields: readonly CustomField[], leadType: string, values: Record<string, unknown>, saved: Record<string, unknown> = {}): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const f of fields) {
-    if (!f.active || (f.leadTypes.length > 0 && !f.leadTypes.includes(leadType))) continue;
-    const v = values[f.key];
-    const empty = v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0);
-    if (empty) {
-      if (f.required) out[`custom.${f.key}`] = `${f.label} is required`;
-      continue;
-    }
-    if (f.kind === 'number' && !(typeof v === 'number' || (typeof v === 'string' && Number.isFinite(Number(v))))) out[`custom.${f.key}`] = 'Enter a number';
-    if (f.kind === 'select') {
-      const picked = Array.isArray(v) ? (v as string[]) : [String(v)];
-      if (picked.some((p) => !f.options.some((o) => o.value === p) && !picks(saved[f.key]).includes(p))) out[`custom.${f.key}`] = 'Pick one of the options';
-    }
-  }
-  return out;
+/** What is wrong with a dynamic field's value, or ''. A choice that is no longer offered may stay where the lead already has it. */
+function fieldProblem(f: CustomField, v: unknown, saved: unknown): string {
+  if (v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0)) return f.required ? `${f.label} is required` : '';
+  if (f.kind === 'number' && !Number.isFinite(Number(v))) return 'Enter a number';
+  if (f.kind === 'select' && picks(v).some((p) => !f.options.some((o) => o.value === p) && !picks(saved).includes(p))) return 'Pick one of the options';
+  return '';
 }
 
-/** Every error of the form, keyed by field path (`contacts.1.phone`, `profile.socialLinks.0.url`, `custom.seats`). */
-export function leadErrors(v: LeadValues, fields: readonly CustomField[] = [], saved: Record<string, unknown> = {}): Record<string, string> {
-  const out: Record<string, string> = {};
-  const name = v.name.trim();
-  if (!name) out.name = 'Lead name is required';
-  else if (name.length < LIMITS.nameMin) out.name = 'Lead name is too short';
-  else if (name.length > LIMITS.nameMax) out.name = 'Lead name is too long';
-  if (!v.category.trim()) out.category = 'Category is required';
-  else if (v.category.trim().length > LIMITS.category) out.category = 'Category is too long';
-  Object.assign(out, contactErrors(v.contacts));
-  if (v.website.trim() && !isWebUrl(v.website)) out.website = 'Enter a valid website';
-  else if (v.website.length > LIMITS.link) out.website = 'This link is too long';
-  if (v.socialProfile.trim() && !isFullUrl(v.socialProfile)) out.socialProfile = 'Enter a full link starting with https://';
-  if (v.mapLink.length > LIMITS.link) out.mapLink = 'Map link is too long';
-  const p = v.profile;
-  if (p.handle.trim().length > LIMITS.handle) out['profile.handle'] = 'Handle is too long';
-  if (p.followers !== null && (!Number.isInteger(p.followers) || p.followers < 0)) out['profile.followers'] = 'Followers must be a whole number';
-  if (p.members !== null && (!Number.isInteger(p.members) || p.members < 0)) out['profile.members'] = 'Members must be a whole number';
-  if (p.engagementRate !== null && (p.engagementRate < 0 || p.engagementRate > 100)) out['profile.engagementRate'] = 'Engagement rate must be a number from 0 to 100';
-  if (p.rateCard.trim().length > LIMITS.rateCard) out['profile.rateCard'] = 'Rate card is too long';
-  if (p.communityLink.trim() && !isWebUrl(p.communityLink)) out['profile.communityLink'] = 'Enter a valid link';
-  Object.assign(out, socialErrors(p.socialLinks), serviceErrors(p.services));
-  if (!v.pipelineStage) out.pipelineStage = 'Lead status is required';
-  if (!v.priority) out.priority = 'Priority is required';
-  if (v.value !== null && v.value < 0) out.value = 'Value cannot be negative';
-  if (v.notes.length > LIMITS.notes) out.notes = 'Notes are too long';
-  Object.assign(out, customErrors(fields, v.leadType, v.customValues, saved));
-  return out;
-}
+const plain = (max: number, message: string) => y.string().trim().max(max, message).default('');
+const kept = () => y.string().default('');
+const words = () => y.array(y.string().defined()).default([]);
+const tooLong = 'This link is too long';
+const link = (message: string, isLink: (v: string) => boolean) => plain(LIMITS.link, tooLong).test('link', message, (v) => !v || isLink(v));
+const wholeCount = (what: string) => {
+  const say = `${what} must be a whole number`;
+  return y.number().typeError(say).integer(say).min(0, say).nullable().default(null);
+};
+const digits = (v: string) => (v.replace(/\D/g, '').length >= 7 ? phoneKey(v) : '');
+
+/** The lead form: `fields` are the dynamic fields (its values are under `custom`), `saved` what the lead has in them. */
+export const leadSchema = (fields: readonly CustomField[] = [], saved: Record<string, unknown> = {}) => y.object({
+  name: y.string().trim().required('Lead name is required').min(LIMITS.nameMin, 'Lead name is too short').max(LIMITS.nameMax, 'Lead name is too long').default(''),
+  company: kept(),
+  leadType: kept(),
+  category: plain(LIMITS.category, 'Category is too long').required('Category is required'),
+  contacts: y.array(y.object({
+    name: plain(LIMITS.contactText, 'Name is too long'),
+    role: plain(LIMITS.contactText, 'Role is too long'),
+    phone: leadPhone(),
+    whatsapp: leadPhone(),
+    email: y.string().trim().matches(EMAIL, { message: 'Enter a valid email', excludeEmptyString: true }).default(''),
+  })).default([]).min(1, 'Add at least one contact').test('twice', (contacts, { createError }) => each(Object.entries({
+    ...duplicateRowErrors(contacts, 'contacts', 'phone', (c) => digits(c.phone), 'This number is already on another contact of this lead'),
+    ...duplicateRowErrors(contacts, 'contacts', 'email', (c) => c.email.toLowerCase(), 'This email is already on another contact of this lead'),
+  }).map(([path, message]) => createError({ path, message })))),
+  website: link('Enter a valid website', isWebUrl),
+  socialProfile: link('Enter a full link starting with https://', isFullUrl),
+  city: kept(),
+  area: kept(),
+  mapLink: kept().max(LIMITS.link, 'Map link is too long'),
+  platform: kept(),
+  profile: y.object({
+    handle: plain(LIMITS.handle, 'Handle is too long'),
+    followers: wholeCount('Followers'),
+    engagementRate: y.number().typeError(ENGAGEMENT).min(0, ENGAGEMENT).max(100, ENGAGEMENT).nullable().default(null),
+    niches: words(),
+    profileLinks: words(),
+    collaborationTypes: words(),
+    rateCard: plain(LIMITS.rateCard, 'Rate card is too long'),
+    communityType: kept(),
+    members: wholeCount('Members'),
+    meetupFrequency: kept(),
+    communityLink: link('Enter a valid link', isWebUrl),
+    interests: words(),
+    partnershipInterests: words(),
+    socialLinks: y.array(y.object({
+      name: plain(LIMITS.socialName, 'Keep the name under 60 characters'),
+      url: link('Enter a full link starting with https://', isFullUrl).test('named', 'Add the link for this name', (url, { parent }) => url !== '' || !parent.name),
+    })).max(LIMITS.socialLinks, 'Up to 20 social links').default([]),
+    services: y.array(y.object({
+      service: y.string().trim().required('Pick a service').default(''),
+      customName: plain(LIMITS.serviceName, 'Name is too long').when('service', { is: OTHER_SERVICE, then: (s) => s.required('Enter a custom service name') }),
+      description: plain(LIMITS.serviceDescription, 'Description is too long'),
+    })).default([]),
+  }),
+  photo: y.mixed().nullable().default(null),
+  tags: words(),
+  custom: y.mixed<Record<string, unknown>>().default({}).test('fields', (values, { parent, createError }) => each(
+    fieldsFor(fields, parent.leadType)
+      .map((f) => ({ path: `custom.${f.key}`, message: fieldProblem(f, values[f.key], saved[f.key]) }))
+      .filter((e) => e.message).map((e) => createError(e)),
+  )),
+  pipelineStage: kept().required('Lead status is required'),
+  priority: kept().required('Priority is required'),
+  leadSource: kept(),
+  assignee: kept(),
+  owner: kept(),
+  nextFollowUp: kept(),
+  value: y.number().min(0, 'Value cannot be negative').nullable().default(null),
+  doNotContact: y.boolean().default(false),
+  lostReason: kept(),
+  notes: kept().max(LIMITS.notes, 'Notes are too long'),
+});
+
+/** A lead as its form holds it: the dynamic fields under the name their errors have. */
+export const formOf = ({ customValues, ...lead }: LeadValues) => ({ ...lead, custom: customValues });
 
 /** Readable names for the error summary. */
 export function errorLabel(key: string): string {
@@ -233,9 +228,7 @@ export function errorLabel(key: string): string {
 }
 
 /** The values to send: tags tidied, the primary contact first. */
-export function toPayload(v: LeadValues): LeadValues {
-  return { ...v, tags: cleanTags(v.tags), name: v.name.trim() };
-}
+export const toPayload = ({ custom, ...lead }: ReturnType<typeof formOf>): LeadValues => ({ ...lead, customValues: custom, tags: cleanTags(lead.tags) });
 
 /** "26.85, 80.95" style distance text: one decimal under 10 km, whole above. */
 export const distanceText = (km: number | null | undefined): string =>

@@ -1,9 +1,9 @@
-import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
+import { checkForm, mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import type { CaseResult } from './api.ts';
-import { resultOf } from './Execute.tsx';
+import { executeSchema, resultOf } from './schemas.ts';
 import { API, definition, M, manualRun, member, owner, page, PROJECTS, result, STAFF } from './fixtures.ts';
 import { nextOpen } from './ManualRunDetail.tsx';
 import { ManualRuns } from './ManualRuns.tsx';
@@ -28,6 +28,16 @@ describe('Manual runs', () => {
       .toEqual(['untested', 'untested', 'in-progress', 'passed', 'skipped', 'blocked', 'failed']);
   });
 
+  it('wants to know what went wrong, and does not pass a case with a failed step', () => {
+    const wrong = (marks: Array<{ status: string; note: string }>, status = '', note = '') => checkForm(executeSchema, { marks, status, note, evidence: [] }).errors;
+    const failed = { status: 'failed', note: '' };
+    expect(wrong([failed])).toEqual({ note: 'Say what went wrong, here or on the step.' });
+    expect(wrong([{ ...failed, note: 'Stays empty' }])).toEqual({});
+    expect(wrong([], 'blocked')).toEqual({ note: 'Say what went wrong, here or on the step.' });
+    expect(wrong([failed], 'passed', 'Fine')).toEqual({ status: 'A step failed or is blocked, so the case did not pass.' });
+    expect(wrong([{ status: 'passed', note: '' }], 'passed')).toEqual({});
+  });
+
   it('finds the next case to run, after this one and then from the top', () => {
     const all = [result('a', {}), result('b', { status: 'passed' }), result('c', { status: 'in-progress' })] as CaseResult[];
     expect([nextOpen(all, 'a'), nextOpen(all, 'c'), nextOpen(all, 'gone'), nextOpen([all[1]!], 'b')]).toEqual(['c', 'a', 'a', undefined]);
@@ -44,15 +54,18 @@ describe('Manual runs', () => {
   it('starts a run of a whole project', async () => {
     const api = mockApi({
       ...LISTS, [RUN]: manualRun(),
-      [START]: { status: 422, body: { error: 'Check the form.', fields: { name: 'Give the run a name.', project: 'Choose a project.', cases: 'No test case matches.', environment: 'Unknown.', assignee: 'Not a colleague.' } } },
+      [START]: { status: 422, body: { error: 'Check the form.', fields: { cases: 'No test case matches.', environment: 'Unknown.', assignee: 'Not a colleague.' } } },
     });
     open();
     await userEvent.click(screen.getByRole('button', { name: 'New run' }));
     const dialog = await screen.findByRole('dialog');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Start run' }));
-    for (const text of ['Give the run a name.', 'Choose a project.', 'No test case matches.', 'Unknown.', 'Not a colleague.']) expect(await within(dialog).findByText(text)).toBeInTheDocument();
+    for (const text of ['Give the run a name.', 'Choose a project.']) expect(await within(dialog).findByText(text)).toBeInTheDocument();
+    expect(api.to(START)).toHaveLength(0);
     await userEvent.type(within(dialog).getByLabelText('Name'), 'Release 5');
     await pick(dialog, 'Project', 'Shop');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Start run' }));
+    for (const text of [/No test case matches\./, 'Unknown.', 'Not a colleague.']) expect(await within(dialog).findByText(text)).toBeInTheDocument();
     await pick(dialog, 'Environment', 'Staging');
     await userEvent.type(within(dialog).getByLabelText('Version tested (optional)'), '5.0.1');
     fireEvent.change(within(dialog).getByLabelText('Due (optional)'), { target: { value: '2026-12-20' } });
@@ -73,10 +86,13 @@ describe('Manual runs', () => {
     open('/o/acme/manual-runs?project=p1');
     await userEvent.click(screen.getByRole('button', { name: 'New run' }));
     const dialog = await screen.findByRole('dialog');
+    await userEvent.type(within(dialog).getByLabelText('Name'), 'Release 6');
     await pick(dialog, 'What to run', 'The cases of a plan');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Start run' }));
+    expect(await within(dialog).findByText('Choose a plan.')).toBeInTheDocument();
     await pick(dialog, 'Plan', 'Smoke');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Start run' }));
-    expect(await within(dialog).findByText('The plan has no cases.')).toBeInTheDocument();
+    expect(await within(dialog).findByText(/The plan has no cases\./)).toBeInTheDocument();
     expect(api.to(START)[0]?.body).toMatchObject({ plan: 'pl1', cases: [] });
     await pick(dialog, 'What to run', 'Cases I choose');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Start run' }));
@@ -148,7 +164,7 @@ describe('One manual run', () => {
 
   it('runs a case step by step, then opens the next', async () => {
     const both = manualRun({ results: [...manualRun().results, result('x4', {})] });
-    const api = mockApi({ [RUN]: both, [`PUT ${API}/case-results/x1`]: { status: 422, body: { error: 'Say what went wrong, here or on the step.' } }, [`GET ${API}/staff`]: { items: [] } });
+    const api = mockApi({ [RUN]: both, [`PUT ${API}/case-results/x1`]: { result: {}, run: {} }, [`GET ${API}/staff`]: { items: [] } });
     open(path());
     await userEvent.click(await screen.findByRole('button', { name: 'Case x1' }));
     const drawer = await screen.findByRole('dialog', { name: /Case x1/ });
@@ -162,11 +178,10 @@ describe('One manual run', () => {
     expect(await within(drawer).findByText('Say what went wrong, here or on the step.')).toBeInTheDocument();
     await userEvent.type(step(1).getByLabelText('Note'), 'Stays empty');
     await userEvent.type(within(drawer).getAllByLabelText('Note').at(-1)!, 'Twice');
-    api.set(`PUT ${API}/case-results/x1`, { result: {}, run: {} });
     await userEvent.click(within(drawer).getByRole('button', { name: 'Save and open the next' }));
     expect(await screen.findByRole('dialog', { name: /Case x4/ })).toBeInTheDocument();
     expect(screen.getByText('Result saved.')).toBeInTheDocument();
-    expect(api.to(`PUT ${API}/case-results/x1`)[1]?.body).toEqual({
+    expect(api.to(`PUT ${API}/case-results/x1`)[0]?.body).toEqual({
       marks: [{ status: 'failed', note: 'Stays empty' }, { status: '', note: '' }], status: null, note: 'Twice', evidence: [], version: 2,
     });
     await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Close' }));
@@ -214,7 +229,7 @@ describe('One manual run', () => {
   });
 
   it('is edited', async () => {
-    const api = mockApi({ ...STAFF, [RUN]: manualRun(), [`PUT ${API}/manual-runs/m1`]: { status: 422, body: { error: 'No.', fields: { name: 'Give the run a name.', environment: 'Unknown.' } } } });
+    const api = mockApi({ ...STAFF, [RUN]: manualRun(), [`PUT ${API}/manual-runs/m1`]: { status: 422, body: { error: 'No.', fields: { environment: 'Unknown.' } } } });
     open(path());
     await userEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     const dialog = await screen.findByRole('dialog');
@@ -222,6 +237,8 @@ describe('One manual run', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(await within(dialog).findByText('Give the run a name.')).toBeInTheDocument();
     await userEvent.type(within(dialog).getByLabelText('Name'), 'Release 6');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(await within(dialog).findByText('Unknown.')).toBeInTheDocument();
     await pick(dialog, 'Environment', 'Production');
     api.set(`PUT ${API}/manual-runs/m1`, manualRun());
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
@@ -281,7 +298,7 @@ describe('One manual run', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Run the failed again' }));
     let dialog = await screen.findByRole('dialog');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Start run' }));
-    expect(await within(dialog).findByText('These cases are retired.')).toBeInTheDocument();
+    expect(await within(dialog).findByText(/These cases are retired\./)).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await closed();
     const again = manualRun({}, { name: 'Again' });

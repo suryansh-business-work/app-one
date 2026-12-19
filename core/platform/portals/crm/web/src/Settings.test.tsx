@@ -14,7 +14,7 @@ describe('Email settings', () => {
     renderPage(<EmailSettings title="Email" />, { session: owner, definition });
     await userEvent.type(await screen.findByLabelText('Reply-to email'), 'sales@');
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(screen.getByText('Enter a valid email')).toBeInTheDocument();
+    expect(await screen.findByText('Enter a valid email address')).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText('Reply-to email'), 'acme.com');
     await userEvent.type(screen.getByLabelText('Signature'), 'Team Acme');
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));

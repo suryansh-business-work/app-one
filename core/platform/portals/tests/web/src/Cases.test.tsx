@@ -3,7 +3,7 @@ import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { createEvent, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { fromForm, stepsText, toForm } from './CaseDialog.tsx';
+import { stepsText, toForm } from './CaseDialog.tsx';
 import { Cases } from './Cases.tsx';
 import { API, casePage, caseRecord, definition, M, member, owner, page, PROJECTS, settings, STAFF } from './fixtures.ts';
 
@@ -22,10 +22,8 @@ const board = {
 
 describe('The form of a case', () => {
   const field = (type: Field['type']): Field => ({ key: 'x', label: 'X', type });
-  it('reads stored values and writes them back', () => {
+  it('reads stored values', () => {
     expect([toForm(field('boolean'), true), toForm(field('tags'), null), toForm(field('tags'), ['a']), toForm(field('number'), 5), toForm(field('text'), undefined)]).toEqual([true, [], ['a'], '5', '']);
-    expect([fromForm(field('boolean'), false), fromForm(field('tags'), []), fromForm(field('tags'), ['a']), fromForm(field('number'), ' 5 '), fromForm(field('number'), 'five'), fromForm(field('text'), ' ')])
-      .toEqual([false, null, ['a'], 5, 'five', null]);
   });
   it('keeps a step per line and drops empty ones', () => {
     expect(stepsText([{ action: ' Press\n Pay ', expected: 'It opens' }, { action: '', expected: '' }, { action: 'Close', expected: '' }])).toBe('Press Pay => It opens\nClose');
@@ -36,7 +34,7 @@ describe('Test cases', () => {
   it('lists them, of one project when chosen, and adds one', async () => {
     const api = mockApi({
       ...PROJECTS, ...STAFF, [`GET ${M('cases')}`]: page([caseRecord]), [PAGE]: casePage(),
-      [`POST ${M('cases')}`]: { status: 422, body: { error: 'Check the form.', fields: { title: 'Title is required', steps: 'Step 1 does not say what to do.', assignee: 'Not a colleague.' } } },
+      [`POST ${M('cases')}`]: { status: 422, body: { error: 'Check the form.', fields: { steps: 'Step 1 does not say what to do.', assignee: 'Not a colleague.' } } },
     });
     open('/o/acme/cases?project=p1');
     expect(await screen.findByText('Pay with a card')).toBeInTheDocument();
@@ -45,9 +43,16 @@ describe('Test cases', () => {
     const dialog = await screen.findByRole('dialog');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save case' }));
     expect(await within(dialog).findByText('Title is required')).toBeInTheDocument();
-    expect(within(dialog).getByText('Step 1 does not say what to do.')).toBeInTheDocument();
-    expect(within(dialog).getByText('Not a colleague.')).toBeInTheDocument();
+    expect(api.to(`POST ${M('cases')}`)).toHaveLength(0);
     await userEvent.type(within(dialog).getByLabelText(/^Title/), 'Pay with a card');
+    await userEvent.type(within(dialog).getByLabelText('What should happen'), 'The receipt opens');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save case' }));
+    expect(await within(dialog).findByText('Say what to do.')).toBeInTheDocument();
+    await userEvent.clear(within(dialog).getByLabelText('What should happen'));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save case' }));
+    expect(await within(dialog).findByText('Step 1 does not say what to do.')).toBeInTheDocument();
+    expect(within(dialog).getByText('Not a colleague.')).toBeInTheDocument();
+    expect(api.to(`POST ${M('cases')}`)[0]?.body).toMatchObject({ values: { steps: null } });
     await userEvent.type(within(dialog).getByLabelText('What to do'), 'Press Pay');
     await userEvent.type(within(dialog).getByLabelText('What should happen'), 'The receipt opens');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Add step' }));

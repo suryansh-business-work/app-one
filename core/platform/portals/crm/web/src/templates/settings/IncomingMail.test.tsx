@@ -33,12 +33,19 @@ describe('incoming emails', () => {
     expect(api.to(`PUT ${PATH}`)[1]!.body).toEqual({ leadInboxes: [], revision: 2 });
   });
 
-  it('says what is wrong with an address', async () => {
-    mockApi({ [`GET ${PATH}`]: answer, [`PUT ${PATH}`]: { status: 422, body: { error: 'hello is no email address', fields: { leadInboxes: 'hello is no email address' } } } });
+  it('says what is wrong with an address, and what the server refuses', async () => {
+    const api = mockApi({ [`GET ${PATH}`]: answer, [`PUT ${PATH}`]: { status: 422, body: { error: 'x@acme.com is not connected', fields: { leadInboxes: 'x@acme.com is not connected' } } } });
     renderPage(<IncomingMail />, { session: owner, definition });
-    await userEvent.type(await screen.findByRole('combobox', { name: LABEL }), 'hello');
+    const box = await screen.findByRole('combobox', { name: LABEL });
+    await userEvent.type(box, 'hello{Enter}');
     await userEvent.click(screen.getByRole('button', { name: 'Save inboxes' }));
-    expect(await screen.findByText('hello is no email address')).toBeInTheDocument();
+    expect(await screen.findByText('Enter a valid email address')).toBeInTheDocument();
+    expect(api.to(`PUT ${PATH}`)).toHaveLength(0);
+    await userEvent.click(box);
+    await userEvent.keyboard('{Backspace}');
+    await userEvent.type(box, 'x@acme.com{Enter}');
+    await userEvent.click(screen.getByRole('button', { name: 'Save inboxes' }));
+    expect(await screen.findAllByText('x@acme.com is not connected')).not.toHaveLength(0);
   });
 
   it('is read only for members, and can be loaded again after a failure', async () => {

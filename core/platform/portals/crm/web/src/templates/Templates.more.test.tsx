@@ -142,12 +142,12 @@ describe('New template dialog, more', () => {
     fireEvent.change(screen.getByLabelText(/^Subject/), { target: { value: 'News' } });
     fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Monthly news' } });
     await userEvent.click(screen.getByRole('button', { name: 'Create' }));
-    expect(screen.getByText('Slug is required.')).toBeInTheDocument();
+    expect(await screen.findByText('Slug is required.')).toBeInTheDocument();
     expect(api.to(`POST ${T}`)).toHaveLength(0);
 
     fireEvent.change(screen.getByLabelText('Slug'), { target: { value: 'news' } });
     await userEvent.click(screen.getByRole('button', { name: 'Create' }));
-    expect(await screen.findByText('Creating failed')).toBeInTheDocument();
+    expect(await screen.findByText('Something went wrong')).toBeInTheDocument();
     expect(api.to(`POST ${T}`)[0]?.body).toMatchObject({ slug: 'news', description: 'Monthly news', audience: 'static' });
   });
 });
@@ -185,7 +185,7 @@ describe('Template editor, more', () => {
     fireEvent.change(await screen.findByLabelText(/^Subject/), { target: { value: ' ' } });
     fireEvent.change(screen.getByRole('textbox', { name: 'MJML' }), { target: { value: '' } });
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(screen.getByText('Subject is required.')).toBeInTheDocument();
+    expect(await screen.findByText('Subject is required.')).toBeInTheDocument();
     expect(screen.getByText('The MJML is empty.')).toBeInTheDocument();
     expect(api.to(`PUT ${T}/t1`)).toHaveLength(0);
 
@@ -196,7 +196,7 @@ describe('Template editor, more', () => {
     await userEvent.click(screen.getByRole('combobox', { name: 'For' }));
     await userEvent.click(await screen.findByRole('option', { name: 'Static / no variables' }));
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByText('Saving failed')).toBeInTheDocument();
+    expect(await screen.findByText('Something went wrong')).toBeInTheDocument();
     expect(api.to(`PUT ${T}/t1`)[0]?.body).toMatchObject({ subject: 'News', description: 'For everyone', active: false, audience: 'static' });
   });
 
@@ -447,13 +447,13 @@ describe('Send test dialog, more', () => {
     expect(screen.getByLabelText('Value for shoe')).toHaveValue('9');
     expect(screen.getByLabelText('Value for size')).toHaveValue('');
     await userEvent.click(screen.getByRole('button', { name: 'Send' }));
-    expect(await screen.findByText('Failed')).toBeInTheDocument();
+    expect(await screen.findByText('Something went wrong')).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
 
     api.set(`POST ${T}/t1/send-test`, { ok: true, message: '' });
     await userEvent.click(screen.getByRole('button', { name: 'Send' }));
     expect(await screen.findByText('Sent')).toBeInTheDocument();
     expect(onClose).toHaveBeenCalled();
-    expect(api.to(`POST ${T}/t1/send-test`)[1]?.body).toEqual({ to: 'owner@acme.com', vars: { shoe: '9' } });
+    expect(api.to(`POST ${T}/t1/send-test`)[1]?.body).toEqual({ to: 'owner@acme.com', vars: { shoe: '9', size: '' } });
   });
 });

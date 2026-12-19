@@ -1,13 +1,15 @@
-import { mockApi } from '@dashapp/platform-ui/testing';
+import { checkForm, mockApi } from '@dashapp/platform-ui/testing';
 import { describe, expect, it } from 'vitest';
 import type { CustomField } from '../api.ts';
 import { CRM } from '../fixtures.ts';
 import {
   deleteField, deleteLead, leadStatus, reorderFields, saveField, setLeadStatus, suggestStages, tableQuery,
 } from './api.ts';
-import { blankContact, blankLead, errorLabel, leadErrors } from './model.ts';
+import { blankContact, blankLead, errorLabel, formOf, leadSchema } from './model.ts';
 
 const long = (n: number) => 'x'.repeat(n);
+
+const leadErrors = (v: ReturnType<typeof blankLead>) => checkForm(leadSchema(), formOf(v)).errors;
 
 describe('Lead form limits', () => {
   it('refuses text over the server limits', () => {

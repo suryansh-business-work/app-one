@@ -1,11 +1,12 @@
-import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
+import { checkForm, mockApi, renderPage } from '@dashapp/platform-ui/testing';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { CRM, definition, owner, pick } from '../../fixtures.ts';
 import type { Survey } from '../detail/tabsApi.ts';
 import { INVALID, PublicSurvey, surveyToken } from './PublicSurvey.tsx';
-import { blankQuestion, checkSurvey, SurveySettings } from './SurveySettings.tsx';
+import { surveySchema } from '../../schemas.ts';
+import { blankQuestion, SurveySettings } from './SurveySettings.tsx';
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -20,11 +21,12 @@ const survey: Survey = {
 
 describe('survey rules', () => {
   it('checks a survey and reads a token', () => {
-    expect(checkSurvey({ title: '', description: '', category: '', subCategory: '', active: true, questions: [] })).toBe('Give the survey a title.');
-    expect(checkSurvey({ title: 'X', description: '', category: '', subCategory: '', active: true, questions: [blankQuestion()] })).toBe('Question 1 needs a label.');
-    expect(checkSurvey({ title: 'X', description: '', category: '', subCategory: '', active: true, questions: [{ ...blankQuestion('MCQ'), label: 'Pick', options: ['a'] }] })).toBe('Question 1: a choice needs at least two options.');
-    expect(checkSurvey({ title: 'X', description: '', category: '', subCategory: '', active: true, questions: [{ ...blankQuestion('SECTION'), label: 'S' }] })).toBe('Add at least one question.');
-    expect(checkSurvey({ title: 'X', description: '', category: '', subCategory: '', active: true, questions: [{ ...blankQuestion(), label: 'Name' }] })).toBeNull();
+    const problems = (title: string, ...questions: object[]) => checkForm(surveySchema, { title, questions: questions.map((q) => ({ options: '', ...q })) }).errors;
+    expect(problems('')).toEqual({ title: 'Give the survey a title.', questions: 'Add at least one question.' });
+    expect(problems('X', { type: 'TEXT', label: ' ' })).toEqual({ 'questions.0.label': 'Give it a label.' });
+    expect(problems('X', { type: 'MCQ', label: 'Pick', options: 'a\n\n' })).toEqual({ 'questions.0.options': 'A choice needs at least two options.' });
+    expect(problems('X', { type: 'SECTION', label: 'S' })).toEqual({ questions: 'Add at least one question.' });
+    expect(problems('X', { ...blankQuestion(), label: 'Name', options: '' })).toEqual({});
     expect(surveyToken('/s/abc_D-9')).toBe('abc_D-9');
     expect(surveyToken('/s/abc/')).toBe('abc');
     expect(surveyToken('/o/acme/leads')).toBeNull();

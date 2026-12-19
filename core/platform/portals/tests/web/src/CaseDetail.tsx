@@ -1,6 +1,7 @@
 /** One manual test case: its steps, what happened when people ran it, its comments, bugs and automated test. */
 import {
-  canManage, Card, DetailHero, DetailPage, Empty, formatDateTime, KeyValues, Loading, orgApi, Problem, recordApi, request, StatusChip, useApi, useChoices, useConfirm, usePortal, withQuery,
+  canManage, Card, DetailHero, DetailPage, Empty, Form, formatDateTime, FormSubmit, FormText, KeyValues, Loading, notifySuccess, orgApi, Problem, recordApi, request, StatusChip,
+  useApi, useChoices, useConfirm, usePortal, useSchemaForm, withQuery,
 } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -8,12 +9,12 @@ import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
 import TableCell from '@mui/material/TableCell';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { numberOf, textOf, type CaseChanges, type CasePage } from './api.ts';
 import { CaseDialog } from './CaseDialog.tsx';
 import { BugChip, Chip, Files, filesOf, Plain, Rows, Severity, To, useAct, useLink, useUrl } from './common.tsx';
+import { commentSchema } from './schemas.ts';
 
 function Steps({ page }: Readonly<{ page: CasePage }>) {
   const before = textOf(page.case, 'preconditions');
@@ -81,13 +82,16 @@ function Changes({ id }: Readonly<{ id: string }>) {
 function Comments({ id, page, reload }: Readonly<{ id: string; page: CasePage; reload: () => void }>) {
   const { org, session } = usePortal();
   const { busy, act } = useAct();
-  const [body, setBody] = useState('');
   const base = `${orgApi(org.slug)}/cases/${id}/comments`;
-  const add = () => act(async () => {
-    await request(base, { method: 'POST', body: { body } });
-    setBody('');
-    reload();
-  }, 'Comment added.');
+  const form = useSchemaForm(commentSchema, {
+    defaultValues: { body: '' },
+    onSubmit: async (comment) => {
+      await request(base, { method: 'POST', body: comment });
+      notifySuccess('Comment added.');
+      form.reset();
+      reload();
+    },
+  });
   const remove = (comment: string) => act(async () => {
     await request(`${base}/${comment}`, { method: 'DELETE' });
     reload();
@@ -104,8 +108,10 @@ function Comments({ id, page, reload }: Readonly<{ id: string; page: CasePage; r
           <Plain>{c.body}</Plain>
         </Box>
       ))}
-      <TextField size="small" label="Comment" multiline minRows={2} value={body} onChange={(e) => setBody(e.target.value)} slotProps={{ htmlInput: { maxLength: 2000 } }} />
-      <Box><Button variant="contained" disabled={busy || !body.trim()} onClick={() => void add()}>Add comment</Button></Box>
+      <Form form={form} label="New comment">
+        <FormText name="body" label="Comment" multiline minRows={2} slotProps={{ htmlInput: { maxLength: 2000 } }} />
+        <Box><FormSubmit>Add comment</FormSubmit></Box>
+      </Form>
     </Stack>
   );
 }

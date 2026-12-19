@@ -1,11 +1,11 @@
-import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
+import { checkForm, mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { CRM, definition, member, pick, stages, usualGroups } from '../fixtures.ts';
 import type { CustomField } from '../api.ts';
 import type { FormMeta, LeadValues } from './api.ts';
 import { LeadsPage } from './LeadsPage.tsx';
-import { blankProfile, customErrors, groupOn } from './model.ts';
+import { blankLead, blankProfile, formOf, groupOn, leadSchema } from './model.ts';
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -87,7 +87,8 @@ describe('Built-in details of the lead form', () => {
 
   it('refuses a choice that is neither offered nor on the lead', () => {
     const many = { ...amenity, multi: true };
-    expect(customErrors([many], 'business', { amenity: ['Parking', 'Stage'] }, { amenity: ['Stage'] })).toEqual({});
-    expect(customErrors([many], 'business', { amenity: ['Roof'] }, { amenity: 'Stage' })).toEqual({ 'custom.amenity': 'Pick one of the options' });
+    const problem = (amenity: unknown, saved: unknown) => checkForm(leadSchema([many], { amenity: saved }), formOf({ ...blankLead('new'), customValues: { amenity } })).errors['custom.amenity'];
+    expect(problem(['Parking', 'Stage'], ['Stage'])).toBeUndefined();
+    expect(problem(['Roof'], 'Stage')).toBe('Pick one of the options');
   });
 });

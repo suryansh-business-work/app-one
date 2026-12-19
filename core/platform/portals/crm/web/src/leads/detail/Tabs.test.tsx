@@ -1,4 +1,4 @@
-import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
+import { checkForm, mockApi, renderPage } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -8,7 +8,8 @@ import { MediaTab } from './MediaTab.tsx';
 import { FormResponsesTab, SocialChatsTab } from './SocialTabs.tsx';
 import { SurveysTab } from './SurveysTab.tsx';
 import { engineReplacePath, engineUploadPath, kb, reminderQuery, type AiMessage, type MediaGroup, type Survey, type SurveyEntry, type WebsitePage } from './tabsApi.ts';
-import { checkLimit, WebsiteTab } from './WebsiteTab.tsx';
+import { pagesSchema } from '../../schemas.ts';
+import { WebsiteTab } from './WebsiteTab.tsx';
 
 vi.setConfig({ testTimeout: 30_000 });
 afterEach(() => vi.unstubAllGlobals());
@@ -22,9 +23,10 @@ describe('tab helpers', () => {
     expect(reminderQuery({ lead: 'l1', status: '' })).toBe('?lead=l1');
     expect(reminderQuery({})).toBe('');
     expect(kb(2048)).toBe('2.0');
-    expect(checkLimit('20', 1, 200)).toBeNull();
-    expect(checkLimit('0', 1, 200)).toBe('Enter a number from 1 to 200.');
-    expect(checkLimit('2.5', 1, 200)).toBe('Enter a number from 1 to 200.');
+    const problem = (limit: string) => checkForm(pagesSchema({ min: 1, max: 200 }), { limit }).errors.limit;
+    expect(problem('20')).toBeUndefined();
+    expect(problem('0')).toBe('Enter a number from 1 to 200.');
+    expect(problem('2.5')).toBe('Enter a number from 1 to 200.');
     expect(MAX_QUESTION).toBe(4000);
   });
 });

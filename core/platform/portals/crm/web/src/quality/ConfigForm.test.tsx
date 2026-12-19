@@ -1,32 +1,33 @@
+import { FormScope, useSchemaForm } from '@dashapp/platform-ui';
 import { renderPage } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, within } from '@testing-library/react';
-import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Issue, QualityConfig } from '../api.ts';
 import { config, definition, member } from '../fixtures.ts';
-import { ConfigForm, move, subState, totalState } from './ConfigForm.tsx';
+import { modelSchema } from '../schemas.ts';
+import { ConfigForm, readModel, subState, totalState } from './ConfigForm.tsx';
 
 vi.setConfig({ testTimeout: 30_000 });
 
 const AUTO = ['none', 'has-phone', 'maps-reviews-min', 'custom-check'];
 const THRESHOLD = ['maps-reviews-min', 'custom-check'];
 
-function Harness({ start, issues = [], spy }: Readonly<{ start: QualityConfig; issues?: Issue[]; spy: (c: QualityConfig) => void }>) {
-  const [c, setC] = useState(start);
-  return <ConfigForm config={c} onChange={(next) => { spy(next); setC(next); }} readOnly={false} issues={issues} autoChecks={AUTO} thresholdChecks={THRESHOLD} />;
+const NONE: Issue[] = [];
+let held: () => object = () => ({});
+function Harness({ start, issues }: Readonly<{ start: QualityConfig; issues: Issue[] }>) {
+  const form = useSchemaForm(modelSchema, { defaultValues: { ...start, changeNote: '' } });
+  held = form.getValues;
+  return <FormScope value={form}><ConfigForm readOnly={false} issues={issues} autoChecks={AUTO} thresholdChecks={THRESHOLD} /></FormScope>;
 }
-const show = (start: QualityConfig, issues: Issue[] = []) => {
-  const spy = vi.fn<(c: QualityConfig) => void>();
-  renderPage(<Harness start={start} issues={issues} spy={spy} />, { session: member, definition });
-  return { spy, last: () => spy.mock.lastCall![0] };
+const show = (start: QualityConfig, issues: Issue[] = NONE) => {
+  renderPage(<Harness start={start} issues={issues} />, { session: member, definition });
+  return { last: () => readModel(held()) };
 };
 const issue = (path: string, message: string): Issue => ({ path, code: 'x', message, amount: null });
 const sub = { key: 'a', name: 'Phone', points: 30, mandatory: false, autoCheck: 'none', threshold: null, guidance: '' };
 
 describe('ConfigForm helpers', () => {
-  it('moves items, judges totals and sub-totals', () => {
-    expect(move([1, 2, 3], 0, -1)).toEqual([1, 2, 3]);
-    expect(move([1, 2, 3], 0, 1)).toEqual([2, 1, 3]);
+  it('judges totals and sub-totals', () => {
     expect(totalState(Number.NaN).severity).toBe('info');
     expect(totalState(120).severity).toBe('error');
     expect(totalState(100).severity).toBe('success');
@@ -54,7 +55,7 @@ describe('ConfigForm', () => {
     fireEvent.change(within(first).getByRole('textbox', { name: 'Guidance' }), { target: { value: 'Check the CRM' } });
     expect(last().criteria[0]!.guidance).toBe('Check the CRM');
     fireEvent.change(within(first).getByRole('spinbutton', { name: 'Weightage (%)' }), { target: { value: '' } });
-    expect(last().criteria[0]!.weightage).toBeNaN();
+    expect(last().criteria[0]!.weightage).toBeUndefined();
     expect(within(first).getByRole('spinbutton', { name: 'Weightage (%)' })).toHaveValue(null);
     expect(screen.getByText('Fix the weightage values to see whether they add up to 100%.')).toBeInTheDocument();
 
@@ -92,7 +93,7 @@ describe('ConfigForm', () => {
     expect(last().criteria[0]!.subCriteria[1]!.name).toBe('Email');
     const email = within(contact).getByLabelText('Sub-criterion Email');
     fireEvent.change(within(email).getByRole('spinbutton', { name: 'Points' }), { target: { value: '' } });
-    expect(last().criteria[0]!.subCriteria[1]!.points).toBeNaN();
+    expect(last().criteria[0]!.subCriteria[1]!.points).toBeUndefined();
     expect(within(email).getByRole('spinbutton', { name: 'Points' })).toHaveValue(null);
     fireEvent.click(within(email).getByRole('switch', { name: 'Mandatory' }));
     expect(last().criteria[0]!.subCriteria[1]!.mandatory).toBe(true);
@@ -114,7 +115,7 @@ describe('ConfigForm', () => {
     expect(last().minQualificationScore).toBe(60);
     const min = screen.getByRole('spinbutton', { name: 'Minimum qualifying score' });
     fireEvent.change(min, { target: { value: '' } });
-    expect(last().minQualificationScore).toBeNaN();
+    expect(last().minQualificationScore).toBeUndefined();
     expect(min).toHaveValue(null);
     fireEvent.change(min, { target: { value: '70' } });
     expect(last().minQualificationScore).toBe(70);
@@ -125,7 +126,7 @@ describe('ConfigForm', () => {
     const unnamed = screen.getByLabelText('Band 1');
     expect(within(unnamed).getByText('Band')).toBeInTheDocument();
     fireEvent.change(within(unnamed).getByRole('spinbutton', { name: 'Minimum score' }), { target: { value: '' } });
-    expect(last().bands[0]!.min).toBeNaN();
+    expect(last().bands[0]!.min).toBeUndefined();
     expect(within(unnamed).getByRole('spinbutton', { name: 'Minimum score' })).toHaveValue(null);
     fireEvent.mouseDown(within(unnamed).getByRole('combobox', { name: 'Tone' }));
     fireEvent.click(screen.getByRole('option', { name: 'Error' }));

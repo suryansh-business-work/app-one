@@ -264,7 +264,8 @@ describe('email compose', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Email' }));
     expect(await screen.findByText('Email · Blue Cafe')).toBeInTheDocument();
     expect(screen.getByLabelText('Subject')).toHaveValue('Regarding Blue Cafe');
-    expect(screen.getByRole('button', { name: 'Send email' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Send email' }));
+    expect(await screen.findByText('Pick a saved template.')).toBeInTheDocument();
     await pick('Template', 'Intro');
     expect(screen.getByLabelText('promo')).toHaveValue('X10');
     expect(screen.getByLabelText('name')).toHaveValue('Blue Cafe');
@@ -422,7 +423,8 @@ describe('changing the stage from the lead page', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Change stage' });
     expect(within(dialog).getByText('Blue Cafe is in “New”. A lead only moves forward, so this cannot be undone.')).toBeInTheDocument();
     expect(within(dialog).getByText('To move on: We know who decides.')).toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: 'Move' })).toBeDisabled();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Move' }));
+    expect(await within(dialog).findByText('Pick the new stage')).toBeInTheDocument();
     await pick('New stage', 'Contacted', dialog);
     expect(within(dialog).queryByLabelText('Reason (optional)')).not.toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Move' }));

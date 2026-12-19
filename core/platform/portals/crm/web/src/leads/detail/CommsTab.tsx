@@ -3,7 +3,10 @@
  * with counts, a search (300 ms), live refresh on call and comms events; each call shows its numbers, cost,
  * transcript (by speaker) and the AI summary (key points, sentiment, outcome, follow-ups).
  */
-import { Card, EmailStatusBadge, Empty, errorMessage, FormDialog, formatDateTime, Loading, notifyError, notifySuccess, Problem, StatusChip, useDebounced, useOrgStream, usePortal, type Tone } from '@dashapp/platform-ui';
+import {
+  Card, EmailStatusBadge, Empty, errorMessage, formatDateTime, FormDialog, FormText, Loading, notifyError, notifySuccess, Problem, StatusChip, type Tone, useDebounced,
+  useOrgStream, usePortal, useSchemaForm,
+} from '@dashapp/platform-ui';
 import CallOutlined from '@mui/icons-material/CallOutlined';
 import EmailOutlined from '@mui/icons-material/EmailOutlined';
 import Button from '@mui/material/Button';
@@ -13,6 +16,7 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useCallback, useEffect, useState } from 'react';
+import { transcriptSchema } from '../../schemas.ts';
 import { clock, commsQuery, listComms, requestTranscript, saveTranscript, summarize, type CommLog, type CommPage } from './api.ts';
 
 export const STATUS_TONE: Record<string, Tone> = {
@@ -31,11 +35,25 @@ export function costText(log: Pick<CommLog, 'costAmount' | 'costCurrency'>): str
   return `${log.costAmount} ${log.costCurrency ?? ''}`.trim();
 }
 
+function PasteTranscript({ onClose, onSave }: Readonly<{ onClose: () => void; onSave: (transcript: string) => Promise<void> }>) {
+  const form = useSchemaForm(transcriptSchema, { defaultValues: { transcript: '' }, onSubmit: ({ transcript }) => onSave(transcript) });
+  return (
+    <FormDialog
+      title="Paste transcript"
+      description="Paste what was said on the call (from your phone or notes). It is saved to this call so it can be summarised."
+      submitLabel="Save transcript"
+      form={form}
+      onClose={onClose}
+    >
+      <FormText name="transcript" label="Transcript" multiline minRows={6} />
+    </FormDialog>
+  );
+}
+
 function Transcript({ log, onChanged }: Readonly<{ log: CommLog; onChanged: (l: CommLog) => void }>) {
   const { org } = usePortal();
   const [busy, setBusy] = useState(false);
   const [pasting, setPasting] = useState(false);
-  const [pasted, setPasted] = useState('');
   const ask = async () => {
     setBusy(true);
     try {
@@ -67,15 +85,7 @@ function Transcript({ log, onChanged }: Readonly<{ log: CommLog; onChanged: (l: 
       )}
       {!log.live && <Button size="small" onClick={() => setPasting(true)}>Paste transcript</Button>}
       {pasting && (
-        <FormDialog
-          title="Paste transcript"
-          description="Paste what was said on the call (from your phone or notes). It is saved to this call so it can be summarised."
-          submitLabel="Save transcript"
-          onClose={() => setPasting(false)}
-          onSubmit={async () => { onChanged(await saveTranscript(org.slug, log.id, pasted)); setPasting(false); }}
-        >
-          <TextField label="Transcript" multiline minRows={6} value={pasted} onChange={(e) => setPasted(e.target.value)} />
-        </FormDialog>
+        <PasteTranscript onClose={() => setPasting(false)} onSave={async (text) => { onChanged(await saveTranscript(org.slug, log.id, text)); setPasting(false); }} />
       )}
     </Stack>
   );

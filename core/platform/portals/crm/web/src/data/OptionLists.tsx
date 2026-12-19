@@ -2,22 +2,17 @@
  * CRM › Data › Option lists: the organization's managed picklists (amenities, event types, …), one tab each, that
  * lead select fields read their options from ("Other" is always offered last).
  */
-import { Empty, Loading, notifyError, notifySuccess, Problem, UrlTabs, useConfirm, usePortal } from '@dashapp/platform-ui';
+import { Empty, FormDialog, FormText, Loading, notifyError, notifySuccess, Problem, UrlTabs, useConfirm, usePortal, useSchemaForm } from '@dashapp/platform-ui';
 import AddIcon from '@mui/icons-material/Add';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlineOutlined';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import ListAltOutlinedIcon from '@mui/icons-material/ListAltOutlined';
-import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import Dialog from '@mui/material/Dialog';
-import DialogActions from '@mui/material/DialogActions';
-import DialogContent from '@mui/material/DialogContent';
-import DialogTitle from '@mui/material/DialogTitle';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useCallback, useEffect, useState } from 'react';
+import { optionListSchema } from '../schemas.ts';
 import { createOptionList, deleteOptionList, listOptionLists, slugify, updateOptionList, type OptionList } from './api.ts';
 import { ManagedOptionList } from './ManagedOptionList.tsx';
 
@@ -107,62 +102,26 @@ export function OptionLists({ title }: Readonly<{ title: string }>) {
 /** Create a list (name, key, the word for one entry, description, starter entries) or edit one (the key stays). */
 export function OptionListDialog({ list, onClose, onSaved }: Readonly<{ list: OptionList | null; onClose: () => void; onSaved: () => void }>) {
   const { org } = usePortal();
-  const [name, setName] = useState(list?.name ?? '');
-  const [key, setKey] = useState('');
-  const [itemName, setItemName] = useState(list?.itemName ?? '');
-  const [description, setDescription] = useState(list?.description ?? '');
-  const [starter, setStarter] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [fields, setFields] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState(false);
-
-  const save = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      if (list) await updateOptionList(org.slug, list.key, { name: name.trim(), itemName: itemName.trim(), description: description.trim() });
-      else {
-        await createOptionList(org.slug, {
-          name: name.trim(), key: key.trim() || undefined, itemName: itemName.trim(), description: description.trim(),
-          starter: starter.split('\n').map((s) => s.trim()).filter(Boolean),
-        });
-      }
+  const form = useSchemaForm(optionListSchema, {
+    defaultValues: { name: list?.name ?? '', key: '', itemName: list?.itemName ?? '', description: list?.description ?? '', starter: '' },
+    onSubmit: async ({ key, starter, ...values }) => {
+      if (list) await updateOptionList(org.slug, list.key, values);
+      else await createOptionList(org.slug, { ...values, key: key || undefined, starter });
       onSaved();
-    } catch (e) {
-      setFields((e as { fields?: Record<string, string> }).fields ?? {});
-      setError(e instanceof Error ? e.message : 'Saving failed');
-    } finally {
-      setBusy(false);
-    }
-  };
-
+    },
+  });
   return (
-    <Dialog open onClose={busy ? undefined : onClose} maxWidth="sm" fullWidth aria-labelledby="option-list-title">
-      <DialogTitle id="option-list-title">{list ? 'Edit list' : 'New list'}</DialogTitle>
-      <DialogContent>
-        {error && <Alert severity="error" sx={{ mb: 1.5 }}>{error}</Alert>}
-        <Stack spacing={2} sx={{ mt: 0.5 }}>
-          <TextField size="small" label="Name" required autoFocus value={name} onChange={(e) => setName(e.target.value)} error={Boolean(fields.name)} helperText={fields.name ?? 'e.g. Amenities'} />
-          {!list && (
-            <TextField
-              size="small" label="Key" value={key} onChange={(e) => setKey(e.target.value)} placeholder={slugify(name) || 'amenities'}
-              error={Boolean(fields.key)} helperText={fields.key ?? 'How lead fields name the list. Made from the name when left blank; it cannot change later.'}
-            />
-          )}
-          <TextField size="small" label="One entry is called" value={itemName} onChange={(e) => setItemName(e.target.value)} placeholder="option" helperText='For "Add <entry>", e.g. amenity' />
-          <TextField size="small" label="Description" value={description} onChange={(e) => setDescription(e.target.value)} />
-          {!list && (
-            <TextField
-              label="Starter entries" multiline minRows={4} value={starter} onChange={(e) => setStarter(e.target.value)}
-              helperText='One per line, saved in this order. "Other" is always offered, so it need not be listed.'
-            />
-          )}
-        </Stack>
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose} disabled={busy}>Cancel</Button>
-        <Button variant="contained" onClick={() => void save()} disabled={busy || !name.trim()}>{busy ? 'Saving…' : list ? 'Save' : 'Create'}</Button>
-      </DialogActions>
-    </Dialog>
+    <FormDialog title={list ? 'Edit list' : 'New list'} submitLabel={list ? 'Save' : 'Create'} form={form} onClose={onClose}>
+      <FormText name="name" label="Name" required autoFocus hint="e.g. Amenities" />
+      {!list && (
+        <FormText
+          name="key" label="Key" placeholder={slugify(form.watch('name')) || 'amenities'}
+          hint="How lead fields name the list. Made from the name when left blank; it cannot change later."
+        />
+      )}
+      <FormText name="itemName" label="One entry is called" placeholder="option" hint='For "Add <entry>", e.g. amenity' />
+      <FormText name="description" label="Description" />
+      {!list && <FormText name="starter" label="Starter entries" multiline minRows={4} hint='One per line, saved in this order. "Other" is always offered, so it need not be listed.' />}
+    </FormDialog>
   );
 }

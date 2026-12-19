@@ -1,3 +1,4 @@
+import { FormScope, useSchemaForm } from '@dashapp/platform-ui';
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -6,6 +7,7 @@ import type { CustomField } from '../api.ts';
 import { CRM, definition, member, pick, stages, everyGroup } from '../fixtures.ts';
 import type { FormMeta, LeadPage, LeadRow } from './api.ts';
 import { DynamicFieldsRenderer, DynamicValuesView, shownValue, valueText } from './DynamicFields.tsx';
+import { blankLead, formOf, leadSchema } from './model.ts';
 import { LeadsPage, routeOf } from './LeadsPage.tsx';
 import { firstMobile } from './LeadList.tsx';
 import { resultText } from './Nearby.tsx';
@@ -217,6 +219,7 @@ describe('Lead form', () => {
     await userEvent.type(screen.getByLabelText('URL'), 'https://blue.in/blog');
     await userEvent.click(screen.getByRole('button', { name: 'Add service' }));
     await pick('Service', 'Other');
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findAllByText('Enter a custom service name')).not.toHaveLength(0);
     await userEvent.type(screen.getByLabelText('Custom service name'), 'Pottery');
     await userEvent.type(screen.getAllByRole('textbox', { name: 'Mobile' })[0]!, '98765 43210');
@@ -254,6 +257,19 @@ describe('Lead form', () => {
   });
 });
 
+/** The fields inside a form; `seen` is what it holds. */
+let seen: Record<string, unknown> = {};
+function Fields({ fields, values, wrong }: Readonly<{ fields: CustomField[]; values: Record<string, unknown>; wrong?: string }>) {
+  const form = useSchemaForm(leadSchema(), { defaultValues: formOf({ ...blankLead(), customValues: values }) });
+  seen = form.watch('custom');
+  return (
+    <FormScope value={form}>
+      <DynamicFieldsRenderer fields={fields} leadType="business" />
+      {wrong && <button type="button" onClick={() => form.setError('custom.seats', { message: wrong })}>Refuse</button>}
+    </FormScope>
+  );
+}
+
 describe('Dynamic fields on a lead', () => {
   const fields: CustomField[] = [
     seats,
@@ -265,29 +281,29 @@ describe('Dynamic fields on a lead', () => {
   ];
 
   it('shows defaults until changed and sends the new values', async () => {
-    const onChange = vi.fn();
-    renderPage(<DynamicFieldsRenderer fields={fields} leadType="business" values={{}} onChange={onChange} errors={{ 'custom.seats': 'Enter a number' }} />);
+    renderPage(<Fields fields={fields} values={{}} wrong="Enter a number" />);
+    await userEvent.click(screen.getByRole('button', { name: 'Refuse' }));
     expect(screen.getByLabelText('Seats')).toHaveValue(20);
     expect(screen.getByText('Enter a number')).toBeInTheDocument();
     expect(screen.getByText('Calm')).toBeInTheDocument();
     expect(screen.queryByLabelText('Code')).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('checkbox', { name: 'Pets allowed' }));
-    expect(onChange).toHaveBeenLastCalledWith({ pets: true });
+    expect(seen).toMatchObject({ pets: true });
     fireEvent.change(screen.getByLabelText('Opened'), { target: { value: '2026-01-02' } });
-    expect(onChange).toHaveBeenLastCalledWith({ opened: '2026-01-02' });
+    expect(seen).toMatchObject({ opened: '2026-01-02' });
     await userEvent.type(screen.getByLabelText('About'), 'x');
-    expect(onChange).toHaveBeenLastCalledWith({ about: 'x' });
+    expect(seen).toMatchObject({ about: 'x' });
     fireEvent.change(screen.getByLabelText('Seats'), { target: { value: '' } });
-    expect(onChange).toHaveBeenLastCalledWith({ seats: null });
+    expect(seen).toMatchObject({ seats: null });
   });
 
   it('says when a type has no fields, and reads values', () => {
-    renderPage(<DynamicFieldsRenderer fields={[]} leadType="business" values={{}} onChange={() => undefined} />);
+    renderPage(<DynamicFieldsRenderer fields={[]} leadType="business" />);
     expect(screen.getByText('No dynamic fields for this lead type.')).toBeInTheDocument();
-    expect(shownValue(fields[2]!, {})).toBe(false);
-    expect(shownValue({ ...fields[2]!, defaultValue: 'true' }, {})).toBe(true);
-    expect(shownValue(fields[1]!, {})).toEqual(['calm']);
-    expect(shownValue({ ...fields[1]!, defaultValue: '' }, {})).toEqual([]);
+    expect(shownValue(fields[2]!)).toBe(false);
+    expect(shownValue({ ...fields[2]!, defaultValue: 'true' })).toBe(true);
+    expect(shownValue(fields[1]!)).toEqual(['calm']);
+    expect(shownValue({ ...fields[1]!, defaultValue: '' })).toEqual([]);
     expect(valueText(fields[2]!, true)).toBe('Yes');
     expect(valueText(fields[2]!, false)).toBe('No');
     expect(valueText(fields[1]!, ['calm', 'odd'])).toBe('Calm, odd');

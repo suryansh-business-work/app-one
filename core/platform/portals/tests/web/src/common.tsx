@@ -1,6 +1,7 @@
 /** Pieces every page of Tests shares: the address, the project in view, chips, small tables and the "Raise a bug" form. */
 import {
-  ApiError, Empty, errorMessage, fileUrl, FormDialog, listQuery, Loading, moduleApi, notifyError, notifySuccess, Problem, request, ScrollBox, sectionPath, StaffPicker, StatusChip, useApi, useChoices, usePortal, withQuery, type FileValue, type PortalRecord, type RecordPage, type Tone,
+  ApiError, Empty, errorMessage, fileUrl, type FileValue, FormDialog, FormSelect, FormStaff, FormText, listQuery, Loading, moduleApi, notifyError, notifySuccess, type PortalRecord,
+  Problem, type RecordPage, request, ScrollBox, sectionPath, StatusChip, type Tone, useApi, useChoices, usePortal, useSchemaForm, withQuery,
 } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Link from '@mui/material/Link';
@@ -16,6 +17,7 @@ import TextField from '@mui/material/TextField';
 import { useCallback, useState, type ReactNode } from 'react';
 import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import { textOf, type BugLink } from './api.ts';
+import { bugSchema } from './schemas.ts';
 
 export type Option = { value: string; label: string };
 
@@ -72,13 +74,12 @@ export function Severity({ value, label }: Readonly<{ value: string; label: stri
 }
 
 /** A select; `all` adds a first choice that stands for no choice. */
-export function SelectField({ label, value, onChange, options, all, error, disabled, width }: Readonly<{
-  label: string; value: string; onChange: (value: string) => void; options: readonly Option[]; all?: string; error?: string; disabled?: boolean; width?: number;
+export function SelectField({ label, value, onChange, options, all, disabled, width }: Readonly<{
+  label: string; value: string; onChange: (value: string) => void; options: readonly Option[]; all?: string; disabled?: boolean; width?: number;
 }>) {
   return (
     <TextField
-      select label={label} value={value} onChange={(e) => onChange(e.target.value)} size="small" fullWidth={!width} sx={width ? { width } : undefined}
-      error={Boolean(error)} helperText={error} disabled={disabled}
+      select label={label} value={value} onChange={(e) => onChange(e.target.value)} size="small" fullWidth={!width} sx={width ? { width } : undefined} disabled={disabled}
     >
       {all !== undefined && <MenuItem value="">{all}</MenuItem>}
       {options.map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
@@ -157,24 +158,21 @@ export function BugDialog({ path, title, extra, onDone, onClose }: Readonly<{
   path: string; title: string; extra?: Record<string, string>; onDone: () => void; onClose: () => void;
 }>) {
   const severities = useChoices('bugs', 'severity');
-  const [form, setForm] = useState({ title, severity: severities.initial('medium'), assignee: '', description: '' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const set = (next: Partial<typeof form>) => setForm((current) => ({ ...current, ...next }));
+  const form = useSchemaForm(bugSchema, {
+    defaultValues: { title, severity: severities.initial('medium'), assignee: '', description: '' },
+    onSubmit: async (bug) => {
+      const { created } = await request<{ created: boolean }>(path, { method: 'POST', body: { ...extra, ...bug } });
+      notifySuccess(created ? 'Bug raised.' : 'This failure already has an open bug.');
+      onDone();
+      onClose();
+    },
+  });
   return (
-    <FormDialog
-      title="Raise a bug" submitLabel="Raise bug" onFieldErrors={setErrors} onClose={onClose}
-      description="The failure, the branch and the version are added by themselves."
-      onSubmit={async () => {
-        const { created } = await request<{ created: boolean }>(path, { method: 'POST', body: { ...extra, ...form } });
-        notifySuccess(created ? 'Bug raised.' : 'This failure already has an open bug.');
-        onDone();
-        onClose();
-      }}
-    >
-      <TextField size="small" label="Title" value={form.title} onChange={(e) => set({ title: e.target.value })} error={Boolean(errors.title)} helperText={errors.title} />
-      <SelectField label="Severity" options={severities.offered()} value={form.severity} onChange={(severity) => set({ severity })} error={errors.severity} />
-      <StaffPicker label="Assignee (optional)" value={form.assignee || null} onChange={(m) => set({ assignee: m?.email ?? '' })} error={Boolean(errors.assignee)} helperText={errors.assignee} />
-      <TextField size="small" label="What happens (optional)" multiline minRows={3} value={form.description} onChange={(e) => set({ description: e.target.value })} />
+    <FormDialog form={form} title="Raise a bug" submitLabel="Raise bug" onClose={onClose} description="The failure, the branch and the version are added by themselves.">
+      <FormText name="title" label="Title" />
+      <FormSelect name="severity" label="Severity" options={severities.offered()} />
+      <FormStaff name="assignee" label="Assignee (optional)" />
+      <FormText name="description" label="What happens (optional)" multiline minRows={3} />
     </FormDialog>
   );
 }

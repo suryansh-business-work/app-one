@@ -4,17 +4,17 @@
  * check falls back to the format, the domain's mail server, disposable and role addresses and typos.
  */
 import {
-  ApiError, Card, createEmailStatusStore, DataTable, EmailStatusBadge, EmailStatusProvider, formatDateTime, notify, notifySuccess,
-  SectionHeader, StatusChip, usePortal, usePolling, type DataColumn, type FetchRows, type Tone,
+  Card, createEmailStatusStore, type DataColumn, DataTable, EmailStatusBadge, EmailStatusProvider, type FetchRows, Form, formatDateTime, FormSubmit, FormText, notify,
+  notifySuccess, SectionHeader, StatusChip, type Tone, usePolling, usePortal, useSchemaForm,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { queryString } from '../research/api.ts';
+import { checkSchema } from '../schemas.ts';
 import {
   asBadge, emailsFromCsv, emailStatuses, fileText, fileToBase64, listChecks, MAX_BULK, runningChecks, startBulk, verifyEmail,
   type CheckResult, type CheckRow,
@@ -82,9 +82,6 @@ export function EmailVerifierPage({ title }: Readonly<{ title: string }>) {
     async (email) => asBadge((await verifyEmail(org, email)).result.status),
   ), [org]);
   const refetch = useRef<(() => void) | null>(null);
-  const [email, setEmail] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<CheckResult | null>(null);
   const [uploading, setUploading] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);
@@ -107,23 +104,14 @@ export function EmailVerifierPage({ title }: Readonly<{ title: string }>) {
   useEffect(() => { void loadRunning(); }, [loadRunning]);
   usePolling(loadRunning, { intervalMs: 5000, enabled: running > 0 });
 
-  const check = async (value = email) => {
-    const e = value.trim();
-    if (!e) return setError('Enter an email address');
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) return setError('Enter a valid email address');
-    setError(null);
-    setBusy(true);
-    try {
-      const answer = await verifyEmail(org, e);
-      setResult(answer.result);
+  const form = useSchemaForm(checkSchema, {
+    defaultValues: { email: '' },
+    onSubmit: async ({ email }) => {
+      setResult((await verifyEmail(org, email)).result);
       store.reset();
       refetch.current?.();
-    } catch (err) {
-      setError(err instanceof ApiError && err.fields.email ? err.fields.email : err instanceof Error ? err.message : 'The check failed');
-    } finally {
-      setBusy(false);
-    }
-  };
+    },
+  });
 
   const upload = async (file: File | undefined) => {
     if (!file) return;
@@ -172,15 +160,13 @@ export function EmailVerifierPage({ title }: Readonly<{ title: string }>) {
       <Stack spacing={2}>
         <SectionHeader title={title} description="Check whether an address will take mail before you write to it. Every check is kept below." />
         <Card title="Check one address">
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'flex-start' } }}>
-            <TextField
-              size="small" label="Email address" value={email} onChange={(e) => setEmail(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') void check(); }}
-              error={Boolean(error)} helperText={error ?? ' '} sx={{ flex: 1 }}
-            />
-            <Button variant="contained" onClick={() => void check()} disabled={busy}>{busy ? 'Checking…' : 'Check'}</Button>
-          </Stack>
-          {result && <ResultCard result={result} onUse={(s) => { setEmail(s); void check(s); }} />}
+          <Form form={form} spacing={1}>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'flex-start' } }}>
+              <FormText name="email" size="small" label="Email address" hint=" " />
+              <FormSubmit busyLabel="Checking…">Check</FormSubmit>
+            </Stack>
+          </Form>
+          {result && <ResultCard result={result} onUse={(email) => { form.setValue('email', email); void form.submit(); }} />}
         </Card>
         <Card title="Check a file">
           <Stack spacing={1}>

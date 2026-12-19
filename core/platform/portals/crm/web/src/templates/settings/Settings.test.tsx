@@ -1,4 +1,4 @@
-import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
+import { checkForm, mockApi, renderPage } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -6,8 +6,9 @@ import { definition, member, owner, pick } from '../../fixtures.ts';
 import type { AiPrompt, Asset, EmailSettingsView, ThemeValues } from '../api.ts';
 import { TemplatesPage } from '../TemplatesPage.tsx';
 import { EmailTemplateSettings } from './EmailTemplateSettings.tsx';
-import { promptProblem, PromptsPanel } from './PromptsPanel.tsx';
-import { themeErrors, ThemePanel } from './ThemePanel.tsx';
+import { promptSchema, themeSchema } from '../../schemas.ts';
+import { PromptsPanel } from './PromptsPanel.tsx';
+import { ThemePanel } from './ThemePanel.tsx';
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -52,8 +53,9 @@ const rendered = { html: '<p>Starter</p>', errors: [], detectedVariables: [] };
 
 describe('settings helpers', () => {
   it('checks theme colours and ranges', () => {
-    expect(themeErrors(theme, view())).toEqual({});
-    const errors = themeErrors({ ...theme, primaryColor: 'red', darkCardColor: '#12', baseFontSize: 30, buttonRadius: 2.5 }, view());
+    const themeErrors = (typed: ThemeValues) => checkForm(themeSchema(view()), typed).errors;
+    expect(themeErrors(theme)).toEqual({});
+    const errors = themeErrors({ ...theme, primaryColor: 'red', darkCardColor: '#12', baseFontSize: 30, buttonRadius: 2.5 });
     expect(errors).toEqual({
       primaryColor: 'Enter a hex colour like #D10F49', darkCardColor: 'Enter a hex colour like #D10F49',
       baseFontSize: 'Use a whole number from 13 to 18', buttonRadius: 'Use a whole number from 0 to 28',
@@ -62,10 +64,11 @@ describe('settings helpers', () => {
 
   it('checks a prompt', () => {
     const p = { required: ['instruction'], maxLength: 20 };
-    expect(promptProblem('  ', p)).toBe('The prompt cannot be empty');
-    expect(promptProblem('x'.repeat(21), p)).toBe('Keep the prompt under 20 characters');
-    expect(promptProblem('Write it', p)).toBe('Keep {{instruction}} in the prompt; the CRM fills them in.');
-    expect(promptProblem('Do {{ instruction }}', p)).toBeNull();
+    const problem = (content: string) => checkForm(promptSchema(p), { content }).errors.content;
+    expect(problem('  ')).toBe('The prompt cannot be empty');
+    expect(problem('x'.repeat(21))).toBe('Keep the prompt under 20 characters');
+    expect(problem('Write it')).toBe('Keep {{instruction}} in the prompt; the CRM fills them in.');
+    expect(problem('Do {{ instruction }}')).toBeUndefined();
   });
 });
 
@@ -179,20 +182,24 @@ describe('Logos & Images', () => {
     });
     page();
     const add = await screen.findByRole('button', { name: 'Add' });
-    expect(add).toBeDisabled();
-    await userEvent.type(screen.getByLabelText('Image link (https)'), 'http://x.example/a.png');
+    await userEvent.click(add);
+    expect(await screen.findByText('Enter the link of the image')).toBeInTheDocument();
+    const link = screen.getByLabelText('Image link (https)');
+    await userEvent.type(link, 'http://x.example/a.png');
+    expect(await screen.findByText('Images must be files served over https.')).toBeInTheDocument();
+    expect(api.to(`POST ${S}/assets`)).toHaveLength(0);
+    await userEvent.clear(link);
+    await userEvent.type(link, 'https://x.example/a.png');
     await userEvent.click(add);
     expect(await screen.findByText('Use an https link.')).toBeInTheDocument();
     api.set(`POST ${S}/assets`, { added: [asset({ id: 'a3', kind: 'image', name: 'Team photo', url: 'https://x.example/a.png' })] });
     api.set(`GET ${S}`, view({ assets: [asset(), asset({ id: 'a3', kind: 'image', name: 'Team photo', url: 'https://x.example/a.png' })] }));
     await pick('Shelf', 'Images');
-    await userEvent.clear(screen.getByLabelText('Image link (https)'));
-    await userEvent.type(screen.getByLabelText('Image link (https)'), 'https://x.example/a.png');
     await userEvent.type(screen.getByLabelText('Name'), 'Team photo');
     await userEvent.click(add);
     expect(await screen.findByRole('button', { name: 'Preview Team photo' })).toBeInTheDocument();
     expect(api.to(`POST ${S}/assets`)[1]?.body).toEqual({ items: [{ kind: 'image', url: 'https://x.example/a.png', name: 'Team photo' }] });
-    expect(screen.getByLabelText('Image link (https)')).toHaveValue('');
+    expect(link).toHaveValue('');
   });
 
   it('renames, moves, replaces and deletes', async () => {
@@ -246,8 +253,9 @@ describe('Theme Configuration', () => {
     const primary = screen.getByRole('textbox', { name: 'Buttons & links' });
     await userEvent.clear(primary);
     await userEvent.type(primary, '#12');
-    expect(save).toBeDisabled();
-    expect(screen.getAllByText('Must be a hex colour, like #d10f49').length).toBeGreaterThan(0);
+    await userEvent.click(save);
+    expect(await screen.findByText('Enter a hex colour like #D10F49')).toBeInTheDocument();
+    expect(api.to(`PUT ${S}/theme`)).toHaveLength(0);
     await userEvent.type(primary, '3456');
     await pick('Heading font', 'Georgia');
     await waitFor(() => expect(api.to(`POST ${S}/theme/preview`).length).toBeGreaterThanOrEqual(2));
@@ -308,10 +316,11 @@ describe('Prompt Injection', () => {
     const save = screen.getAllByRole('button', { name: 'Save prompt' })[1]!;
 
     await userEvent.clear(box);
+    await userEvent.click(save);
     expect(await screen.findByText('The prompt cannot be empty')).toBeInTheDocument();
     await userEvent.type(box, 'Please do it');
-    expect(screen.getByText('Keep {{instruction}} in the prompt; the CRM fills them in.')).toBeInTheDocument();
-    expect(save).toBeDisabled();
+    expect(await screen.findByText('Keep {{instruction}} in the prompt; the CRM fills them in.')).toBeInTheDocument();
+    expect(api.to(`PUT ${P}/crm.email_mjml.user`)).toHaveLength(0);
     await userEvent.clear(box);
     fireEvent.change(box, { target: { value: 'Please {{instruction}}' } });
     expect(save).toBeEnabled();

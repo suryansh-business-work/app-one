@@ -1,11 +1,12 @@
-import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
+import { checkForm, mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { CRM, definition, M, member, owner } from '../../fixtures.ts';
 import { AudiencePage, combined, QUICK } from './AudiencePage.tsx';
 import type { AudienceRow, BroadcastCheck, BroadcastDetail, Safety } from './api.ts';
-import { BulkSends, BulkSendsPage, SafetyPanel, sendErrors } from './BulkSends.tsx';
+import { sendSchema } from '../../schemas.ts';
+import { BulkSends, BulkSendsPage, SafetyPanel } from './BulkSends.tsx';
 
 const row = (id: string, name: string, over: Partial<AudienceRow> = {}): AudienceRow => ({
   id, name, phone: '+91 98765 43210', whatsapp: null, email: null, stage: 'new', stageName: 'New', city: 'Pune', area: null, leadType: 'business',
@@ -39,8 +40,8 @@ describe('audience filter helpers', () => {
   });
 
   it('checks a new send', () => {
-    expect(sendErrors({ name: '', channel: 'email', subject: '', message: '' })).toEqual({ name: 'Give the send a name.', message: 'Write a message first.', subject: 'Add a subject for an email send.' });
-    expect(sendErrors({ name: 'x'.repeat(121), channel: 'sms', subject: '', message: 'Hi' })).toEqual({ name: 'Keep the name under 120 characters.' });
+    expect(checkForm(sendSchema, { name: '', channel: 'email', subject: '', message: '', audienceType: 'any' }).errors).toEqual({ name: 'Give the send a name.', message: 'Write a message first.', subject: 'Add a subject for an email send.' });
+    expect(checkForm(sendSchema, { name: 'x'.repeat(121), channel: 'sms', subject: '', message: 'Hi', audienceType: 'any' }).errors).toEqual({ name: 'Keep the name under 120 characters.' });
   });
 });
 

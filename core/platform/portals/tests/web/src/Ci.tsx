@@ -1,7 +1,7 @@
 /** Connecting a CI: the tokens of a project, and what to paste into the CI so it sends its results. */
 import {
-  Card, CodeBlock, DataTable, FormDialog, formatDateTime, Loading, notifyError, notifySuccess, orgApi, Problem, request, SectionHeader, UrlTabs, useApi,
-  useConfirm, usePortal,
+  Card, CodeBlock, DataTable, formatDateTime, FormDialog, FormSelect, FormText, Loading, notifyError, notifySuccess, orgApi, Problem, request, SectionHeader, UrlTabs, useApi,
+  useConfirm, usePortal, useSchemaForm,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
@@ -12,11 +12,11 @@ import DialogTitle from '@mui/material/DialogTitle';
 import Stack from '@mui/material/Stack';
 import TableCell from '@mui/material/TableCell';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState, type ReactNode } from 'react';
 import type { CiToken, CiTokens } from './api.ts';
-import { Chip, Rows, SelectField, useAct, WithProject } from './common.tsx';
+import { Chip, Rows, useAct, WithProject } from './common.tsx';
+import { tokenSchema } from './schemas.ts';
 import { checkToken, CODE_REPORT, curlCoverage, curlQuality, curlResults, githubActions, JSON_REPORT, LOAD_REPORT, PARAMS } from './snippets.ts';
 
 const LASTS = [{ value: '30', label: '30 days' }, { value: '90', label: '90 days' }, { value: '365', label: 'A year' }];
@@ -41,21 +41,14 @@ function Snippet({ label, text }: Readonly<{ label: string; text: string }>) {
 
 function NewToken({ project, onMade, onClose }: Readonly<{ project: string; onMade: (secret: string) => void; onClose: () => void }>) {
   const { org } = usePortal();
-  const [name, setName] = useState('');
-  const [lasts, setLasts] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(tokenSchema, {
+    defaultValues: { name: '', expiresInDays: '' },
+    onSubmit: async (token) => onMade((await request<{ secret: string }>(`${orgApi(org.slug)}/ci/tokens`, { method: 'POST', body: { project, ...token } })).secret),
+  });
   return (
-    <FormDialog
-      title="New token" submitLabel="Make token" description="Make one per CI, so you can stop one without the others." onClose={onClose} onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const made = await request<CiToken & { secret: string }>(`${orgApi(org.slug)}/ci/tokens`, {
-          method: 'POST', body: { project, name, expiresInDays: lasts ? Number(lasts) : null },
-        });
-        onMade(made.secret);
-      }}
-    >
-      <TextField size="small" label="What it is for" placeholder="GitHub Actions" value={name} onChange={(e) => setName(e.target.value)} error={Boolean(errors.name)} helperText={errors.name} />
-      <SelectField label="Works for" all="Until it is revoked" options={LASTS} value={lasts} onChange={setLasts} error={errors.expiresInDays} />
+    <FormDialog form={form} title="New token" submitLabel="Make token" description="Make one per CI, so you can stop one without the others." onClose={onClose}>
+      <FormText name="name" label="What it is for" placeholder="GitHub Actions" />
+      <FormSelect name="expiresInDays" label="Works for" none="Until it is revoked" options={LASTS} />
     </FormDialog>
   );
 }

@@ -100,7 +100,7 @@ describe('Email verifier page, more', () => {
     expect(await screen.findByText('That domain cannot be checked')).toBeInTheDocument();
     api.set(`POST ${T}/email/verify`, offline);
     await userEvent.click(screen.getByRole('button', { name: 'Check' }));
-    expect(await screen.findByText('The check failed')).toBeInTheDocument();
+    expect(await screen.findByText('Something went wrong')).toBeInTheDocument();
   });
 
   it('checks a history address that was never checked from its badge', async () => {

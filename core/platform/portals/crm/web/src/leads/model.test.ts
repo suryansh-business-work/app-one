@@ -1,11 +1,16 @@
-import { record } from '@dashapp/platform-ui/testing';
+import { checkForm, record } from '@dashapp/platform-ui/testing';
 import { describe, expect, it } from 'vitest';
 import type { CustomField } from '../api.ts';
-import { blankContact, blankLead, carryOver, cleanTags, contactsOf, customErrors, distanceText, errorLabel, isWebUrl, leadErrors, newLead, profileOf, toPayload, valuesOf } from './model.ts';
+import type { LeadValues } from './api.ts';
+import { blankContact, blankLead, carryOver, cleanTags, contactsOf, distanceText, errorLabel, formOf, isWebUrl, leadSchema, newLead, profileOf, toPayload, valuesOf } from './model.ts';
 
 const field = (over: Partial<CustomField>): CustomField => ({
   key: 'seats', label: 'Seats', kind: 'number', options: [], optionList: '', multi: false, placeholder: '', defaultValue: '', hint: '', leadTypes: [], required: false, active: true, ...over,
 });
+
+const leadErrors = (v: LeadValues, fields: CustomField[] = []) => checkForm(leadSchema(fields), formOf(v)).errors;
+/** The messages of the dynamic fields only. */
+const customErrors = (fields: CustomField[], customValues: Record<string, unknown>) => Object.fromEntries(Object.entries(leadErrors({ ...blankLead('new'), customValues }, fields)).filter(([key]) => key.startsWith('custom.')));
 
 describe('Lead form rules', () => {
   it('starts a new lead with the first stage, Medium priority and one empty contact', () => {
@@ -49,8 +54,8 @@ describe('Lead form rules', () => {
 
   it('checks dynamic fields of the lead type only', () => {
     const fields = [field({ required: true }), field({ key: 'vibe', label: 'Vibe', kind: 'select', options: [{ value: 'calm', label: 'Calm' }] }), field({ key: 'only', label: 'Only creators', required: true, leadTypes: ['creator'] }), field({ key: 'off', label: 'Off', required: true, active: false })];
-    expect(customErrors(fields, 'business', { vibe: 'loud' })).toEqual({ 'custom.seats': 'Seats is required', 'custom.vibe': 'Pick one of the options' });
-    expect(customErrors(fields, 'business', { seats: 'many', vibe: ['calm'] })).toEqual({ 'custom.seats': 'Enter a number' });
+    expect(customErrors(fields, { vibe: 'loud' })).toEqual({ 'custom.seats': 'Seats is required', 'custom.vibe': 'Pick one of the options' });
+    expect(customErrors(fields, { seats: 'many', vibe: ['calm'] })).toEqual({ 'custom.seats': 'Enter a number' });
   });
 
   it('reads a saved lead, with the old single contact and broken JSON', () => {
@@ -68,7 +73,7 @@ describe('Lead form rules', () => {
 
   it('tidies tags and shows distances and error names', () => {
     expect(cleanTags([' Cafe', 'cafe', '', 'Music'])).toEqual(['cafe', 'music']);
-    expect(toPayload({ ...blankLead(), name: ' Blue ', tags: ['A', 'a'] })).toMatchObject({ name: 'Blue', tags: ['a'] });
+    expect(toPayload(formOf({ ...blankLead(), tags: ['A', 'a'], customValues: { seats: 4 } }))).toMatchObject({ tags: ['a'], customValues: { seats: 4 } });
     expect(isWebUrl('www.blue.in')).toBe(true);
     expect(isWebUrl('blue')).toBe(false);
     expect(distanceText(2.345)).toBe('2.3 km');

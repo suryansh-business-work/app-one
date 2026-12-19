@@ -1,69 +1,39 @@
 /** Approve and reject dialogs, and the approval outcomes. */
-import { FormDialog, StatusChip } from '@dashapp/platform-ui';
+import { FormCheckbox, FormDialog, FormText, StatusChip, useSchemaForm } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import AlertTitle from '@mui/material/AlertTitle';
-import Checkbox from '@mui/material/Checkbox';
-import FormControlLabel from '@mui/material/FormControlLabel';
-import FormHelperText from '@mui/material/FormHelperText';
 import Link from '@mui/material/Link';
 import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
-import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { useState } from 'react';
+import { decisionSchema } from '../schemas.ts';
 import { MAX_NOTE, OUTCOME, type Approval, type ApprovalOutcome } from './api.ts';
 
-function NoteField({ value, onChange, error }: Readonly<{ value: string; onChange: (v: string) => void; error: string }>) {
-  return (
-    <TextField
-      label="Reason (optional)"
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      multiline
-      minRows={2}
-      error={Boolean(error)}
-      helperText={error || `Up to ${MAX_NOTE} characters, saved with the decision.`}
-    />
-  );
-}
-
-const noteError = (note: string) => (note.trim().length > MAX_NOTE ? `Keep the reason under ${MAX_NOTE} characters.` : '');
+const note = <FormText name="note" label="Reason (optional)" multiline minRows={2} hint={`Up to ${MAX_NOTE} characters, saved with the decision.`} />;
 
 export function ApproveDialog({ count, onClose, onApprove }: Readonly<{
   count: number;
   onClose: () => void;
   onApprove: (allowUnqualified: boolean, note: string) => Promise<void>;
 }>) {
-  const [allow, setAllow] = useState(false);
-  const [note, setNote] = useState('');
-  const error = noteError(note);
+  const form = useSchemaForm(decisionSchema, { defaultValues: { allow: false, note: '' }, onSubmit: (d) => onApprove(d.allow, d.note) });
   return (
     <FormDialog
       title={`Add ${count} candidates to the CRM?`}
       description="Each one becomes a lead with its evidence. Candidates that are not qualified stay in the queue unless you add them anyway."
       submitLabel={`Add ${count} to CRM`}
       busyLabel="Adding…"
-      disabled={Boolean(error)}
+      form={form}
       onClose={onClose}
-      onSubmit={async () => {
-        await onApprove(allow, note.trim());
-      }}
     >
-      <Stack spacing={2}>
-        <div>
-          <FormControlLabel control={<Checkbox checked={allow} onChange={(e) => setAllow(e.target.checked)} />} label="Add even if not qualified" />
-          <FormHelperText>Use this only when you have checked them yourself. Duplicates are never added.</FormHelperText>
-        </div>
-        <NoteField value={note} onChange={setNote} error={error} />
-      </Stack>
+      <FormCheckbox name="allow" label="Add even if not qualified" hint="Use this only when you have checked them yourself. Duplicates are never added." />
+      {note}
     </FormDialog>
   );
 }
 
 export function RejectDialog({ count, onClose, onReject }: Readonly<{ count: number; onClose: () => void; onReject: (note: string) => Promise<void> }>) {
-  const [note, setNote] = useState('');
-  const error = noteError(note);
+  const form = useSchemaForm(decisionSchema, { defaultValues: { note: '' }, onSubmit: (d) => onReject(d.note) });
   return (
     <FormDialog
       title={`Reject ${count} candidates?`}
@@ -71,13 +41,10 @@ export function RejectDialog({ count, onClose, onReject }: Readonly<{ count: num
       submitLabel={`Reject ${count}`}
       busyLabel="Rejecting…"
       danger
-      disabled={Boolean(error)}
+      form={form}
       onClose={onClose}
-      onSubmit={async () => {
-        await onReject(note.trim());
-      }}
     >
-      <NoteField value={note} onChange={setNote} error={error} />
+      {note}
     </FormDialog>
   );
 }

@@ -5,7 +5,8 @@ import { describe, expect, it, vi } from 'vitest';
 import type { CustomField, Stage } from '../api.ts';
 import { CustomFields, moved, optionsOf, slug } from '../CustomFields.tsx';
 import { CRM, definition, member, owner, pick, stages, stagesAnswer as answerOf } from '../fixtures.ts';
-import { LeadStages, listIssues, removedWithLeads, withOutcome } from '../LeadStages.tsx';
+import { LeadStages, withOutcome } from '../LeadStages.tsx';
+import { listIssues, removedWithLeads } from '../schemas.ts';
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -77,13 +78,13 @@ describe('Lead stages page', () => {
     expect(screen.getByRole('button', { name: 'Discard' })).toBeDisabled();
     await userEvent.clear(names[1]!);
     await userEvent.type(names[1]!, 'new');
-    expect(screen.getByText('Two stages cannot share a name')).toBeInTheDocument();
+    expect(await screen.findByText('Two stages cannot share a name')).toBeInTheDocument();
     expect(screen.getByText('Check the highlighted stages.')).toBeInTheDocument();
     await userEvent.click(screen.getAllByRole('button', { name: 'Remove' })[3]!);
     expect(screen.getByText('Exactly one stage must be the Won stage.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save stages' })).toBeDisabled();
     await userEvent.clear(screen.getAllByLabelText('Name')[0]!);
-    expect(screen.getByText('Give the stage a name')).toBeInTheDocument();
+    expect(await screen.findByText('Give the stage a name')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Discard' }));
     expect(screen.queryByText('Fix these before saving')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save stages' })).toBeEnabled();
@@ -134,9 +135,7 @@ describe('Lead stages page', () => {
     });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save stages' })).toBeEnabled(), { timeout: 5000 });
     await userEvent.click(screen.getByRole('button', { name: 'Save stages' }));
-    expect(await screen.findByText('Saving failed')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
-    expect(screen.queryByText('Saving failed')).not.toBeInTheDocument();
+    expect(await screen.findByText('Something went wrong')).toBeInTheDocument();
   });
 
   it('asks the AI for stages and applies them without saving', async () => {
@@ -147,15 +146,15 @@ describe('Lead stages page', () => {
     const dialog = screen.getByRole('dialog', { name: 'Suggest stages' });
     await userEvent.click(within(dialog).getByLabelText('Goal (optional)'));
     await userEvent.paste('x'.repeat(601));
-    expect(within(dialog).getByText('Keep the goal under 600 characters')).toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: 'Suggest' })).toBeDisabled();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Suggest' }));
+    expect(await within(dialog).findByText('Keep the goal under 600 characters')).toBeInTheDocument();
     await userEvent.clear(within(dialog).getByLabelText('Goal (optional)'));
     await userEvent.type(within(dialog).getByLabelText('Goal (optional)'), 'Win cafes');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Suggest' }));
     expect(await within(dialog).findByText('Short and simple.')).toBeInTheDocument();
     expect(api.to(`POST ${CRM}/settings/stages/suggest`)[0]?.body).toEqual({ leadType: '', goal: 'Win cafes' });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Apply' }));
-    expect(screen.getAllByLabelText('Name')).toHaveLength(2);
+    await waitFor(() => expect(screen.getAllByLabelText('Name')).toHaveLength(2));
     expect(screen.getByDisplayValue('Spotted')).toBeInTheDocument();
     expect(api.to(`PUT ${CRM}/settings/stages`)).toHaveLength(0);
   });

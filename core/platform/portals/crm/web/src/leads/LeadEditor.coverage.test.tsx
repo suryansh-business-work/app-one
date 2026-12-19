@@ -1,12 +1,10 @@
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { CustomField } from '../api.ts';
 import { CRM, definition, member, pick, stages, everyGroup } from '../fixtures.ts';
 import type { FormMeta, LeadValues } from './api.ts';
-import { StoredPhone } from './LeadEditor.tsx';
 import { LeadsPage } from './LeadsPage.tsx';
 
 vi.setConfig({ testTimeout: 30_000 });
@@ -162,24 +160,6 @@ describe('Lead form, every section', () => {
     api.set(`POST ${CRM}/leads/duplicates`, { status: 500, body: { error: 'down' } });
     change('website', 'https://red.in');
     await waitFor(() => expect(screen.queryByText(/has this website/)).not.toBeInTheDocument(), { timeout: 3000 });
-  });
-});
-
-describe('Stored phone', () => {
-  it('follows a number changed from outside', () => {
-    function Harness() {
-      const [value, setValue] = useState('+91 98765 43210');
-      return (
-        <>
-          <StoredPhone label="Mobile" name="phone" value={value} onChange={setValue} />
-          <button type="button" onClick={() => setValue('+91 91234 56789')}>Reset</button>
-        </>
-      );
-    }
-    renderPage(<Harness />);
-    expect(screen.getByRole('textbox', { name: 'Mobile' })).toHaveValue('98765 43210');
-    fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
-    expect(screen.getByRole('textbox', { name: 'Mobile' })).toHaveValue('91234 56789');
   });
 });
 

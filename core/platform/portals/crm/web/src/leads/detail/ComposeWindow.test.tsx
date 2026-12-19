@@ -102,12 +102,14 @@ describe('email compose', () => {
     compose();
     expect(await screen.findByText('No active providers')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Rich Text' }));
-    expect(screen.getByRole('button', { name: 'Send email' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Send email' }));
+    expect(await screen.findByText('Write the message')).toBeInTheDocument();
     const box = await screen.findByRole('textbox', { name: 'Message' }) as HTMLElement & { editor: { commands: { insertContent: (s: string) => void } } };
     act(() => box.editor.commands.insertContent('Hello there'));
     const to = screen.getByLabelText('To (email)');
     fireEvent.change(to, { target: { value: '' } });
-    expect(screen.getByRole('button', { name: 'Send email' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Send email' }));
+    expect(await screen.findByText('Enter a valid email address')).toBeInTheDocument();
     fireEvent.change(to, { target: { value: 'team@blue.in' } });
     await userEvent.click(screen.getByRole('button', { name: 'Send email' }));
     expect(await screen.findByText('Mail is paused.')).toBeInTheDocument();

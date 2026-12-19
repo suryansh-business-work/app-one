@@ -1,4 +1,4 @@
-import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
+import { checkForm, mockApi, renderPage } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,7 +6,8 @@ import { EmailVerifier } from '../EmailVerifier.tsx';
 import { CRM, definition, member, pick } from '../fixtures.ts';
 import { MoveLeads } from '../MoveLeads.tsx';
 import { asBadge, emailsFromCsv, MAX_BULK, type CheckResult, type CheckRow, type MoveRow } from './api.ts';
-import { moveProblems, pickLine } from './MoveLeadsPage.tsx';
+import { moveSchema } from '../schemas.ts';
+import { pickLine } from './MoveLeadsPage.tsx';
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -143,6 +144,7 @@ describe('Email verifier page', () => {
 
 describe('Move leads helpers', () => {
   it('checks the form and the pick count', () => {
+    const moveProblems = (from: string, to: string, reason: string) => checkForm(moveSchema, { from, to, reason }).errors;
     expect(moveProblems('business', '', '')).toEqual({ to: 'Pick a lead type to move to' });
     expect(moveProblems('business', 'business', '')).toEqual({ to: 'Pick a different type' });
     expect(moveProblems('business', 'partner', 'x'.repeat(301))).toEqual({ reason: 'Keep the reason under 300 characters' });

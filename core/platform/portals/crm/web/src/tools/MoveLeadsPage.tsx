@@ -4,24 +4,23 @@
  * stage is kept or mapped to the nearest earlier one, and the lead is rescored under the target type.
  */
 import {
-  DataTable, formatDateTime, FormDialog, notify, sectionPath, SectionHeader, StatusChip, usePortal,
-  type DataColumn, type FetchRows, type TableSelection, type Tone,
+  type DataColumn, DataTable, type FetchRows, Form, formatDateTime, FormDialog, FormSelect, FormSubmit, FormText, notify, SectionHeader, sectionPath, StatusChip,
+  type TableSelection, type Tone, usePortal, useSchemaForm,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import AlertTitle from '@mui/material/AlertTitle';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Link from '@mui/material/Link';
-import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { labelOf, leadCount, useLeadTypes, useOfferedLeadTypes } from '../common.tsx';
+import { moveSchema } from '../schemas.ts';
 import { queryString } from '../research/api.ts';
 import { Tour, useTour, type TourStep } from '../shared/Tour.tsx';
 import { ReplaceChoice } from './ReplaceChoice.tsx';
-import { listMovable, MAX_MOVE, MAX_REASON, moveLeads, type MoveResult, type MoveRow } from './api.ts';
+import { listMovable, MAX_MOVE, moveLeads, type MoveResult, type MoveRow } from './api.ts';
 
 const OUTCOME: Record<MoveResult['rows'][number]['outcome'], { label: string; tone: Tone }> = {
   moved: { label: 'Moved', tone: 'good' },
@@ -29,15 +28,6 @@ const OUTCOME: Record<MoveResult['rows'][number]['outcome'], { label: string; to
   failed: { label: 'Failed', tone: 'bad' },
 };
 const INTRO_KEY = 'dashapp.crm.move-leads.intro';
-
-/** The move form's checks. */
-export function moveProblems(from: string, to: string, reason: string): { to?: string; reason?: string } {
-  const out: { to?: string; reason?: string } = {};
-  if (!to) out.to = 'Pick a lead type to move to';
-  else if (to === from) out.to = 'Pick a different type';
-  if (reason.trim().length > MAX_REASON) out.reason = `Keep the reason under ${MAX_REASON} characters`;
-  return out;
-}
 
 /** "Tick the leads to move", "N selected", or "At most 100 at a time". */
 export function pickLine(count: number): { text: string; tooMany: boolean } {
@@ -76,12 +66,10 @@ export function MoveLeadsPage({ title }: Readonly<{ title: string }>) {
   const org = usePortal().org.slug;
   const types = useLeadTypes();
   const offered = useOfferedLeadTypes();
-  const [from, setFrom] = useState(types[0]?.value ?? '');
-  const [to, setTo] = useState('');
-  const [reason, setReason] = useState('');
-  const [touched, setTouched] = useState(false);
   const [picked, setPicked] = useState<MoveRow[]>([]);
-  const [confirming, setConfirming] = useState(false);
+  const [confirming, setConfirming] = useState<{ from: string; to: string; reason: string } | null>(null);
+  const form = useSchemaForm(moveSchema, { defaultValues: { from: types[0]?.value ?? '', to: '', reason: '' }, onSubmit: setConfirming });
+  const { from, to } = form.watch();
   const [result, setResult] = useState<MoveResult | null>(null);
   const [round, setRound] = useState(0);
   const formRef = useRef<HTMLDivElement | null>(null);
@@ -92,9 +80,7 @@ export function MoveLeadsPage({ title }: Readonly<{ title: string }>) {
     { target: tableRef, title: 'Pick the leads', body: `Search, sort and tick up to ${MAX_MOVE} leads, then press Move.` },
   ], []);
 
-  const problems = moveProblems(from, to, reason);
   const line = pickLine(picked.length);
-  const canMove = picked.length > 0 && !line.tooMany && !problems.to && !problems.reason;
   const href = useCallback((url: string) => `${sectionPath(org, 'leads')}${url.replace(/^\/leads/, '')}`, [org]);
 
   const fetchRows = useCallback<FetchRows<MoveRow>>((q, signal) => listMovable(org, queryString(q, { from }), signal), [org, from]);
@@ -110,8 +96,7 @@ export function MoveLeadsPage({ title }: Readonly<{ title: string }>) {
   ], []);
 
   const changeFrom = (value: string) => {
-    setFrom(value);
-    if (to === value) setTo('');
+    if (to === value) form.setValue('to', '');
     setPicked([]);
   };
 
@@ -119,27 +104,19 @@ export function MoveLeadsPage({ title }: Readonly<{ title: string }>) {
     <Stack spacing={2}>
       <SectionHeader title={title} description="Move leads that were added as the wrong type." actions={<ReplaceChoice />} />
       <Intro onTour={tour.start} />
-      <Stack ref={formRef} direction={{ xs: 'column', md: 'row' }} spacing={1.5} sx={{ alignItems: { md: 'flex-start' } }}>
-        <TextField select size="small" label="From" value={from} onChange={(e) => changeFrom(e.target.value)} sx={{ minWidth: 180 }}>
-          {types.map((t) => <MenuItem key={t.value} value={t.value}>{t.label}</MenuItem>)}
-        </TextField>
-        <TextField
-          select size="small" label="To" value={to} onChange={(e) => { setTo(e.target.value); setTouched(true); }} sx={{ minWidth: 180 }}
-          error={touched && Boolean(problems.to)} helperText={touched ? problems.to ?? ' ' : ' '}
-        >
-          {offered.map((t) => <MenuItem key={t.value} value={t.value} disabled={t.value === from}>{t.label}</MenuItem>)}
-        </TextField>
-        <TextField
-          size="small" label="Reason (optional)" value={reason} onChange={(e) => setReason(e.target.value)} sx={{ flex: 1 }}
-          error={Boolean(problems.reason)} helperText={problems.reason ?? 'Kept in each lead\'s notes.'}
-        />
-        <Stack spacing={0.5}>
-          <Button variant="contained" disabled={!canMove} onClick={() => { setTouched(true); setConfirming(true); }}>
-            {`Move ${leadCount(picked.length)}`}
-          </Button>
-          <Typography variant="caption" role="status" color={line.tooMany ? 'error' : 'text.secondary'}>{line.text}</Typography>
-        </Stack>
-      </Stack>
+      <Box ref={formRef}>
+        <Form form={form}>
+          <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} sx={{ alignItems: { md: 'flex-start' } }}>
+            <FormSelect name="from" size="small" label="From" options={types} onChange={changeFrom} sx={{ width: { md: 180 }, flexShrink: 0 }} />
+            <FormSelect name="to" size="small" label="To" hint=" " options={offered.map((o) => ({ ...o, disabled: o.value === from }))} sx={{ width: { md: 180 }, flexShrink: 0 }} />
+            <FormText name="reason" size="small" label="Reason (optional)" hint="Kept in each lead's notes." />
+            <Stack spacing={0.5} sx={{ flexShrink: 0 }}>
+              <FormSubmit disabled={picked.length === 0 || line.tooMany}>{`Move ${leadCount(picked.length)}`}</FormSubmit>
+              <Typography variant="caption" role="status" color={line.tooMany ? 'error' : 'text.secondary'}>{line.text}</Typography>
+            </Stack>
+          </Stack>
+        </Form>
+      </Box>
       {result && (
         <Alert severity={result.failed > 0 ? 'warning' : 'success'} onClose={() => setResult(null)} aria-label="How the move went">
           <AlertTitle>How the move went</AlertTitle>
@@ -183,18 +160,18 @@ export function MoveLeadsPage({ title }: Readonly<{ title: string }>) {
       </Box>
       {confirming && (
         <FormDialog
-          title={`Move ${leadCount(picked.length)} from ${labelOf(types, from)} to ${labelOf(types, to)}?`}
+          title={`Move ${leadCount(picked.length)} from ${labelOf(types, confirming.from)} to ${labelOf(types, confirming.to)}?`}
           description="Values the new type has no field for are kept in each lead's notes. The leads keep their history and are scored again under the new type."
           submitLabel="Move"
           busyLabel="Moving…"
-          onClose={() => setConfirming(false)}
+          onClose={() => setConfirming(null)}
           onSubmit={async () => {
-            const answer = await moveLeads(org, { from, to, leadIds: picked.map((r) => r.id), reason: reason.trim() });
+            const answer = await moveLeads(org, { ...confirming, leadIds: picked.map((r) => r.id) });
             setResult(answer);
             notify(`${answer.moved} moved, ${answer.skipped} skipped, ${answer.failed} failed.`, answer.failed > 0 ? 'warning' : 'success');
             setPicked([]);
             setRound((n) => n + 1);
-            setConfirming(false);
+            setConfirming(null);
           }}
         >
           <Typography variant="body2">{`Moving: ${picked.slice(0, 5).map((r) => r.name).join(', ')}${picked.length > 5 ? ` and ${picked.length - 5} more` : ''}.`}</Typography>

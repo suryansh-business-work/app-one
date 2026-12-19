@@ -3,31 +3,22 @@
  * for their lead type.
  */
 import {
-  DataTable, formatDateTime, notifyError, notifySuccess, StatusChip, useChoices, useConfirm, usePortal, type DataColumn, type TableQuery,
+  type DataColumn, DataTable, formatDateTime, FormDialog, FormSelect, FormSwitch, FormText, notifyError, notifySuccess, StatusChip, type TableQuery, useChoices, useConfirm,
+  usePortal, useSchemaForm,
 } from '@dashapp/platform-ui';
 import AddIcon from '@mui/icons-material/Add';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlineOutlined';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import SmartToyOutlinedIcon from '@mui/icons-material/SmartToyOutlined';
-import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import Dialog from '@mui/material/Dialog';
-import DialogContent from '@mui/material/DialogContent';
-import DialogTitle from '@mui/material/DialogTitle';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import IconButton from '@mui/material/IconButton';
-import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
-import TextField from '@mui/material/TextField';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
-import { useCallback, useMemo, useRef, useState, type FormEvent } from 'react';
-import {
-  callPromptDefaults, callPromptErrors, createCallPrompt, deleteCallPrompt, listCallPrompts, PROMPTS_MODULE, updateCallPrompt, type CallPrompt,
-  type CallPromptValues,
-} from './api.ts';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { callPromptSchema } from '../schemas.ts';
+import { createCallPrompt, deleteCallPrompt, listCallPrompts, PROMPTS_MODULE, updateCallPrompt, type CallPrompt } from './api.ts';
 
 const ADD = 'Add Static Content';
 
@@ -118,88 +109,34 @@ export function CallPrompts(_props: Readonly<{ title: string }>) {
   );
 }
 
-type Field = keyof CallPromptValues;
-
-/** Create or edit one prompt. Save stays off until the form is valid; a server error shows in the dialog. */
+/** Create or edit one prompt. */
 export function CallPromptDialog({ prompt, onClose, onSaved }: Readonly<{ prompt: CallPrompt | null; onClose: () => void; onSaved: () => void }>) {
   const { org } = usePortal();
   const languages = useChoices(PROMPTS_MODULE, 'language');
   const audiences = useChoices(PROMPTS_MODULE, 'audience');
-  const [values, setValues] = useState<CallPromptValues>(() => (prompt
-    ? { name: prompt.name, description: prompt.description, language: prompt.language, audience: prompt.audience, script: prompt.script, active: prompt.active }
-    : { ...callPromptDefaults, language: languages.initial(callPromptDefaults.language), audience: audiences.initial(callPromptDefaults.audience) }));
-  const [touched, setTouched] = useState<Partial<Record<Field, boolean>>>({});
-  const [serverFields, setServerFields] = useState<Partial<Record<string, string>>>({});
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const errors = callPromptErrors(values);
-  const valid = Object.keys(errors).length === 0;
-
-  const set = <K extends Field>(key: K, value: CallPromptValues[K]) => {
-    setValues((v) => ({ ...v, [key]: value }));
-    setTouched((t) => ({ ...t, [key]: true }));
-    setServerFields((f) => ({ ...f, [key]: undefined }));
-  };
-  const problem = (key: Field) => serverFields[key] ?? (touched[key] ? errors[key] : undefined);
-
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!valid) return;
-    setBusy(true);
-    setError(null);
-    try {
+  const form = useSchemaForm(callPromptSchema, {
+    defaultValues: {
+      name: prompt?.name ?? '',
+      description: prompt?.description ?? '',
+      language: prompt?.language ?? languages.initial('auto'),
+      audience: prompt?.audience ?? audiences.initial('any'),
+      script: prompt?.script ?? '',
+      active: prompt?.active ?? true,
+    },
+    onSubmit: async (values) => {
       if (prompt) await updateCallPrompt(org.slug, prompt, values);
       else await createCallPrompt(org.slug, values);
       onSaved();
-    } catch (err) {
-      setServerFields((err as { fields?: Record<string, string> }).fields ?? {});
-      setError(err instanceof Error ? err.message : 'Saving failed');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const hint = (key: Field, text: string) => problem(key) ?? text;
-
+    },
+  });
   return (
-    <Dialog open onClose={busy ? undefined : onClose} maxWidth="sm" fullWidth aria-labelledby="call-prompt-title">
-      <DialogTitle id="call-prompt-title">{prompt ? 'Edit Static Content' : ADD}</DialogTitle>
-      <DialogContent>
-        {error && <Alert severity="error" sx={{ mb: 1.5 }}>{error}</Alert>}
-        <form onSubmit={submit} noValidate data-testid="call-prompt-form">
-          <Stack spacing={2} sx={{ mt: 0.5 }}>
-            <TextField
-              size="small" label="Name" required fullWidth autoFocus value={values.name} onChange={(e) => set('name', e.target.value)}
-              error={Boolean(problem('name'))} helperText={hint('name', 'A short label, e.g. "Venue onboarding pitch"')}
-            />
-            <TextField
-              size="small" label="Description" fullWidth value={values.description} onChange={(e) => set('description', e.target.value)}
-              error={Boolean(problem('description'))} helperText={hint('description', 'Optional — what this prompt is for')}
-            />
-            <TextField
-              select size="small" label="Language" fullWidth value={values.language} onChange={(e) => set('language', e.target.value)}
-              error={Boolean(problem('language'))} helperText={hint('language', 'Language the AI agent speaks')}
-            >
-              {languages.offered(prompt?.language).map((l) => <MenuItem key={l.value} value={l.value}>{l.label}</MenuItem>)}
-            </TextField>
-            <TextField
-              select size="small" label="For" fullWidth value={values.audience} onChange={(e) => set('audience', e.target.value)}
-              helperText="The lead type whose lead page shows it"
-            >
-              {audiences.offered(prompt?.audience).map((a) => <MenuItem key={a.value} value={a.value}>{a.label}</MenuItem>)}
-            </TextField>
-            <TextField
-              label="Static content" required fullWidth multiline minRows={6} value={values.script} onChange={(e) => set('script', e.target.value)}
-              error={Boolean(problem('script'))} helperText={hint('script', 'The context/script the AI agent uses on the call')}
-            />
-            <FormControlLabel control={<Switch checked={values.active} onChange={(e) => set('active', e.target.checked)} />} label="Active" />
-            <Stack direction="row" spacing={1} sx={{ justifyContent: 'flex-end' }}>
-              <Button onClick={onClose} disabled={busy}>Cancel</Button>
-              <Button type="submit" variant="contained" loading={busy} disabled={!valid}>{busy ? 'Saving…' : prompt ? 'Save changes' : 'Add'}</Button>
-            </Stack>
-          </Stack>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <FormDialog title={prompt ? 'Edit Static Content' : ADD} submitLabel={prompt ? 'Save changes' : 'Add'} form={form} onClose={onClose}>
+      <FormText name="name" label="Name" required autoFocus hint={'A short label, e.g. "Venue onboarding pitch"'} />
+      <FormText name="description" label="Description" hint="Optional — what this prompt is for" />
+      <FormSelect name="language" label="Language" hint="Language the AI agent speaks" options={languages.offered(prompt?.language)} />
+      <FormSelect name="audience" label="For" hint="The lead type whose lead page shows it" options={audiences.offered(prompt?.audience)} />
+      <FormText name="script" label="Static content" required multiline minRows={6} hint="The context/script the AI agent uses on the call" />
+      <FormSwitch name="active" label="Active" />
+    </FormDialog>
   );
 }

@@ -4,7 +4,7 @@
  * minimum score) and the bands. Read-only unless a draft is being edited. Issues from the rules show next to the
  * fields they concern.
  */
-import { StatusChip } from '@dashapp/platform-ui';
+import { FormNumber, FormSelect, FormSwitch, FormText, StatusChip, useFormScope } from '@dashapp/platform-ui';
 import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlineOutlined';
@@ -14,15 +14,16 @@ import Button from '@mui/material/Button';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import IconButton from '@mui/material/IconButton';
 import LinearProgress from '@mui/material/LinearProgress';
-import MenuItem from '@mui/material/MenuItem';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import Switch from '@mui/material/Switch';
-import TextField from '@mui/material/TextField';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
-import type { Band, Criterion, Issue, QualityConfig, SubCriterion } from '../api.ts';
+import { useEffect } from 'react';
+import type { Criterion, Issue, QualityConfig, SubCriterion } from '../api.ts';
 import { bandTone } from '../common.tsx';
+import { moved } from '../CustomFields.tsx';
+import { modelSchema } from '../schemas.ts';
 import type { Limits } from './api.ts';
 import { AUTO_CHECK_LABELS, THRESHOLD_LABELS } from './labels.ts';
 
@@ -32,18 +33,17 @@ export const newCriterion = (): Criterion => ({ key: '', name: '', weightage: 0,
 export const newSub = (): SubCriterion => ({ key: '', name: '', points: 0, mandatory: false, autoCheck: 'none', threshold: null, guidance: '' });
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
+const TONES = [{ value: 'success', label: 'Success' }, { value: 'warning', label: 'Warning' }, { value: 'error', label: 'Error' }];
+
+/** What the fields hold as a model; a number that is missing stays missing. */
+export function readModel(typed: object): QualityConfig {
+  const { changeNote: _note, ...config } = modelSchema.cast(typed, { assert: false, stripUnknown: true });
+  return config as QualityConfig;
+}
+
 /** The enabled criteria's weightage (NaN when a value is not a number). */
 export const weightTotal = (c: QualityConfig): number => round2(c.criteria.filter((x) => x.enabled).reduce((t, x) => t + x.weightage, 0));
 export const subTotal = (c: Criterion): number => round2(c.subCriteria.reduce((t, s) => t + s.points, 0));
-
-/** Moves item `i` of a list by `by` (-1 up, +1 down); the same list when it cannot move. */
-export function move<T>(list: readonly T[], i: number, by: -1 | 1): T[] {
-  const j = i + by;
-  if (j < 0 || j >= list.length) return [...list];
-  const out = [...list];
-  [out[i], out[j]] = [out[j]!, out[i]!];
-  return out;
-}
 
 /** How the total stands against 100: an alert severity and its words. */
 export function totalState(total: number): { severity: 'error' | 'warning' | 'success' | 'info'; text: string } {
@@ -61,64 +61,32 @@ export function subState(c: Criterion): { severity: 'error' | 'warning' | 'succe
   return { severity: 'success', text: 'Sub-criteria points add up to the weightage.' };
 }
 
-const toNumber = (s: string): number => (s.trim() === '' ? Number.NaN : Number(s));
+type Checks = { autoChecks: string[]; thresholdChecks: string[] };
+type Props = Readonly<Checks & { readOnly: boolean; issues: Issue[]; limits?: Limits }>;
 
-type Props = Readonly<{
-  config: QualityConfig;
-  onChange: (next: QualityConfig) => void;
-  readOnly: boolean;
-  issues: Issue[];
-  autoChecks: string[];
-  thresholdChecks: string[];
-  limits?: Limits;
-}>;
-
-function RowControls({ label, index, count, readOnly, onMove, onDelete }: Readonly<{ label: string; index: number; count: number; readOnly: boolean; onMove: (by: -1 | 1) => void; onDelete: () => void }>) {
+function RowControls({ label, index, count, readOnly, onMove, onDelete }: Readonly<{ label: string; index: number; count: number; readOnly: boolean; onMove: (to: number) => void; onDelete: () => void }>) {
   if (readOnly) return null;
   return (
     <Stack direction="row">
-      <Tooltip title="Move up"><span><IconButton size="small" aria-label={`Move ${label} up`} disabled={index === 0} onClick={() => onMove(-1)}><ArrowUpwardIcon fontSize="small" /></IconButton></span></Tooltip>
-      <Tooltip title="Move down"><span><IconButton size="small" aria-label={`Move ${label} down`} disabled={index === count - 1} onClick={() => onMove(1)}><ArrowDownwardIcon fontSize="small" /></IconButton></span></Tooltip>
+      <Tooltip title="Move up"><span><IconButton size="small" aria-label={`Move ${label} up`} disabled={index === 0} onClick={() => onMove(index - 1)}><ArrowUpwardIcon fontSize="small" /></IconButton></span></Tooltip>
+      <Tooltip title="Move down"><span><IconButton size="small" aria-label={`Move ${label} down`} disabled={index === count - 1} onClick={() => onMove(index + 1)}><ArrowDownwardIcon fontSize="small" /></IconButton></span></Tooltip>
       <Tooltip title="Delete"><IconButton size="small" aria-label={`Delete ${label}`} onClick={onDelete}><DeleteOutlineIcon fontSize="small" /></IconButton></Tooltip>
     </Stack>
   );
 }
 
-function CheckFields({ autoCheck, threshold, readOnly, autoChecks, thresholdChecks, path, issueAt, onChange }: Readonly<{
-  autoCheck: string;
-  threshold: number | null;
-  readOnly: boolean;
-  autoChecks: string[];
-  thresholdChecks: string[];
-  path: string;
-  issueAt: (p: string) => string | undefined;
-  onChange: (patch: { autoCheck?: string; threshold?: number | null }) => void;
-}>) {
-  const needs = thresholdChecks.includes(autoCheck);
+function CheckFields({ at, readOnly, autoChecks, thresholdChecks }: Readonly<Checks & { at: string; readOnly: boolean }>) {
+  const { watch, setValue } = useFormScope();
+  const [autoCheck, threshold] = watch([`${at}.autoCheck`, `${at}.threshold`]) as [string, string | number | null];
   return (
     <>
-      <TextField
-        select
-        size="small"
-        label="Automatic check"
-        value={autoCheck}
-        disabled={readOnly}
-        onChange={(e) => onChange({ autoCheck: e.target.value, threshold: thresholdChecks.includes(e.target.value) ? threshold ?? 1 : null })}
-        error={Boolean(issueAt(`${path}.autoCheck`))}
-        helperText={issueAt(`${path}.autoCheck`)}
-      >
-        {autoChecks.map((k) => <MenuItem key={k} value={k}>{AUTO_CHECK_LABELS[k] ?? k}</MenuItem>)}
-      </TextField>
-      {needs && (
-        <TextField
-          size="small"
-          type="number"
-          label={THRESHOLD_LABELS[autoCheck] ?? 'Threshold'}
-          value={threshold ?? ''}
-          disabled={readOnly}
-          onChange={(e) => onChange({ threshold: e.target.value === '' ? null : Number(e.target.value) })}
-          error={Boolean(issueAt(`${path}.threshold`))}
-          helperText={issueAt(`${path}.threshold`) ?? 'A whole number from 1 to 10,000,000.'}
+      <FormSelect
+        name={`${at}.autoCheck`} label="Automatic check" disabled={readOnly} options={autoChecks.map((k) => ({ value: k, label: AUTO_CHECK_LABELS[k] ?? k }))}
+        onChange={(next) => setValue(`${at}.threshold`, thresholdChecks.includes(next) ? threshold || 1 : null)}
+      />
+      {thresholdChecks.includes(autoCheck) && (
+        <FormNumber
+          name={`${at}.threshold`} label={THRESHOLD_LABELS[autoCheck] ?? 'Threshold'} disabled={readOnly} hint="A whole number from 1 to 10,000,000."
           slotProps={{ htmlInput: { min: 1, max: 10_000_000, step: 1 } }}
         />
       )}
@@ -126,15 +94,24 @@ function CheckFields({ autoCheck, threshold, readOnly, autoChecks, thresholdChec
   );
 }
 
-export function ConfigForm({ config, onChange, readOnly, issues, autoChecks, thresholdChecks, limits = DEFAULT_LIMITS }: Props) {
+/** The fields of the model, inside a form of `modelSchema`. `issues` are the broken rules the server found. */
+export function ConfigForm({ readOnly, issues, autoChecks, thresholdChecks, limits = DEFAULT_LIMITS }: Props) {
+  const { watch, setValue, setError, clearErrors, getValues, errors } = useFormScope();
+  const config = readModel(watch());
+  const checks = { autoChecks, thresholdChecks, readOnly };
   const issueAt = (path: string) => issues.find((x) => x.path === path)?.message;
   const total = weightTotal(config);
   const state = totalState(total);
-  const setCriterion = (i: number, patch: Partial<Criterion>) => onChange({ ...config, criteria: config.criteria.map((c, j) => (j === i ? { ...c, ...patch } : c)) });
-  const setSub = (i: number, k: number, patch: Partial<SubCriterion>) =>
-    setCriterion(i, { subCriteria: config.criteria[i]!.subCriteria.map((s, j) => (j === k ? { ...s, ...patch } : s)) });
-  const setBand = (i: number, patch: Partial<Band>) => onChange({ ...config, bands: config.bands.map((b, j) => (j === i ? { ...b, ...patch } : b)) });
+  const put = (path: string, list: readonly unknown[]) => setValue(path, list, { shouldDirty: true });
+  const without = <T,>(list: readonly T[], at: number) => list.filter((_, j) => j !== at);
   const gatesOnly = config.minQualificationScore === null;
+
+  useEffect(() => clearErrors(), [issues, clearErrors]);
+  // The form drops a message when its field is left or changed; the server's stay until it answers again. One at a
+  // list would hide the ones at its rows: it shows beside the list.
+  useEffect(() => {
+    for (const { path, message } of issues) if (!errors[path] && !Array.isArray(getValues(path))) setError(path, { message });
+  });
 
   return (
     <Stack spacing={2}>
@@ -143,7 +120,7 @@ export function ConfigForm({ config, onChange, readOnly, issues, autoChecks, thr
           aria-label="Weightage total"
           variant="determinate"
           value={Number.isFinite(total) ? Math.min(100, Math.max(0, total)) : 0}
-          color={state.severity === 'success' ? 'success' : state.severity === 'error' ? 'error' : state.severity === 'warning' ? 'warning' : 'info'}
+          color={state.severity}
           sx={{ height: 8, borderRadius: 4, mb: 1 }}
         />
         <Alert severity={state.severity}>{state.text}</Alert>
@@ -162,39 +139,24 @@ export function ConfigForm({ config, onChange, readOnly, issues, autoChecks, thr
                 {!c.enabled && <StatusChip label="Off" />}
                 {c.mandatory && <StatusChip label="Required" tone="info" />}
                 <RowControls
-                  label={label}
-                  index={i}
-                  count={config.criteria.length}
-                  readOnly={readOnly}
-                  onMove={(by) => onChange({ ...config, criteria: move(config.criteria, i, by) })}
-                  onDelete={() => onChange({ ...config, criteria: config.criteria.filter((_, j) => j !== i) })}
+                  label={label} index={i} count={config.criteria.length} readOnly={readOnly}
+                  onMove={(to) => put('criteria', moved(config.criteria, i, to))} onDelete={() => put('criteria', without(config.criteria, i))}
                 />
               </Stack>
               <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '2fr 1fr' }, gap: 1.5 }}>
-                <TextField size="small" label="Name" required value={c.name} disabled={readOnly} onChange={(e) => setCriterion(i, { name: e.target.value })}
-                  error={Boolean(issueAt(`${path}.name`))} helperText={issueAt(`${path}.name`)} slotProps={{ htmlInput: { maxLength: limits.name } }} />
-                <TextField size="small" type="number" label="Weightage (%)" value={Number.isNaN(c.weightage) ? '' : c.weightage} disabled={readOnly}
-                  onChange={(e) => setCriterion(i, { weightage: toNumber(e.target.value) })}
-                  error={Boolean(issueAt(`${path}.weightage`))} helperText={issueAt(`${path}.weightage`)} slotProps={{ htmlInput: { min: 0, max: 100, step: 0.01 } }} />
+                <FormText name={`${path}.name`} label="Name" required disabled={readOnly} slotProps={{ htmlInput: { maxLength: limits.name } }} />
+                <FormNumber name={`${path}.weightage`} label="Weightage (%)" disabled={readOnly} slotProps={{ htmlInput: { min: 0, max: 100, step: 0.01 } }} />
               </Box>
               <Stack direction={{ xs: 'column', sm: 'row' }} sx={{ gap: 2 }}>
-                <Box>
-                  <FormControlLabel label="Enabled" control={<Switch checked={c.enabled} disabled={readOnly} onChange={(e) => setCriterion(i, { enabled: e.target.checked })} />} />
-                  <Typography variant="caption" color="text.secondary" component="div">Off: the criterion is kept but not scored.</Typography>
-                </Box>
-                <Box>
-                  <FormControlLabel label="Mandatory (a gate)" control={<Switch checked={c.mandatory} disabled={readOnly} onChange={(e) => setCriterion(i, { mandatory: e.target.checked })} />} />
-                  <Typography variant="caption" color="text.secondary" component="div">A lead qualifies only when one of its items is verified.</Typography>
-                </Box>
+                <FormSwitch name={`${path}.enabled`} label="Enabled" disabled={readOnly} hint="Off: the criterion is kept but not scored." />
+                <FormSwitch name={`${path}.mandatory`} label="Mandatory (a gate)" disabled={readOnly} hint="A lead qualifies only when one of its items is verified." />
               </Stack>
               {showCheck && (
                 <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '2fr 1fr' }, gap: 1.5 }}>
-                  <CheckFields autoCheck={c.autoCheck} threshold={c.threshold} readOnly={readOnly} autoChecks={autoChecks} thresholdChecks={thresholdChecks} path={path} issueAt={issueAt}
-                    onChange={(p) => setCriterion(i, p)} />
+                  <CheckFields at={path} {...checks} />
                 </Box>
               )}
-              <TextField size="small" label="Guidance" multiline minRows={1} value={c.guidance} disabled={readOnly} onChange={(e) => setCriterion(i, { guidance: e.target.value })}
-                error={Boolean(issueAt(`${path}.guidance`))} helperText={issueAt(`${path}.guidance`) ?? 'What to check and how to decide.'} slotProps={{ htmlInput: { maxLength: limits.guidance } }} />
+              <FormText name={`${path}.guidance`} label="Guidance" multiline minRows={1} disabled={readOnly} hint="What to check and how to decide." slotProps={{ htmlInput: { maxLength: limits.guidance } }} />
 
               {c.subCriteria.map((s, k) => {
                 const sp = `${path}.subCriteria.${k}`;
@@ -203,21 +165,18 @@ export function ConfigForm({ config, onChange, readOnly, issues, autoChecks, thr
                   <Box key={`${s.key}-${k}`} sx={{ pl: 2, borderLeft: 2, borderColor: 'divider' }} aria-label={`Sub-criterion ${sl}`}>
                     <Stack spacing={1}>
                       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '2fr 1fr auto' }, gap: 1, alignItems: 'start' }}>
-                        <TextField size="small" label="Sub-criterion" required value={s.name} disabled={readOnly} onChange={(e) => setSub(i, k, { name: e.target.value })}
-                          error={Boolean(issueAt(`${sp}.name`))} helperText={issueAt(`${sp}.name`)} slotProps={{ htmlInput: { maxLength: limits.name } }} />
-                        <TextField size="small" type="number" label="Points" value={Number.isNaN(s.points) ? '' : s.points} disabled={readOnly} onChange={(e) => setSub(i, k, { points: toNumber(e.target.value) })}
-                          error={Boolean(issueAt(`${sp}.points`))} helperText={issueAt(`${sp}.points`)} slotProps={{ htmlInput: { min: 0, max: 100, step: 0.01 } }} />
-                        <RowControls label={sl} index={k} count={c.subCriteria.length} readOnly={readOnly}
-                          onMove={(by) => setCriterion(i, { subCriteria: move(c.subCriteria, k, by) })}
-                          onDelete={() => setCriterion(i, { subCriteria: c.subCriteria.filter((_, j) => j !== k) })} />
+                        <FormText name={`${sp}.name`} label="Sub-criterion" required disabled={readOnly} slotProps={{ htmlInput: { maxLength: limits.name } }} />
+                        <FormNumber name={`${sp}.points`} label="Points" disabled={readOnly} slotProps={{ htmlInput: { min: 0, max: 100, step: 0.01 } }} />
+                        <RowControls
+                          label={sl} index={k} count={c.subCriteria.length} readOnly={readOnly}
+                          onMove={(to) => put(`${path}.subCriteria`, moved(c.subCriteria, k, to))} onDelete={() => put(`${path}.subCriteria`, without(c.subCriteria, k))}
+                        />
                       </Box>
                       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 2fr 1fr' }, gap: 1, alignItems: 'start' }}>
-                        <FormControlLabel label="Mandatory" control={<Switch checked={s.mandatory} disabled={readOnly} onChange={(e) => setSub(i, k, { mandatory: e.target.checked })} />} />
-                        <CheckFields autoCheck={s.autoCheck} threshold={s.threshold} readOnly={readOnly} autoChecks={autoChecks} thresholdChecks={thresholdChecks} path={sp} issueAt={issueAt}
-                          onChange={(p) => setSub(i, k, p)} />
+                        <FormSwitch name={`${sp}.mandatory`} label="Mandatory" disabled={readOnly} />
+                        <CheckFields at={sp} {...checks} />
                       </Box>
-                      <TextField size="small" label="Guidance" multiline value={s.guidance} disabled={readOnly} onChange={(e) => setSub(i, k, { guidance: e.target.value })}
-                        error={Boolean(issueAt(`${sp}.guidance`))} helperText={issueAt(`${sp}.guidance`)} slotProps={{ htmlInput: { maxLength: limits.guidance } }} />
+                      <FormText name={`${sp}.guidance`} label="Guidance" multiline disabled={readOnly} slotProps={{ htmlInput: { maxLength: limits.guidance } }} />
                     </Stack>
                   </Box>
                 );
@@ -226,7 +185,7 @@ export function ConfigForm({ config, onChange, readOnly, issues, autoChecks, thr
               {issueAt(`${path}.subCriteria`) && <Typography variant="caption" color="error">{issueAt(`${path}.subCriteria`)}</Typography>}
               {!readOnly && (
                 <Button size="small" color="inherit" sx={{ alignSelf: 'flex-start' }} disabled={c.subCriteria.length >= limits.subCriteria}
-                  onClick={() => setCriterion(i, { subCriteria: [...c.subCriteria, newSub()] })}>Add sub-criterion</Button>
+                  onClick={() => put(`${path}.subCriteria`, [...c.subCriteria, newSub()])}>Add sub-criterion</Button>
               )}
             </Stack>
           </Paper>
@@ -234,20 +193,16 @@ export function ConfigForm({ config, onChange, readOnly, issues, autoChecks, thr
       })}
       {!readOnly && (
         <Button color="inherit" variant="outlined" sx={{ alignSelf: 'flex-start' }} disabled={config.criteria.length >= limits.criteria}
-          onClick={() => onChange({ ...config, criteria: [...config.criteria, newCriterion()] })}>Add criterion</Button>
+          onClick={() => put('criteria', [...config.criteria, newCriterion()])}>Add criterion</Button>
       )}
 
       <Paper variant="outlined" sx={{ p: 1.5 }}>
         <Stack spacing={1.5}>
           <Typography variant="subtitle2">Qualification</Typography>
           <FormControlLabel label="Qualify on gates only" control={
-            <Switch checked={gatesOnly} disabled={readOnly} onChange={(e) => onChange({ ...config, minQualificationScore: e.target.checked ? null : 60 })} />
+            <Switch checked={gatesOnly} disabled={readOnly} onChange={(e) => setValue('minQualificationScore', e.target.checked ? null : 60, { shouldDirty: true })} />
           } />
-          {!gatesOnly && (
-            <TextField size="small" type="number" label="Minimum qualifying score" required value={Number.isNaN(config.minQualificationScore) ? '' : config.minQualificationScore ?? ''} disabled={readOnly}
-              onChange={(e) => onChange({ ...config, minQualificationScore: toNumber(e.target.value) })}
-              error={Boolean(issueAt('minQualificationScore'))} helperText={issueAt('minQualificationScore') ?? 'From 0 to 100, at most 2 decimals.'} sx={{ maxWidth: 280 }} />
-          )}
+          {!gatesOnly && <FormNumber name="minQualificationScore" label="Minimum qualifying score" required disabled={readOnly} hint="From 0 to 100, at most 2 decimals." sx={{ maxWidth: 280 }} />}
         </Stack>
       </Paper>
 
@@ -257,23 +212,16 @@ export function ConfigForm({ config, onChange, readOnly, issues, autoChecks, thr
           {config.bands.map((b, i) => (
             <Stack key={`${b.key}-${i}`} direction="row" sx={{ gap: 1, alignItems: 'flex-start', flexWrap: 'wrap' }} aria-label={`Band ${b.label || i + 1}`}>
               <Box sx={{ pt: 1 }}><StatusChip label={b.label || 'Band'} tone={bandTone(b.tone)} /></Box>
-              <TextField size="small" label="Label" value={b.label} disabled={readOnly} onChange={(e) => setBand(i, { label: e.target.value })}
-                error={Boolean(issueAt(`bands.${i}.label`))} helperText={issueAt(`bands.${i}.label`)} slotProps={{ htmlInput: { maxLength: limits.name } }} />
-              <TextField size="small" type="number" label="Minimum score" value={Number.isNaN(b.min) ? '' : b.min} disabled={readOnly} onChange={(e) => setBand(i, { min: toNumber(e.target.value) })}
-                error={Boolean(issueAt(`bands.${i}.min`))} helperText={issueAt(`bands.${i}.min`)} sx={{ width: 150 }} />
-              <TextField select size="small" label="Tone" value={b.tone} disabled={readOnly} onChange={(e) => setBand(i, { tone: e.target.value })} sx={{ width: 140 }}
-                error={Boolean(issueAt(`bands.${i}.tone`))} helperText={issueAt(`bands.${i}.tone`)}>
-                <MenuItem value="success">Success</MenuItem>
-                <MenuItem value="warning">Warning</MenuItem>
-                <MenuItem value="error">Error</MenuItem>
-              </TextField>
-              {!readOnly && <IconButton aria-label={`Delete band ${b.label || i + 1}`} onClick={() => onChange({ ...config, bands: config.bands.filter((_, j) => j !== i) })}><DeleteOutlineIcon fontSize="small" /></IconButton>}
+              <FormText name={`bands.${i}.label`} label="Label" fullWidth={false} disabled={readOnly} slotProps={{ htmlInput: { maxLength: limits.name } }} />
+              <FormNumber name={`bands.${i}.min`} label="Minimum score" disabled={readOnly} sx={{ width: 150 }} />
+              <FormSelect name={`bands.${i}.tone`} label="Tone" options={TONES} disabled={readOnly} sx={{ width: 140 }} />
+              {!readOnly && <IconButton aria-label={`Delete band ${b.label || i + 1}`} onClick={() => put('bands', without(config.bands, i))}><DeleteOutlineIcon fontSize="small" /></IconButton>}
             </Stack>
           ))}
           {issueAt('bands') && <Typography variant="caption" color="error">{issueAt('bands')}</Typography>}
           {!readOnly && (
             <Button size="small" color="inherit" sx={{ alignSelf: 'flex-start' }} disabled={config.bands.length >= limits.bands}
-              onClick={() => onChange({ ...config, bands: [...config.bands, { key: '', label: '', min: 0, tone: 'warning' }] })}>Add band</Button>
+              onClick={() => put('bands', [...config.bands, { key: '', label: '', min: 0, tone: 'warning' }])}>Add band</Button>
           )}
         </Stack>
       </Paper>

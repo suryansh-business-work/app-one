@@ -1,7 +1,7 @@
 /** One manual run: its cases to go through, who runs them, and the report. */
 import {
-  Card, DetailDrawer, DetailHero, DetailPage, Empty, FormDialog, formatDate, formatDateTime, KeyValues, notifySuccess, orgApi, request, StaffPicker, StatTile, useApi,
-  useChoices, useConfirm, usePortal,
+  Card, DetailDrawer, DetailHero, DetailPage, Empty, formatDate, formatDateTime, FormDialog, FormStaff, FormText, KeyValues, notifySuccess, orgApi, request, StatTile, useApi,
+  useChoices, useConfirm, usePortal, useSchemaForm,
 } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
@@ -9,12 +9,12 @@ import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
 import TableCell from '@mui/material/TableCell';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
 import { useState } from 'react';
 import { numberOf, percent, textOf, type CaseResult, type ManualRun, type Tally } from './api.ts';
 import { BugChip, Chip, Plain, Rows, SelectField, Severity, useAct, useLink, useUrl } from './common.tsx';
 import { Execute } from './Execute.tsx';
-import { NewRunDialog } from './NewRun.tsx';
+import { NewRunDialog, RunFields } from './NewRun.tsx';
+import { assignSchema, runSchema } from './schemas.ts';
 
 const STATUSES = [
   { value: 'untested', label: 'Not run yet' }, { value: 'in-progress', label: 'In progress' }, { value: 'failed', label: 'Failed' }, { value: 'blocked', label: 'Blocked' },
@@ -23,19 +23,20 @@ const STATUSES = [
 
 function AssignDialog({ id, results, onDone, onClose }: Readonly<{ id: string; results: readonly string[]; onDone: () => void; onClose: () => void }>) {
   const { org } = usePortal();
-  const [assignee, setAssignee] = useState('');
-  const [error, setError] = useState<string>();
+  const form = useSchemaForm(assignSchema, {
+    defaultValues: { assignee: '' },
+    onSubmit: async ({ assignee }) => {
+      await request(`${orgApi(org.slug)}/manual-runs/${id}/assign`, { method: 'POST', body: { results, assignee } });
+      notifySuccess('Cases assigned.');
+      onDone();
+    },
+  });
   return (
     <FormDialog
-      title="Assign cases" submitLabel="Assign" onClose={onClose} onFieldErrors={(fields) => setError(fields.assignee)}
+      form={form} title="Assign cases" submitLabel="Assign" onClose={onClose}
       description={results.length > 0 ? `${results.length} chosen.` : 'Every case nobody has run yet.'}
-      onSubmit={async () => {
-        await request(`${orgApi(org.slug)}/manual-runs/${id}/assign`, { method: 'POST', body: { results, assignee } });
-        notifySuccess('Cases assigned.');
-        onDone();
-      }}
     >
-      <StaffPicker label="Who runs them" value={assignee || null} onChange={(m) => setAssignee(m?.email ?? '')} error={Boolean(error)} helperText={error ?? 'Leave it empty to assign nobody.'} />
+      <FormStaff name="assignee" label="Who runs them" hint="Leave it empty to assign nobody." />
     </FormDialog>
   );
 }
@@ -44,27 +45,20 @@ function EditDialog({ data, onDone, onClose }: Readonly<{ data: ManualRun; onDon
   const { org } = usePortal();
   const environments = useChoices('manual-runs', 'environment');
   const { run } = data;
-  const [form, setForm] = useState({
-    name: textOf(run, 'name'), environment: textOf(run, 'environment'), build: textOf(run, 'build'), dueDate: textOf(run, 'dueDate'), notes: textOf(run, 'notes'),
+  const t = (key: string) => textOf(run, key);
+  const form = useSchemaForm(runSchema, {
+    defaultValues: { name: t('name'), environment: t('environment'), build: t('build'), dueDate: t('dueDate'), notes: t('notes') },
+    onSubmit: async (values) => {
+      await request(`${orgApi(org.slug)}/manual-runs/${run.id}`, { method: 'PUT', body: { ...values, version: run.version } });
+      notifySuccess('Run saved.');
+      onDone();
+    },
   });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const text = (key: keyof typeof form, label: string, more: object = {}) => (
-    <TextField size="small" label={label} value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} error={Boolean(errors[key])} helperText={errors[key]} {...more} />
-  );
   return (
-    <FormDialog
-      title="Edit run" onClose={onClose} onFieldErrors={setErrors}
-      onSubmit={async () => {
-        await request(`${orgApi(org.slug)}/manual-runs/${run.id}`, { method: 'PUT', body: { ...form, version: run.version } });
-        notifySuccess('Run saved.');
-        onDone();
-      }}
-    >
-      {text('name', 'Name')}
-      <SelectField label="Environment" all="Not said" options={environments.offered(form.environment)} value={form.environment} onChange={(environment) => setForm({ ...form, environment })} error={errors.environment} />
-      {text('build', 'Version tested (optional)')}
-      {text('dueDate', 'Due (optional)', { type: 'date', slotProps: { inputLabel: { shrink: true } } })}
-      {text('notes', 'Notes (optional)', { multiline: true, minRows: 2 })}
+    <FormDialog form={form} title="Edit run" onClose={onClose}>
+      <FormText name="name" label="Name" />
+      <RunFields environments={environments.offered(t('environment'))} />
+      <FormText name="notes" label="Notes (optional)" multiline minRows={2} />
     </FormDialog>
   );
 }

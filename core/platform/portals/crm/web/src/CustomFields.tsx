@@ -5,12 +5,12 @@
  * turns a field on or off at once; a switched-off field keeps its saved values but leaves the form. Below them,
  * where the form's built-in details show (`LeadForm`).
  */
-import { Card, check, FormDialog, notifyError, notifySuccess, ScrollBox, SectionHeader, useApi, useConfirm, usePortal } from '@dashapp/platform-ui';
+import {
+  ApiError, Card, FormCheckbox, FormDialog, FormField, FormSelect, FormText, notifyError, notifySuccess, ScrollBox, SectionHeader, useApi, useConfirm, usePortal, useSchemaForm,
+} from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
-import Checkbox from '@mui/material/Checkbox';
 import Chip from '@mui/material/Chip';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import FormHelperText from '@mui/material/FormHelperText';
 import IconButton from '@mui/material/IconButton';
 import MenuItem from '@mui/material/MenuItem';
@@ -223,47 +223,53 @@ function ListPicker({ value, onChange, error }: Readonly<{ value: string; onChan
 
 const shownOf = (f: CustomField): Shown => ({ every: f.leadTypes.length === 0, leadTypes: f.leadTypes });
 
+const KIND_OPTIONS = Object.entries(KINDS).map(([value, label]) => ({ value, label }));
+
 export function FieldDialog({ field, types, onClose, onSave }: Readonly<{ field: CustomField; types: readonly Option[]; onClose: () => void; onSave: (f: CustomField) => Promise<void> }>) {
-  const [draft, setDraft] = useState<CustomField>(field);
-  const [shown, setShown] = useState<Shown>(() => shownOf(field));
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const set = (patch: Partial<CustomField>) => setDraft((d) => ({ ...d, ...patch }));
+  const form = useSchemaForm(fieldSchema, {
+    defaultValues: { ...field, leadTypes: shownOf(field) },
+    onSubmit: async ({ leadTypes, ...f }) => {
+      const own = f.kind === 'select' && !f.optionList;
+      try {
+        await onSave({
+          ...f,
+          leadTypes: leadTypes.leadTypes,
+          optionList: f.kind === 'select' ? f.optionList : OWN,
+          options: own ? f.options.filter((o) => o.label.trim()).map((o) => ({ label: o.label.trim(), value: o.value.trim() || slug(o.label) })) : [],
+          multi: f.kind === 'select' && f.multi,
+        });
+      } catch (e) {
+        // The server checks the whole list: its errors start with the field's place in it.
+        if (e instanceof ApiError) throw new ApiError(e.status, e.message, Object.fromEntries(Object.entries(e.fields).map(([k, v]) => [k.replace(/^\d+\./, ''), v])));
+        throw e;
+      }
+    },
+  });
+  const [kind, multi, optionList] = form.watch(['kind', 'multi', 'optionList']);
   return (
-    <FormDialog
-      title={field.key ? `Edit ${field.label}` : 'Add field'}
-      onClose={onClose}
-      onFieldErrors={(fields) => setErrors(Object.fromEntries(Object.entries(fields).map(([k, v]) => [k.replace(/^\d+\./, ''), v])))}
-      onSubmit={async () => {
-        const listed = draft.kind === 'select' && draft.optionList !== OWN;
-        const next = { ...draft, label: draft.label.trim(), leadTypes: shown.leadTypes, optionList: listed ? draft.optionList : OWN, options: draft.kind === 'select' && !listed ? draft.options.filter((o) => o.label.trim()).map((o) => ({ label: o.label.trim(), value: o.value.trim() || slug(o.label) })) : [], multi: draft.kind === 'select' && draft.multi };
-        const c = check(fieldSchema, next);
-        const found: Record<string, string> = c.ok ? {} : { ...c.errors };
-        if (!shown.every && shown.leadTypes.length === 0) found.leadTypes = 'Pick at least one lead type, or switch the field off.';
-        if (Object.keys(found).length) return { fields: found };
-        setErrors({});
-        await onSave(next);
-      }}
-    >
-      <TextField size="small" label="Label" value={draft.label} onChange={(e) => set({ label: e.target.value })} error={Boolean(errors.label)} helperText={errors.label ?? (field.key ? `Key: ${field.key}` : 'The key is made from the label and never changes.')} />
-      <TextField select size="small" label="Kind" value={draft.kind} disabled={Boolean(field.key)} onChange={(e) => set({ kind: e.target.value as FieldKind })} helperText={field.key ? 'The kind cannot change once leads may hold values.' : undefined}>
-        {Object.entries(KINDS).map(([k, l]) => <MenuItem key={k} value={k}>{l}</MenuItem>)}
-      </TextField>
-      {draft.kind === 'select' && (
+    <FormDialog title={field.key ? `Edit ${field.label}` : 'Add field'} form={form} onClose={onClose}>
+      <FormText name="label" label="Label" hint={field.key ? `Key: ${field.key}` : 'The key is made from the label and never changes.'} />
+      <FormSelect name="kind" label="Kind" disabled={Boolean(field.key)} options={KIND_OPTIONS} hint={field.key ? 'The kind cannot change once leads may hold values.' : undefined} />
+      {kind === 'select' && (
         <>
-          <ToggleButtonGroup exclusive size="small" value={draft.multi ? 'multi' : 'single'} onChange={(_, v: string | null) => v && set({ multi: v === 'multi' })} aria-label="Choices">
-            <ToggleButton value="single">Single choice</ToggleButton>
-            <ToggleButton value="multi">Multiple choices</ToggleButton>
-          </ToggleButtonGroup>
-          <ListPicker value={draft.optionList} onChange={(optionList) => set({ optionList })} error={errors.optionList} />
-          {!draft.optionList && <OptionsEditor options={draft.options} onChange={(options) => set({ options })} error={errors.options} />}
+          <FormField<boolean> name="multi">
+            {({ value, onChange }) => (
+              <ToggleButtonGroup exclusive size="small" value={value ? 'multi' : 'single'} onChange={(_, v: string | null) => v && onChange(v === 'multi')} aria-label="Choices">
+                <ToggleButton value="single">Single choice</ToggleButton>
+                <ToggleButton value="multi">Multiple choices</ToggleButton>
+              </ToggleButtonGroup>
+            )}
+          </FormField>
+          <FormField<string> name="optionList">{({ value, onChange, error }) => <ListPicker value={value} onChange={onChange} error={error} />}</FormField>
+          {!optionList && <FormField<Option[]> name="options">{({ value, onChange, error }) => <OptionsEditor options={value} onChange={onChange} error={error} />}</FormField>}
         </>
       )}
-      <TypesPicker label="Shown for" value={shown} types={types} onChange={setShown} helperText={errors.leadTypes} />
-      <TextField size="small" label="Placeholder (optional)" value={draft.placeholder} onChange={(e) => set({ placeholder: e.target.value })} error={Boolean(errors.placeholder)} helperText={errors.placeholder} />
-      <TextField size="small" label="Default value (optional)" value={draft.defaultValue} onChange={(e) => set({ defaultValue: e.target.value })} helperText={draft.kind === 'select' && draft.multi ? 'Option values, separated by commas' : undefined} />
-      <TextField size="small" label="Hint (optional)" value={draft.hint} onChange={(e) => set({ hint: e.target.value })} error={Boolean(errors.hint)} helperText={errors.hint} />
-      <FormControlLabel label="Required" control={<Checkbox checked={draft.required} onChange={(e) => set({ required: e.target.checked })} />} />
-      <FormControlLabel label="Active" control={<Checkbox checked={draft.active} onChange={(e) => set({ active: e.target.checked })} />} />
+      <FormField<Shown> name="leadTypes">{({ value, onChange, error }) => <TypesPicker label="Shown for" value={value} types={types} onChange={onChange} error={error} />}</FormField>
+      <FormText name="placeholder" label="Placeholder (optional)" />
+      <FormText name="defaultValue" label="Default value (optional)" hint={kind === 'select' && multi ? 'Option values, separated by commas' : undefined} />
+      <FormText name="hint" label="Hint (optional)" />
+      <FormCheckbox name="required" label="Required" />
+      <FormCheckbox name="active" label="Active" />
     </FormDialog>
   );
 }

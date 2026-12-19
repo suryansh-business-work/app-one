@@ -7,27 +7,24 @@
  * Services Offered catalogue titles of the lead's type and category; the photo is cropped to a circle.
  */
 import {
-  ApiError, joinPhone, notifySuccess, PhoneInput, RepeatingRows, SectionedForm, splitPhone, StaffPicker, useApi, useDebounced, usePortal,
-  type FileValue, type FormSection, type SubmitIntent,
+  type FileValue, FormAutocomplete, FormCheckbox, FormDate, FormField, FormNumber, FormPhone, FormRows, type FormSection, FormSelect, FormTags, FormText, notifySuccess,
+  SectionedForm, StaffPicker, useApi, useDebounced, usePortal, useSchemaForm,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Autocomplete from '@mui/material/Autocomplete';
 import Box from '@mui/material/Box';
-import Checkbox from '@mui/material/Checkbox';
 import Chip from '@mui/material/Chip';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import Link from '@mui/material/Link';
-import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Loading, Problem } from '../common.tsx';
 import { CirclePhotoField } from '../shared/CirclePhoto.tsx';
 import { stagesFor, type GroupId } from '../api.ts';
-import { checkDuplicates, createLead, formPath, metaPath, serviceTitles, updateLead, type Contact, type DuplicateMatch, type FormMeta, type LeadValues, type Profile, type Service, type SocialLink } from './api.ts';
+import { checkDuplicates, createLead, formPath, metaPath, serviceTitles, updateLead, type Contact, type DuplicateMatch, type FormMeta, type Service, type SocialLink } from './api.ts';
 import { DynamicFieldsRenderer } from './DynamicFields.tsx';
-import { blankContact, carryOver, errorLabel, groupOn, leadErrors, newLead, OTHER_SERVICE, toPayload, valuesOf } from './model.ts';
+import { blankContact, carryOver, errorLabel, formOf, groupOn, leadSchema, newLead, OTHER_SERVICE, toPayload, valuesOf } from './model.ts';
 
 /** The Services Offered catalogue titles for a lead type and category. */
 export function useServiceTitles(leadType: string, category: string): { titles: string[]; loading: boolean } {
@@ -84,76 +81,19 @@ export function ServicesPicker({ leadType, category, value, onChange }: Readonly
 
 const isFile = (v: unknown): v is FileValue => typeof v === 'object' && v !== null && typeof (v as FileValue).id === 'string';
 
-/** One service row's title: the catalogue titles, "Other" and the current one. */
-function ServiceTitleSelect({ leadType, category, value, name, error, onChange }: Readonly<{ leadType: string; category: string; value: string; name: string; error?: string; onChange: (v: string) => void }>) {
-  const { titles } = useServiceTitles(leadType, category);
-  const options = [...new Set([...titles, OTHER_SERVICE, ...(value ? [value] : [])])];
-  return (
-    <TextField select size="small" label="Service" name={name} value={value} onChange={(e) => onChange(e.target.value)} error={Boolean(error)} helperText={error}>
-      {options.map((x) => <MenuItem key={x} value={x}>{x}</MenuItem>)}
-    </TextField>
-  );
-}
-
+const EACH = 'Press Enter after each one';
 const grid = { display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2 } as const;
-const numberOrNull = (s: string): number | null => (s.trim() === '' ? null : Number(s));
-
-/** A free-text list (niches, tags): type and press Enter. */
-function TagsInput({ label, value, onChange, name, error }: Readonly<{ label: string; value: string[]; onChange: (v: string[]) => void; name: string; error?: string }>) {
-  return (
-    <Autocomplete
-      multiple
-      freeSolo
-      options={[] as string[]}
-      value={value}
-      onChange={(_, v) => onChange(v.map((x) => String(x)))}
-      renderValue={(vals, getItemProps) => vals.map((v, i) => <Chip size="small" label={v} {...getItemProps({ index: i })} key={v} />)}
-      renderInput={(params) => <TextField {...params} size="small" label={label} name={name} error={Boolean(error)} helperText={error ?? 'Press Enter after each one'} />}
-    />
-  );
-}
 
 type Choices = ReadonlyArray<{ value: string; label: string }>;
-
+const words = (list: readonly string[]): Choices => list.map((value) => ({ value, label: value }));
 /** The choices to show: the ones offered, and what the lead already has. */
 const withCurrent = (options: Choices, current: readonly string[]): Choices =>
   [...options, ...current.filter((x) => x && !options.some((o) => o.value === x)).map((x) => ({ value: x, label: `${x} (no longer offered)` }))];
 
-function OnePick({ label, name, options, value, onChange }: Readonly<{ label: string; name: string; options: Choices; value: string; onChange: (v: string) => void }>) {
-  return (
-    <TextField select size="small" fullWidth label={label} name={name} value={value} onChange={(e) => onChange(e.target.value)}>
-      <MenuItem value="">None</MenuItem>
-      {withCurrent(options, [value]).map((x) => <MenuItem key={x.value} value={x.value}>{x.label}</MenuItem>)}
-    </TextField>
-  );
-}
-
-function MultiPick({ label, options, value, onChange }: Readonly<{ label: string; options: Choices; value: string[]; onChange: (v: string[]) => void }>) {
-  return (
-    <TextField select size="small" fullWidth label={label} value={value} onChange={(e) => onChange(e.target.value as unknown as string[])} slotProps={{ select: { multiple: true, renderValue: (picked) => (picked as string[]).join(', ') } }}>
-      {withCurrent(options, value).map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
-    </TextField>
-  );
-}
-
-/** A phone kept as "+91 98765 43210": the typed number stays as typed (spaces included) while the stored value follows. */
-export function StoredPhone({ label, name, value, onChange, error }: Readonly<{ label: string; name: string; value: string; onChange: (v: string) => void; error?: string }>) {
-  const [typed, setTyped] = useState(() => splitPhone(value));
-  const shown = joinPhone(typed.dial, typed.number) === value.trim() ? typed : splitPhone(value);
-  return (
-    <PhoneInput
-      label={label}
-      name={name}
-      dial={shown.dial}
-      value={shown.number}
-      onChange={(number, dial) => {
-        setTyped({ dial, number });
-        onChange(joinPhone(dial, number));
-      }}
-      error={Boolean(error)}
-      helperText={error}
-    />
-  );
+/** One service row's title: the catalogue titles, "Other" and the current one. */
+function ServiceTitleSelect({ name, leadType, category, value }: Readonly<{ name: string; leadType: string; category: string; value: string | undefined }>) {
+  const { titles } = useServiceTitles(leadType, category);
+  return <FormSelect name={name} label="Service" options={words([...new Set([...titles, OTHER_SERVICE, ...(value ? [value] : [])])])} />;
 }
 
 /** Leads that already hold one of these numbers, emails or the website (500 ms after typing stops). */
@@ -211,58 +151,37 @@ export function LeadEditor({ id, sectionPath, onCancel, onSaved, onCreated }: Le
 
 function EditorForm({ meta, id, sectionPath, onCancel, onSaved, onCreated }: LeadEditorProps & Readonly<{ meta: FormMeta }>) {
   const { org } = usePortal();
-  const [v, setV] = useState<LeadValues>(() => (meta.lead ? valuesOf(meta.lead) : newLead(meta)));
+  const saved = useMemo(() => (meta.lead ? valuesOf(meta.lead) : null), [meta.lead]);
   const [version, setVersion] = useState(meta.lead?.version);
   const [leadId, setLeadId] = useState(id);
-  const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
-  const saved = useMemo(() => (meta.lead ? valuesOf(meta.lead) : null), [meta.lead]);
-  const found = useMemo(() => ({ ...serverErrors, ...leadErrors(v, meta.fields, saved?.customValues) }), [v, meta.fields, saved, serverErrors]);
-  // An empty form does not open in red: a new lead shows what is missing once someone tries to save it.
-  const [tried, setTried] = useState(Boolean(id));
-  const errors: typeof found = tried ? found : {};
-  const set = (patch: Partial<LeadValues>) => {
-    setServerErrors({});
-    setV((old) => ({ ...old, ...patch }));
-  };
+  const schema = useMemo(() => leadSchema(meta.fields, saved?.customValues), [meta.fields, saved]);
+  const form = useSchemaForm(schema, {
+    defaultValues: formOf(saved ?? newLead(meta)),
+    onSubmit: async (values, intent) => {
+      const payload = toPayload(values);
+      const { lead } = leadId ? await updateLead(org.slug, leadId, payload, version) : await createLead(org.slug, payload);
+      notifySuccess(leadId ? 'Lead updated' : 'Lead created');
+      setLeadId(lead.id);
+      setVersion(lead.version);
+      if (intent === 'save') onSaved(lead.id);
+      else if (!leadId) onCreated?.(lead.id);
+    },
+  });
+  const { trigger } = form;
+  // A saved lead shows at once what is wrong; a new one opens without red.
+  useEffect(() => { if (id) void trigger(); }, [id, trigger]);
+  const v = form.watch();
   const stages = stagesFor(meta, v.leadType);
   /** Another lead type can have other stages: the lead keeps its stage, or gets the nearest one before it. */
   const setLeadType = (leadType: string) => {
     const next = stagesFor(meta, leadType);
-    const base = meta.lead ? valuesOf(meta.lead) : v;
+    const base = saved ?? v;
     const keeps = next.some((s) => s.key === v.pipelineStage && s.allowed);
-    set({ leadType, pipelineStage: keeps ? v.pipelineStage : carryOver(stagesFor(meta, base.leadType), next, base.pipelineStage) });
+    if (!keeps) form.setValue('pipelineStage', carryOver(stagesFor(meta, base.leadType), next, base.pipelineStage));
   };
-  const setProfile = (patch: Partial<Profile>) => set({ profile: { ...v.profile, ...patch } });
   const o = meta.options;
-  const text = (key: keyof LeadValues, label: string, extra: { required?: boolean; multiline?: boolean; helper?: string } = {}) => (
-    <TextField
-      size="small"
-      fullWidth
-      name={key}
-      id={key}
-      label={label}
-      required={extra.required}
-      multiline={extra.multiline}
-      minRows={extra.multiline ? 3 : undefined}
-      value={String(v[key])}
-      onChange={(e) => set({ [key]: e.target.value } as Partial<LeadValues>)}
-      error={Boolean(errors[key])}
-      helperText={errors[key] ?? extra.helper}
-    />
-  );
-  const select = (key: keyof LeadValues, label: string, options: Array<{ value: string; label: string; disabled?: boolean }>, extra: { required?: boolean; none?: boolean; onPick?: (value: string) => void } = {}) => (
-    <TextField select size="small" fullWidth name={key} id={key} label={label} required={extra.required} value={String(v[key])} onChange={(e) => (extra.onPick ? extra.onPick(e.target.value) : set({ [key]: e.target.value } as Partial<LeadValues>))} error={Boolean(errors[key])} helperText={errors[key]}>
-      {extra.none && <MenuItem value="">None</MenuItem>}
-      {options.map((x) => <MenuItem key={x.value} value={x.value} disabled={x.disabled}>{x.label}</MenuItem>)}
-    </TextField>
-  );
-  const pText = (key: 'handle' | 'rateCard' | 'communityLink', label: string, multiline = false) => (
-    <TextField size="small" fullWidth name={`profile.${key}`} id={`profile.${key}`} label={label} multiline={multiline} minRows={multiline ? 3 : undefined} value={v.profile[key]} onChange={(e) => setProfile({ [key]: e.target.value })} error={Boolean(errors[`profile.${key}`])} helperText={errors[`profile.${key}`]} />
-  );
-  const pNumber = (key: 'followers' | 'members' | 'engagementRate', label: string) => (
-    <TextField size="small" fullWidth type="number" name={`profile.${key}`} id={`profile.${key}`} label={label} value={v.profile[key] ?? ''} onChange={(e) => setProfile({ [key]: numberOrNull(e.target.value) })} error={Boolean(errors[`profile.${key}`])} helperText={errors[`profile.${key}`]} />
-  );
-  const categories = [...new Set([...(meta.categories ?? []), ...(v.category ? [v.category] : [])])];
+  const ownCategories = (meta.categories ?? []).length === 0;
+  const categories = words([...new Set([...(meta.categories ?? []), ...(v.category ? [v.category] : [])])]);
   /** A group shows for its lead types, and while the lead has (or was saved with) something in it. */
   const on = (group: GroupId) => groupOn(meta.groups, group, v) || (saved !== null && groupOn(meta.groups, group, { ...saved, leadType: v.leadType }));
   const areas = meta.areas?.[meta.cities.find((c) => c.toLowerCase() === v.city.trim().toLowerCase()) ?? ''] ?? [];
@@ -272,58 +191,37 @@ function EditorForm({ meta, id, sectionPath, onCancel, onSaved, onCreated }: Lea
       id: 'profile', title: 'Profile', fields: ['name', 'company', 'leadType', 'category', 'platform', 'profile.handle', 'profile.communityType', 'profile.communityLink', 'city', 'area', 'mapLink'],
       content: (
         <Box sx={grid}>
-          {text('name', 'Lead name', { required: true })}
-          {text('company', 'Company')}
-          {select('leadType', 'Lead type', o.leadTypes, { onPick: setLeadType })}
-          <Autocomplete
-            options={categories}
-            value={v.category || null}
-            freeSolo={(meta.categories ?? []).length === 0}
-            onChange={(_, category) => set({ category: category ?? '' })}
-            onInputChange={(_, typed, reason) => { if ((meta.categories ?? []).length === 0 && reason === 'input') set({ category: typed }); }}
-            renderInput={(p) => (
-              <TextField
-                {...p} size="small" required label="Category" name="category" id="category"
-                error={Boolean(errors.category)}
-                helperText={errors.category ?? (categories.length <= 1 ? 'Add your categories under Data › Option lists › Lead categories.' : undefined)}
-              />
-            )}
+          <FormText name="name" label="Lead name" required />
+          <FormText name="company" label="Company" />
+          <FormSelect name="leadType" label="Lead type" options={o.leadTypes} onChange={setLeadType} />
+          <FormAutocomplete
+            name="category" label="Category" required freeSolo={ownCategories} options={categories}
+            hint={categories.length <= 1 ? 'Add your categories under Data › Option lists › Lead categories.' : undefined}
           />
-          {on('online') && select('platform', 'Primary platform', o.platforms, { none: true })}
-          {on('online') && pText('handle', 'Handle')}
-          {on('community') && <OnePick label="Community type" name="profile.communityType" options={o.communityTypes} value={v.profile.communityType} onChange={(communityType) => setProfile({ communityType })} />}
-          {on('community') && pText('communityLink', 'Community link')}
-          <Autocomplete freeSolo options={meta.cities} value={v.city} onInputChange={(_, city) => set({ city })} renderInput={(p) => <TextField {...p} size="small" label="City" name="city" />} />
-          <Autocomplete freeSolo options={areas} value={v.area} onInputChange={(_, area) => set({ area })} renderInput={(p) => <TextField {...p} size="small" label="Area" name="area" helperText={areas.length ? 'An area from the location list puts the lead on the map more exactly.' : undefined} />} />
-          {text('mapLink', 'Map link', { helper: 'A Google Maps link puts the lead on the map for Nearby.' })}
+          {on('online') && <FormSelect name="platform" label="Primary platform" none="None" options={o.platforms} />}
+          {on('online') && <FormText name="profile.handle" label="Handle" />}
+          {on('community') && <FormSelect name="profile.communityType" label="Community type" none="None" options={withCurrent(o.communityTypes, [v.profile.communityType])} />}
+          {on('community') && <FormText name="profile.communityLink" label="Community link" />}
+          <FormAutocomplete name="city" label="City" freeSolo options={words(meta.cities)} />
+          <FormAutocomplete name="area" label="Area" freeSolo options={words(areas)} hint={areas.length ? 'An area from the location list puts the lead on the map more exactly.' : undefined} />
+          <FormText name="mapLink" label="Map link" hint="A Google Maps link puts the lead on the map for Nearby." />
         </Box>
       ),
     },
     {
       id: 'contacts', title: 'Contacts', fields: ['contacts'],
       content: (
-        <RepeatingRows<Contact>
-          label="Contacts"
-          prefix="contacts"
-          rows={v.contacts}
-          onChange={(contacts) => set({ contacts })}
-          newRow={blankContact}
-          min={1}
-          max={20}
-          errors={errors}
-          error={errors.contacts}
-          addLabel="Add Another Contact"
-          rowTitle={(_, i) => (i === 0 ? 'Primary Contact' : `Contact ${i + 1}`)}
-          renderRow={(c, h) => (
+        <FormRows<Contact> name="contacts" label="Contacts" newRow={blankContact} min={1} max={20} addLabel="Add Another Contact" rowTitle={(_, i) => (i === 0 ? 'Primary Contact' : `Contact ${i + 1}`)}>
+          {(nameOf) => (
             <Box sx={grid}>
-              <TextField size="small" label="Name" name={h.nameOf('name')} value={c.name} onChange={(e) => h.set('name', e.target.value)} error={Boolean(h.errors.name)} helperText={h.errors.name} />
-              <TextField size="small" label="Role" name={h.nameOf('role')} value={c.role} onChange={(e) => h.set('role', e.target.value)} error={Boolean(h.errors.role)} helperText={h.errors.role} />
-              <StoredPhone label="Mobile" name={h.nameOf('phone')} value={c.phone} onChange={(v) => h.set('phone', v)} error={h.errors.phone} />
-              <StoredPhone label="WhatsApp" name={h.nameOf('whatsapp')} value={c.whatsapp} onChange={(v) => h.set('whatsapp', v)} error={h.errors.whatsapp} />
-              <TextField size="small" label="Email" name={h.nameOf('email')} value={c.email} onChange={(e) => h.set('email', e.target.value)} error={Boolean(h.errors.email)} helperText={h.errors.email} />
+              <FormText name={nameOf('name')} label="Name" />
+              <FormText name={nameOf('role')} label="Role" />
+              <FormPhone name={nameOf('phone')} label="Mobile" />
+              <FormPhone name={nameOf('whatsapp')} label="WhatsApp" />
+              <FormText name={nameOf('email')} label="Email" />
             </Box>
           )}
-        />
+        </FormRows>
       ),
     },
     ...(on('creator') || on('community') ? [{
@@ -332,48 +230,42 @@ function EditorForm({ meta, id, sectionPath, onCancel, onSaved, onCreated }: Lea
         <Box sx={grid}>
           {on('creator') && (
             <>
-              {pNumber('followers', 'Followers')}
-              {pNumber('engagementRate', 'Engagement rate %')}
-              <TagsInput label="Niches" name="profile.niches" value={v.profile.niches} onChange={(niches) => setProfile({ niches })} />
-              <TagsInput label="Profile links" name="profile.profileLinks" value={v.profile.profileLinks} onChange={(profileLinks) => setProfile({ profileLinks })} />
-              <MultiPick label="Collaboration types" options={o.collaborationTypes} value={v.profile.collaborationTypes} onChange={(collaborationTypes) => setProfile({ collaborationTypes })} />
-              {pText('rateCard', 'Rate card', true)}
+              <FormNumber name="profile.followers" label="Followers" />
+              <FormNumber name="profile.engagementRate" label="Engagement rate %" />
+              <FormTags name="profile.niches" label="Niches" hint={EACH} />
+              <FormTags name="profile.profileLinks" label="Profile links" hint={EACH} />
+              <FormSelect
+                name="profile.collaborationTypes" label="Collaboration types" options={withCurrent(o.collaborationTypes, v.profile.collaborationTypes)}
+                slotProps={{ select: { multiple: true, renderValue: (picked) => (picked as string[]).join(', ') } }}
+              />
+              <FormText name="profile.rateCard" label="Rate card" multiline minRows={3} />
             </>
           )}
           {on('community') && (
             <>
-              {pNumber('members', 'Members')}
-              <OnePick label="Meetup frequency" name="profile.meetupFrequency" options={o.meetupFrequencies} value={v.profile.meetupFrequency} onChange={(meetupFrequency) => setProfile({ meetupFrequency })} />
-              <TagsInput label="Interests" name="profile.interests" value={v.profile.interests} onChange={(interests) => setProfile({ interests })} />
-              <TagsInput label="Partnership interests" name="profile.partnershipInterests" value={v.profile.partnershipInterests} onChange={(partnershipInterests) => setProfile({ partnershipInterests })} />
+              <FormNumber name="profile.members" label="Members" />
+              <FormSelect name="profile.meetupFrequency" label="Meetup frequency" none="None" options={withCurrent(o.meetupFrequencies, [v.profile.meetupFrequency])} />
+              <FormTags name="profile.interests" label="Interests" hint={EACH} />
+              <FormTags name="profile.partnershipInterests" label="Partnership interests" hint={EACH} />
             </>
           )}
         </Box>
       ),
     }] : []),
-    { id: 'website', title: 'Website', fields: ['website'], content: text('website', 'Website', { helper: 'https://… or www.…' }) },
+    { id: 'website', title: 'Website', fields: ['website'], content: <FormText name="website" label="Website" hint="https://… or www.…" /> },
     {
       id: 'social', title: 'Social', fields: ['socialProfile', 'profile.socialLinks'],
       content: (
         <Stack spacing={2}>
-          {text('socialProfile', 'Instagram link')}
-          <RepeatingRows<SocialLink>
-            label="Other links"
-            prefix="profile.socialLinks"
-            rows={v.profile.socialLinks}
-            onChange={(socialLinks) => setProfile({ socialLinks })}
-            newRow={() => ({ name: '', url: '' })}
-            max={20}
-            errors={errors}
-            addLabel="Add link"
-            rowTitle={(_, i) => `Link ${i + 1}`}
-            renderRow={(l, h) => (
+          <FormText name="socialProfile" label="Instagram link" />
+          <FormRows<SocialLink> name="profile.socialLinks" label="Other links" newRow={() => ({ name: '', url: '' })} max={20} addLabel="Add link" rowTitle={(_, i) => `Link ${i + 1}`}>
+            {(nameOf) => (
               <Box sx={grid}>
-                <TextField size="small" label="Name" name={h.nameOf('name')} value={l.name} onChange={(e) => h.set('name', e.target.value)} error={Boolean(h.errors.name)} helperText={h.errors.name} />
-                <TextField size="small" label="URL" name={h.nameOf('url')} value={l.url} onChange={(e) => h.set('url', e.target.value)} error={Boolean(h.errors.url)} helperText={h.errors.url} />
+                <FormText name={nameOf('name')} label="Name" />
+                <FormText name={nameOf('url')} label="URL" />
               </Box>
             )}
-          />
+          </FormRows>
         </Stack>
       ),
     },
@@ -381,24 +273,16 @@ function EditorForm({ meta, id, sectionPath, onCancel, onSaved, onCreated }: Lea
       id: 'services', title: 'Services offered', fields: ['profile.services'],
       content: (
         <Stack spacing={2}>
-        <ServicesPicker leadType={v.leadType} category={v.category} value={v.profile.services} onChange={(services) => setProfile({ services })} />
-        <RepeatingRows<Service>
-          label="Services"
-          prefix="profile.services"
-          rows={v.profile.services}
-          onChange={(services) => setProfile({ services })}
-          newRow={() => ({ service: '', customName: '', description: '' })}
-          errors={errors}
-          addLabel="Add service"
-          rowTitle={(s, i) => s.service || `Service ${i + 1}`}
-          renderRow={(s, h) => (
-            <Box sx={grid}>
-              <ServiceTitleSelect leadType={v.leadType} category={v.category} value={s.service} name={h.nameOf('service')} error={h.errors.service} onChange={(x) => h.set('service', x)} />
-              {s.service === OTHER_SERVICE && <TextField size="small" label="Custom service name" name={h.nameOf('customName')} value={s.customName} onChange={(e) => h.set('customName', e.target.value)} error={Boolean(h.errors.customName)} helperText={h.errors.customName} />}
-              <TextField size="small" label="Description" multiline minRows={2} name={h.nameOf('description')} value={s.description} onChange={(e) => h.set('description', e.target.value)} error={Boolean(h.errors.description)} helperText={h.errors.description} sx={{ gridColumn: '1 / -1' }} />
-            </Box>
-          )}
-        />
+          <ServicesPicker leadType={v.leadType} category={v.category} value={v.profile.services} onChange={(services) => form.setValue('profile.services', services)} />
+          <FormRows<Service> name="profile.services" label="Services" newRow={() => ({ service: '', customName: '', description: '' })} addLabel="Add service" rowTitle={(s, i) => s.service || `Service ${i + 1}`}>
+            {(nameOf, i) => (
+              <Box sx={grid}>
+                <ServiceTitleSelect name={nameOf('service')} leadType={v.leadType} category={v.category} value={v.profile.services[i]?.service} />
+                {v.profile.services[i]?.service === OTHER_SERVICE && <FormText name={nameOf('customName')} label="Custom service name" />}
+                <FormText name={nameOf('description')} label="Description" multiline minRows={2} sx={{ gridColumn: '1 / -1' }} />
+              </Box>
+            )}
+          </FormRows>
         </Stack>
       ),
     }] : []),
@@ -406,9 +290,11 @@ function EditorForm({ meta, id, sectionPath, onCancel, onSaved, onCreated }: Lea
       id: 'extras', title: 'Photo, tags and dynamic fields', fields: ['photo', 'tags', 'custom'],
       content: (
         <Stack spacing={2}>
-          <CirclePhotoField org={org.slug} label="Profile photo" value={isFile(v.photo) ? v.photo : null} onChange={(photo) => set({ photo })} error={errors.photo} />
-          <TagsInput label="Tags" name="tags" value={v.tags} onChange={(tags) => set({ tags })} />
-          <DynamicFieldsRenderer fields={meta.fields} leadType={v.leadType} values={v.customValues} onChange={(customValues) => set({ customValues })} errors={errors} />
+          <FormField<unknown> name="photo">
+            {({ value, onChange, error }) => <CirclePhotoField org={org.slug} label="Profile photo" value={isFile(value) ? value : null} onChange={onChange} error={error} />}
+          </FormField>
+          <FormTags name="tags" label="Tags" hint={EACH} />
+          <DynamicFieldsRenderer fields={meta.fields} leadType={v.leadType} />
         </Stack>
       ),
     },
@@ -416,55 +302,31 @@ function EditorForm({ meta, id, sectionPath, onCancel, onSaved, onCreated }: Lea
       id: 'tracking', title: 'Tracking', fields: ['leadSource', 'assignee', 'pipelineStage', 'priority', 'nextFollowUp', 'value', 'notes', 'lostReason', 'doNotContact'],
       content: (
         <Box sx={grid}>
-          {select('leadSource', 'Lead source', o.sources, { none: true })}
-          <StaffPicker
-            label="Assigned to"
-            name="assignee"
-            value={v.assignee || null}
-            legacy={!v.assignee && v.owner ? v.owner : null}
-            onChange={(m) => set({ assignee: m?.email ?? '', owner: m?.name ?? '' })}
-            error={Boolean(errors.assignee)}
-            helperText={errors.assignee}
-          />
-          {select('pipelineStage', 'Status', stages.map((s) => ({ value: s.key, label: s.name, disabled: !s.allowed })), { required: true })}
-          {select('priority', 'Priority', o.priorities, { required: true })}
-          <TextField size="small" fullWidth type="date" label="Next follow-up" name="nextFollowUp" value={v.nextFollowUp} onChange={(e) => set({ nextFollowUp: e.target.value })} slotProps={{ inputLabel: { shrink: true } }} />
-          <TextField size="small" fullWidth type="number" label="Value" name="value" value={v.value ?? ''} onChange={(e) => set({ value: numberOrNull(e.target.value) })} error={Boolean(errors.value)} helperText={errors.value} />
-          {stages.find((s) => s.key === v.pipelineStage)?.outcome === 'lost' && select('lostReason', 'Lost reason', o.lostReasons, { none: true })}
-          <FormControlLabel label="Do not contact" control={<Checkbox name="doNotContact" checked={v.doNotContact} onChange={(e) => set({ doNotContact: e.target.checked })} />} />
-          <Box sx={{ gridColumn: '1 / -1' }}>{text('notes', 'Notes', { multiline: true })}</Box>
+          <FormSelect name="leadSource" label="Lead source" none="None" options={o.sources} />
+          <FormField<string> name="assignee">
+            {({ value, onChange, error, ...input }) => (
+              <StaffPicker
+                {...input} label="Assigned to" value={value || null} legacy={!value && v.owner ? v.owner : null} error={Boolean(error)} helperText={error}
+                onChange={(m) => { onChange(m?.email ?? ''); form.setValue('owner', m?.name ?? ''); }}
+              />
+            )}
+          </FormField>
+          <FormSelect name="pipelineStage" label="Status" required options={stages.map((s) => ({ value: s.key, label: s.name, disabled: !s.allowed }))} />
+          <FormSelect name="priority" label="Priority" required options={o.priorities} />
+          <FormDate name="nextFollowUp" label="Next follow-up" />
+          <FormNumber name="value" label="Value" />
+          {stages.find((s) => s.key === v.pipelineStage)?.outcome === 'lost' && <FormSelect name="lostReason" label="Lost reason" none="None" options={o.lostReasons} />}
+          <FormCheckbox name="doNotContact" label="Do not contact" />
+          <FormText name="notes" label="Notes" multiline minRows={3} sx={{ gridColumn: '1 / -1' }} />
         </Box>
       ),
     },
   ];
 
-  const submit = async (intent: SubmitIntent) => {
-    const payload = toPayload(v);
-    try {
-      if (leadId) {
-        const { lead } = await updateLead(org.slug, leadId, payload, version);
-        setVersion(lead.version);
-        notifySuccess('Lead updated');
-        if (intent === 'save') onSaved(lead.id);
-      } else {
-        const { lead } = await createLead(org.slug, payload);
-        notifySuccess('Lead created');
-        setLeadId(lead.id);
-        setVersion(lead.version);
-        if (intent === 'save') onSaved(lead.id);
-        else onCreated?.(lead.id);
-      }
-    } catch (e) {
-      if (e instanceof ApiError && Object.keys(e.fields).length) setServerErrors(e.fields);
-      throw e;
-    }
-  };
-
-  const status: ReactNode = <DuplicateCheck contacts={v.contacts} website={v.website} exclude={leadId} sectionPath={sectionPath} />;
   return (
     <Stack spacing={2}>
-      {status}
-      <SectionedForm sections={sections} errors={found} labelOf={errorLabel} onSubmit={submit} onFieldErrors={setServerErrors} onAttempt={() => setTried(true)} onCancel={onCancel} showErrors={Boolean(id)} />
+      <DuplicateCheck contacts={v.contacts} website={v.website} exclude={leadId} sectionPath={sectionPath} />
+      <SectionedForm form={form} sections={sections} labelOf={errorLabel} onCancel={onCancel} showErrors={Boolean(id)} />
     </Stack>
   );
 }

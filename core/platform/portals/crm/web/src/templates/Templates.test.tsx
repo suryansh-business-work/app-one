@@ -122,8 +122,9 @@ describe('New template dialog', () => {
     expect(screen.getByText('Static / no variables')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Change' }));
     await userEvent.click(screen.getByRole('button', { name: /Lead emails/ }));
-    expect(screen.getByText('Pick a type and fill name + subject.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Create' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Create' }));
+    expect(await screen.findByText('Name is required.')).toBeInTheDocument();
+    expect(screen.getByText('Subject is required.')).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText(/^Name/), 'Diwali Offer');
     expect(screen.getByLabelText('Slug')).toHaveAttribute('placeholder', 'diwali-offer');
     await userEvent.type(screen.getByLabelText(/^Subject/), 'Hi');
@@ -142,7 +143,7 @@ describe('New template dialog', () => {
     await userEvent.type(screen.getByLabelText(/^Subject/), 'Hello');
     await userEvent.type(screen.getByLabelText('Slug'), 'Bad Slug');
     await userEvent.click(screen.getByRole('button', { name: 'Create' }));
-    expect(screen.getByText('Use lowercase letters, digits and dashes, e.g. welcome-email.')).toBeInTheDocument();
+    expect(await screen.findByText('Use lowercase letters, digits and dashes, e.g. welcome-email.')).toBeInTheDocument();
     await userEvent.clear(screen.getByLabelText('Slug'));
     await userEvent.click(screen.getByRole('button', { name: 'Create' }));
     expect(await screen.findAllByText('A CRM template with that slug already exists.')).toHaveLength(2);
@@ -377,7 +378,7 @@ describe('Template editor', () => {
     await userEvent.clear(to);
     await userEvent.type(to, 'nope');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Send' }));
-    expect(within(dialog).getByText('Enter a valid email.')).toBeInTheDocument();
+    expect(await within(dialog).findByText('Enter a valid email address')).toBeInTheDocument();
     await userEvent.clear(to);
     await userEvent.type(to, 'me@acme.com');
     await userEvent.clear(within(dialog).getByLabelText('Value for shoe'));

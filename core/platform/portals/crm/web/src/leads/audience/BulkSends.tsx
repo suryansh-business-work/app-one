@@ -6,7 +6,8 @@
  * quiet hours, the random gap, auto-pause and "Pause all".
  */
 import {
-  formatDateTime, FormDialog, listQuery, moduleApi, notifyError, notifySuccess, request, ScrollBox, SectionHeader, Stat, StatusChip, useApi, usePortal, withQuery, type PortalRecord,
+  Form, formatDateTime, FormDialog, FormNumber, FormSelect, FormSubmit, FormSwitch, FormText, listQuery, moduleApi, notifyError, notifySuccess, type PortalRecord, request,
+  ScrollBox, SectionHeader, Stat, StatusChip, useApi, usePortal, useSchemaForm, withQuery,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -29,6 +30,7 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { str } from '../../api.ts';
 import { Empty, Loading, Problem, useLeadTypes } from '../../common.tsx';
+import { safetySchema, sendSchema } from '../../schemas.ts';
 import {
   ACTION_LABEL, checkBroadcast, detailPath, listsPath, pauseAll, recipientsPath, safetyPath, saveSafety, setOutcome, setStatus, STATES, WARNINGS, writeMessage,
   type AudienceList, type BroadcastCheck, type BroadcastDetail, type Recipients, type Safety,
@@ -37,32 +39,28 @@ import {
 const CHANNELS: Record<string, string> = { email: 'Email', sms: 'SMS', whatsapp: 'WhatsApp' };
 export const SKIPPED: Record<string, string> = { 'do-not-contact': 'Left out or asked to stop', 'no-address': 'No address for this channel', 'same-address': 'Same address as another lead' };
 const DONE: Record<string, string> = { start: 'Started. Messages go out at the pace of the safety settings.', pause: 'Paused.', resume: 'Resumed.', cancel: 'Cancelled.' };
-export const NAME_MAX = 120;
 type List = { items: PortalRecord[]; total: number };
-
-/** Problems of a new send before it is saved. */
-export function sendErrors(d: { name: string; channel: string; subject: string; message: string }): Record<string, string> {
-  const e: Record<string, string> = {};
-  if (!d.name.trim()) e.name = 'Give the send a name.';
-  else if (d.name.trim().length > NAME_MAX) e.name = `Keep the name under ${NAME_MAX} characters.`;
-  if (!d.message.trim()) e.message = 'Write a message first.';
-  if (d.channel === 'email' && !d.subject.trim()) e.subject = 'Add a subject for an email send.';
-  return e;
-}
 
 export function NewSend({ lists, initialList = '', onClose, onDone }: Readonly<{ lists: AudienceList[]; initialList?: string; onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
   const types = useLeadTypes();
-  const [d, setD] = useState({ name: '', channel: 'whatsapp', subject: '', message: '', audienceList: initialList, audienceType: 'any' });
+  const form = useSchemaForm(sendSchema, {
+    defaultValues: { name: '', channel: 'whatsapp', subject: '', message: '', audienceList: initialList, audienceType: 'any' },
+    onSubmit: async (v) => {
+      const values = { ...v, subject: v.subject || null, audienceList: v.audienceList || null, status: 'draft' };
+      await request(moduleApi(org.slug, 'broadcasts'), { method: 'POST', body: { values } });
+      onDone();
+    },
+  });
+  const channel = form.watch('channel');
   const [goal, setGoal] = useState('');
   const [busy, setBusy] = useState(false);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const set = (k: keyof typeof d) => (e: { target: { value: string } }) => setD((x) => ({ ...x, [k]: e.target.value }));
   const write = async () => {
     setBusy(true);
     try {
-      const w = await writeMessage(org.slug, goal, d.channel);
-      setD((x) => ({ ...x, message: w.message, subject: w.subject || x.subject }));
+      const w = await writeMessage(org.slug, goal, channel);
+      form.setValue('message', w.message, { shouldValidate: true });
+      if (w.subject) form.setValue('subject', w.subject, { shouldValidate: true });
     } catch (e) {
       notifyError((e as Error).message);
     } finally {
@@ -70,44 +68,19 @@ export function NewSend({ lists, initialList = '', onClose, onDone }: Readonly<{
     }
   };
   return (
-    <FormDialog
-      title="New bulk send"
-      description="Saved as a draft. Check it, tick the box and start it from its page."
-      submitLabel="Save draft"
-      maxWidth="md"
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const e = sendErrors(d);
-        if (Object.keys(e).length > 0) return { fields: e };
-        const values = {
-          name: d.name.trim(), channel: d.channel, subject: d.subject.trim() || null, message: d.message.trim(),
-          audienceList: d.audienceList || null, audienceType: d.audienceType, status: 'draft',
-        };
-        await request(moduleApi(org.slug, 'broadcasts'), { method: 'POST', body: { values } });
-        onDone();
-      }}
-    >
-      <TextField size="small" label="Name" value={d.name} onChange={set('name')} error={!!errors.name} helperText={errors.name ?? 'Only your team sees it.'} />
-      <TextField select size="small" label="Channel" value={d.channel} onChange={set('channel')}>
-        {Object.entries(CHANNELS).map(([k, l]) => <MenuItem key={k} value={k}>{l}</MenuItem>)}
-      </TextField>
+    <FormDialog title="New bulk send" description="Saved as a draft. Check it, tick the box and start it from its page." submitLabel="Save draft" maxWidth="md" form={form} onClose={onClose}>
+      <FormText name="name" label="Name" hint="Only your team sees it." />
+      <FormSelect name="channel" label="Channel" options={Object.entries(CHANNELS).map(([value, label]) => ({ value, label }))} />
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={{ xs: 2, sm: 1 }}>
-        <TextField select size="small" label="Saved list" value={d.audienceList} onChange={set('audienceList')} sx={{ minWidth: 200 }}>
-          <MenuItem value="">Every lead</MenuItem>
-          {lists.map((l) => <MenuItem key={l.id} value={l.id}>{l.name} ({l.sendable})</MenuItem>)}
-        </TextField>
-        <TextField select size="small" label="Lead type" value={d.audienceType} onChange={set('audienceType')} sx={{ minWidth: 180 }}>
-          <MenuItem value="any">Any type</MenuItem>
-          {types.map((t) => <MenuItem key={t.value} value={t.value}>{t.label}</MenuItem>)}
-        </TextField>
+        <FormSelect name="audienceList" label="Saved list" none="Every lead" options={lists.map((l) => ({ value: l.id, label: `${l.name} (${l.sendable})` }))} />
+        <FormSelect name="audienceType" label="Lead type" options={[{ value: 'any', label: 'Any type' }, ...types]} />
       </Stack>
       <Stack direction="row" spacing={1}>
         <TextField size="small" fullWidth label="What is it for?" value={goal} onChange={(e) => setGoal(e.target.value)} />
         <Button onClick={() => void write()} disabled={busy || !goal.trim()}>{busy ? 'Writing…' : 'Write with AI'}</Button>
       </Stack>
-      {d.channel === 'email' && <TextField size="small" label="Subject" value={d.subject} onChange={set('subject')} error={!!errors.subject} helperText={errors.subject} />}
-      <TextField size="small" label="Message" multiline minRows={4} value={d.message} onChange={set('message')} error={!!errors.message} helperText={errors.message ?? 'Use {{ first_name }} to greet each lead by name.'} />
+      {channel === 'email' && <FormText name="subject" label="Subject" />}
+      <FormText name="message" label="Message" multiline minRows={4} hint="Use {{ first_name }} to greet each lead by name." />
     </FormDialog>
   );
 }
@@ -298,27 +271,17 @@ export function SafetyPanel() {
   const { org, session } = usePortal();
   const manager = session.user.admin || org.role === 'owner' || org.role === 'admin';
   const s = useApi<Safety>(safetyPath(org.slug));
-  const [d, setD] = useState<Safety['policy'] & { autoPause: boolean } | null>(null);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  useEffect(() => { if (s.data) setD({ ...s.data.policy, autoPause: s.data.autoPause }); }, [s.data]);
-  if (s.error && !s.data) return <Problem error={s.error} retry={s.reload} />;
-  if (!s.data || !d) return <Loading />;
-  const num = (k: 'dailyCap' | 'hourlyCap' | 'minGapSeconds' | 'maxGapSeconds') => (e: { target: { value: string } }) => setD({ ...d, [k]: Math.max(0, Number(e.target.value) || 0) });
-  const save = async () => {
-    const e: Record<string, string> = {};
-    if (d.minGapSeconds > d.maxGapSeconds) e.minGapSeconds = 'Use at most the longest gap.';
-    if (!/^\d{2}:\d{2}$/.test(d.quietStart)) e.quietStart = 'Use HH:mm, such as 21:00.';
-    if (!/^\d{2}:\d{2}$/.test(d.quietEnd)) e.quietEnd = 'Use HH:mm, such as 09:00.';
-    setErrors(e);
-    if (Object.keys(e).length > 0) return;
-    try {
-      await saveSafety(org.slug, d);
+  const form = useSchemaForm(safetySchema, {
+    defaultValues: { dailyCap: 0, hourlyCap: 0, minGapSeconds: 0, maxGapSeconds: 0, quietStart: '', quietEnd: '', autoPause: false },
+    values: s.data ? { ...s.data.policy, autoPause: s.data.autoPause } : undefined,
+    onSubmit: async (checked) => {
+      await saveSafety(org.slug, { ...s.data!.policy, ...checked });
       notifySuccess('Safety settings saved.');
       s.reload();
-    } catch (err) {
-      notifyError((err as Error).message);
-    }
-  };
+    },
+  });
+  if (s.error && !s.data) return <Problem error={s.error} retry={s.reload} />;
+  if (!s.data) return <Loading />;
   const st = s.data.status;
   return (
     <Stack spacing={2} sx={{ maxWidth: 640 }}>
@@ -331,20 +294,22 @@ export function SafetyPanel() {
       {st.quietNow && <Alert severity="info">Quiet hours now: sending waits until they end.</Alert>}
       {st.nextSendAt && <Typography variant="body2">Next message at {formatDateTime(st.nextSendAt)}.</Typography>}
       <FormControlLabel control={<Switch checked={s.data.policy.paused} onChange={(e) => void pauseAll(org.slug, e.target.checked).then(() => s.reload()).catch((err: unknown) => notifyError((err as Error).message))} />} label="Pause all bulk sends" />
-      <Stack direction="row" spacing={1}>
-        <TextField size="small" type="number" label="Most a day" value={d.dailyCap} onChange={num('dailyCap')} helperText="0 = no cap" disabled={!manager} />
-        <TextField size="small" type="number" label="Most an hour" value={d.hourlyCap} onChange={num('hourlyCap')} helperText="0 = no cap" disabled={!manager} />
-      </Stack>
-      <Stack direction="row" spacing={1}>
-        <TextField size="small" type="number" label="Shortest gap (seconds)" value={d.minGapSeconds} onChange={num('minGapSeconds')} error={!!errors.minGapSeconds} helperText={errors.minGapSeconds} disabled={!manager} />
-        <TextField size="small" type="number" label="Longest gap (seconds)" value={d.maxGapSeconds} onChange={num('maxGapSeconds')} disabled={!manager} />
-      </Stack>
-      <Stack direction="row" spacing={1}>
-        <TextField size="small" label="Quiet from" value={d.quietStart} onChange={(e) => setD({ ...d, quietStart: e.target.value })} error={!!errors.quietStart} helperText={errors.quietStart ?? 'HH:mm'} disabled={!manager} />
-        <TextField size="small" label="Quiet until" value={d.quietEnd} onChange={(e) => setD({ ...d, quietEnd: e.target.value })} error={!!errors.quietEnd} helperText={errors.quietEnd ?? 'The same time twice: no quiet hours.'} disabled={!manager} />
-      </Stack>
-      <FormControlLabel control={<Switch checked={d.autoPause} onChange={(e) => setD({ ...d, autoPause: e.target.checked })} disabled={!manager} />} label={`Pause a send by itself when ${Math.round(s.data.highOptOut * 100)}% of at least ${s.data.minSentForRate} sent ask to stop`} />
-      {manager ? <Box><Button variant="contained" onClick={() => void save()}>Save</Button></Box> : <Typography color="text.secondary">Only an owner or admin can change these.</Typography>}
+      <Form form={form} label="Safety">
+        <Stack direction="row" spacing={1}>
+          <FormNumber name="dailyCap" label="Most a day" hint="0 = no cap" disabled={!manager} />
+          <FormNumber name="hourlyCap" label="Most an hour" hint="0 = no cap" disabled={!manager} />
+        </Stack>
+        <Stack direction="row" spacing={1}>
+          <FormNumber name="minGapSeconds" label="Shortest gap (seconds)" disabled={!manager} />
+          <FormNumber name="maxGapSeconds" label="Longest gap (seconds)" disabled={!manager} />
+        </Stack>
+        <Stack direction="row" spacing={1}>
+          <FormText name="quietStart" label="Quiet from" hint="HH:mm" disabled={!manager} />
+          <FormText name="quietEnd" label="Quiet until" hint="The same time twice: no quiet hours." disabled={!manager} />
+        </Stack>
+        <FormSwitch name="autoPause" label={`Pause a send by itself when ${Math.round(s.data.highOptOut * 100)}% of at least ${s.data.minSentForRate} sent ask to stop`} disabled={!manager} />
+        {manager ? <Box><FormSubmit color="primary" /></Box> : <Typography color="text.secondary">Only an owner or admin can change these.</Typography>}
+      </Form>
     </Stack>
   );
 }

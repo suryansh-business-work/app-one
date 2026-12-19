@@ -19,7 +19,13 @@ describe('Settings', () => {
     write('High from', '90');
     write('Medium from', '70');
     write('Coverage a release needs (%)', '75');
-    write('Days to keep runs from CI', '-5');
+    write('Days to keep runs from CI', '5');
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Use weights from 0 to 100.')).toBeInTheDocument();
+    expect(screen.getByText('Keep runs for 7 to 3650 days, or 0 for ever.')).toBeInTheDocument();
+    expect(api.to(PUT)).toHaveLength(0);
+    write('Coverage', '20');
+    write('Days to keep runs from CI', '0');
     write('Times an app shows an error before it becomes a bug', '3');
     write('To write', '8');
     write('Ready', '4');
@@ -41,8 +47,8 @@ describe('Settings', () => {
     open();
     await userEvent.click(await screen.findByRole('button', { name: 'Save' }));
     expect(await screen.findByText('High is above medium.')).toBeInTheDocument();
-    expect(screen.getByText('Give at least one a weight.')).toBeInTheDocument();
-    expect(screen.getByText('This column is gone.')).toBeInTheDocument();
+    expect(screen.getByText(/Give at least one a weight\./)).toBeInTheDocument();
+    expect(screen.getByText(/This column is gone\./)).toBeInTheDocument();
     api.set(PUT, { status: 409, body: { error: 'Someone else changed the settings.' } });
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Reload' }));

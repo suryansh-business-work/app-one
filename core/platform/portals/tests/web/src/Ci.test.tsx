@@ -25,13 +25,17 @@ describe('Connect your CI', () => {
 
   it('makes a token and shows it once', async () => {
     const write = clipboard(() => Promise.resolve());
-    const api = mockApi({ ...PROJECTS, [LIST]: tokens(), [`POST ${API}/ci/tokens`]: { status: 422, body: { error: 'Check the form.', fields: { name: 'Say what it is for.' } } } });
+    const api = mockApi({ ...PROJECTS, [LIST]: tokens(), [`POST ${API}/ci/tokens`]: { status: 422, body: { error: 'Check the form.', fields: { name: 'This name is taken.' } } } });
     open();
     await userEvent.click(await screen.findByRole('button', { name: 'New token' }));
     const dialog = await screen.findByRole('dialog');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Make token' }));
-    expect(await within(dialog).findByText('Say what it is for.')).toBeInTheDocument();
-    expect(api.to(`POST ${API}/ci/tokens`)[0]?.body).toEqual({ project: 'p1', name: '', expiresInDays: null });
+    expect(await within(dialog).findByText('Say what it is for, in at most 80 characters.')).toBeInTheDocument();
+    await userEvent.type(within(dialog).getByLabelText('What it is for'), 'CI');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Make token' }));
+    expect(await within(dialog).findByText('This name is taken.')).toBeInTheDocument();
+    expect(api.to(`POST ${API}/ci/tokens`)[0]?.body).toEqual({ project: 'p1', name: 'CI', expiresInDays: null });
+    await userEvent.clear(within(dialog).getByLabelText('What it is for'));
     api.set(`POST ${API}/ci/tokens`, { ...tokens().items[0], secret: 'dtt_t1_secret' });
     await userEvent.type(within(dialog).getByLabelText('What it is for'), 'GitHub');
     fireEvent.mouseDown(within(dialog).getByRole('combobox', { name: 'Works for' }));

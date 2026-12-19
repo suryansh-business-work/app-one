@@ -36,7 +36,8 @@ it('changes one value for another and says how many leads change', async () => {
   const dialog = await open();
   const change = within(dialog).getByRole('button', { name: 'Change' });
   expect(await within(dialog).findByRole('combobox', { name: 'Value now' })).toHaveAttribute('aria-disabled', 'true');
-  expect(change).toBeDisabled();
+  await userEvent.click(change);
+  for (const text of ['Pick what to change.', 'Pick the value to change.', 'Pick the value they get.']) expect(await within(dialog).findByText(text)).toBeInTheDocument();
 
   await userEvent.click(within(dialog).getByRole('combobox', { name: 'What to change' }));
   // A field that no lead has a value for has nothing to change.

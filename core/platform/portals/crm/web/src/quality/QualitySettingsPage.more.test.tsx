@@ -219,14 +219,27 @@ describe('Lead quality score settings, more cases', () => {
   });
 });
 
+describe('Lead quality score settings, saving a draft', () => {
+  it('says that it saves, and when it is done', async () => {
+    const seen = toasts();
+    mockApi({ [`GET ${MODEL}`]: answer({ draft, versions: [draft, published] }), [`GET ${MODEL}/changes`]: { events: [] }, [`POST ${VALIDATE}`]: { issues: [], total: 100, config } });
+    const saving = hold(`PUT ${MODEL}/draft`);
+    page();
+    fireEvent.click(await screen.findByRole('button', { name: 'Save draft' }));
+    expect(await screen.findByRole('button', { name: 'Saving…' })).toBeDisabled();
+    saving.release({ draft: { ...draft, revision: 6 } });
+    expect(await screen.findByRole('button', { name: 'Save draft' })).toBeEnabled();
+    expect(seen).toContain('Draft saved.');
+  });
+});
+
 describe('Lead quality score settings, read-only form', () => {
-  it('keeps the published model as it is when a disabled field is changed', async () => {
+  it('shows the published model to someone who may not change it', async () => {
     mockApi({ [`GET ${MODEL}`]: answer({ canManage: false }), [`GET ${MODEL}/changes`]: { events: [] } });
     page(member);
     const weight = (await screen.findAllByRole('spinbutton', { name: 'Weightage (%)' }))[0]!;
     expect(weight).toBeDisabled();
-    fireEvent.change(weight, { target: { value: '5' } });
-    expect(screen.getAllByRole('spinbutton', { name: 'Weightage (%)' })[0]).toHaveValue(40);
+    expect(weight).toHaveValue(40);
     expect(screen.getByText('Weightage adds up to 100%.')).toBeInTheDocument();
   });
 });

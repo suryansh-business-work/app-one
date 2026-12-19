@@ -4,17 +4,19 @@
  * (pushed over the org stream, polled as a fallback), the clock, End call and Call again. Closing during a live call
  * asks first. While the call is live its transcript lines show as they come, with a search box.
  */
-import { errorMessage, FloatingWindow, Loading, notifyError, Problem, StatusChip, useApi, useConfirm, useOrgStream, usePolling, usePortal } from '@dashapp/platform-ui';
+import {
+  errorMessage, FloatingWindow, Form, FormAutocomplete, FormSelect, FormSubmit, FormText, Loading, notifyError, Problem, StatusChip, useApi, useConfirm, useOrgStream, usePolling,
+  usePortal, useSchemaForm,
+} from '@dashapp/platform-ui';
 import CallOutlined from '@mui/icons-material/CallOutlined';
 import Alert from '@mui/material/Alert';
-import Autocomplete from '@mui/material/Autocomplete';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { callSchema } from '../../schemas.ts';
 import { activeCall, CALL_STATUS_LABEL, callsPath, callStatus, clock, controlCall, startCall, type CallSetup, type CommLog, type Segment } from './api.ts';
 import { STATUS_TONE } from './CommsTab.tsx';
 
@@ -41,50 +43,32 @@ function useNow(enabled: boolean) {
 function Setup({ target, onStarted }: Readonly<{ target: CallTarget; onStarted: (log: CommLog) => void }>) {
   const { org } = usePortal();
   const setup = useApi<CallSetup>(`${callsPath(org.slug)}/setup`);
-  const [provider, setProvider] = useState('DEFAULT');
-  const [to, setTo] = useState(target.to);
-  const [agent, setAgent] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  useEffect(() => {
-    if (setup.data?.agentNumber) setAgent((a) => a || setup.data!.agentNumber!);
-    if (setup.data?.provider) setProvider(setup.data.provider);
-  }, [setup.data]);
-
   if (setup.loading && !setup.data) return <Loading />;
   if (setup.error && !setup.data) return <Problem error={setup.error} retry={setup.reload} />;
-  const s = setup.data!;
-  const chosen = s.providers.find((p) => p.provider === provider) ?? s.providers[0];
-  const ready = s.configured && to.trim() !== '' && agent.trim() !== '';
-  const start = async () => {
-    setBusy(true);
-    setProblem(null);
-    try {
-      const r = await startCall(org.slug, { lead: target.leadId, to: to.trim(), contactName: target.contactName, agentPhone: agent.trim() });
-      onStarted(r.log);
-    } catch (e) {
-      setProblem(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+  return <SetupForm s={setup.data!} target={target} onStarted={onStarted} />;
+}
+
+function SetupForm({ s, target, onStarted }: Readonly<{ s: CallSetup; target: CallTarget; onStarted: (log: CommLog) => void }>) {
+  const { org } = usePortal();
+  const form = useSchemaForm(callSchema, {
+    defaultValues: { provider: (s.providers.find((p) => p.provider === s.provider) ?? s.providers[0])?.provider ?? '', to: target.to, agentPhone: s.agentNumber ?? '' },
+    onSubmit: async ({ to, agentPhone }) => onStarted((await startCall(org.slug, { lead: target.leadId, to, contactName: target.contactName, agentPhone })).log),
+  });
+  const chosen = s.providers.find((p) => p.provider === form.watch('provider'));
   return (
-    <Stack spacing={1.5} sx={{ p: 1.5 }}>
+    <Form form={form} spacing={1.5} sx={{ p: 1.5 }}>
       {!s.configured && <Alert severity="warning">Calls are not set up for this organization. Add a call connection in Integrations.</Alert>}
-      <TextField select size="small" label="Call through" value={chosen?.provider ?? ''} onChange={(e) => setProvider(e.target.value)}>
-        {s.providers.map((p) => <MenuItem key={p.provider} value={p.provider}>{p.label}</MenuItem>)}
-      </TextField>
+      <FormSelect name="provider" label="Call through" options={s.providers.map((p) => ({ value: p.provider, label: p.label }))} />
       <TextField size="small" label="Call from" value={chosen?.fromNumber ?? 'No Number Configured'} slotProps={{ input: { readOnly: true } }} helperText="The number the contact sees is set on the call connection." />
-      <Autocomplete freeSolo options={target.numbers} value={to} onInputChange={(_, v) => setTo(v)} renderInput={(params) => <TextField {...params} size="small" label="Call to" />} />
-      <TextField size="small" label="Your phone" value={agent} onChange={(e) => setAgent(e.target.value)} helperText="It rings first; the contact is called when you answer." />
+      <FormAutocomplete name="to" label="Call to" freeSolo options={target.numbers.map((n) => ({ value: n, label: n }))} />
+      <FormText name="agentPhone" label="Your phone" hint="It rings first; the contact is called when you answer." />
       <Stack direction="row" spacing={1}>
         <StatusChip label={chosen?.recordingEnabled ? 'Recording on' : 'Recording off'} />
         <StatusChip label={chosen?.liveTranscription ? 'Live transcript on' : 'Live transcript off'} />
       </Stack>
       <Typography variant="caption" color="text.secondary">{s.note}</Typography>
-      {problem && <Alert severity="error">{problem}</Alert>}
-      <Button variant="contained" startIcon={<CallOutlined />} disabled={!ready || busy} onClick={() => void start()}>{busy ? 'Starting…' : 'Start Call'}</Button>
-    </Stack>
+      <FormSubmit color="primary" startIcon={<CallOutlined />} disabled={!s.configured} busyLabel="Starting…">Start Call</FormSubmit>
+    </Form>
   );
 }
 

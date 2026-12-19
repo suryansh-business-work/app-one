@@ -32,12 +32,12 @@ export function pickTypes(before: Shown, picked: readonly string[]): Shown {
 }
 
 /** A multi-select of lead types with "Every lead type" first. */
-export function TypesPicker({ label, value, types, onChange, disabled, helperText, hideLabel }: Readonly<{
-  label: string; value: Shown; types: readonly Option[]; onChange: (s: Shown) => void; disabled?: boolean; helperText?: string; hideLabel?: boolean;
+export function TypesPicker({ label, value, types, onChange, disabled, error, hideLabel }: Readonly<{
+  label: string; value: Shown; types: readonly Option[]; onChange: (s: Shown) => void; disabled?: boolean; error?: string; hideLabel?: boolean;
 }>) {
   return (
     <TextField
-      select size="small" fullWidth disabled={disabled} helperText={helperText}
+      select size="small" fullWidth disabled={disabled} error={Boolean(error)} helperText={error}
       label={hideLabel ? undefined : label}
       value={value.every ? [EVERY] : value.leadTypes.filter((t) => types.some((x) => x.value === t))}
       onChange={(e) => onChange(pickTypes(value, e.target.value as unknown as string[]))}

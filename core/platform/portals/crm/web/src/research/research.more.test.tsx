@@ -170,19 +170,23 @@ describe('Decision dialogs', () => {
     renderPage(<ApproveDialog count={2} onClose={onClose} onApprove={onApprove} />, { session: member, definition });
     const dialog = screen.getByRole('dialog', { name: 'Add 2 candidates to the CRM?' });
     fireEvent.change(within(dialog).getByLabelText('Reason (optional)'), { target: { value: 'x'.repeat(301) } });
-    expect(within(dialog).getByText('Keep the reason under 300 characters.')).toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: 'Add 2 to CRM' })).toBeDisabled();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Add 2 to CRM' }));
+    expect(await within(dialog).findByText('Keep the reason under 300 characters.')).toBeInTheDocument();
+    expect(onApprove).not.toHaveBeenCalled();
     fireEvent.change(within(dialog).getByLabelText('Reason (optional)'), { target: { value: ' ok ' } });
     await userEvent.click(within(dialog).getByRole('checkbox', { name: 'Add even if not qualified' }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Add 2 to CRM' }));
     await waitFor(() => expect(onApprove).toHaveBeenCalledWith(true, 'ok'));
   });
 
-  it('refuses a long rejection reason', () => {
-    renderPage(<RejectDialog count={1} onClose={vi.fn()} onReject={vi.fn(async () => undefined)} />, { session: member, definition });
+  it('refuses a long rejection reason', async () => {
+    const onReject = vi.fn(async () => undefined);
+    renderPage(<RejectDialog count={1} onClose={vi.fn()} onReject={onReject} />, { session: member, definition });
     const dialog = screen.getByRole('dialog', { name: 'Reject 1 candidates?' });
     fireEvent.change(within(dialog).getByLabelText('Reason (optional)'), { target: { value: 'y'.repeat(301) } });
-    expect(within(dialog).getByRole('button', { name: 'Reject 1' })).toBeDisabled();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Reject 1' }));
+    expect(await within(dialog).findByText('Keep the reason under 300 characters.')).toBeInTheDocument();
+    expect(onReject).not.toHaveBeenCalled();
   });
 
   it('shows a partial approval with unknown outcomes and unnamed candidates', () => {

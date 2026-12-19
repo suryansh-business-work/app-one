@@ -20,34 +20,13 @@ export type CallPrompt = {
 
 export type CallPromptValues = { name: string; description: string; language: string; audience: string; script: string; active: boolean };
 
-export const callPromptDefaults: CallPromptValues = { name: '', description: '', language: 'auto', audience: 'any', script: '', active: true };
-
-/** */
-export function callPromptErrors(v: CallPromptValues): Partial<Record<keyof CallPromptValues, string>> {
-  const out: Partial<Record<keyof CallPromptValues, string>> = {};
-  const L = CALL_PROMPT_LIMITS;
-  const name = v.name.trim();
-  if (name.length < L.nameMin) out.name = 'Name must be at least 2 characters';
-  else if (name.length > L.nameMax) out.name = 'Keep the name under 80 characters';
-  if (v.description.trim().length > L.descriptionMax) out.description = 'Keep the description under 200 characters';
-  if (!v.language) out.language = 'Select a language';
-  const context = v.script.trim();
-  if (context.length < L.contextMin) out.script = 'Add at least 10 characters of context';
-  else if (context.length > L.contextMax) out.script = 'Context is too long (max 5000 characters)';
-  return out;
-}
-
 export const listCallPrompts = (org: string, query: TableQuery, signal?: AbortSignal) =>
   request<TablePage<CallPrompt>>(`${crm(org)}/call-prompts/table`, { method: 'POST', body: query, signal });
 
-const promptValues = (v: CallPromptValues) => ({
-  name: v.name.trim(), description: v.description.trim(), language: v.language, audience: v.audience, script: v.script.trim(), active: v.active,
-});
-
 export const createCallPrompt = (org: string, v: CallPromptValues) =>
-  request<unknown>(moduleApi(org, PROMPTS_MODULE), { method: 'POST', body: { values: promptValues(v) } });
+  request<unknown>(moduleApi(org, PROMPTS_MODULE), { method: 'POST', body: { values: v } });
 export const updateCallPrompt = (org: string, p: Pick<CallPrompt, 'id' | 'version'>, v: CallPromptValues) =>
-  request<unknown>(recordApi(org, PROMPTS_MODULE, p.id), { method: 'PUT', body: { values: promptValues(v), version: p.version } });
+  request<unknown>(recordApi(org, PROMPTS_MODULE, p.id), { method: 'PUT', body: { values: v, version: p.version } });
 export const deleteCallPrompt = (org: string, p: Pick<CallPrompt, 'id' | 'version'>) =>
   request<null>(withQuery(recordApi(org, PROMPTS_MODULE, p.id), `version=${p.version}`), { method: 'DELETE' });
 
@@ -70,7 +49,7 @@ export const listServices = (org: string, query: TableQuery, signal?: AbortSigna
 export const serviceGroups = (org: string) => request<ServiceGroups>(`${crm(org)}/services-offered/groups`);
 export const createServices = (org: string, d: ServiceDraft) =>
   request<{ created: ServiceRow[]; skipped: number }>(`${crm(org)}/services-offered`, {
-    method: 'POST', body: { group: d.group.trim(), subGroup: d.subGroup.trim(), titles: d.titles, appliesTo: d.appliesTo },
+    method: 'POST', body: d,
   });
 export const updateService = (org: string, id: string, change: { title?: string; active?: boolean; appliesTo?: string[]; sortOrder?: number }) =>
   request<ServiceRow>(`${crm(org)}/services-offered/${enc(id)}`, { method: 'PUT', body: change });
@@ -146,10 +125,3 @@ export function filterOptions<T extends { name: string }>(rows: readonly T[], se
 
 /** `crmNextManagedOrder`: a new entry goes after the last one (0 for an empty list). */
 export const nextOrder = (rows: readonly { sortOrder: number }[]): number => (rows.length ? Math.max(...rows.map((r) => r.sortOrder)) + 1 : 0);
-
-/** A typed place: blank is 0; anything but a whole number from 0 is refused (`optionOrderInvalid`). */
-export function parseOrder(text: string): number | null {
-  const t = text.trim();
-  if (!t) return 0;
-  return /^\d+$/.test(t) ? Number(t) : null;
-}

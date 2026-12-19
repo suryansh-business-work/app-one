@@ -73,10 +73,13 @@ describe('Dynamic fields, more', () => {
   });
 
   it('edits a select field for every lead type: options, value, placeholder, hint, single choice, active', async () => {
-    const api = mockApi({ [`GET ${F}`]: fieldsAnswer, [`PUT ${F}/vibe`]: { field: vibe, revision: 3 } });
+    const api = mockApi({ [`GET ${F}`]: fieldsAnswer, [`PUT ${F}/vibe`]: offline });
     renderPage(<CustomFields title="Dynamic fields" />, { session: owner, definition });
     await userEvent.click((await screen.findAllByRole('button', { name: 'Edit' }))[1]!);
     const dialog = screen.getByRole('dialog', { name: 'Edit Vibe' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(await within(dialog).findByText('Something went wrong')).toBeInTheDocument();
+    api.set(`PUT ${F}/vibe`, { field: vibe, revision: 3 });
     expect(within(dialog).getByRole('combobox', { name: 'Shown for' })).toHaveTextContent('Every lead type');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Single choice' }));
     // A value typed by hand stays when the label changes.
@@ -92,7 +95,7 @@ describe('Dynamic fields, more', () => {
     await userEvent.click(within(dialog).getByRole('checkbox', { name: 'Active' }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('Field saved')).toBeInTheDocument();
-    expect(api.to(`PUT ${F}/vibe`)[0]!.body).toEqual({
+    expect(api.to(`PUT ${F}/vibe`)[1]!.body).toEqual({
       key: 'vibe', label: 'Vibe', kind: 'select', multi: false, optionList: '', options: [{ value: 'chill', label: 'Calm & cosy' }, { value: 'loud', label: 'Loud' }],
       placeholder: 'Pick one', defaultValue: '', hint: 'How it feels', leadTypes: [], required: false, active: false,
     });
@@ -112,9 +115,7 @@ describe('Lead stages, more', () => {
     api.set(`PUT ${S}`, offline);
     await waitFor(() => expect(save).toBeEnabled());
     await userEvent.click(save);
-    expect(await screen.findByText('Saving failed')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
-    expect(screen.queryByText('Saving failed')).not.toBeInTheDocument();
+    expect(await screen.findByText('Something went wrong')).toBeInTheDocument();
   });
 
   it('moves a stage up, and clears a number back to blank', async () => {
@@ -142,12 +143,12 @@ describe('Lead stages, more', () => {
     expect(screen.getByText('Exactly one stage must be the Won stage.')).toBeInTheDocument();
   });
 
-  it('a bare suggestion failure reads "The suggestion failed"', async () => {
+  it('a bare suggestion failure still says something', async () => {
     mockApi({ [`GET ${S}`]: stagesAnswer(), [`POST ${S}/suggest`]: offline });
     renderPage(<LeadStages title="Lead stages" />, { session: owner, definition });
     await userEvent.click(await screen.findByRole('button', { name: 'Suggest stages' }));
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Suggest' }));
-    expect(await within(screen.getByRole('dialog')).findByText('The suggestion failed')).toBeInTheDocument();
+    expect(await within(screen.getByRole('dialog')).findByText('Something went wrong')).toBeInTheDocument();
   });
 
   const types = (own: boolean) => [{ value: 'business', label: 'Business', own: false }, { value: 'partner', label: 'Partner', own }];
@@ -190,7 +191,8 @@ describe('Lead stages, more', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Use the shared stages for Partner' });
     expect(await within(dialog).findByText('Contacted')).toBeInTheDocument();
     const confirm = within(dialog).getByRole('button', { name: 'Use shared stages' });
-    expect(confirm).toBeDisabled();
+    await userEvent.click(confirm);
+    expect(await within(dialog).findByText('Pick where the 3 leads in “Demo” go.')).toBeInTheDocument();
     await pick('3 leads in “Demo” move to', 'Contacted', dialog);
     await userEvent.click(confirm);
     expect(await screen.findByText('Partner uses the shared stages again. 3 leads moved.')).toBeInTheDocument();

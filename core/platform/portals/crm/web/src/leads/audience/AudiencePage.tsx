@@ -5,7 +5,8 @@
  * (by hand, saved filters, AI suggestions), Bulk sends and Safety.
  */
 import {
-  cleanFilter, COUNTRY_DIALS, describeFilterTree, downloadBlob, emptyFilter, FilterBuilder, FormDialog, notifyError, notifySuccess, ScrollBox, SectionHeader, sectionPath, Stat, StatusChip, UrlTabs, useApi, useConfirm, useLiveCount, usePortal, type FilterFieldDef, type FilterTree,
+  cleanFilter, COUNTRY_DIALS, describeFilterTree, downloadBlob, emptyFilter, FilterBuilder, type FilterFieldDef, type FilterTree, FormDialog, FormField, FormSelect, FormText,
+  notifyError, notifySuccess, ScrollBox, SectionHeader, sectionPath, Stat, StatusChip, UrlTabs, useApi, useConfirm, useLiveCount, usePortal, useSchemaForm,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -34,10 +35,9 @@ import {
   statsPath, tablePage, type AudienceList, type AudiencePage as Page, type AudienceRow, type AudienceStats, type BulkEdit, type Facets, type InsightAnswer,
   type Selector, type Suggestion,
 } from './api.ts';
+import { bulkEditSchema, listSchema } from '../../schemas.ts';
 import { LeadEditor } from '../LeadEditor.tsx';
 import { BulkSends, NewSend, SafetyPanel } from './BulkSends.tsx';
-
-const tags = (raw: string) => raw.split(',').map((t) => t.trim()).filter(Boolean);
 
 /** The quick chips: one rule each. */
 export const QUICK: Array<{ key: string; label: string; rule: FilterTree['rules'][number] }> = [
@@ -99,29 +99,16 @@ function FilterDrawer({ open, fields, value, onClose, onApply }: Readonly<{ open
 }
 
 function BulkEditDialog({ lists, onClose, onSubmit }: Readonly<{ lists: AudienceList[]; onClose: () => void; onSubmit: (e: BulkEdit) => Promise<void> }>) {
-  const [add, setAdd] = useState('');
-  const [remove, setRemove] = useState('');
-  const [list, setList] = useState('');
-  const [campaign, setCampaign] = useState<'' | 'exclude' | 'include'>('');
+  const form = useSchemaForm(bulkEditSchema, {
+    defaultValues: { addTags: '', removeTags: '', list: '', campaign: '' },
+    onSubmit: ({ list, ...edit }) => onSubmit({ ...edit, addLists: list ? [list] : [] }),
+  });
   return (
-    <FormDialog
-      title="Edit leads"
-      description="Empty boxes change nothing."
-      submitLabel="Apply"
-      onClose={onClose}
-      onSubmit={async () => onSubmit({ addTags: tags(add), removeTags: tags(remove), addLists: list ? [list] : [], campaign })}
-    >
-      <TextField size="small" label="Add tags" helperText="Separate tags with commas." value={add} onChange={(e) => setAdd(e.target.value)} />
-      <TextField size="small" label="Remove tags" value={remove} onChange={(e) => setRemove(e.target.value)} />
-      <TextField select size="small" label="Add to list" value={list} onChange={(e) => setList(e.target.value)}>
-        <MenuItem value="">No list</MenuItem>
-        {lists.filter((l) => l.kind === 'manual').map((l) => <MenuItem key={l.id} value={l.id}>{l.name}</MenuItem>)}
-      </TextField>
-      <TextField select size="small" label="Campaigns" value={campaign} onChange={(e) => setCampaign(e.target.value as typeof campaign)}>
-        <MenuItem value="">No change</MenuItem>
-        <MenuItem value="exclude">Leave out of campaigns</MenuItem>
-        <MenuItem value="include">Include in campaigns again</MenuItem>
-      </TextField>
+    <FormDialog title="Edit leads" description="Empty boxes change nothing." submitLabel="Apply" form={form} onClose={onClose}>
+      <FormText name="addTags" label="Add tags" hint="Separate tags with commas." />
+      <FormText name="removeTags" label="Remove tags" />
+      <FormSelect name="list" label="Add to list" none="No list" options={lists.filter((l) => l.kind === 'manual').map((l) => ({ value: l.id, label: l.name }))} />
+      <FormSelect name="campaign" label="Campaigns" none="No change" options={[{ value: 'exclude', label: 'Leave out of campaigns' }, { value: 'include', label: 'Include in campaigns again' }]} />
     </FormDialog>
   );
 }
@@ -396,35 +383,34 @@ function LeadsTab({ lists, reloadLists }: Readonly<{ lists: AudienceList[]; relo
   );
 }
 
-function ListDialog({ fields, initial, onClose, onSaved }: Readonly<{ fields: FilterFieldDef[]; initial: Partial<AudienceList> | null; onClose: () => void; onSaved: () => void }>) {
+function ListDialog({ fields, initial, onClose, onSaved }: Readonly<{ fields: FilterFieldDef[]; initial: Partial<AudienceList>; onClose: () => void; onSaved: () => void }>) {
   const { org } = usePortal();
-  const [name, setName] = useState(initial?.name ?? '');
-  const [description, setDescription] = useState(initial?.description ?? '');
-  const [kind, setKind] = useState<string>(initial?.kind ?? 'filter');
-  const [filter, setFilter] = useState<FilterTree>(initial?.filter ?? emptyFilter());
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(listSchema, {
+    defaultValues: { name: initial.name ?? '', description: initial.description ?? '', kind: initial.kind ?? 'filter', filter: initial.filter ?? emptyFilter() },
+    onSubmit: async ({ filter, ...list }) => {
+      await saveList(org.slug, initial.id ?? null, { ...list, filter: list.kind === 'manual' ? null : cleanFilter(filter, fields) });
+      onSaved();
+    },
+  });
+  const kind = form.watch('kind');
   return (
-    <FormDialog
-      title={initial?.id ? 'Edit list' : 'New list'}
-      submitLabel="Save list"
-      maxWidth="md"
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        if (!name.trim()) return { fields: { name: 'Give the list a name.' } };
-        await saveList(org.slug, initial?.id ?? null, { name: name.trim(), description, kind, filter: kind === 'manual' ? null : cleanFilter(filter, fields) });
-        onSaved();
-      }}
-    >
-      <TextField size="small" label="Name" value={name} onChange={(e) => setName(e.target.value)} error={!!errors.name} helperText={errors.name} />
-      <TextField size="small" label="Description" value={description} onChange={(e) => setDescription(e.target.value)} />
-      <TextField select size="small" label="Kind" value={kind} onChange={(e) => setKind(e.target.value)}>
-        <MenuItem value="filter">Saved filter</MenuItem>
-        <MenuItem value="manual">By hand (add leads from the Leads tab)</MenuItem>
-        {kind === 'ai' && <MenuItem value="ai">Suggested by AI</MenuItem>}
-      </TextField>
-      {kind !== 'manual' && <FilterBuilder fields={fields} value={filter} onChange={setFilter} />}
-      {errors.filter && <Typography color="error">{errors.filter}</Typography>}
+    <FormDialog title={initial.id ? 'Edit list' : 'New list'} submitLabel="Save list" maxWidth="md" form={form} onClose={onClose}>
+      <FormText name="name" label="Name" />
+      <FormText name="description" label="Description" />
+      <FormSelect
+        name="kind" label="Kind"
+        options={[{ value: 'filter', label: 'Saved filter' }, { value: 'manual', label: 'By hand (add leads from the Leads tab)' }, ...(kind === 'ai' ? [{ value: 'ai', label: 'Suggested by AI' }] : [])]}
+      />
+      {kind !== 'manual' && (
+        <FormField<FilterTree> name="filter">
+          {({ value, onChange, error }) => (
+            <>
+              <FilterBuilder fields={fields} value={value} onChange={onChange} />
+              {error && <Typography color="error">{error}</Typography>}
+            </>
+          )}
+        </FormField>
+      )}
     </FormDialog>
   );
 }

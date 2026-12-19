@@ -1,5 +1,5 @@
 import type { Job } from '@dashapp/platform-ui';
-import { mockApi, renderPage, type ApiCall } from '@dashapp/platform-ui/testing';
+import { type ApiCall, checkForm, mockApi, renderPage } from '@dashapp/platform-ui/testing';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -7,7 +7,7 @@ import { CRM, definition, member } from '../fixtures.ts';
 import { Research } from '../Research.tsx';
 import type { CandidateDetail, CandidateRow, DiscoveryList } from './api.ts';
 import { discoveryError, queryString } from './api.ts';
-import { discoverySchema } from './Discoveries.tsx';
+import { discoverySchema } from '../schemas.ts';
 import { contactsCell } from './ReviewQueue.tsx';
 
 vi.setConfig({ testTimeout: 30_000 });
@@ -50,12 +50,10 @@ describe('Lead research helpers', () => {
 
   it('checks the discovery form', () => {
     const base = { city: 'Pune', area: '', category: '', keywords: '', targetCount: 20, minScore: null };
-    expect(discoverySchema.safeParse(base).success).toBe(true);
-    const bad = discoverySchema.safeParse({ ...base, city: '', targetCount: 101, minScore: 50.123 });
-    expect(bad.success).toBe(false);
-    expect(bad.error?.issues.map((i) => i.message)).toEqual([
-      'Pick the city to search', 'Keep the city between 2 and 80 characters', 'Enter a whole number from 1 to 100', 'Enter a score from 0 to 100, with at most 2 decimals',
-    ]);
+    expect(checkForm(discoverySchema, base).errors).toEqual({});
+    expect(checkForm(discoverySchema, { ...base, city: '', targetCount: 101, minScore: 50.123 }).errors).toEqual({
+      city: 'Pick the city to search', targetCount: 'Enter a whole number from 1 to 100', minScore: 'Enter a score from 0 to 100, with at most 2 decimals',
+    });
   });
 
   it('explains discovery errors', () => {

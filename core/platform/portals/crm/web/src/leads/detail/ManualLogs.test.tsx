@@ -4,7 +4,8 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CRM, definition, member } from '../../fixtures.ts';
 import type { Note } from './api.ts';
-import { ManualLogsTab, staffMentions, SUMMARY_MAX, UserDetailsDialog } from './ManualLogs.tsx';
+import { SUMMARY_MAX } from '../../schemas.ts';
+import { ManualLogsTab, staffMentions, UserDetailsDialog } from './ManualLogs.tsx';
 
 vi.setConfig({ testTimeout: 30_000 });
 

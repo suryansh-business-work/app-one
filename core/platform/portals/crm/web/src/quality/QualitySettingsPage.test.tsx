@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { config, CRM, definition, member, owner } from '../fixtures.ts';
 import type { QualityConfig, QualityModel, QualitySettingsAnswer } from './api.ts';
-import { move, subState, totalState, weightTotal } from './ConfigForm.tsx';
+import { subState, totalState, weightTotal } from './ConfigForm.tsx';
 import { publishHint, QualitySettingsPage } from './QualitySettingsPage.tsx';
 
 vi.setConfig({ testTimeout: 30_000 });
@@ -30,7 +30,7 @@ const validator = ({ body }: ApiCall) => {
 };
 
 describe('the scoring model form helpers', () => {
-  it('adds up the weightage, states the total and sub-total, and moves rows', () => {
+  it('adds up the weightage, and states the total and sub-total', () => {
     expect(weightTotal(config)).toBe(100);
     expect(weightTotal({ ...config, criteria: config.criteria.map((c, i) => ({ ...c, enabled: i === 0 })) })).toBe(40);
     expect(totalState(100).severity).toBe('success');
@@ -40,8 +40,6 @@ describe('the scoring model form helpers', () => {
     expect(subState(config.criteria[1]!).severity).toBe('success');
     expect(subState({ ...config.criteria[1]!, weightage: 50 }).severity).toBe('error');
     expect(subState({ ...config.criteria[1]!, weightage: 70 }).text).toBe('Sub-criteria points: 60 of 70.');
-    expect(move([1, 2, 3], 0, 1)).toEqual([2, 1, 3]);
-    expect(move([1, 2, 3], 0, -1)).toEqual([1, 2, 3]);
     expect(publishHint(0)).toBe('Ready to publish.');
     expect(publishHint(1)).toBe('1 problem to fix before publishing.');
     expect(publishHint(3)).toBe('3 problems to fix before publishing.');
