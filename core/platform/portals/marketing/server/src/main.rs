@@ -17,8 +17,10 @@ mod api_preferences;
 mod api_public;
 mod api_social;
 mod audiences;
+mod banners;
 mod campaign_engine;
 mod campaigns;
+mod click_news;
 mod common;
 mod competitors;
 mod contacts;
@@ -32,6 +34,7 @@ mod journeys;
 mod links;
 mod mcp;
 mod mcp_planner;
+mod media;
 mod planner;
 mod push;
 mod rules;
@@ -69,6 +72,10 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
+const CSP: &str = "default-src 'self'; img-src 'self' data: https:; media-src 'self' https:; \
+style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; \
+form-action 'self'; object-src 'none'";
+
 pub struct Marketing {
     /// Where the portal is served, for links in emails. None in tests: the jobs do not start.
     pub origin: Option<String>,
@@ -76,7 +83,7 @@ pub struct Marketing {
 
 pub async fn ensure_indexes(db: &mongodb::Database) -> Result<(), mongodb::error::Error> {
     let index = |keys: Document| IndexModel::builder().keys(keys).build();
-    let plan: [(&str, Vec<Document>); 30] = [
+    let plan: [(&str, Vec<Document>); 32] = [
         (
             CLICKS,
             vec![
@@ -94,6 +101,8 @@ pub async fn ensure_indexes(db: &mongodb::Database) -> Result<(), mongodb::error
             vec![doc! { "orgId": 1, "sequence": 1, "at": -1 }],
         ),
         (PREFERENCE_EVENTS, vec![doc! { "orgId": 1, "at": -1 }]),
+        (media::FOLDERS, vec![doc! { "orgId": 1 }]),
+        (click_news::NEWS, vec![doc! { "new": 1, "toldAt": 1 }]),
         (
             REDEMPTIONS,
             vec![doc! { "orgId": 1, "coupon": 1, "email": 1 }],
@@ -302,8 +311,14 @@ impl Extension for Marketing {
         Box::pin(async move {
             campaign_engine::guard(draft)?;
             contacts::once(records, draft).await?;
+            media::check_write(draft)?;
             api_planner::check_write(records, draft).await
         })
+    }
+
+    /// The engine's policy, and videos of the media library from where they are kept.
+    fn csp(&self) -> Option<&'static str> {
+        Some(CSP)
     }
 
     /// Competitors are looked up with the organization's own searches.
@@ -330,6 +345,8 @@ impl Extension for Marketing {
         tools.extend(drafts::tools());
         tools.extend(series::tools());
         tools.extend(social::tools());
+        tools.extend(media::tools());
+        tools.extend(banners::tools());
         tools
     }
 
@@ -372,6 +389,11 @@ impl Extension for Marketing {
                         .await
                         .map_err(|e| e.message)
                 },
+            ),
+            Schedule::every(
+                "marketing.link-clicks",
+                Duration::from_secs(60),
+                click_news::run,
             ),
             Schedule::every(
                 "marketing.engagement",
@@ -442,6 +464,8 @@ impl Extension for Marketing {
             .merge(drafts::router())
             .merge(series::router())
             .merge(social::router())
+            .merge(media::router())
+            .merge(banners::router())
             .merge(api_planner::router())
             .merge(ai_studio::router())
             .merge(api_outreach::router())

@@ -13,6 +13,7 @@ import { CustomerInbox } from './CustomerInbox.tsx';
 import { Enrollments } from './Enrollments.tsx';
 import { Inbox } from './Inbox.tsx';
 import { Links } from './Links.tsx';
+import { Media } from './media/Media.tsx';
 import { Notifications } from './Notifications.tsx';
 import { Posts } from './planner/Posts.tsx';
 import { Preferences } from './Preferences.tsx';
@@ -47,6 +48,7 @@ export const custom: CustomSections = {
   'customer-notifications': CustomerInbox,
   'push-devices': PushDevices,
   banners: Banners,
+  media: Media,
   website: Website,
   competitors: Competitors,
   analytics: Analytics,

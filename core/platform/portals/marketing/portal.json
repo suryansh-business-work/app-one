@@ -175,6 +175,8 @@
         { "key": "mediaUrls", "label": "More images and videos", "type": "longtext", "help": "One public URL a line. Several make a carousel where the network takes one." },
         { "key": "format", "label": "Format", "type": "select", "help": "Empty: a carousel when there are several images, a post otherwise. Not every network takes every format.", "options": [{ "value": "post", "label": "Post" }, { "value": "carousel", "label": "Carousel" }, { "value": "reel", "label": "Reel" }, { "value": "story", "label": "Story" }] },
         { "key": "firstComment", "label": "First comment", "type": "longtext", "help": "Written under the post once it is out. Not on YouTube or in stories." },
+        { "key": "altText", "label": "What the picture shows", "type": "text", "pattern": "^.{0,1000}$", "patternMessage": "Keep it under 1,000 characters.", "help": "For people who cannot see the picture." },
+        { "key": "collaborators", "label": "Collaborators", "type": "tags", "help": "Handles of up to three accounts the post is shared with." },
         { "key": "link", "label": "Link", "type": "url" },
         { "key": "campaign", "label": "Campaign", "type": "ref", "module": "campaigns", "filter": true },
         { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "pending-approval", "label": "Waiting for approval" }, { "value": "scheduled", "label": "Scheduled" }, { "value": "queued", "label": "Queued" }, { "value": "published", "label": "Published" }, { "value": "failed", "label": "Failed" }, { "value": "removing", "label": "Being deleted" }, { "value": "removed", "label": "Deleted at the network" }] },
@@ -495,16 +497,18 @@
       "id": "media",
       "name": "Media library",
       "singular": "File",
-      "description": "Logos, backgrounds, photos and stickers for banners and posts.",
+      "description": "Logos, backgrounds, photos, stickers, documents and videos for banners and posts, in folders.",
       "titleField": "name",
       "defaultSort": { "field": "createdAt", "dir": "desc" },
       "fields": [
         { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true, "pattern": "^.{1,80}$", "patternMessage": "Keep the name under 80 characters." },
-        { "key": "kind", "label": "For", "type": "select", "required": true, "defaultValue": "photo", "list": true, "filter": true, "options": [{ "value": "logo", "label": "Logo" }, { "value": "background", "label": "Background" }, { "value": "photo", "label": "Photo" }, { "value": "sticker", "label": "Sticker" }, { "value": "document", "label": "Document" }] },
-        { "key": "file", "label": "File", "type": "file", "required": true, "accept": ["image/png", "image/jpeg", "image/webp", "image/gif", "application/pdf"], "maxSizeMb": 10 },
-        { "key": "folder", "label": "Folder", "type": "text", "list": true, "search": true },
+        { "key": "kind", "label": "For", "type": "select", "required": true, "defaultValue": "photo", "list": true, "filter": true, "options": [{ "value": "logo", "label": "Logo" }, { "value": "background", "label": "Background" }, { "value": "photo", "label": "Photo" }, { "value": "sticker", "label": "Sticker" }, { "value": "document", "label": "Document" }, { "value": "video", "label": "Video" }] },
+        { "key": "file", "label": "File", "type": "file", "accept": ["image/png", "image/jpeg", "image/webp", "image/gif", "application/pdf"], "maxSizeMb": 10 },
+        { "key": "address", "label": "Video address", "type": "url", "help": "A video stays where it is: give the https:// address of the file itself." },
+        { "key": "folder", "label": "Folder", "type": "text", "list": true, "search": true, "help": "A path like Brand/Logos. Empty is the top of the library." },
         { "key": "tags", "label": "Tags", "type": "tags", "list": true },
-        { "key": "altText", "label": "Description", "type": "text", "search": true, "help": "What the picture shows, for screen readers." }
+        { "key": "altText", "label": "Description", "type": "text", "search": true, "help": "What the picture shows, for screen readers." },
+        { "key": "cameFrom", "label": "Imported from", "type": "url" }
       ]
     },
     {
@@ -580,7 +584,7 @@
     { "id": "push-devices", "label": "Push devices", "kind": "custom", "module": "push-devices", "group": "Engagement" },
     { "id": "website", "label": "Website campaigns", "kind": "custom", "group": "Engagement" },
     { "id": "banners", "label": "Banners", "kind": "custom", "module": "banners", "group": "Studio" },
-    { "id": "media", "label": "Media library", "kind": "module", "module": "media", "group": "Studio" },
+    { "id": "media", "label": "Media library", "kind": "custom", "module": "media", "group": "Studio" },
     { "id": "analytics", "label": "Analytics", "kind": "custom", "group": "Insights" },
     { "id": "competitors", "label": "Competitors", "kind": "custom", "group": "Insights" },
     { "id": "activity", "label": "Activity", "kind": "custom", "group": "Insights" },

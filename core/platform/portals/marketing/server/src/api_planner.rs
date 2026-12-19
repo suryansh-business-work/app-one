@@ -66,6 +66,7 @@ pub fn router() -> Router<AppState> {
         .route("/o/{org}/planner/posts/{id}/posted", post(posted_route))
         .route("/o/{org}/media/{id}/address", post(address_route))
         .route("/p/{org}/media/{id}/{sig}/{name}", get(media))
+        .route("/p/{org}/banners/{id}/{sig}/{name}", get(banner))
 }
 
 // ---- Settings, goals and times ----
@@ -347,6 +348,10 @@ pub struct Compose {
     pub formats: BTreeMap<String, String>,
     /// Written under the post once it is out, on networks that take one.
     pub first_comment: String,
+    /// What the picture shows, for people who do not see it.
+    pub alt_text: String,
+    /// Up to three accounts the post is made with, as their names on the network, with or without `@`.
+    pub collaborators: Vec<String>,
     pub link: String,
     /// A `campaigns` record's id.
     pub campaign: String,
@@ -396,6 +401,12 @@ fn one(i: &Compose, t: &Target, labels: &[String]) -> Map<String, Value> {
     // One text for every network: those without comments go out without it.
     let comment = planner::rule(&t.network).is_some_and(|r| r.comment) && format != "story";
     let comment = if comment { i.first_comment.trim() } else { "" };
+    // Only some networks name who a post was made with.
+    let with = if planner::takes_collaborators(&t.network, format) {
+        planner::handles(&i.collaborators)
+    } else {
+        Vec::new()
+    };
     let more: Vec<&str> = i.media_urls.iter().map(|m| m.trim()).collect();
     set(vec![
         ("title", json!(i.title.trim())),
@@ -406,6 +417,8 @@ fn one(i: &Compose, t: &Target, labels: &[String]) -> Map<String, Value> {
         ("mediaUrls", json!(opt(&json!(more.join("\n"))))),
         ("format", json!(opt(&json!(format)))),
         ("firstComment", json!(opt(&json!(comment)))),
+        ("altText", json!(opt(&json!(i.alt_text.trim())))),
+        ("collaborators", json!(with)),
         ("link", json!(opt(&json!(i.link)))),
         ("campaign", json!(opt(&json!(i.campaign)))),
         ("labels", json!(labels)),
@@ -902,6 +915,13 @@ pub async fn by_hand(
     if let Some(c) = text(&p.values, "firstComment") {
         words = format!("{words}\n\nFirst comment: {c}");
     }
+    if let Some(a) = text(&p.values, "altText") {
+        words = format!("{words}\n\nWhat the picture shows: {a}");
+    }
+    let with = planner::handles(&list(&p.values, "collaborators"));
+    if !with.is_empty() {
+        words = format!("{words}\n\nPosted with: @{}", with.join(", @"));
+    }
     let task = set(vec![
         ("title", json!(title)),
         ("kind", json!("todo")),
@@ -1007,7 +1027,25 @@ pub async fn media_address(
     id: &str,
 ) -> ApiResult<Value> {
     let m = live(records, org, "media", id).await?;
-    let file = m.values.get("file").cloned().unwrap_or_default();
+    picture_address(records, org, origin, "media", &m).await
+}
+
+/// The field with the picture of a library file or a banner.
+fn picture_of<'a>(module: &str, r: &'a RecordView) -> Option<&'a Value> {
+    r.values
+        .get(if module == "banners" { "image" } else { "file" })
+}
+
+/// The public address of the picture of a `media` or `banners` record.
+pub async fn picture_address(
+    records: &Records,
+    org: &str,
+    origin: &str,
+    module: &str,
+    m: &RecordView,
+) -> ApiResult<Value> {
+    let id = &m.id;
+    let file = picture_of(module, m).cloned().unwrap_or_default();
     let mime = file["mime"].as_str().unwrap_or_default();
     if !mime.starts_with("image/") {
         return Err(refuse("Pick a picture."));
@@ -1015,7 +1053,7 @@ pub async fn media_address(
     let sig = rules::sign(
         &signing_key(&records.db).await?,
         org,
-        &format!("media:{id}"),
+        &format!("{module}:{id}"),
     );
     let name: String = file["name"]
         .as_str()
@@ -1030,7 +1068,7 @@ pub async fn media_address(
         })
         .collect();
     Ok(
-        json!({ "url": format!("{origin}/api/p/{org}/media/{id}/{sig}/{name}"), "mime": mime, "name": m.values.get("name") }),
+        json!({ "url": format!("{origin}/api/p/{org}/{module}/{id}/{sig}/{name}"), "mime": mime, "name": m.values.get("name") }),
     )
 }
 
@@ -1045,19 +1083,30 @@ async fn address_route(
     ))
 }
 
-async fn media(
-    State(st): State<AppState>,
-    Path((org, id, sig, _name)): Path<(String, String, String, String)>,
+type Signed = Path<(String, String, String, String)>;
+
+async fn media(State(st): State<AppState>, at: Signed) -> ApiResult<Response> {
+    picture(&st, "media", at).await
+}
+
+async fn banner(State(st): State<AppState>, at: Signed) -> ApiResult<Response> {
+    picture(&st, "banners", at).await
+}
+
+async fn picture(
+    st: &AppState,
+    module: &str,
+    Path((org, id, sig, _name)): Signed,
 ) -> ApiResult<Response> {
     let missing = || ApiError::not_found("This file does not exist.");
     let key = signing_key(&st.records.db).await?;
-    if !rules::verify(&key, &org, &format!("media:{id}"), &sig) {
+    if !rules::verify(&key, &org, &format!("{module}:{id}"), &sig) {
         return Err(missing());
     }
-    let m = live(&st.records, &org, "media", &id)
+    let m = live(&st.records, &org, module, &id)
         .await
         .map_err(|_| missing())?;
-    serve_file(&st.records.db, &org, m.values.get("file"))
+    serve_file(&st.records.db, &org, picture_of(module, &m))
         .await?
         .ok_or_else(missing)
 }

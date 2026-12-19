@@ -88,6 +88,24 @@ pub async fn live(records: &Records, org: &str, module: &str, id: &str) -> ApiRe
         .ok_or_else(|| ApiError::not_found("That record no longer exists."))
 }
 
+/// The records somebody picked, 1 to `most`, all of this organization and still there.
+pub async fn picked(
+    records: &Records,
+    org: &str,
+    module: &str,
+    ids: &[String],
+    most: usize,
+) -> ApiResult<Vec<RecordView>> {
+    if ids.is_empty() || ids.len() > most {
+        return Err(refuse(format!("Pick 1 to {most} of them.")));
+    }
+    let mut out = Vec::new();
+    for id in ids {
+        out.push(live(records, org, module, id).await?);
+    }
+    Ok(out)
+}
+
 /// Tells the other portals something that is no record change of this portal.
 pub async fn tell(
     records: &Records,

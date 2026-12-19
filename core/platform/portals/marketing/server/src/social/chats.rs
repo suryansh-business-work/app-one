@@ -3,9 +3,10 @@
 
 use super::accounts::{self, Account};
 use super::automation;
+use super::people::{self, Judgement};
 use super::queue::{self, Action};
 use super::replies::{fill, picture_problem};
-use super::{DAY, SYSTEM, at, cut, rules, web};
+use super::{DAY, SYSTEM, at, cut, rules, tracked, web};
 use crate::ai_studio::ask_as;
 use crate::common::{Viewer, conflict, fields, opt, refuse, s};
 use crate::store::{self, Kept, Row, key};
@@ -53,6 +54,14 @@ pub struct Chat {
     pub lead_reason: String,
     /// The person wants no automatic messages.
     pub stopped: bool,
+    /// What AI made of the chat, and when.
+    pub judged: Option<Judgement>,
+    pub judged_at: i64,
+    /// The contact this person is, and when they were passed on to the CRM.
+    pub contact: Option<String>,
+    pub passed_on: i64,
+    /// The message of ours that got a follow-up, or was looked at for one (its moment).
+    pub followed: i64,
 }
 
 impl Kept for Chat {
@@ -66,7 +75,7 @@ impl Chat {
         [("name", &self.name), ("handle", &self.handle)]
     }
 
-    fn title(&self) -> String {
+    pub fn title(&self) -> String {
         let names = [&self.name, &self.handle];
         let name = names.into_iter().find(|n| !n.is_empty());
         name.map_or_else(|| "Somebody".into(), Clone::clone)
@@ -415,7 +424,7 @@ pub async fn thread(
 }
 
 /// The longest message a network takes.
-fn limit(network: &str) -> usize {
+pub fn limit(network: &str) -> usize {
     if network == "facebook" { 2000 } else { 1000 }
 }
 
@@ -479,11 +488,14 @@ pub struct Send {
     pub text: String,
     /// The public https address of a picture.
     pub picture: String,
+    /// Makes every address in the text a short link of this chat, which says when it was opened.
+    pub track: bool,
 }
 
 pub async fn send(
     records: &Records,
     org: &str,
+    origin: &str,
     id: &str,
     i: &Send,
     who: &Viewer,
@@ -496,6 +508,15 @@ pub async fn send(
         return Err(fields(&[("picture", why)]));
     }
     check_text(&chat.data.network, &text, picture).map_err(|why| fields(&[("text", why)]))?;
+    let text = if i.track {
+        let to = (id, chat.data.title());
+        let to = (to.0, to.1.as_str(), chat.data.network.as_str());
+        let text = tracked::shorten(records, org, origin, to, &text, &who.email).await?;
+        check_text(&chat.data.network, &text, picture).map_err(|why| fields(&[("text", why)]))?;
+        text
+    } else {
+        text
+    };
     let busy = doc! { "data.chat": id, "data.state": "sending", "data.text": &text, "data.picture": picture };
     if store::count::<Action>(records, org, busy).await? > 0 {
         return Err(conflict("This message is on its way already."));
@@ -611,23 +632,6 @@ pub async fn draft(
     by: &str,
 ) -> ApiResult<Value> {
     let chat = store::get::<Chat>(records, org, id).await?.data;
-    let newest = doc! { "data.at": -1 };
-    let mut rows =
-        store::some::<Message>(records, org, doc! { "data.chat": id }, newest, 0, 12).await?;
-    rows.reverse();
-    let lines: Vec<String> = rows
-        .iter()
-        .map(|m| {
-            let who = if m.data.out { "We" } else { "They" };
-            let text = cut(&m.data.text, 500);
-            let files = if m.data.files.is_empty() {
-                ""
-            } else {
-                " (with a file)"
-            };
-            format!("{who}: {text}{files}")
-        })
-        .collect();
     let max = limit(&chat.network);
     let hint = cut(hint, 500);
     let s = automation::load(records, org).await?;
@@ -636,7 +640,7 @@ pub async fn draft(
         .var("guidelines", super::triage::guidelines(&s))
         .var("network", chat.network.clone())
         .var("person", chat.title())
-        .var("chat", lines.join("\n"))
+        .var("chat", people::transcript(records, org, id, 12).await?)
         .var(
             "hint",
             if hint.is_empty() {

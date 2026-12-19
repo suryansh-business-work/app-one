@@ -21,7 +21,7 @@ describe('Answers', () => {
     const api = mockApi({
       [`GET ${A}`]: {
         counts, actions: [
-          action(), action({ id: 'a2', source: 'rule', ruleName: 'Prices', kind: 'message', state: 'scheduled', to: '', about: '' }), action({ id: 'a3', kind: 'hide', text: '', to: 'Spammer' }),
+          action(), action({ id: 'a2', source: 'rule', ruleName: 'Prices', kind: 'message', state: 'scheduled', to: '', about: '' }), action({ id: 'a3', kind: 'hide', source: 'follow-up', text: '', to: 'Spammer' }),
         ],
       },
       [`POST ${A}/a1/decide`]: action(), [`POST ${A}/a2/decide`]: action(), [`POST ${A}/a3/decide`]: action(),
@@ -87,6 +87,28 @@ describe('Settings', () => {
   it('needs accounts for keyword rules too, and none while all is off', () => {
     expect(checkForm(automationSchema, settings).errors).toEqual({});
     expect(checkForm(automationSchema, { ...settings, rules: true }).errors).toEqual({ accounts: 'Pick the accounts automatic answers are for' });
+  });
+
+  it('follows up and answers messages, with words of its own', async () => {
+    const api = mockApi({ [`GET ${S}`]: view({ settings: { ...settings, accounts: ['k1'] } }), [`PUT ${S}`]: view() });
+    show('settings');
+    expect(await screen.findByRole('switch', { name: 'Follow up when somebody goes quiet' })).toBeEnabled();
+    expect(screen.queryByLabelText('What it says')).toBeNull();
+    await userEvent.click(screen.getByRole('switch', { name: 'Follow up when somebody goes quiet' }));
+    await userEvent.click(screen.getByRole('switch', { name: 'AI answers direct messages no rule fits' }));
+    expect(screen.getByRole('switch', { name: 'Ask a person before an AI answer goes out' })).toBeEnabled();
+    await userEvent.clear(await screen.findByLabelText('What it says'));
+    await userEvent.clear(screen.getByLabelText('Hours of silence before it'));
+    await userEvent.type(screen.getByLabelText('Hours of silence before it'), '24');
+    await press('Save settings');
+    expect(await screen.findByText('Write what it says')).toBeInTheDocument();
+    expect(screen.getByText('Wait 1 to 20 hours')).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('What it says'), 'Still there?');
+    await userEvent.clear(screen.getByLabelText('Hours of silence before it'));
+    await userEvent.type(screen.getByLabelText('Hours of silence before it'), '3');
+    await press('Save settings');
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    expect(api.to(`PUT ${S}`)[0]?.body).toEqual({ ...settings, accounts: ['k1'], answerChats: true, followUp: true, followAfter: 3, followText: 'Still there?' });
   });
 
   it('only shows them to a member, and says when nothing is connected or it did not load', async () => {

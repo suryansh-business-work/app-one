@@ -2,7 +2,10 @@
 
 use super::automation::{self, Automation};
 use super::chats::{self, Ask, Change, Send};
+use super::comments::Batch;
+use super::people::{self, Person};
 use super::replies::{self, Saved};
+use super::review::{self, Period};
 use super::rules::{self, Rule};
 use super::{accounts, api, comments, mentions, queue, triage};
 use crate::common::Viewer;
@@ -86,6 +89,13 @@ args! {
     ChangeArgs {
         chat_id: String,
         change: Change,
+    }
+    ChatId {
+        chat_id: String,
+    }
+    KeepArgs {
+        chat_id: String,
+        person: Person,
     }
     DraftArgs {
         chat_id: String,
@@ -197,6 +207,18 @@ fn reads() -> Vec<McpTool> {
             },
         ),
         McpTool::read(
+            "get_chat_person",
+            "Who the person of a chat is: AI's score and mood, the contact they are, links and files of the chat, and when the tracked links sent to them were opened.",
+            |c: ToolCall, a: ChatId| async move {
+                people::details(&c.state.records, &c.org, &a.chat_id).await
+            },
+        ),
+        McpTool::read(
+            "list_chat_reviews",
+            "The reviews AI wrote of the direct messages of some days, newest first.",
+            |c: ToolCall, _: Nothing| async move { review::list(&c.state.records, &c.org).await },
+        ),
+        McpTool::read(
             "list_saved_replies",
             "Answers the team saved for direct messages, with their placeholders.",
             |c: ToolCall, _: Nothing| async move { replies::list(&c.state.records, &c.org).await },
@@ -243,6 +265,13 @@ fn writes() -> Vec<McpTool> {
         )
         .confirmed(),
         McpTool::write(
+            "update_comments",
+            "Closes, opens, gives away or flags up to 100 messages of the inbox at once. Nothing goes to a network.",
+            |c: ToolCall, a: Batch| async move {
+                comments::batch(&c.state.records, &c.org, &a, &c.actor.email).await
+            },
+        ),
+        McpTool::write(
             "read_comments_with_ai",
             "AI reads comments and writes sentiment, urgency, lead, flag and a suggested answer on their records. Sends nothing.",
             |c: ToolCall, a: ReadArgs| async move {
@@ -287,7 +316,9 @@ fn writes() -> Vec<McpTool> {
             "send_chat_message",
             "Sends a direct message, a picture or both into a chat. Networks take one within 24 hours of the person's last message.",
             |c: ToolCall, a: SendArgs| async move {
-                chats::send(&c.state.records, &c.org, &a.chat_id, &a.message, &who(&c)).await
+                let origin = c.state.cfg.public_origin.trim_end_matches('/');
+                let (records, who) = (&c.state.records, who(&c));
+                chats::send(records, &c.org, origin, &a.chat_id, &a.message, &who).await
             },
         )
         .confirmed(),
@@ -306,6 +337,37 @@ fn writes() -> Vec<McpTool> {
                 chats::draft(records, &c.org, &a.chat_id, &a.hint, by).await
             },
         ),
+        McpTool::write(
+            "judge_chat",
+            "AI reads a chat: a score from 0 to 100, mood, what the person needs, and the name, email and phone they wrote. Sends nothing.",
+            |c: ToolCall, a: ChatId| async move {
+                people::judge(&c.state.records, &c.org, &a.chat_id, &c.actor.email).await
+            },
+        ),
+        McpTool::write(
+            "keep_chat_person",
+            "Makes the person of a chat a contact, or ties the chat to a contact that is there; with pass_on the CRM hears of them.",
+            |c: ToolCall, a: KeepArgs| async move {
+                let (records, by) = (&c.state.records, &c.actor.email);
+                people::keep(records, &c.org, &a.chat_id, &a.person, by).await
+            },
+        )
+        .confirmed(),
+        McpTool::write(
+            "review_chats",
+            "AI reads the direct messages of some days: an overview, hot and missed leads, complaints, common questions and what to do next. Sends nothing.",
+            |c: ToolCall, a: Period| async move {
+                review::write(&c.state.records, &c.org, &a, &c.actor.email).await
+            },
+        ),
+        McpTool::write(
+            "remove_chat_review",
+            "Removes a review of direct messages.",
+            |c: ToolCall, a: ById| async move {
+                review::remove(&c.state.records, &c.org, &a.id).await
+            },
+        )
+        .confirmed(),
         McpTool::write(
             "save_saved_reply",
             "Adds or changes a saved reply.",

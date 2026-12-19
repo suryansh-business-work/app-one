@@ -42,7 +42,7 @@ describe('What AI read', () => {
 });
 
 describe('One comment', () => {
-  const post = { id: 'p1', text: 'Winter menu', url: 'https://x.y/p1', at: AT, likes: 10, comments: 1, shares: null, views: null };
+  const post = { id: 'p1', text: 'Winter menu', url: 'https://x.y/p1', picture: 'https://cdn.x/p1.png', at: AT, likes: 10, comments: 1, shares: null, views: null };
   const can = { reply: true, hide: true, remove: true, private: true };
   it('is hidden, shown again and deleted at the network', async () => {
     const info = {
@@ -51,7 +51,7 @@ describe('One comment', () => {
     };
     const api = mockApi({
       ...counts, [`GET ${API}/m/inbox`]: page([lead, plain]), [`GET ${API}/inbox/i1/social`]: info,
-      [`GET ${API}/inbox/i2/social`]: { ...info, text: '', decided: 'answer', post: { ...post, text: '', url: '', likes: null }, actions: [] },
+      [`GET ${API}/inbox/i2/social`]: { ...info, text: '', decided: 'answer', post: { ...post, text: '', url: '', picture: '', likes: null, comments: null }, actions: [] },
       [`POST ${API}/inbox/i1/moderate`]: { item: lead }, [`POST ${API}/inbox/i2/moderate`]: { item: plain },
     });
     show();
@@ -60,6 +60,8 @@ describe('One comment', () => {
     expect(screen.getByText('No rule fits.')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Open the post' })).toHaveAttribute('href', 'https://x.y/p1');
     expect(screen.getByText('Not allowed')).toBeInTheDocument();
+    expect(screen.getByText(/10 likes · 1 comments$/)).toBeInTheDocument();
+    expect(document.querySelector('img[src="https://cdn.x/p1.png"]')).toBeInTheDocument();
     await press('Hide at the network');
     await userEvent.click(await screen.findByRole('button', { name: 'Hide' }));
     expect(await screen.findByText('Sent to the network.')).toBeInTheDocument();

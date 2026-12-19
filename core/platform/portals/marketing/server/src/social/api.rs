@@ -3,8 +3,11 @@
 
 use super::automation::{self, Automation};
 use super::chats::{self, Ask, Change, Send};
+use super::comments::Batch;
+use super::people::{self, Person};
 use super::queue::{self, Action};
 use super::replies::{self, Saved};
+use super::review::{self, Period};
 use super::rules::{self, Rule};
 use super::{accounts, comments, mentions, triage};
 use crate::common::{Viewer, conflict, manager, viewer};
@@ -12,6 +15,7 @@ use crate::store;
 use crate::util::now_ms;
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
+use axum::response::Response;
 use axum::{
     Json, Router,
     routing::{delete, get, post},
@@ -48,13 +52,23 @@ pub fn router() -> Router<AppState> {
         )
         .route("/o/{org}/social/replies/{id}", delete(remove_reply_route))
         .route("/o/{org}/inbox/read", post(read_route))
+        .route("/o/{org}/inbox/bulk", post(batch_route))
         .route("/o/{org}/inbox/{id}/social", get(comment_route))
         .route("/o/{org}/inbox/{id}/reply", post(reply_route))
         .route("/o/{org}/inbox/{id}/moderate", post(moderate_route))
         .route("/o/{org}/chats", get(chats_route))
         .route("/o/{org}/chats/overview", get(overview_route))
         .route("/o/{org}/chats/read-all", post(read_all_route))
+        .route(
+            "/o/{org}/chats/reviews",
+            get(reviews_route).post(review_route),
+        )
+        .route("/o/{org}/chats/reviews/{id}", delete(remove_review_route))
+        .route("/o/{org}/chats/messages.csv", get(file_route))
         .route("/o/{org}/chats/{id}", get(thread_route).post(update_route))
+        .route("/o/{org}/chats/{id}/details", get(details_route))
+        .route("/o/{org}/chats/{id}/judge", post(judge_route))
+        .route("/o/{org}/chats/{id}/contact", post(contact_route))
         .route("/o/{org}/chats/{id}/send", post(send_route))
         .route("/o/{org}/chats/{id}/draft", post(draft_route))
         .route("/o/{org}/mentions", get(mentions_route))
@@ -227,6 +241,17 @@ async fn read_route(
     Ok(Json(read.await?))
 }
 
+async fn batch_route(
+    State(st): State<AppState>,
+    h: HeaderMap,
+    Path(org): Path<String>,
+    Json(i): Json<Batch>,
+) -> Res {
+    let who = viewer(&st, &h, &org).await?;
+    let done = comments::batch(&st.records, &org, &i, &who.email);
+    Ok(Json(done.await?))
+}
+
 async fn comment_route(State(st): State<AppState>, h: HeaderMap, Path((org, id)): At) -> Res {
     viewer(&st, &h, &org).await?;
     Ok(Json(comments::detail(&st.records, &org, &id).await?))
@@ -332,7 +357,68 @@ async fn send_route(
     Json(i): Json<Send>,
 ) -> Res {
     let who = viewer(&st, &h, &org).await?;
-    Ok(Json(chats::send(&st.records, &org, &id, &i, &who).await?))
+    let origin = st.cfg.public_origin.trim_end_matches('/');
+    let sent = chats::send(&st.records, &org, origin, &id, &i, &who);
+    Ok(Json(sent.await?))
+}
+
+async fn details_route(State(st): State<AppState>, h: HeaderMap, Path((org, id)): At) -> Res {
+    viewer(&st, &h, &org).await?;
+    Ok(Json(people::details(&st.records, &org, &id).await?))
+}
+
+async fn judge_route(State(st): State<AppState>, h: HeaderMap, Path((org, id)): At) -> Res {
+    let who = viewer(&st, &h, &org).await?;
+    let judged = people::judge(&st.records, &org, &id, &who.email);
+    Ok(Json(judged.await?))
+}
+
+async fn contact_route(
+    State(st): State<AppState>,
+    h: HeaderMap,
+    Path((org, id)): At,
+    Json(i): Json<Person>,
+) -> Res {
+    let who = viewer(&st, &h, &org).await?;
+    let kept = people::keep(&st.records, &org, &id, &i, &who.email);
+    Ok(Json(kept.await?))
+}
+
+async fn reviews_route(State(st): State<AppState>, h: HeaderMap, Path(org): Path<String>) -> Res {
+    viewer(&st, &h, &org).await?;
+    Ok(Json(review::list(&st.records, &org).await?))
+}
+
+async fn review_route(
+    State(st): State<AppState>,
+    h: HeaderMap,
+    Path(org): Path<String>,
+    Json(i): Json<Period>,
+) -> Res {
+    let who = viewer(&st, &h, &org).await?;
+    let written = review::write(&st.records, &org, &i, &who.email);
+    Ok(Json(written.await?))
+}
+
+async fn remove_review_route(State(st): State<AppState>, h: HeaderMap, Path((org, id)): At) -> Res {
+    viewer(&st, &h, &org).await?;
+    Ok(Json(review::remove(&st.records, &org, &id).await?))
+}
+
+async fn file_route(
+    State(st): State<AppState>,
+    h: HeaderMap,
+    Path(org): Path<String>,
+    Query(q): Query<Period>,
+) -> ApiResult<Response> {
+    viewer(&st, &h, &org).await?;
+    let bytes = review::file(&st.records, &org, &q).await?;
+    let name = review::file_name();
+    Ok(portal_engine::files::made(
+        &name,
+        "text/csv; charset=utf-8",
+        bytes,
+    ))
 }
 
 #[derive(Deserialize)]

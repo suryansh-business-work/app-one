@@ -163,7 +163,7 @@ describe('One chat', () => {
     await waitFor(() => expect(screen.getByLabelText('Picture (web address)')).toHaveValue('https://cdn.x/a.png'));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await press('Send');
-    await waitFor(() => expect(api.to(`POST ${C}/c1/send`)[0]?.body).toEqual({ text: 'See you', picture: 'https://cdn.x/a.png' }));
+    await waitFor(() => expect(api.to(`POST ${C}/c1/send`)[0]?.body).toEqual({ text: 'See you', picture: 'https://cdn.x/a.png', track: false }));
     await waitFor(() => expect(box).toHaveValue(''));
     expect(screen.queryByRole('group', { name: 'Suggested replies' })).toBeNull();
     await press('Saved replies');

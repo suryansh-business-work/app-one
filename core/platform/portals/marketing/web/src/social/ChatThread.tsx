@@ -1,6 +1,6 @@
 /** One chat: its messages, what is on its way, whose it is, and the box to answer in. */
 import {
-  Form, FormDialog, FormSubmit, FormText, request, StaffPicker, StatusChip, useApi, usePolling, usePortal, useSchemaForm, withQuery,
+  Form, FormDialog, FormSubmit, FormSwitch, FormText, request, StaffPicker, StatusChip, useApi, usePolling, usePortal, useSchemaForm, withQuery,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -18,11 +18,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Loading, networkName, Problem, useRun } from '../common.tsx';
 import { Picture } from '../planner/Composer.tsx';
 import { messageSchema, placeSchema } from '../schemas.ts';
+import { PersonPanel } from './PersonPanel.tsx';
 import {
-  changeChat, chatPath, decideAction, draftReplies, sendMessage, social, when, type Action, type Chat, type ChatChange, type Drafts, type Message, type Saved, type Thread,
+  changeChat, chatPath, decideAction, draftReplies, personName, sendMessage, social, when, type Action, type ChatChange, type Drafts, type Message, type Saved, type Thread,
 } from './api.ts';
 
-export const personName = (c: Pick<Chat, 'name' | 'handle'>): string => c.name || c.handle || 'Somebody';
 const LEADS: Record<string, string> = { hot: 'Hot', warm: 'Warm', cold: 'Cold' };
 
 export function ChatThread({ id, onBack, onChange }: Readonly<{ id: string; onBack: () => void; onChange: () => void }>) {
@@ -31,6 +31,7 @@ export function ChatThread({ id, onBack, onChange }: Readonly<{ id: string; onBa
   const thread = useApi<Thread>(path);
   const [older, setOlder] = useState<{ messages: Message[]; more: boolean } | null>(null);
   const [busy, run] = useRun();
+  const [person, setPerson] = useState(false);
   const end = useRef<HTMLDivElement | null>(null);
   const t = thread.data;
   const reload = () => {
@@ -62,7 +63,7 @@ export function ChatThread({ id, onBack, onChange }: Readonly<{ id: string; onBa
   return (
     <Paper variant="outlined" component="section" aria-label={`Chat with ${personName(t.chat)}`} sx={{ p: { xs: 1.5, sm: 2 } }}>
       <Stack spacing={2}>
-        <Head thread={t} busy={busy} onBack={onBack} change={change} />
+        <Head thread={t} busy={busy} onBack={onBack} onPerson={() => setPerson(true)} change={change} />
         <Box role="log" aria-label="Messages" tabIndex={0} sx={{ maxHeight: { xs: '55vh', md: '52vh' }, overflowY: 'auto', px: 0.5 }}>
           <Stack spacing={1}>
             {(older ?? t).more && <Button onClick={earlier} disabled={busy}>Show earlier messages</Button>}
@@ -73,12 +74,13 @@ export function ChatThread({ id, onBack, onChange }: Readonly<{ id: string; onBa
         </Box>
         <Window thread={t} />
         {t.ready && t.window !== 'closed' && <Composer thread={t} onSent={reload} />}
+        {person && <PersonPanel id={id} onClose={() => setPerson(false)} onChange={reload} />}
       </Stack>
     </Paper>
   );
 }
 
-function Head({ thread: { chat, account }, busy, onBack, change }: Readonly<{ thread: Thread; busy: boolean; onBack: () => void; change: (body: ChatChange, done: string) => void }>) {
+function Head({ thread: { chat, account }, busy, onBack, onPerson, change }: Readonly<{ thread: Thread; busy: boolean; onBack: () => void; onPerson: () => void; change: (body: ChatChange, done: string) => void }>) {
   const done = chat.status === 'done';
   return (
     <Stack spacing={1.5}>
@@ -89,6 +91,7 @@ function Head({ thread: { chat, account }, busy, onBack, change }: Readonly<{ th
           <Typography variant="body2" color="text.secondary">{[chat.handle && `@${chat.handle.replace(/^@/, '')}`, networkName(chat.network), account].filter(Boolean).join(' · ')}</Typography>
         </Box>
         {done && <StatusChip label="Done" tone="good" />}
+        <Button onClick={onPerson}>Person{chat.judged ? ` (${chat.judged.score})` : ''}</Button>
         <Button variant="outlined" disabled={busy} onClick={() => change({ status: done ? 'open' : 'done' }, done ? 'Chat opened again.' : 'Chat marked as done.')}>{done ? 'Open again' : 'Mark done'}</Button>
       </Stack>
       <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: '1fr', sm: '1.4fr 1fr' }, alignItems: 'start' }}>
@@ -159,10 +162,10 @@ function Composer({ thread: { chat, limit }, onSent }: Readonly<{ thread: Thread
   const [drafts, setDrafts] = useState<Drafts | null>(null);
   const [busy, run] = useRun();
   const form = useSchemaForm(useMemo(() => messageSchema(limit), [limit]), {
-    defaultValues: { text: '', picture: '' },
+    defaultValues: { text: '', picture: '', track: false },
     onSubmit: async (v) => {
       await sendMessage(org.slug, chat.id, v);
-      form.reset({ text: '', picture: '' });
+      form.reset({ text: '', picture: '', track: v.track });
       setDrafts(null);
       onSent();
     },
@@ -185,6 +188,7 @@ function Composer({ thread: { chat, limit }, onSent }: Readonly<{ thread: Thread
       )}
       <FormText name="text" label="Your message" hint={`${text.trim().length} / ${limit}. {name}, {first_name}, {handle} and {business} are filled in.`} multiline minRows={2} />
       <Picture address={form.watch('picture')} field={<FormText name="picture" label="Picture (web address)" hint="Optional. A public address that starts with https://" />} onPicked={(address) => form.setValue('picture', address, { shouldValidate: true })} />
+      {/https?:\/\//.test(text) && <FormSwitch name="track" label="Say when links are opened" hint="Each address becomes a short link made for this chat. See the opens under Person." />}
       <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', rowGap: 1 }}>
         <FormSubmit>Send</FormSubmit>
         <Button onClick={suggest} disabled={busy}>{busy ? 'Reading the chat…' : 'Suggest replies'}</Button>

@@ -1,17 +1,22 @@
 /** The social inbox: comments from the connected accounts, by view. Replies go out at the network; AI reads and suggests. */
 import { formatDateTime, FormDialog, FormSwitch, FormText, listQuery, moduleApi, notifySuccess, SectionHeader, StatusChip, useApi, usePolling, usePortal, useSchemaForm, withQuery, type PortalRecord } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
+import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import Checkbox from '@mui/material/Checkbox';
+import FormControlLabel from '@mui/material/FormControlLabel';
+import MenuItem from '@mui/material/MenuItem';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
+import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useMemo, useState } from 'react';
 import { CommentDrawer } from './social/CommentDrawer.tsx';
-import { readWithAi, replyTo } from './social/api.ts';
+import { changeItems, readWithAi, replyTo } from './social/api.ts';
 import { inboxSummaryPath, str, updateRecord, type InboxCounts, type Page } from './api.ts';
-import { Empty, Loading, networkName, plural, Problem, Status, useRun } from './common.tsx';
+import { Empty, Loading, networkName, plural, Problem, RecordSelect, Status, useRun } from './common.tsx';
 import { REPLY_LIMITS, replySchema } from './schemas.ts';
 
 type View = 'open' | 'flagged' | 'unassigned' | 'mine' | 'leads' | 'all';
@@ -35,8 +40,10 @@ export function Inbox({ title }: Readonly<{ title: string }>) {
   const { org, session } = usePortal();
   const me = session.user.email;
   const [view, setView] = useState<View>('open');
+  const [account, setAccount] = useState('');
+  const [picked, setPicked] = useState<string[]>([]);
   const counts = useApi<InboxCounts>(inboxSummaryPath(org.slug));
-  const items = useApi<Page>(withQuery(moduleApi(org.slug, 'inbox'), listQuery({ filters: view === 'all' ? {} : { status: 'open' }, pageSize: 100, sort: { field: 'receivedAt', dir: 'desc' } })));
+  const items = useApi<Page>(withQuery(moduleApi(org.slug, 'inbox'), listQuery({ filters: { ...(view === 'all' ? {} : { status: 'open' }), ...(account ? { account } : {}) }, pageSize: 100, sort: { field: 'receivedAt', dir: 'desc' } })));
   const [replying, setReplying] = useState<{ item: PortalRecord; draft?: string } | null>(null);
   const [openedId, setOpenedId] = useState<string | null>(null);
   const opened = items.data?.items.find((i) => i.id === openedId);
@@ -46,9 +53,13 @@ export function Inbox({ title }: Readonly<{ title: string }>) {
     items.reload();
     counts.reload();
   };
-  const read = (ids: string[]) => run(async () => {
+  const read = (ids: string[]): Promise<boolean> => run(async () => {
     const { read: n } = await readWithAi(org.slug, ids);
     notifySuccess(`AI read ${plural(n, 'comment', 'comments')}.`);
+    reload();
+  });
+  const all = (set: Parameters<typeof changeItems>[2], done: string) => run(() => changeItems(org.slug, picked, set), done).then((ok) => {
+    if (ok) setPicked([]);
     reload();
   });
   // A reply on its way says in a moment how it went.
@@ -67,7 +78,7 @@ export function Inbox({ title }: Readonly<{ title: string }>) {
   return (
     <Stack spacing={2}>
       <SectionHeader title={title} description="Comments, replies and messages on your social accounts. Reply, assign or close them here." actions={<Button variant="outlined" disabled={reading} onClick={() => read([])}>{reading ? 'AI is reading…' : 'Read new ones with AI'}</Button>} />
-      <Tabs value={view} onChange={(_, v: View) => setView(v)} aria-label="Inbox views" variant="scrollable">
+      <Tabs value={view} onChange={(_, v: View) => { setView(v); setPicked([]); }} aria-label="Inbox views" variant="scrollable">
         <Tab value="open" label={`Open${c ? ` (${c.open})` : ''}`} />
         <Tab value="flagged" label={`Flagged${c ? ` (${c.flagged})` : ''}`} />
         <Tab value="unassigned" label={`Unassigned${c ? ` (${c.unassigned})` : ''}`} />
@@ -75,6 +86,10 @@ export function Inbox({ title }: Readonly<{ title: string }>) {
         <Tab value="leads" label="Leads" />
         <Tab value="all" label="All" />
       </Tabs>
+      <Box sx={{ maxWidth: 360 }}><RecordSelect module="channels" label="Account" none="Every account" value={account} onChange={(id) => { setAccount(id); setPicked([]); }} /></Box>
+      {shown.length > 0 && (
+        <Bulk shown={shown.map((i) => i.id)} picked={picked} busy={reading} onPick={setPicked} onChange={all} onRead={() => read(picked).then((ok) => ok && setPicked([]))} me={me} />
+      )}
       {problem && <Alert severity="error" onClose={() => setProblem(null)}>{problem}</Alert>}
       {items.loading && !items.data && <Loading />}
       {items.error && !items.data && <Problem error={items.error} retry={items.reload} />}
@@ -86,6 +101,7 @@ export function Inbox({ title }: Readonly<{ title: string }>) {
           <Paper key={i.id} variant="outlined" sx={{ p: 2 }}>
             <Stack spacing={1}>
               <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+                <Checkbox sx={{ ml: -1.25 }} checked={picked.includes(i.id)} onChange={(_, on) => setPicked(on ? [...picked, i.id] : picked.filter((id) => id !== i.id))} slotProps={{ input: { 'aria-label': `Pick the message of ${str(v.author) || str(v.authorHandle) || 'someone'}` } }} />
                 <Typography variant="body2" sx={{ fontWeight: 600 }}>{str(v.author) || str(v.authorHandle) || 'Someone'}</Typography>
                 <Typography variant="caption" color="text.secondary">{networkName(v.network)}{str(v.receivedAt) ? ` · ${formatDateTime(str(v.receivedAt))}` : ''}</Typography>
                 <Status value={v.status} />
@@ -127,6 +143,41 @@ export function Inbox({ title }: Readonly<{ title: string }>) {
             reload();
           }}
         />
+      )}
+    </Stack>
+  );
+}
+
+type Set = Parameters<typeof changeItems>[2];
+const CHANGES: Record<string, [label: string, done: string, set: (me: string) => Set]> = {
+  mine: ['Assign to me', 'They are yours now.', (assignee) => ({ assignee })],
+  nobody: ['Take the assignee off', 'Nobody has them now.', () => ({ assignee: '' })],
+  done: ['Mark done', 'Marked as done.', () => ({ status: 'done' })],
+  open: ['Open again', 'They are open again.', () => ({ status: 'open' })],
+  spam: ['Mark as spam', 'Marked as spam.', () => ({ status: 'spam' })],
+  flag: ['Flag', 'Flagged.', () => ({ flagged: true })],
+  unflag: ['Take the flag off', 'The flag is off.', () => ({ flagged: false })],
+};
+
+/** Everything that can be done with several messages at once. */
+function Bulk({ shown, picked, busy, me, onPick, onChange, onRead }: Readonly<{
+  shown: string[]; picked: string[]; busy: boolean; me: string; onPick: (ids: string[]) => void; onChange: (set: Set, done: string) => void; onRead: () => void;
+}>) {
+  const everything = picked.length === shown.length;
+  const pick = (key: string) => {
+    const [, done, set] = CHANGES[key]!;
+    onChange(set(me), done);
+  };
+  return (
+    <Stack direction="row" role="group" aria-label="Several at once" sx={{ alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
+      <FormControlLabel label={picked.length > 0 ? `${picked.length} picked` : 'Pick all'} control={<Checkbox checked={everything} indeterminate={picked.length > 0 && !everything} onChange={() => onPick(everything ? [] : shown)} />} />
+      {picked.length > 0 && (
+        <>
+          <TextField select label="Change them" value="" disabled={busy} onChange={(e) => pick(e.target.value)} sx={{ minWidth: 200 }}>
+            {Object.entries(CHANGES).map(([key, [label]]) => <MenuItem key={key} value={key}>{label}</MenuItem>)}
+          </TextField>
+          {picked.length <= 20 && <Button disabled={busy} onClick={onRead}>Read with AI</Button>}
+        </>
       )}
     </Stack>
   );

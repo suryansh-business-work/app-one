@@ -126,9 +126,9 @@ function LinkList({ kind, onOpen }: Readonly<{ kind: 'short' | 'external'; onOpe
 }
 
 /** A new link, or another destination and name for one in use: its short address never changes. */
-export function LinkDialog({ link, onClose, onDone }: Readonly<{ link?: PortalRecord; onClose: () => void; onDone: (shortUrl: string) => void }>) {
+export function LinkDialog({ link, start, onClose, onDone }: Readonly<{ link?: PortalRecord; start?: PortalRecord['values']; onClose: () => void; onDone: (shortUrl: string) => void }>) {
   const { org } = usePortal();
-  const old = (k: string) => str(link?.values[k]);
+  const old = (k: string) => str((link?.values ?? start)?.[k]);
   const form = useSchemaForm(linkSchema, {
     defaultValues: { label: old('label'), destination: old('destination'), channel: old('channel'), channelOther: old('channelOther'), medium: old('medium'), mediumOther: old('mediumOther'), campaign: old('campaign'), code: '',
       previewTitle: old('previewTitle'), previewDescription: old('previewDescription'), previewImage: old('previewImage'),
@@ -308,7 +308,7 @@ function LinkDetailView({ id, onBack }: Readonly<{ id: string; onBack: () => voi
 }
 
 /** The link as a QR code for print: made here in the browser and downloaded as a drawing that stays sharp at any size. */
-function QrDialog({ address, name, onClose }: Readonly<{ address: string; name: string; onClose: () => void }>) {
+export function QrDialog({ address, name, onClose }: Readonly<{ address: string; name: string; onClose: () => void }>) {
   const picture = `data:image/svg+xml;utf8,${encodeURIComponent(qrSvg(address))}`;
   return (
     <Dialog open onClose={onClose} aria-labelledby="qr-title">

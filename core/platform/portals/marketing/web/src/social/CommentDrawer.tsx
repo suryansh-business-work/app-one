@@ -1,6 +1,7 @@
 /** One comment with the post it is under, what was done with it, and hiding or deleting it at the network. */
 import { canManage, DetailDrawer, formatValue, PanelSection, useApi, useConfirm, usePolling, usePortal, type PortalRecord } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
+import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
@@ -47,8 +48,9 @@ export function CommentDrawer({ item, onClose, onDone }: Readonly<{ item: Portal
           <PanelSection title="Comment"><Typography sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{d.text || str(v.message)}</Typography></PanelSection>
           {d.post && (
             <PanelSection title="The post">
+              {d.post.picture && <Box component="img" src={d.post.picture} alt="" loading="lazy" referrerPolicy="no-referrer" sx={{ display: 'block', maxWidth: '100%', maxHeight: 220, borderRadius: 1, mb: 1 }} />}
               <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{d.post.text || 'A post without words'}</Typography>
-              <Typography variant="caption" color="text.secondary">{[when(d.post.at), d.post.likes !== null && `${formatValue(d.post.likes, 'number')} likes`].filter(Boolean).join(' · ')}</Typography>
+              <Typography variant="caption" color="text.secondary">{[when(d.post.at), d.post.likes !== null && `${formatValue(d.post.likes, 'number')} likes`, d.post.comments !== null && `${formatValue(d.post.comments, 'number')} comments`].filter(Boolean).join(' · ')}</Typography>
               {d.post.url && <Link href={d.post.url} target="_blank" rel="noopener noreferrer" sx={{ display: 'block' }}>Open the post</Link>}
             </PanelSection>
           )}

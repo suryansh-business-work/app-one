@@ -1,5 +1,7 @@
 //! Social work end to end against MongoDB, with the events Integrations sends and the answers it gives.
 
+mod people;
+
 use super::queue::{Action, REQUEST};
 use super::{DAY, HOUR, SYSTEM, run};
 use crate::store::{self, Row};

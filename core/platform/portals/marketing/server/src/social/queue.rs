@@ -26,7 +26,7 @@ pub struct Action {
     pub kind: String,
     /// waiting (for a person's yes), scheduled, sending, sent, failed, rejected or skipped.
     pub state: String,
-    /// person, ai or rule.
+    /// person, ai, rule or follow-up.
     pub source: String,
     /// The rule and what it was called.
     pub rule: String,
@@ -252,9 +252,10 @@ pub async fn list(records: &Records, org: &str, state: &str) -> ApiResult<Value>
 
 /// An automatic answer to one comment or message; there is never a second one for the same.
 pub async fn plan(records: &Records, org: &str, a: Action) -> ApiResult<()> {
-    let about = match a.item.as_str() {
-        "" => format!("auto:{}", a.target),
-        item => format!("auto:{item}"),
+    let about = match (a.source.as_str(), a.item.as_str()) {
+        ("follow-up", _) => format!("follow-up:{}:{}", a.chat, a.about_at),
+        (_, "") => format!("auto:{}", a.target),
+        (_, item) => format!("auto:{item}"),
     };
     store::once(records, org, &about, a, SYSTEM).await?;
     Ok(())

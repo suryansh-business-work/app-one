@@ -193,8 +193,16 @@ const unknownPlace = (v: string) => v.split('{').slice(1).map((p) => p.split('}'
 const message = (max: number) => y.string().trim().default('').max(max, `Use at most ${max} characters.`)
   .test('places', ({ value }) => `Nothing fills in {${unknownPlace(String(value))}}: write it out`, (v) => !unknownPlace(v));
 export const messageSchema = (max: number) => y.object({
-  picture: media(),
+  picture: media(), track: y.boolean().default(false),
   text: message(max).test('some', 'Write the message first.', (v, { parent }) => v !== '' || Boolean(parent.picture)),
+});
+const handOver = { need: rules.text(2000), pass_on: y.boolean().default(false) };
+export const personSchema = y.object({ name: rules.text(120).required('Write their name'), email: rules.email(), phone: rules.text(20), company: rules.text(120), city: rules.text(120), ...handOver });
+export const tieSchema = y.object({ contact: y.string().default('').required('Pick the contact'), ...handOver });
+export const periodSchema = y.object({
+  from: rules.day().required('Pick the first day'), account: y.string().default(''),
+  to: rules.day().required('Pick the last day').test('after', 'The last day cannot be before the first', (v, { parent }) => !parent.from || v >= parent.from)
+    .test('long', 'Pick at most three months', (v, { parent }) => !parent.from || new Date(v).getTime() - new Date(parent.from as string).getTime() <= 92 * 864e5),
 });
 export const placeSchema = y.object({ place: rules.text(200).required('Write a name or an address') });
 export const hashtagSchema = y.object({
@@ -214,13 +222,14 @@ export const ruleSchema = y.object({
   accounts: y.array().of(y.string().required()).default([]), approve: y.boolean(),
 });
 export const automationSchema = y.object({
-  read: y.boolean(), answer: y.boolean().default(false), rules: y.boolean().default(false), approve: y.boolean(), hide: y.boolean(), quietOn: y.boolean(), late: y.boolean(),
+  read: y.boolean(), answer: y.boolean().default(false), rules: y.boolean().default(false), approve: y.boolean(), hide: y.boolean(), answerChats: y.boolean().default(false), followUp: y.boolean().default(false), quietOn: y.boolean(), late: y.boolean(),
   accounts: y.array().of(y.string().required()).default([])
-    .test('some', 'Pick the accounts automatic answers are for', (v, { parent }) => v.length > 0 || !(parent.answer || parent.rules)),
+    .test('some', 'Pick the accounts automatic answers are for', (v, { parent }) => v.length > 0 || !(parent.answer || parent.rules || parent.answerChats || parent.followUp)),
   sentiments: y.array().of(y.string().required()).default([]).test('some', 'Pick which comments AI answers', (v, { parent }) => v.length > 0 || !parent.answer),
   daily: rules.whole(1, 500), gap: rules.whole(1, 168), maxAge: rules.whole(1, 168), delay: rules.whole(0, 240),
   quietFrom: rules.whole(0, 23), quietTo: rules.whole(0, 23), offset: rules.whole(-840, 840),
   hold: fewWords().max(40, 'Use at most 40 words'), stop: fewWords().max(40, 'Use at most 40 words'), guidelines: rules.text(2000),
+  followAfter: rules.whole(1, 20, 'Wait 1 to 20 hours'), followText: message(1000).when('followUp', ([on], s) => (on ? s.required('Write what it says') : s)),
 });
 
 const shift = 'Enter a whole number other than 0, within one year.';
@@ -246,7 +255,7 @@ export const bulkSchemas = {
 };
 export const reasonSchema = y.object({ reason: rules.text(500) });
 export const plannerSchema = y.object({
-  approvalRequired: y.boolean().default(false), voice: rules.text(1000), minScore: rules.whole(0, 100), parameters: y.string().default(''), labels: y.string().default(''),
+  approvalRequired: y.boolean().default(false), voice: rules.text(1000), minScore: rules.whole(0, 100), parameters: y.string().default(''), labels: y.string().default(''), labelColors: y.mixed<Record<string, string>>().default({}),
   goals: y.mixed<Record<string, string>>().required().test('whole', 'Enter whole numbers from 0 to 100', (goals) => Object.values(goals).every((g) => /^(100|\d{0,2})$/.test(String(g).trim()))),
   times: y.array().of(y.object({ weekday: rules.whole(1, 7), time: y.string().required('Pick a time'), network: y.string().default('') })).default([]),
   hashtagGroups: y.array().of(y.object({ name: rules.text(60).required('Name the group'), tags: rules.text(2000).required('Write the hashtags') })).default([]),
@@ -256,7 +265,7 @@ export const handSchema = y.object({ assignee: y.string().default('').required('
 export const postedSchema = y.object({ url: rules.url().required('Paste the post\'s full https:// link') });
 export const composeSchema = y.object({
   title: y.string().default(''), text: y.string().default(''), brief: y.string().default(''), targets: names().min(1, 'Pick where it goes'), labels: names(),
-  media: rules.text(2000), more: y.string().default(''), comment: rules.text(10_000), link: rules.url(), campaign: y.string().default(''), action: y.string().default(''),
+  media: rules.text(2000), more: y.string().default(''), alt: rules.text(1000), collaborators: y.array().of(y.string().required()).default([]).max(3, 'Name at most 3 accounts'), comment: rules.text(10_000), link: rules.url(), campaign: y.string().default(''), action: y.string().default(''),
   at: y.string().default('').when('action', ([action], plain) => (action === 'schedule' ? plain.required('Pick a day and time') : plain)),
   captions: y.mixed<Record<string, string>>().default({}), formats: y.mixed<Record<string, string>>().default({}),
 });
@@ -276,6 +285,18 @@ export const setupSchema = y.object({
 });
 export const searchSchema = y.object({ what: rules.text(120).required('Say what to look for'), area: rules.text(120) });
 export const taskSchema = y.object({ assignee: y.string().default('').required('Pick who does it'), dueDate: rules.day() });
+
+// ---- The media library ----
+const fileTags = () => y.array().of(y.string().required().max(40, 'Keep a tag under 40 characters')).default([]);
+const inFolder = { folder: y.string().default('') };
+const aboutFile = { ...inFolder, tags: fileTags(), altText: rules.text(1000), kind: y.string().required() };
+export const folderSchema = y.object({ ...inFolder, name: rules.text(60).required('Give the folder a name').matches(/^[^/]*$/, 'Leave out the slash') });
+export const placeInSchema = y.object(inFolder);
+export const fileSchema = y.object({
+  ...aboutFile, name: rules.text(80).required('Give the file a name'),
+  address: media().when('kind', ([kind], s) => (kind === 'video' ? s.required('Give the video\'s address') : s)),
+});
+export const importSchema = y.object({ ...aboutFile, name: rules.text(80), url: media().required('Paste the address of the file') });
 
 // ---- Studio ----
 export const SIZES: Record<string, { label: string; width: number; height: number; hint: string }> = {

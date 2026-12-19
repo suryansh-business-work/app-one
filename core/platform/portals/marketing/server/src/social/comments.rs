@@ -4,12 +4,14 @@
 use super::accounts::{self, Account, Post};
 use super::queue::{self, Action};
 use super::{SYSTEM, at, cut, keep, plain, web};
-use crate::common::{Viewer, conflict, live, opt, refuse, s, save};
+use crate::common::{Viewer, conflict, fields, live, opt, picked, refuse, s, save};
 use crate::store::{self, Kept, Row, key};
 use crate::util::{instant, now_ms, text};
 use mongodb::bson::doc;
 use portal_engine::error::{ApiError, ApiResult};
+use portal_engine::mcp::schemars::JsonSchema;
 use portal_engine::records::{Actor, RecordView, Records};
+use portal_engine::values::is_email;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -284,6 +286,56 @@ pub async fn moderate(
     idle(records, org, id).await?;
     queue::go(records, org, action(&c.data, what, ""), &who.email).await?;
     live(records, org, "inbox", id).await
+}
+
+/// What changes on several messages of the inbox at once; what is left out stays.
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[schemars(crate = "portal_engine::mcp::schemars")]
+#[serde(default, deny_unknown_fields)]
+pub struct Batch {
+    /// Up to 100 `inbox` records.
+    pub ids: Vec<String>,
+    /// open, done or spam.
+    pub status: Option<String>,
+    /// Who takes care of them, by email; empty for nobody.
+    pub assignee: Option<String>,
+    pub flagged: Option<bool>,
+}
+
+/// Closes, opens, gives away or flags several messages. Nothing goes to a network.
+pub async fn batch(records: &Records, org: &str, b: &Batch, by: &str) -> ApiResult<Value> {
+    let mut set = Map::new();
+    let mut problems = Vec::new();
+    if let Some(s) = &b.status {
+        if !["open", "done", "spam"].contains(&s.as_str()) {
+            problems.push(("status", "Pick open, done or spam"));
+        }
+        set.insert("status".into(), json!(s));
+    }
+    if let Some(who) = &b.assignee {
+        let who = who.trim().to_lowercase();
+        if !who.is_empty() && !is_email(&who) {
+            problems.push(("assignee", "Give an email address"));
+        }
+        set.insert("assignee".into(), json!(opt(&json!(who))));
+    }
+    if let Some(on) = b.flagged {
+        set.insert("flagged".into(), json!(on));
+        if !on {
+            set.insert("flagReason".into(), Value::Null);
+        }
+    }
+    if !problems.is_empty() {
+        return Err(fields(&problems));
+    }
+    if set.is_empty() {
+        return Err(refuse("Say what to change."));
+    }
+    let items = picked(records, org, "inbox", &b.ids, 100).await?;
+    for i in &items {
+        save(records, org, "inbox", i, set.clone(), by).await?;
+    }
+    Ok(json!({ "changed": items.len() }))
 }
 
 /// Writes on the record of a comment what became of an action.

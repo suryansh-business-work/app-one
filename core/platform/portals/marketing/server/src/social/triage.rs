@@ -81,7 +81,13 @@ pub async fn state(records: &Records, org: &str) -> ApiResult<Value> {
     Ok(json!(settings::<State>(records, org, STATE).await?))
 }
 
-async fn remember(records: &Records, org: &str, error: &str) -> ApiResult<()> {
+/// Did AI fail a moment ago? Then it is not asked again for a while.
+pub async fn rests(records: &Records, org: &str, now: i64) -> ApiResult<bool> {
+    let last: State = settings(records, org, STATE).await?;
+    Ok(!last.error.is_empty() && now - last.at < PAUSE)
+}
+
+pub async fn remember(records: &Records, org: &str, error: &str) -> ApiResult<()> {
     let s = State {
         error: error.to_owned(),
         at: now_ms(),

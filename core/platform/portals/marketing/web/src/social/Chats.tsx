@@ -19,8 +19,9 @@ import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Empty, Loading, networkName, plural, Problem, useRun } from '../common.tsx';
-import { chatsPath, readAllChats, when, type Chat, type ChatOverview, type ChatPage } from './api.ts';
-import { ChatThread, personName } from './ChatThread.tsx';
+import { chatsPath, personName, readAllChats, when, type Chat, type ChatOverview, type ChatPage } from './api.ts';
+import { ChatThread } from './ChatThread.tsx';
+import { Reviews } from './Reviews.tsx';
 import { SavedReplies } from './SavedReplies.tsx';
 
 const VIEWS: Record<string, string> = { open: 'Open', unread: 'Unread', waiting: 'Waiting for an answer', mine: 'Mine', hot: 'Hot leads', done: 'Done' };
@@ -34,6 +35,7 @@ export function Chats({ title }: Readonly<{ title: string }>) {
         items={[
           { value: 'chats', label: 'Chats', content: <ChatList /> },
           { value: 'overview', label: 'Overview', content: <Overview /> },
+          { value: 'reviews', label: 'Reviews', content: <Reviews /> },
           { value: 'replies', label: 'Saved replies', content: <SavedReplies /> },
         ]}
       />

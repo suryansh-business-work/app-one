@@ -27,7 +27,7 @@ in development).
 | `customer-notifications` | One notification for one customer, with optional buttons and what they pressed; written by the server. |
 | `push-devices` | Phones and browsers customers allowed notifications on; written by the server. |
 | `inbox` | Comments on the posts of the social accounts (they arrive by themselves), with what AI read in them and how a reply went. |
-| `media`, `banners` | Studio: the media library (`file` field) and banners made in the editor (PNG in a `file` field, layout as JSON). |
+| `media`, `banners` | Studio: the media library (folders, pictures and PDFs in a `file` field, videos by their `address`) and banners made in the editor (PNG in a `file` field, layout as JSON). |
 
 ## Reactions
 
@@ -72,14 +72,20 @@ portal's own origin. Public routes (`/r/...`, `/p/...`) need no session.
 | `GET/POST planner/posts`, `GET/PUT planner/posts/:id`, `POST planner/bulk` | Every post with its quality score; write one for several networks; one post in full; change one; change up to 100. |
 | `POST planner/posts/:id/do/{publish,draft,approval,take-down,copy,delete}`, `.../by-hand`, `.../posted` | Publish now or again, take back, send for approval, delete at the network, copy, delete the entry; ask somebody to publish it by hand; note that it is out, with its link. |
 | `POST planner/captions`, `planner/ideas`, `planner/check`, `planner/posts/:id/analysis` | AI: captions per network, content ideas, a quality check, why a post did well or not. |
-| `POST media/:id/address`, `GET /p/:org/media/:id/:sig/:name` | A signed public address of a picture in the media library, so a network can read it. |
+| `POST media/:id/address`, `GET /p/:org/{media,banners}/:id/:sig/:name` | A signed public address of a picture in the media library or of a banner, so a network can read it. |
+| `GET media/library?folder&everywhere&kind&tag&q&page`, `GET media/:id/detail` | The folders with their number of files, and the files of one or of all; one file with its size in pixels and everything that uses it. |
+| `POST media/folders`, `media/folders/{move,remove}`, `media/{move,remove}` | Make, rename, move or take away a folder (its files go one level up); move up to 100 files or put them in the bin. |
+| `POST media/import` | A picture or PDF from a web address into the library, see "Media library". |
+| `GET banners/:id/detail` | One banner with the public address of its picture and the posts, links, campaigns and approvals that use it. |
 | `POST coupons/check`, `POST coupons/quote`, `POST coupons/redeem`, `GET coupons/:id/usage` | Check and price a code, redeem it once within its limits, usage. |
 | `GET calendar?from&to&tz`, `POST calendar/posts/:id/move` | The publishing calendar (posts, content, campaigns, app messages); move a post to a day or by an amount. |
 | `POST posts/:id/submit`, `GET approvals/summary`, `POST approvals/:id/decide` | Send a post for approval; decide (approve, ask for changes, reject; managers). |
-| `GET inbox/summary`, `GET inbox/:id/social`, `POST inbox/:id/{reply,moderate}`, `POST inbox/read` | Inbox counts; one comment with its post and what was done; reply at the network (or in private); hide, show again or delete there (deleting: managers); have AI read new ones. |
+| `GET inbox/summary`, `GET inbox/:id/social`, `POST inbox/:id/{reply,moderate}`, `POST inbox/read`, `POST inbox/bulk` | Inbox counts; one comment with its post and what was done; reply at the network (or in private); hide, show again or delete there (deleting: managers); have AI read new ones; change the status, assignee or flag of up to 100 at once. |
 | `GET social/accounts`, `POST social/accounts/:id/sync`, `GET social/accounts/:id/posts` | The connected accounts with figures, what each can do and how its webhooks do; read one now; its newest posts. |
 | `GET/PUT social/automation`, `GET/POST social/rules`, `DELETE social/rules/:id`, `GET social/actions?state`, `POST social/actions/:id/decide` | Automatic answers: settings and keyword rules (changes: managers), what waits and went out, send or drop one. |
 | `GET chats?view&search&page`, `GET chats/overview`, `GET/POST chats/:id`, `POST chats/:id/{send,draft}`, `POST chats/read-all`, `GET/POST social/replies`, `DELETE social/replies/:id` | Direct messages: list, figures, one chat, change it (read, done, whose, lead, no automatic messages), send, reply options from AI; saved replies. |
+| `GET chats/:id/details`, `POST chats/:id/{judge,contact}` | The person of a chat: contact, AI's verdict, links, files and the opens of tracked links; have AI judge it; make or tie a contact and pass the person on as a lead. |
+| `GET/POST chats/reviews`, `DELETE chats/reviews/:id`, `GET chats/messages.csv?from&to&account` | AI's review of the messages of up to three months; the messages as a file. |
 | `GET mentions?kind&all&page`, `POST mentions/:id`, `GET/POST hashtags` | Where people name the brand; the top posts of a hashtag. |
 | `POST notifications/check` | Check an app message or pop-up before saving. |
 | `GET /p/:org/popups?platform&visitor`, `POST /p/:org/popups/:id/seen`, `GET /p/:org/popups/:id/image` | Pop-ups for an app or site, shown once per visitor. The first two are public routes (engine `Extension::public_routes`): any site's browser may call them (CORS, no `x-portal-request`); "seen" is limited to 60 a minute per address. |
@@ -174,6 +180,20 @@ publishes `marketing.post-removals.created` with `{ status: "queued", post: "<po
 `integrations.post-removal-answers.created` makes it `removed`, or `published` again with the reason in `error`. It may be
 asked again; a deleted post cannot go out again, only its copy.
 
+A post may carry `altText` (what its picture shows) and, on Instagram, up to three `collaborators`. Both are in the values of the
+`marketing.posts.*` events for Integrations and in the task of whoever publishes by hand. A label can have a colour
+(`labelColors` of the settings), shown as a dot beside its words.
+
+## Media library
+
+`server/src/media/` and `web/src/media/`. A file says its folder as a path (`Brand/Logos`, at most five deep); folders people make are
+kept in `_media_folders`, so an empty one stays. "Used in" looks for the file's id or public address in banners, posts, campaigns and links.
+The engine stores no videos: one is kept by its https address and played from there (the portal's CSP allows media over https).
+
+An import opens an address a person typed, so it takes https only, without user name, password or port; every address of the host has to
+be public, the connection goes to exactly those, and no redirect is followed. At most 10 MB of PNG, JPEG, WebP, GIF or PDF, told by the
+bytes and not by what the site says. The address is kept in `cameFrom`.
+
 ## Comments, direct messages and mentions
 
 `server/src/social/` and `web/src/social/`. Integrations alone talks to the networks: it reads the accounts (every 15 minutes, or at once
@@ -188,9 +208,22 @@ there (reply, hide, delete, send, look up, read now) is a `marketing.social-requ
   the account's own comments, what came before the switch, what is older than the limit, what a person took care of, and what holds
   a word left to people. Limits: answers a day per account, hours before the same person gets another, quiet hours (it goes out in the morning).
   Who writes only a stop word gets no automatic message any more. An AI answer with a link, a number or an address always waits for a person.
+- **AI in direct messages** (off until switched on) answers what no rule fits, and leaves complaints and what it cannot know to people. One
+  **follow-up** goes out when somebody does not answer our message for 1 to 20 hours, once per silence, within the same limits and quiet hours.
+- **The person of a chat**: AI gives a score from 0 to 100, mood, need and the contact details they wrote (prompts `chat-judge`, `chat-review`,
+  `chat-answer`). Passed on once as a lead, `marketing.chat-leads.created` has `data.values`: `name`, `email`, `phone`, `company`,
+  `city`, `contact`, `network`, `handle`, `need`, `score`, `lead` (`hot`, `warm`, `cold`) and `assignee`.
+- **Tracked links in a message**: each address (up to five) becomes a short link made for that chat, so every open belongs to one person.
 - **Direct messages** can be answered within 24 hours of the person's last message; with the Human Agent permission of Meta a person
   (never a rule) may for 7 days. Saved replies and rules fill in `{name}`, `{first_name}`, `{handle}` and `{business}`.
 - **Hashtags**: Instagram allows 30 different ones per account in 7 days; the portal counts them.
+
+## Clicks of links
+
+`marketing.link-clicks.updated` tells that a short link was opened. Clicks are collected: at most one event per link and minute. `data` is
+`{ id, title, values, changed: ["clicks"], source: null }` with the link's id and label and these `values`: `code`, `label`, `channel`,
+`campaign`, `utmSource`, `utmMedium`, `utmCampaign`, `lastClickAt`, `link` (the link's id again), `clicks` (all so far) and `added` (since the
+last event, to add up). An event that is lost is made good by the next one's `clicks`.
 
 ## Customers' notifications
 
@@ -215,19 +248,19 @@ Next to the generic tools of every module: `check_campaign_audience`, `preview_c
 `list_web_campaigns`, `get_web_campaign`, `list_web_leads`, `get_website_safety`, `get_link_journeys`, `list_marketing_alerts`,
 `list_whatsapp_templates`, `estimate_campaign_cost`, `get_campaign_series`, `list_campaign_conversions`, `get_whatsapp_default_media`,
 `simulate_website_visit`, `list_website_issues`, `list_social_accounts`, `list_account_posts`, `get_comment_context`,
-`get_social_automation`, `list_auto_reply_rules`, `list_automatic_answers`, `get_chat_overview`, `list_chats`, `read_chat`, `list_saved_replies`, `list_mentions` and `list_hashtags` read; `write_captions`, `suggest_content_ideas`, `check_post_quality`, `analyse_post_results`,
+`get_social_automation`, `list_auto_reply_rules`, `list_automatic_answers`, `get_chat_overview`, `list_chats`, `read_chat`, `list_saved_replies`, `list_mentions`, `list_hashtags`, `browse_media_library`, `get_media_file`, `get_banner`, `get_chat_person` and `list_chat_reviews` read; `write_captions`, `suggest_content_ideas`, `check_post_quality`, `analyse_post_results`,
 `ask_to_publish_by_hand`, `mark_post_published`, `get_media_address`, `remove_campaign_followup`, `set_campaign_people`, `submit_campaign_for_approval`, `duplicate_campaign`,
 `save_campaign_audience`, `save_competitor`, `record_competitor_figures`, `refresh_competitor`, `analyse_competitor`, `find_competitors`,
 `decide_found_competitor`, `update_competitor_suggestion`, `save_web_campaign`, `handle_web_lead`,
-`mark_marketing_alerts_seen`, `sync_social_account`, `read_comments_with_ai`, `update_chat`, `draft_chat_replies`, `save_saved_reply`, `mark_mention`, `look_up_hashtag`, `set_whatsapp_price`, `set_whatsapp_default_media` and `draft_sequence_step` write with a reason; `send_campaign_test`, `launch_campaign`, `change_campaign_run`,
+`mark_marketing_alerts_seen`, `sync_social_account`, `read_comments_with_ai`, `update_chat`, `draft_chat_replies`, `save_saved_reply`, `mark_mention`, `look_up_hashtag`, `update_comments`, `judge_chat`, `review_chats`, `make_media_folder`, `move_media_folder`, `move_media_files`, `import_media`, `set_whatsapp_price`, `set_whatsapp_default_media` and `draft_sequence_step` write with a reason; `send_campaign_test`, `launch_campaign`, `change_campaign_run`,
 `update_campaign_settings`, `decide_approval`, `send_customer_notification`, `compose_social_post`, `change_social_posts`, `delete_post_at_network`,
 `stop_publishing`, `update_post_planner`, `send_push_test`, `add_campaign_followup`, `remove_competitor`, `update_competitor_settings`, `change_web_campaign`,
 `pick_web_campaign_version`, `reply_to_comment`, `moderate_comment`, `save_social_automation`, `save_auto_reply_rule`, `remove_auto_reply_rule`, `decide_automatic_answer`,
-`send_chat_message`, `remove_saved_reply`, `update_website_safety`, `repeat_campaign` and `stop_campaign_series` also ask for a confirmation.
+`send_chat_message`, `remove_saved_reply`, `keep_chat_person`, `remove_chat_review`, `remove_media_folder`, `update_website_safety`, `repeat_campaign` and `stop_campaign_series` also ask for a confirmation.
 
 ## Background jobs
 
-Every 30 seconds campaigns go on; every minute automatic answers are chosen and sent, new comments are read by AI, and due push notifications are written to customers' inboxes. Every five minutes, for every organization: due posts move from scheduled to publishing (not while publishing is stopped); steps after campaigns run; campaigns that repeat go out; app messages start and end;
+Every 30 seconds campaigns go on; every minute automatic answers are chosen and sent, new comments are read by AI, other portals hear of clicks on links, and due push notifications are written to customers' inboxes. Every five minutes, for every organization: due posts move from scheduled to publishing (not while publishing is stopped); steps after campaigns run; campaigns that repeat go out; app messages start and end;
 sequences send what is due (each sequence's own quiet hours, on its clock, and daily limit, skipping people who opted
 out of marketing); follower counts are snapshotted. Every hour, live audience lists and competitors that are due are refreshed. Every day,
 clicks past the retention period are deleted. Each run is written to the activity log.
@@ -246,5 +279,5 @@ open task and wait for it to be finished.
 
 - Rust: unit tests next to each calculation (`links.rs`, `coupons.rs`, `sequences.rs`, `audiences.rs`,
   `analytics.rs`, `rules.rs`, `util.rs`, `api_public.rs`, `api_social.rs`, `api_preferences.rs`) and integration
-  tests over the engine with the extension in `server/src/tests.rs`, `tests_campaigns.rs`, `tests_engagement.rs`, `tests_planner.rs` and `social/tests.rs`.
+  tests over the engine with the extension in `server/src/tests.rs`, `tests_campaigns.rs`, `tests_engagement.rs`, `tests_planner.rs`, `media/tests.rs` and `social/tests.rs` (with `social/tests/people.rs`).
 - Web: a vitest file next to every custom page (`npx vitest run --root portals/marketing/web` from `core/platform`).

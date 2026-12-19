@@ -11,12 +11,15 @@ mod automation;
 mod chats;
 mod comments;
 mod mentions;
+mod people;
 mod queue;
 mod replies;
+mod review;
 mod rules;
 #[cfg(test)]
 mod tests;
 mod tools;
+mod tracked;
 mod triage;
 
 pub use api::router;
@@ -47,6 +50,9 @@ pub fn bindings() -> [String; 6] {
 pub fn prompts() -> Vec<PromptDef> {
     let mut all = triage::prompts();
     all.extend(chats::prompts());
+    all.extend(automation::prompts());
+    all.extend(people::prompts());
+    all.extend(review::prompts());
     all
 }
 
@@ -84,6 +90,11 @@ pub fn indexes() -> Vec<(&'static str, Vec<Document>)> {
             ],
         ),
         (mentions::MENTIONS, vec![doc! { "orgId": 1, "data.at": -1 }]),
+        (
+            tracked::LINKS,
+            vec![doc! { "orgId": 1, "data.chat": 1, "at": -1 }],
+        ),
+        (review::REVIEWS, vec![doc! { "orgId": 1, "at": -1 }]),
     ]
 }
 

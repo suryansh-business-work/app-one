@@ -44,6 +44,8 @@ export function Automation({ title }: Readonly<{ title: string }>) {
 const STATES: Record<string, string> = { waiting: 'Waiting for a yes', scheduled: 'Goes out soon', sent: 'Sent', failed: 'Failed', skipped: 'Skipped', rejected: 'Dropped' };
 const KINDS: Record<string, string> = { reply: 'Answer a comment', 'private-reply': 'Message the commenter', message: 'Answer a message', hide: 'Hide a comment' };
 
+const SOURCES: Record<string, string> = { ai: 'AI', 'follow-up': 'Follow-up' };
+
 function Answers() {
   const { org } = usePortal();
   const [state, setState] = useState('waiting');
@@ -72,7 +74,7 @@ function Answer({ action: a, onDone }: Readonly<{ action: Action; onDone: () => 
       <Stack spacing={1.25}>
         <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap', rowGap: 0.5 }}>
           <Typography sx={{ fontWeight: 600 }}>{KINDS[a.kind]}</Typography>
-          <StatusChip label={a.source === 'ai' ? 'AI' : `Rule: ${a.ruleName}`} tone="info" />
+          <StatusChip label={SOURCES[a.source] ?? `Rule: ${a.ruleName}`} tone="info" />
           <Status value={a.state} />
           <Typography variant="caption" color="text.secondary">{networkName(a.network)} · {when(a.sent ?? a.due)}</Typography>
         </Stack>
@@ -106,7 +108,7 @@ function SettingsForm({ view: { settings: s, accounts, canManage, reading }, rel
   const text = (n: number) => String(n);
   const form = useSchemaForm(automationSchema, {
     defaultValues: {
-      ...s, daily: text(s.daily), gap: text(s.gap), maxAge: text(s.maxAge), delay: text(s.delay), quietFrom: text(s.quietFrom), quietTo: text(s.quietTo), offset: text(s.offset),
+      ...s, daily: text(s.daily), gap: text(s.gap), maxAge: text(s.maxAge), delay: text(s.delay), quietFrom: text(s.quietFrom), quietTo: text(s.quietTo), offset: text(s.offset), followAfter: text(s.followAfter),
     },
     onSubmit: async (v) => {
       await saveAutomation(org.slug, { ...s, ...(v as unknown as Settings) });
@@ -116,6 +118,7 @@ function SettingsForm({ view: { settings: s, accounts, canManage, reading }, rel
   });
   const locked = { disabled: !canManage };
   const answer = { disabled: !canManage || !form.watch('answer') };
+  const byAi = { disabled: !canManage || !(form.watch('answer') || form.watch('answerChats')) };
   return (
     <Form form={form} label="Automatic replies">
       {!canManage && <Alert severity="info">Only managers change these settings.</Alert>}
@@ -125,17 +128,27 @@ function SettingsForm({ view: { settings: s, accounts, canManage, reading }, rel
           <FormSwitch name="read" label="AI reads every new comment" hint="It notes the mood, how urgent it is, whether it looks like a lead, and suggests an answer. Nothing goes out." {...locked} />
           <FormSwitch name="answer" label="AI answers comments" {...locked} />
           <FormSwitch name="rules" label="Keyword rules answer comments and messages" {...locked} />
+          <FormSwitch name="answerChats" label="AI answers direct messages no rule fits" hint="It leaves complaints, and anything it cannot know, to people." {...locked} />
+          <FormSwitch name="followUp" label="Follow up when somebody goes quiet" hint="One more message after yours stayed without an answer. Once, and only while the network still takes messages." {...locked} />
           <FormCheckboxes name="accounts" label="For these accounts" options={accounts.map((a) => ({ value: a.connection, label: `${accountName(a)} (${networkName(a.network)})` }))} hint={accounts.length === 0 ? 'No account is connected yet. Connect one in the Integrations portal.' : undefined} {...locked} />
         </Stack>
       </Card>
       <Card title="What AI does">
         <Stack spacing={1.5}>
-          <FormSwitch name="approve" label="Ask a person before an AI answer goes out" hint="An answer with a link, a number or an address always waits for a person." {...answer} />
+          <FormSwitch name="approve" label="Ask a person before an AI answer goes out" hint="An answer with a link, a number or an address always waits for a person." {...byAi} />
           <FormCheckboxes name="sentiments" label="Comments it answers" options={choices({ positive: 'Positive', neutral: 'Neutral', negative: 'Negative' })} {...answer} />
           <FormSwitch name="hide" label="Hide comments AI flags as abuse or spam" {...answer} />
           <FormText name="guidelines" label="What AI should keep to" hint="For example: answer in the language they write in; never talk about prices." multiline minRows={3} {...locked} />
         </Stack>
       </Card>
+      {form.watch('followUp') && (
+        <Card title="Follow-up">
+          <Stack spacing={2}>
+            <FormNumber name="followAfter" label="Hours of silence before it" hint="1 to 20: networks take messages for 24 hours after the person wrote." {...locked} />
+            <FormText name="followText" label="What it says" hint="{name}, {first_name}, {handle} and {business} are filled in." multiline minRows={2} {...locked} />
+          </Stack>
+        </Card>
+      )}
       <Card title="Limits">
         <Stack spacing={2}>
           <Box sx={two}>
