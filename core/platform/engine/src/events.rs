@@ -109,6 +109,7 @@ pub fn bindings(records: &Records) -> Vec<String> {
     keys.push(crate::tours::SEEN.to_owned());
     keys.extend(crate::definitions::bindings(records));
     keys.push(crate::limits::RULES.to_owned());
+    keys.extend(crate::modes::bindings(records));
     keys.push(crate::brand::EVENT.to_owned());
     // What an organization made its own (`setup`): its currency, and the lists this portal shares with others.
     keys.push("admin.app-settings.*".to_owned());
@@ -520,6 +521,7 @@ pub async fn handle(records: &Records, ev: &Envelope) -> Result<(), String> {
     crate::tours::on_event(records, ev).await?;
     crate::definitions::on_event(records, ev).await?;
     crate::limits::on_event(records, ev).await?;
+    crate::modes::on_event(records, ev).await?;
     crate::brand::on_event(records, ev).await?;
     if let Some(ext) = &records.ext {
         let dressed = crate::brand::dressed(records, ev).await;

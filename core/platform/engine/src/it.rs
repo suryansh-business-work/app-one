@@ -14,6 +14,7 @@ mod guards;
 mod i18n;
 mod mcp;
 mod mcp_people;
+mod modes;
 mod outside;
 mod portals;
 mod revoked;

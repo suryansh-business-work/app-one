@@ -35,6 +35,7 @@ import { Tours } from '../tours/Tours.tsx';
 import { toursOf } from '../tours/tours.ts';
 import type { PortalDefinition, Section, Session, SessionOrg, Tour } from '../types.ts';
 import { AppLauncher } from './AppLauncher.tsx';
+import { ClosedBanner } from './Closed.tsx';
 import { Footer } from './Footer.tsx';
 import { OrgSwitcher } from './OrgSwitcher.tsx';
 import { sectionIcon } from './sectionIcon.tsx';
@@ -272,6 +273,7 @@ export function Shell({ definition, session, org, section, header, children }: S
     <Box sx={FRAME}>
       <SkipLink />
       <Header session={session} org={org} portalName={definition.name} section={section} onMenu={wide ? undefined : () => setOpen(true)} extra={header} tours={tours} />
+      <ClosedBanner session={session} portal={definition.name} />
       <Tours tours={tours} section={section} />
       <Box sx={{ display: 'flex', flexGrow: 1, minWidth: 0, minHeight: 0 }}>
         {wide ? (
@@ -302,6 +304,7 @@ export function BareShell({ session, portalName, children }: Readonly<{ session:
     <Box sx={FRAME}>
       {session && <SkipLink />}
       {session && <Header session={session} org={null} portalName={portalName} />}
+      {session && <ClosedBanner session={session} portal={portalName} />}
       <Page sx={{ p: 2, display: 'grid', placeItems: 'center' }}>{children}</Page>
       <Footer website={session?.website} />
     </Box>

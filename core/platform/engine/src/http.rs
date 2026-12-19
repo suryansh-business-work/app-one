@@ -327,7 +327,7 @@ async fn health(State(s): State<AppState>) -> impl IntoResponse {
     (
         code,
         Json(
-            json!({ "status": if db { "ok" } else { "degraded" }, "database": if db { "ok" } else { "down" }, "events": s.status.get(), "cache": s.records.cache.health(), "portal": s.records.def.id }),
+            json!({ "status": if db { "ok" } else { "degraded" }, "database": if db { "ok" } else { "down" }, "events": s.status.get(), "cache": s.records.cache.health(), "portal": s.records.def.id, "mode": s.records.mode.name() }),
         ),
     )
 }
@@ -363,7 +363,7 @@ async fn session(State(s): State<AppState>, headers: HeaderMap) -> ApiResult<Jso
         .collect();
     Ok(Json(json!({
         "user": { "email": user.email, "name": user.name, "admin": user.admin },
-        "portal": { "id": s.records.def.id, "name": s.records.def.name },
+        "portal": { "id": s.records.def.id, "name": s.records.def.name, "closed": s.records.mode.closed().map(|c| c.json()) },
         "orgs": orgs,
         "apps": apps,
         "superadmin": { "name": catalog().superadmin.name, "url": s.cfg.superadmin_url },

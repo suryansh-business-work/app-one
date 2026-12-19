@@ -160,9 +160,13 @@ export type Brand = {
 export type MemberLimits = { readOnly: boolean; pages: string[] | null };
 export type SessionApp = { id: string; name: string; group: string; summary: string; url: string };
 
+/** Why a portal is closed: `mode` is `maintenance` or `coming-soon`; `message` may be ""; without `endsAt`, until somebody opens it. */
+export type Closed = { mode: string; message: string; endsAt: string | null };
+
 export type Session = {
   user: { email: string; name: string; admin: boolean };
-  portal: { id: string; name: string };
+  /** `closed`: platform admins see why the portal is closed for everybody else; the others are not let in. */
+  portal: { id: string; name: string; closed?: Closed | null };
   orgs: SessionOrg[];
   apps: SessionApp[];
   superadmin: { name: string; url: string };

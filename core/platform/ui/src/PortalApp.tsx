@@ -19,6 +19,7 @@ import { ListsSection } from './sections/ListsSection.tsx';
 import { MembersSection } from './sections/MembersSection.tsx';
 import { ModuleSection } from './sections/ModuleSection.tsx';
 import { OverviewSection } from './sections/OverviewSection.tsx';
+import { ClosedPage, useClosed } from './shell/Closed.tsx';
 import { BareShell, Shell, visibleSections } from './shell/Shell.tsx';
 import { OrgSwitcher } from './shell/OrgSwitcher.tsx';
 import { ColorModeProvider } from './colorMode.tsx';
@@ -176,9 +177,12 @@ function Centered({ children }: Readonly<{ children: ReactNode }>) {
 /** Loads the session, then routes. */
 function SessionGate({ definition, custom }: DefinitionProps) {
   const { data: session, error, reload } = useApi<Session>('/api/session');
+  const { closed, looking, look } = useClosed(reload);
+  const closedPage = closed && <ClosedPage closed={closed} portal={definition.name} looking={looking} look={() => void look()} />;
   if (error instanceof ApiError && error.status === 401) {
     return <Centered><Typography color="text.secondary">{t('Taking you to sign in…')}</Typography></Centered>;
   }
+  if (closedPage && !session) return closedPage;
   if (error && !session) {
     return (
       <Centered>
@@ -188,14 +192,17 @@ function SessionGate({ definition, custom }: DefinitionProps) {
   }
   if (!session) return <Centered><CircularProgress size={24} aria-label={t('Loading {{portal}}', { portal: definition.name })} /></Centered>;
   return (
-    <Routes>
-      <Route path="/" element={<Home definition={definition} session={session} />} />
-      <Route path="/o/:org" element={<OrgPage definition={definition} session={session} custom={custom} reload={reload} />} />
-      {/* A section owns everything under it (a record at /o/acme/leads/123 opens inside the Leads section). */}
-      <Route path="/o/:org/:section/*" element={<OrgPage definition={definition} session={session} custom={custom} reload={reload} />} />
-      <Route path="/tv/:org/:board" element={<OrgPage definition={definition} session={session} />} />
-      <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+    <>
+      <Routes>
+        <Route path="/" element={<Home definition={definition} session={session} />} />
+        <Route path="/o/:org" element={<OrgPage definition={definition} session={session} custom={custom} reload={reload} />} />
+        {/* A section owns everything under it (a record at /o/acme/leads/123 opens inside the Leads section). */}
+        <Route path="/o/:org/:section/*" element={<OrgPage definition={definition} session={session} custom={custom} reload={reload} />} />
+        <Route path="/tv/:org/:board" element={<OrgPage definition={definition} session={session} />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+      {closedPage}
+    </>
   );
 }
 

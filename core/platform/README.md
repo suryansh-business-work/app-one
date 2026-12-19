@@ -236,7 +236,7 @@ JSON bodies are limited to 256 KB and uploads to 25 MB (413 beyond). A value alr
 
 | Method | Path | Answer |
 | --- | --- | --- |
-| GET | `/health` | `{ status: "ok", database: "ok", events: "ok"/"off"/"down", cache: { status: "ok"/"off"/"down", hits, misses } }` |
+| GET | `/health` | `{ status: "ok", database: "ok", events: "ok"/"off"/"down", cache: { status: "ok"/"off"/"down", hits, misses }, mode: "live"/"maintenance"/"coming-soon" }`; 200 also while the portal is closed (Portals that are closed) |
 | GET | `/api/session` | `Session` (401 `{ error, login }` when not signed in) |
 | GET | `/brand/:hash` | a picture of an organization's brand, by its content: public, for a year in the browser's cache |
 | GET | `/api/orgs/:org/logo` | the organization's logo image (cached; `?v=` busts) |
@@ -429,6 +429,7 @@ guard, `:org` access); "admins" means the organization's owners and admins and p
 | Guided tours | `tours.rs` | always; a portal's own by `tours` in `portal.json` | `/api/tours/:id` |
 | DashApp's own errors | `screen_errors.rs` | always | `/api/o/:org/screen-errors` |
 | Rate limits on DashApp's own requests | `limits/` | always (the rules come from Tech) | none |
+| Portals that are closed for a while | `modes.rs` | always, but never the Tech portal (Tech says who is closed) | none |
 | Live push (server-sent events) | `live.rs` | always | `/api/o/:org/live` |
 | Scheduled jobs, one replica per tick | `schedule.rs` | `Extension::schedules` | none |
 | AI calls (prompt keys, strict JSON, usage limits) | `ai.rs` | `Extension::ai_prompts` | `/api/o/:org/ai/…` |
@@ -478,6 +479,27 @@ stopped, so a wrong rule can be undone.
 `<portal>.blocked-requests.created` tells Tech and Logs when a caller goes over a limit (or would, under a rule that only
 watches): the rule, the address, the person, and the path without ids and link tokens; it goes to the organization whose
 rules they are. `<portal>.traffic.snapshot` has the counts of a minute. Keys and tokens count only by their hash.
+
+### Portals that are closed
+
+Platform admins close a portal in the Tech portal: `maintenance`, or `coming-soon` for one that is not open yet, with a
+message and maybe an end. Tech tells all of them with `tech.portal-modes.snapshot`, organization `platform`,
+`{ closed: [{ portal, mode, message, endsAt }], at }`; who is not in the list is open. Each portal keeps the newest one
+(`at`) about itself in `_portal_mode`, so a restart changes nothing and an older one that arrives late counts for nothing.
+
+While a portal is closed, everything under `/api` and its `/mcp` answer 503
+`{ error, closed: { mode, message, endsAt } }`, with `Retry-After` when an end is set. That includes the routes without a
+sign-in: shared links, webhooks, files for emails. Whoever calls them has to try again. These go on:
+
+- platform admins in the web app, with `portal.closed` in their `Session`, and the operator's token over MCP; a person's
+  own AI app waits, also a platform admin's
+- background jobs, schedules and events
+- signing in, and `/health` (200, with `mode`)
+- pages outside `/api`, such as the website and the shop
+- the Tech portal, which can never be closed
+
+It opens when Tech says so, or by itself when `endsAt` has passed. The shared web app shows the message on the whole
+screen, over what was open, with "Try again" (it also looks each minute), and platform admins a line above every page.
 
 ### Change log
 
@@ -1033,6 +1055,7 @@ automations) hears of it with the texts replaced by "(hidden)".
 | `<portal>.definition-requests.created` | a portal that keeps definitions, at start | `{}`: every portal tells its definition again |
 | `<portal>.screen-errors.created`, `<portal>.server-errors.created` | every portal, when something broke | `{ title, values: { errors: [{ name, message, stack, component, page, release }], person } }`, organization `platform` (DashApp's own errors) |
 | `tech.traffic-rules.snapshot` | Tech, after a change of the rules and when a portal starts | the rules that count for DashApp's own requests (Rate limits) |
+| `tech.portal-modes.snapshot` | Tech, after a change and when a portal starts | which portals are closed now (Portals that are closed) |
 | `<portal>.blocked-requests.created`, `<portal>.traffic.snapshot` | every portal | a caller who went over a limit; the counts of a minute |
 | `<portal>.member-access.updated` | a portal where an owner or admin limited a member | `{ title, values: { email, readOnly, pages }, changed }` |
 | `<portal>.tours-seen.updated` | a portal where someone took the short tour | `{ title, email, at }`, without an organization |
@@ -1042,7 +1065,7 @@ automations) hears of it with the texts replaced by "(hidden)".
 | `<portal>.record-action-results.created` | the portal named, as that answer | `{ values: { status, record, before, after, error }, source }` |
 | `<portal>.<module>.created/updated/deleted/restored` | every portal | `{ id, title, values, changed: [keys], source }` |
 
-Every portal binds `superadmin.#`, `admin.app-settings.*`, `*.definition-requests.created`, `tech.traffic-rules.snapshot`, `*.tours-seen.updated`, `*.option-lists.updated` when it has lists, and each `on` of its reactions; `subscribe` adds more (`#` for logs and analytics).
+Every portal binds `superadmin.#`, `admin.app-settings.*`, `*.definition-requests.created`, `tech.traffic-rules.snapshot`, `tech.portal-modes.snapshot` (not Tech itself), `*.tours-seen.updated`, `*.option-lists.updated` when it has lists, and each `on` of its reactions; `subscribe` adds more (`#` for logs and analytics).
 A portal writes events to `_outbox` in the same step as the record and a publisher sends them with confirms, so
 nothing is lost while RabbitMQ is down. Events made by a reaction carry `hops + 1`; reactions stop at 4 hops (enough for a record → its Communications message → the Integrations delivery → the result back).
 

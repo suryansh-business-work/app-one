@@ -34,6 +34,7 @@ pub mod mail;
 pub mod mcp;
 pub mod mcp_access;
 pub mod media;
+pub mod modes;
 pub mod money;
 pub mod net;
 pub mod payslip;
@@ -183,6 +184,7 @@ pub async fn serve(
     tokio::spawn(setup::watch(records.clone()));
     tokio::spawn(live::relay(records.live.clone()));
     tokio::spawn(limits::run(records.clone()));
+    tokio::spawn(modes::watch(records.clone()));
     tokio::spawn(revoked::watch(records.clone()));
     tokio::spawn(presence::run(records.clone()));
     tokio::spawn(records.cache.clone().run());
@@ -290,6 +292,7 @@ pub(crate) async fn connect_with(
         shelf: Arc::default(),
         faults: Arc::default(),
         traffic: Arc::default(),
+        mode: Arc::default(),
         presence: Arc::default(),
     };
     let mut attempt = 0_u32;
@@ -314,6 +317,7 @@ pub(crate) async fn connect_with(
             setup::load(&records).await?;
             definitions::load(&records).await?;
             limits::load(&records).await?;
+            modes::load(&records).await?;
             revoked::ensure_indexes(&db).await?;
             brand::ensure_indexes(&db).await?;
             revoked.load(&db, None).await?;
@@ -368,6 +372,7 @@ pub fn router(
 pub fn app(state: http::AppState) -> axum::Router {
     let cfg = state.cfg.clone();
     let guard = middleware::from_fn_with_state(state.clone(), limits::guard);
+    let closed = middleware::from_fn_with_state(state.clone(), modes::guard);
     let app = http::router(state.clone());
     let app = match mcp::service(state.clone(), &cfg.public_host()) {
         Ok(service) => axum::Router::new()
@@ -380,7 +385,7 @@ pub fn app(state: http::AppState) -> axum::Router {
             app
         }
     };
-    app.layer(guard)
+    app.layer(closed).layer(guard)
 }
 
 /// Constant-time bearer-token check (over fixed-length hashes).

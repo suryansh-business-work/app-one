@@ -50,8 +50,8 @@ the portals themselves are for platform admins too.
 
 Tech sends no email itself. It publishes `tech.mails.created` (secret: it may hold a code or a private link) and
 Communications sends it; `communications.messages.*` says what became of it. `tech_mails` keeps to whom and which
-subject for 90 days, never the text. **While Communications does not listen to `tech.mails.created`, these emails stay
-"On its way" and no code arrives.** The emails that a deletion request is in, done or refused come from Communications,
+subject for 90 days, never the text. While an organization has
+email paused in Communications, a code is skipped and other emails wait. The emails that a deletion request is in, done or refused come from Communications,
 which hears `tech.deletion-requests.*`.
 
 ## Problem reports
@@ -107,7 +107,8 @@ with `auto` in Settings a production release reported with a key sends them once
 
 Platform admins close a portal (`maintenance` or `coming-soon`) with a message and hours (`tech_portal_modes`). Tech publishes
 `tech.portal-modes.snapshot` (`{closed: [{portal, mode, message, endsAt}], at}`) on every change, when a time comes and
-when a portal that starts asks for snapshots. **The engine does not act on it yet**, so a closed portal still answers.
+when a portal that starts asks for snapshots. The engine of each portal goes
+by it ("Portals that are closed" in `core/platform/README.md`): everybody but platform admins gets the message.
 
 ## Errors and releases
 

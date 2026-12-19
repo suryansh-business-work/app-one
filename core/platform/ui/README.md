@@ -22,7 +22,10 @@ The frame also brings, without any code in a portal: the portal's background job
 the progress while one runs, Cancel, Retry, and Undo after deleting many records); guided tours (below); and, for owners
 and admins, "Who may do what" in the account menu (`AccessDrawer`: a member only reads, or opens only some pages). With
 `limits` on the session's organization the menu shows only the pages someone may open, every module is shown read-only to
-someone who only reads, and the header says "Read only". The server refuses the rest whatever a page shows. `renderPage(ui)` from `/testing` does the same in tests.
+someone who only reads, and the header says "Read only". The server refuses the rest whatever a page shows. While platform
+admins keep the portal closed (`core/platform/README.md`, "Portals that are closed"), any answer 503 with `closed` puts the
+message on the whole screen with "Try again"; what was typed under it stays. Platform admins work on with a line above every page
+(`src/shell/Closed.tsx`). `renderPage(ui)` from `/testing` does the same in tests.
 
 An organization's brand (colours, logo, tab icon, name, links) is applied by the shell (`src/brand`, `core/platform/README.md`
 "An organization's brand"). Pages take colours from `tokens` in `sx` and from `paletteOf(theme)` where a concrete colour is

@@ -731,6 +731,13 @@ pub(crate) async fn gate(
             }
         }
     };
+    let admin = match &caller {
+        Caller::Operator => true,
+        Caller::Person(p) => p.user.admin,
+    };
+    if let Some(closed) = crate::modes::refusal(&state.records, admin) {
+        return closed;
+    }
     req.extensions_mut().insert(caller);
     next.run(req).await
 }
