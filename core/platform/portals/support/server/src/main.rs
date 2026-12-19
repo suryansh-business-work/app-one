@@ -2,13 +2,18 @@
 //! requests, live chat, FAQs and the questions people ask, learnings and their insights, reported problems, mail
 //! automation and alerts. The definition (`../portal.json`) holds the records; this crate adds the steps a plain
 //! save cannot do (numbering, response times, status moves, threads, transcripts, alerts and the checks the pages
-//! show), and finishes the tickets the website's contact form opens.
+//! show), finishes the tickets that the website's contact form and the AI assistant open, and takes the emails of the
+//! inboxes connected in Integrations.
 
 mod alerts;
 mod ask;
 mod customers;
 mod docx;
 mod help;
+mod inbox;
+#[cfg(test)]
+mod inbox_tests;
+mod mail_in;
 mod mail_rules;
 mod mcp;
 #[cfg(test)]
@@ -33,10 +38,13 @@ use portal_engine::events::Envelope;
 use portal_engine::extension::{BoxFuture, Draft, Extension, WriteKind};
 use portal_engine::links::PublicPage;
 use portal_engine::mcp::McpTool;
+use portal_engine::reactions::source_ref;
 use portal_engine::records::Records;
+use portal_engine::schedule::Schedule;
 use serde_json::{Map, Value};
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 pub struct Support;
 
@@ -46,13 +54,15 @@ font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'sel
 /// Who the extension's own writes are recorded as.
 pub const SYSTEM: &str = "support@events";
 
-/// A website message became a ticket through the reaction: number it, set its response time and put the message
-/// in its thread.
-async fn finish_website_ticket(records: &Records, ev: &Envelope) -> Result<(), String> {
-    let Some(id) = ev.data.get("id").and_then(Value::as_str) else {
+/// Answers of the AI portal to questions its assistant handed over.
+const HANDOVER_ANSWERED: &str = "ai.assistant-handovers.updated";
+
+/// A website message, or a question the AI assistant handed over, became a ticket through a reaction: number it, set
+/// its response time and put the message in its thread.
+async fn finish_ticket(records: &Records, ev: &Envelope) -> Result<(), String> {
+    let Some(source) = source_ref(ev) else {
         return Ok(());
     };
-    let source = format!("website.submissions:{id}");
     let Some(ticket) = records
         .find_by_source(&ev.org_id, "tickets", &source)
         .await
@@ -79,6 +89,31 @@ async fn finish_website_ticket(records: &Records, ev: &Envelope) -> Result<(), S
     routes::acknowledge(records, &ev.org_id, &made, SYSTEM)
         .await
         .map_err(|e| e.message)
+}
+
+/// Somebody answered a handed over question in the AI portal: its ticket says so, once, so that nobody answers again.
+async fn handover_answered(records: &Records, ev: &Envelope) -> ApiResult<()> {
+    let v = &ev.data["values"];
+    let answer = v["answer"].as_str().unwrap_or_default().trim();
+    if v["status"] != "answered" || answer.is_empty() {
+        return Ok(());
+    }
+    let source = source_ref(ev).unwrap_or_default();
+    let found = records.find_by_source(&ev.org_id, "tickets", &source);
+    let Some(ticket) = found.await? else {
+        return Ok(());
+    };
+    let by = v["answeredBy"].as_str().unwrap_or("An admin");
+    let line = format!("{by} answered this in the AI portal:\n\n{answer}");
+    let line: String = line.chars().take(mail_in::LONGEST).collect();
+    let said = routes::replies_of(records, &ev.org_id, &ticket.id).await?;
+    if said
+        .iter()
+        .any(|r| rules::text(&r.values, "body").as_deref() == Some(&line))
+    {
+        return Ok(());
+    }
+    routes::system_note(records, &ev.org_id, &ticket.id, line, SYSTEM).await
 }
 
 /// Communications could not send one of our messages: the ticket's conversation says so.
@@ -119,11 +154,16 @@ async fn check_topic_unused(records: &Records, org: &str, topic: &str) -> ApiRes
 
 impl Extension for Support {
     fn init<'a>(&'a self, records: &'a Records) -> BoxFuture<'a, Result<(), String>> {
-        Box::pin(visitor_chat::init(records))
+        Box::pin(async move {
+            visitor_chat::init(records).await?;
+            inbox::init(records).await
+        })
     }
 
     fn bindings(&self) -> Vec<String> {
-        payments::EVENTS.map(str::to_owned).to_vec()
+        let mut all = payments::EVENTS.map(str::to_owned).to_vec();
+        all.extend([inbox::EVENT.to_owned(), HANDOVER_ANSWERED.to_owned()]);
+        all
     }
 
     /// Learnings play videos from wherever the organization keeps them; everything else stays as strict as the
@@ -139,6 +179,7 @@ impl Extension for Support {
     ) -> BoxFuture<'a, ApiResult<()>> {
         Box::pin(async move {
             match (draft.module.as_str(), draft.kind) {
+                ("mailboxes", WriteKind::Create | WriteKind::Update) => inbox::keep_choice(draft),
                 ("learning-topics", WriteKind::Delete) => {
                     let id = draft.current.as_ref().map_or("", |c| c.id.as_str());
                     check_topic_unused(records, &draft.org, id).await
@@ -172,7 +213,11 @@ impl Extension for Support {
     ) -> BoxFuture<'a, Result<(), String>> {
         Box::pin(async move {
             match ev.kind.as_str() {
-                "website.submissions.created" => finish_website_ticket(records, ev).await,
+                "website.submissions.created" | "ai.assistant-handovers.created" => {
+                    finish_ticket(records, ev).await
+                }
+                HANDOVER_ANSWERED => handover_answered(records, ev).await.map_err(|e| e.message),
+                inbox::EVENT => inbox::arrived(records, ev).await.map_err(|e| e.message),
                 "communications.messages.created" | "communications.messages.updated" => {
                     message_result(records, ev).await
                 }
@@ -182,6 +227,14 @@ impl Extension for Support {
                 _ => Ok(()),
             }
         })
+    }
+
+    fn schedules(self: Arc<Self>) -> Vec<Schedule> {
+        vec![Schedule::every(
+            inbox::SCHEDULE,
+            Duration::from_secs(15),
+            |records| async move { inbox::sweep(&records).await.map_err(|e| e.message) },
+        )]
     }
 
     fn routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {

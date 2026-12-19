@@ -199,7 +199,17 @@ async fn submit(ctx: PageCtx, body: Value) -> ApiResult<Value> {
             let v = &t.values;
             let email = text(v, "email").unwrap_or_else(|| help::VISITOR.into());
             let author = text(v, "customer").unwrap_or_else(|| email.clone());
-            add_reply(records, org, &t, "customer", &author, &body, &[], &email).await?
+            add_reply(
+                records,
+                org,
+                &t,
+                "customer",
+                author.as_str().into(),
+                &body,
+                &[],
+                &email,
+            )
+            .await?
         }
         Ask::Rate {
             ticket,

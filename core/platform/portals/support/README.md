@@ -11,7 +11,7 @@ page, once it is turned on in Settings; with live chat, My tickets and urgent he
   tests, `table.rs` the server side tables, `transcripts.rs` and `docx.rs` the transcripts, `customers.rs` the
   customer history, `rating.rs`, `my_tickets.rs` and `help.rs` the public pages, `visitor_chat.rs` the customer's side of
   live chat, `sos.rs` urgent alerts, `payments.rs` the payment a ticket is about, `mail_rules.rs` word rules and incoming
-  addresses, `alerts.rs` alert rules, `ask.rs` the AI prompts, `mcp.rs` the MCP tools. End-to-end tests are in
+  addresses, `mail_in.rs` what an arriving email does, `inbox.rs` the inboxes connected in Integrations, `alerts.rs` alert rules, `ask.rs` the AI prompts, `mcp.rs` the MCP tools. End-to-end tests are in
   `src/tests.rs`, `src/more_tests.rs` and `src/new_tests.rs`.
 - `web/`: the generated app plus pages of its own (`src/custom.tsx`), each with a vitest test next to it;
   `public/chat.js` is the chat button for other websites.
@@ -27,7 +27,7 @@ page, once it is turned on in Settings; with live chat, My tickets and urgent he
 | `faqs`, `faq-submissions` | Published FAQs with a category, a topic and who they are for (the organization's own lists), and questions people asked (new, converted, ignored). |
 | `learnings`, `learning-topics`, `learning-activity` | Help videos by topic, their counters, and every view, play, like, comment, save, share, download and rating. |
 | `problems` | Report a Problem submissions (`RPT-000001`), device details and screenshots. |
-| `mailboxes` | Support mailboxes and their rule: reply template, ticket or problem, reply time, word rules. |
+| `mailboxes` | Support mailboxes and their rule: reply template, ticket or problem, reply time, word rules, and whether it reads the connected inbox. |
 | `outbox` | Every message Support wants sent: automatic replies, agent replies, updates, alerts. |
 | `alert-rules` | Which event alerts which Slack channel, email, WhatsApp or SMS destination. |
 | `chats`, `chat-messages` | Live chat sessions (`CH-XXXXXX`) and their messages. |
@@ -61,7 +61,7 @@ page, once it is turned on in Settings; with live chat, My tickets and urgent he
 | `POST learnings/:id/status`, `DELETE learnings/:id` | Publishes a learning or takes it back to draft, with the same checks; deletes it. |
 | `PUT mailboxes/:id/rule`, `POST mail/preview`, `POST mail/inbound`, `GET mail/threads?mailbox` | Mailbox rule (owners and admins), reply preview (worded by AI when the rule says so; the template when AI does not answer), the latest emails with what became of each, and an email that arrived (new thread: ticket or problem plus auto-reply; known thread: added to its ticket). |
 | `PUT mailboxes/:id/words` | A mailbox's word rules (owners and admins): when an email says one of the words, its ticket gets the rule's category, priority and colleague. The first rule that fits wins; at most 20. |
-| `GET mail/addresses`, `POST/DELETE mailboxes/:id/address` | The mailboxes with an incoming address; makes one (shown once; a new one replaces the old) or stops it (owners and admins). |
+| `GET mail/addresses` (also answers `inboxes`: the connected inboxes mails were told of, and whether a mailbox takes them), `POST/DELETE mailboxes/:id/address` | The mailboxes with an incoming address; makes one (shown once; a new one replaces the old) or stops it (owners and admins). |
 
 ### Without sign-in
 
@@ -108,7 +108,7 @@ also need a person's yes.
 | `support_raise_urgent_alert`, `support_take_urgent_alert`, `support_resolve_urgent_alert`, `support_urgent_alert_to_ticket` | Urgent alerts. |
 | `support_request_callback`, `support_check_callback_reason`, `support_record_call` | Callbacks. |
 | `support_get_chat`, `support_reply_to_chat`, `support_close_chat`, `support_chat_to_ticket`, `support_name_chat_visitor` | Live chat. |
-| `support_set_mail_words`, `support_alert_results`, `support_test_alert`* | Word rules of a mailbox (owners and admins), alert rules. |
+| `support_set_mail_words`, `support_list_inboxes`, `support_read_inbox`*, `support_alert_results`, `support_test_alert`* | Word rules of a mailbox and the connected inbox it reads (owners and admins), alert rules. |
 | `support_publish_learning`, `support_delete_learning`* | Learnings. |
 | `support_publish_question`, `support_ignore_question`, `support_report_problem` | Questions and problem reports. |
 
@@ -125,6 +125,9 @@ takes it. `support.chat-typing` says that a visitor is typing.
 
 - Listens to `website.submissions.created` (contact and other forms): the reaction opens a ticket, the extension
   numbers it and puts the message in its thread.
+- Listens to `ai.assistant-handovers.created`: a question the AI assistant could not answer becomes a ticket (category
+  `question`, channel `app`) of the person who asked. When an admin answers it in the AI portal (`.updated`), the ticket says so.
+- Listens to `integrations.inbound-emails.created`: see "Connected inboxes".
 - Listens to `communications.messages.updated` and `communications.slack-messages.updated` (sent or failed): the
   outbox record it came from gets the result. When a message to a ticket's customer failed or was skipped, the
   ticket's conversation says so once.
@@ -135,6 +138,22 @@ takes it. `support.chat-typing` says that a visitor is typing.
 - Sends `support.outbox.created` for every queued message. Communications' reactions deliver them: email, SMS and
   WhatsApp become `messages`, Slack becomes `slack-messages`, and the result comes back as above.
 
+## Connected inboxes
+
+Integrations reads the Gmail and Microsoft 365 inboxes that have **Read incoming email** on and tells every new mail. A
+mailbox takes the mails of the inbox with its own address once an owner or admin switches on **Take the emails of the connected
+inbox** in its rule; it is off until then, and members cannot change it through the record API either.
+
+- **New mail:** a ticket (or a problem report), sorted by the word rules and answered with the mailbox's reply.
+- **Answer:** found by `In-Reply-To` and `References`, by the conversation of the same connection, or by the ticket number in
+  the subject. It is added to the ticket without what it quotes, and opens the ticket again within the reopen window.
+- **Whose ticket:** only its customer, and people who were in To or Cc of that ticket's mails, add to it. Anybody else who names it
+  gets a ticket of their own, with an internal note that says which one was named. The same holds for a mailbox's incoming address.
+- **Never a ticket:** mails sent by machines (automatic replies, bounces, newsletters) and the organization's own addresses.
+- **Once:** a mail is known by its sender and Message-ID (`_mails`, a year). Its text goes when it is dealt with.
+- **Files** stay in the mailbox: the ticket has their names and sizes. Mail is kept as text only.
+- A mail that fails is tried five times; then the mailbox says why. An address gets at most 5 automatic replies an hour.
+
 ## Limits
 
 - The reopen window counts calendar days in a fixed offset from UTC (Settings), not a named time zone.
@@ -143,5 +162,6 @@ takes it. `support.chat-typing` says that a visitor is typing.
 - The help page has no captcha; the hidden box and the limits above stand in for it. Visitors cannot send screenshots.
 - AI uses the organization's own connection in Integrations. Without one, replies use the template, callback reasons are
   taken as they are, and a chat that AI was to answer goes to the team.
-- Nothing reads a mailbox by itself: a mail provider posts each email to the mailbox's incoming address.
+- Support reads no mailbox itself: Integrations does (Gmail and Microsoft 365), or a mail provider posts each email to the
+  mailbox's incoming address.
 - A visitor who clears the browser's data loses the way back to a chat; the team keeps it.

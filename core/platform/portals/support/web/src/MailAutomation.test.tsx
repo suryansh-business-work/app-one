@@ -46,6 +46,7 @@ describe('Mail automation', () => {
     renderPage(<MailAutomation title="Mail automation" />, { session: owner });
     await userEvent.click(await screen.findByRole('button', { name: 'Change rule' }));
     await userEvent.click(screen.getByLabelText('Answer new emails automatically'));
+    await userEvent.click(screen.getByLabelText('Take the emails of the connected inbox'));
     await userEvent.click(screen.getByRole('button', { name: 'Next' }));
     const reply = screen.getByLabelText('Reply message');
     await userEvent.clear(reply);
@@ -67,7 +68,7 @@ describe('Mail automation', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save rule' }));
     await screen.findByRole('button', { name: 'Change rule' });
     expect(api.to(`PUT ${API}/mailboxes/mb1/rule`)[0]?.body).toEqual({
-      replyTemplate: 'Thanks for writing in. Reference: {{ticket_no}}', aiEnabled: false, ticketType: 'support', active: false, slaMinHours: 24, slaMaxHours: 72, version: 3,
+      replyTemplate: 'Thanks for writing in. Reference: {{ticket_no}}', aiEnabled: false, ticketType: 'support', active: false, fromInbox: true, slaMinHours: 24, slaMaxHours: 72, version: 3,
     });
   }, 20000);
 
@@ -87,6 +88,21 @@ describe('Mail automation', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Next' }));
     expect(screen.getByLabelText('Shortest (hours)')).toHaveValue(24);
     expect(screen.getByLabelText('Longest (hours)')).toHaveValue(48);
+  });
+
+  it('says which mailboxes read a connected inbox, what went wrong, and which inboxes nobody takes', async () => {
+    const reading = record({ ...mailbox.values, fromInbox: true, lastError: 'An email from asha@example.com opened no ticket: Down' }, { id: 'mb1' });
+    const inboxes = [{ mailbox: 'help@acme.com', taken: true, lastAt: '2026-12-10T10:00:00Z' }, { mailbox: 'sales@acme.com', taken: false, lastAt: '2026-12-10T10:00:00Z' }];
+    const used = { mailbox: 'mb1', since: '2026-12-10T10:00:00Z', lastUsedAt: null };
+    mockApi({ [`GET ${M('mailboxes')}`]: page([reading]), [`GET ${API}/mail/addresses`]: { items: [used], inboxes } });
+    const { unmount } = renderPage(<MailAutomation title="Mail automation" />, { session: owner });
+    expect(await screen.findByText(/^Integrations reads sales@acme\.com, and/)).toBeInTheDocument();
+    expect(screen.getByText('Connected inbox, In use')).toBeInTheDocument();
+    expect(screen.getByText(/opened no ticket: Down/)).toBeInTheDocument();
+    unmount();
+    renderPage(<MailAutomation title="Mail automation" />, { session: agent });
+    expect(await screen.findByText('Connected inbox, In use')).toBeInTheDocument();
+    expect(screen.queryByText(/^Integrations reads/)).not.toBeInTheDocument();
   });
 
   it('shows when the mailboxes cannot be loaded', async () => {
@@ -138,7 +154,7 @@ describe('Mail automation', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save rule' }));
     expect(await screen.findByText('Too short for this plan')).toBeInTheDocument();
     expect(api.to(`PUT ${API}/mailboxes/mb3/rule`)[0]?.body).toEqual({
-      replyTemplate: 'Logged as {{ticket_no}}', aiEnabled: true, ticketType: 'support', active: true, slaMinHours: 2, slaMaxHours: 8, version: 1,
+      replyTemplate: 'Logged as {{ticket_no}}', aiEnabled: true, ticketType: 'support', active: true, fromInbox: false, slaMinHours: 2, slaMaxHours: 8, version: 1,
     });
   });
 

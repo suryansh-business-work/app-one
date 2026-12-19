@@ -11,7 +11,7 @@ use crate::sos::{self, SosInput};
 use crate::table::{self, Change, Filter, Selection};
 use crate::transcripts::{self, About};
 use crate::visitor_chat::{self, VisitorInput};
-use crate::{alerts, ask, customers, payments, rating};
+use crate::{alerts, ask, customers, inbox, payments, rating};
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::mcp::{McpTool, ToolCall, schemars};
 use portal_engine::records::RecordView;
@@ -28,6 +28,12 @@ macro_rules! args {
     };
 }
 
+args!(InboxArgs {
+    /// The mailbox's id.
+    mailbox: String,
+    /// true to take the mails, false to stop.
+    on: bool,
+});
 args!(TicketArgs {
     /// The ticket's id.
     ticket: String,
@@ -497,11 +503,7 @@ fn upkeep_tools() -> Vec<McpTool> {
             "support_set_mail_words",
             "Set the word rules of a mailbox: emails that say one of the words get the rule's category (grievance for complaints), priority and colleague. Owners and admins only.",
             |call: ToolCall, a: WordsArgs| async move {
-                if call.person.as_ref().is_some_and(|p| !p.manages()) {
-                    return Err(ApiError::forbidden(
-                        "Only owners and admins change a mailbox's rule.",
-                    ));
-                }
+                mail_rules::managers(call.person.as_ref().is_none_or(|p| p.manages()))?;
                 let by = &call.actor.email;
                 let saved = mail_rules::save_rules(
                     &call.state.records,
@@ -516,6 +518,25 @@ fn upkeep_tools() -> Vec<McpTool> {
                 )
             },
         ),
+        McpTool::read(
+            "support_list_inboxes",
+            "The inboxes connected in Integrations that mails were told of, when the last one came, and whether a support mailbox takes them.",
+            |call: ToolCall, _: NothingArgs| async move {
+                Ok(json!({ "inboxes": inbox::inboxes(&call.state.records, &call.org).await? }))
+            },
+        ),
+        McpTool::write(
+            "support_read_inbox",
+            "Make a support mailbox take the new mails of the inbox with its address, which is connected in Integrations, or stop it (on: false). Every mail then opens or answers a ticket. Owners and admins only.",
+            |call: ToolCall, a: InboxArgs| async move {
+                mail_rules::managers(call.person.as_ref().is_none_or(|p| p.manages()))?;
+                let records = &call.state.records;
+                let saved =
+                    inbox::choose(records, &call.org, &a.mailbox, a.on, &call.actor.email).await?;
+                Ok(record(&saved))
+            },
+        )
+        .confirmed(),
         McpTool::read(
             "support_alert_results",
             "How the last alert of each alert rule went, by rule id: its status, and the error when it failed.",

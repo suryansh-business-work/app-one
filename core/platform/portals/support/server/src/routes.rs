@@ -3,10 +3,11 @@
 //! plain record save cannot: numbering, response times, status moves, threads, alerts and checks.
 
 use crate::Support;
+use crate::mail_in::{InboundInput, receive_mail};
 use crate::mail_rules;
 use crate::rules::{
-    self, Activity, LearningFacts, LearningInput, ReplyContext, Settings, SettingsInput,
-    TicketInput, TranscriptLine, flag, iso, now_ms, number, parse_ms, text,
+    self, Activity, LearningFacts, LearningInput, Settings, SettingsInput, TicketInput,
+    TranscriptLine, flag, iso, now_ms, number, parse_ms, text,
 };
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -353,6 +354,18 @@ pub async fn open_ticket(
     input: &TicketInput,
     email: &str,
 ) -> ApiResult<RecordView> {
+    open_ticket_from(records, org, input, None, email).await
+}
+
+/// [`open_ticket`] for what came from `source` (another portal's record). It is opened once: a second call goes on
+/// with the ticket the first one made.
+pub async fn open_ticket_from(
+    records: &Records,
+    org: &str,
+    input: &TicketInput,
+    source: Option<String>,
+    email: &str,
+) -> ApiResult<RecordView> {
     check(rules::check_ticket(input))?;
     let mut v = obj(json!({
         "subject": input.subject.trim(),
@@ -375,7 +388,18 @@ pub async fn open_ticket(
     if let Some(c) = &input.channel {
         v.insert("channel".into(), json!(c));
     }
-    let ticket = create(records, org, "tickets", v, email).await?;
+    let earlier = match &source {
+        Some(s) => records.find_by_source(org, "tickets", s).await?,
+        None => None,
+    };
+    let ticket = match earlier {
+        Some(t) if text(&t.values, "ticketNo").is_some() => return Ok(t),
+        Some(t) => t,
+        None => {
+            let by = Actor::person(email);
+            records.create(org, "tickets", &v, source, &by).await?
+        }
+    };
     let author = if input.customer.trim().is_empty() {
         if input.email.trim().is_empty() {
             "Customer".to_owned()
@@ -511,6 +535,19 @@ pub fn customer_may_reply(ticket: &RecordView, s: &Settings) -> ApiResult<()> {
     Ok(())
 }
 
+/// Who wrote a message: the name shown, and the address when it is not the ticket's own customer's.
+#[derive(Clone, Copy)]
+pub struct Author<'a> {
+    pub name: &'a str,
+    pub email: Option<&'a str>,
+}
+
+impl<'a> From<&'a str> for Author<'a> {
+    fn from(name: &'a str) -> Self {
+        Self { name, email: None }
+    }
+}
+
 /// Adds a message to a ticket and moves it on: an agent's reply waits on the customer (and is the first response),
 /// a customer's message opens it again, an internal note changes nothing.
 #[allow(clippy::too_many_arguments)]
@@ -519,7 +556,7 @@ pub async fn add_reply(
     org: &str,
     ticket: &RecordView,
     role: &str,
-    author: &str,
+    author: Author<'_>,
     body: &str,
     attachments: &[Value],
     email: &str,
@@ -530,13 +567,17 @@ pub async fn add_reply(
         customer_may_reply(ticket, &s)?;
     }
     let mut reply = obj(json!({
-        "ticket": ticket.id, "author": author, "role": role,
+        "ticket": ticket.id, "author": author.name, "role": role,
         "body": if body.is_empty() { "(attachment)".to_owned() } else { rules::without_links(&body) },
         "attachments": file_ids(attachments),
     }));
     if role != "customer" {
         reply.insert("authorEmail".into(), address(email));
-    } else if let Some(e) = text(&ticket.values, "email") {
+    } else if let Some(e) = author
+        .email
+        .map(str::to_owned)
+        .or_else(|| text(&ticket.values, "email"))
+    {
         reply.insert("authorEmail".into(), json!(e));
     }
     create(records, org, "ticket-replies", reply, email).await?;
@@ -642,7 +683,7 @@ pub async fn reply_to(
         org,
         &ticket,
         role,
-        &author,
+        author.as_str().into(),
         &input.body,
         &input.attachments,
         email,
@@ -899,7 +940,7 @@ pub async fn check_assignee(
 
 /// Tells `assignee` a ticket is theirs now: an email, and a message in their open Support pages. Nothing when they
 /// took it themselves.
-async fn tell_assignee(
+pub async fn tell_assignee(
     records: &Records,
     org: &str,
     ticket: &RecordView,
@@ -2315,6 +2356,8 @@ struct RuleInput {
     active: bool,
     sla_min_hours: f64,
     sla_max_hours: f64,
+    /// Takes the mails of the inbox connected in Integrations; left out, it stays as it is.
+    from_inbox: Option<bool>,
     version: i64,
 }
 
@@ -2329,11 +2372,7 @@ async fn save_mail_rule(
     Json(input): Json<RuleInput>,
 ) -> ApiResult<Json<Value>> {
     let (email, manager) = person(&state, &headers, &org).await?;
-    if !manager {
-        return Err(ApiError::forbidden(
-            "Only owners and admins change a mailbox's rule.",
-        ));
-    }
+    mail_rules::managers(manager)?;
     let records = &state.records;
     let current = live(records, &org, "mailboxes", &id).await?;
     if current.version != input.version {
@@ -2348,18 +2387,13 @@ async fn save_mail_rule(
         e.insert("ticketType".into(), "Choose one of the options.".into());
     }
     check(e)?;
-    let saved = save(
-        records,
-        &org,
-        "mailboxes",
-        &current,
-        obj(json!({
-            "replyTemplate": input.reply_template.trim(), "aiEnabled": input.ai_enabled, "ticketType": input.ticket_type,
-            "active": input.active, "slaMinHours": input.sla_min_hours, "slaMaxHours": input.sla_max_hours,
-        })),
-        &email,
-    )
-    .await?;
+    let from_inbox = input.from_inbox.or(flag(&current.values, "fromInbox"));
+    let rule = obj(json!({
+        "replyTemplate": input.reply_template.trim(), "aiEnabled": input.ai_enabled, "ticketType": input.ticket_type,
+        "active": input.active, "slaMinHours": input.sla_min_hours, "slaMaxHours": input.sla_max_hours,
+        "fromInbox": from_inbox,
+    }));
+    let saved = save(records, &org, "mailboxes", &current, rule, &email).await?;
     Ok(Json(json!({ "mailbox": view(&saved) })))
 }
 
@@ -2419,227 +2453,6 @@ async fn mail_preview(
         ));
     }
     Ok(Json(json!({ "text": template, "byAi": false })))
-}
-
-#[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase", default)]
-pub struct InboundInput {
-    pub mailbox: String,
-    pub from_email: String,
-    pub from_name: String,
-    pub subject: String,
-    pub body: String,
-    pub thread_id: String,
-}
-
-/// The ticket whose number the email's subject quotes, when it is the sender's own.
-async fn quoted_ticket(
-    records: &Records,
-    org: &str,
-    input: &InboundInput,
-) -> ApiResult<Option<RecordView>> {
-    let Some(no) = mail_rules::quoted_number(&input.subject) else {
-        return Ok(None);
-    };
-    let mut m = Map::new();
-    m.insert("ticketNo".into(), json!(no));
-    let found = records.all(org, "tickets", &m).await?;
-    Ok(found.into_iter().find(|t| {
-        text(&t.values, "email").is_some_and(|e| e.eq_ignore_ascii_case(input.from_email.trim()))
-    }))
-}
-
-/// An email that arrived in a support mailbox: the first one of a thread opens a ticket (or a problem report) and
-/// is answered with the mailbox's reply; a later one on the same thread is added to that ticket.
-pub async fn receive_mail(
-    records: &Records,
-    org: &str,
-    input: &InboundInput,
-    email: &str,
-) -> ApiResult<Value> {
-    let mut e = FieldErrors::new();
-    if !is_email(input.from_email.trim()) {
-        e.insert("fromEmail".into(), "Enter the sender's email".into());
-    }
-    if input.body.trim().is_empty() {
-        e.insert("body".into(), "The email has no text".into());
-    }
-    check(e)?;
-    let mailbox = records
-        .all(org, "mailboxes", &Map::new())
-        .await?
-        .into_iter()
-        .find(|m| {
-            text(&m.values, "mailbox").is_some_and(|x| x.eq_ignore_ascii_case(input.mailbox.trim()))
-        })
-        .ok_or_else(|| ApiError::not_found("No support mailbox has that address"))?;
-    if flag(&mailbox.values, "active") == Some(false) {
-        return Ok(json!({ "skipped": "This mailbox is paused." }));
-    }
-    let thread = input.thread_id.trim();
-    if !thread.is_empty() {
-        let mut m = Map::new();
-        m.insert("threadId".into(), json!(thread));
-        let seen =
-            records.all(org, "outbox", &m).await?.into_iter().find(|o| {
-                text(&o.values, "ticket").is_some() || text(&o.values, "problem").is_some()
-            });
-        if let Some(earlier) = seen {
-            if let Some(t) = text(&earlier.values, "ticket")
-                && let Some(ticket) = records
-                    .get(org, "tickets", &t)
-                    .await?
-                    .filter(|r| r.deleted_at.is_none())
-            {
-                let author = if input.from_name.trim().is_empty() {
-                    input.from_email.trim()
-                } else {
-                    input.from_name.trim()
-                };
-                let saved = add_reply(
-                    records,
-                    org,
-                    &ticket,
-                    "customer",
-                    author,
-                    &input.body,
-                    &[],
-                    email,
-                )
-                .await?;
-                return Ok(json!({ "ticket": view(&saved), "threaded": true }));
-            }
-            return Ok(json!({ "skipped": "This thread was answered already.", "threaded": true }));
-        }
-    }
-    // Someone who quotes their ticket's number is answering it, also from a new thread.
-    if let Some(ticket) = quoted_ticket(records, org, input).await? {
-        let author = if input.from_name.trim().is_empty() {
-            input.from_email.trim()
-        } else {
-            input.from_name.trim()
-        };
-        let saved = add_reply(
-            records,
-            org,
-            &ticket,
-            "customer",
-            author,
-            &input.body,
-            &[],
-            email,
-        )
-        .await?;
-        return Ok(json!({ "ticket": view(&saved), "threaded": true }));
-    }
-    // A forwarded email may quote a personal link of ours.
-    let said = rules::without_links(input.body.trim());
-    let subject = if input.subject.trim().is_empty() {
-        "Email to support".to_owned()
-    } else {
-        input.subject.trim().chars().take(200).collect()
-    };
-    let sender = input.from_name.trim().to_owned();
-    let (no, link): (String, (&str, String)) = if text(&mailbox.values, "ticketType").as_deref()
-        == Some("problem")
-    {
-        let s = settings(records, org).await?;
-        let category = s
-            .problem
-            .categories
-            .iter()
-            .find(|c| c.active)
-            .map(|c| c.label.clone())
-            .unwrap_or_default();
-        let mut v = obj(
-            json!({ "reporter": if sender.is_empty() { input.from_email.trim() } else { sender.as_str() }, "email": input.from_email.trim(), "platform": "email", "sourceScreen": subject }),
-        );
-        v.retain(|_, x| !x.is_null());
-        let made = file_problem(records, org, v, &category, &said, &[], email).await?;
-        (
-            text(&made.values, "reportNo").unwrap_or_default(),
-            ("problem", made.id),
-        )
-    } else {
-        let words = mail_rules::of(&mailbox);
-        let sorted = mail_rules::first_match(&words, &subject, &said);
-        let mut t = TicketInput {
-            subject: subject.clone(),
-            customer: sender.clone(),
-            email: input.from_email.trim().to_owned(),
-            channel: Some("email".into()),
-            description: said.chars().take(10_000).collect(),
-            ..TicketInput::default()
-        };
-        if let Some((rule, _)) = sorted {
-            let some = |s: &String| (!s.is_empty()).then(|| s.clone());
-            t.category = some(&rule.category);
-            t.priority = some(&rule.priority);
-            // A colleague who left the team gets nothing; the ticket waits for anyone.
-            if !rule.assignee.is_empty() && records.staff().is_staff(org, &rule.assignee).await? {
-                t.assignee.clone_from(&rule.assignee);
-            }
-        }
-        let made = open_ticket(records, org, &t, email).await?;
-        if let Some((_, word)) = sorted {
-            let line = format!("Sorted by a mail rule: the email says \"{word}\".");
-            system_note(records, org, &made.id, line, email).await?;
-        }
-        if !t.assignee.is_empty() {
-            // The rule gave it to them, not whoever brought the email in: they hear it in any case.
-            tell_assignee(records, org, &made, &t.assignee, crate::SYSTEM).await?;
-        }
-        (
-            text(&made.values, "ticketNo").unwrap_or_default(),
-            ("ticket", made.id),
-        )
-    };
-    let address = text(&mailbox.values, "mailbox").unwrap_or_default();
-    let min = number(&mailbox.values, "slaMinHours").map_or(24, hours);
-    let max = number(&mailbox.values, "slaMaxHours").map_or(48, hours);
-    let ctx = ReplyContext {
-        ticket_no: no.clone(),
-        sender_name: sender.clone(),
-        sender_email: input.from_email.trim().to_owned(),
-        subject: subject.clone(),
-    };
-    let template = text(&mailbox.values, "replyTemplate").unwrap_or_default();
-    let template = rules::render_template(
-        &template,
-        &rules::template_variables(&address, min, max, &ctx),
-    );
-    // With the mailbox's AI switch on, AI words the reply from the email; the template goes out when it cannot.
-    let worded = if flag(&mailbox.values, "aiEnabled") == Some(true) {
-        crate::ask::word_reply(records, org, &template, &ctx, &input.body, email)
-            .await
-            .ok()
-    } else {
-        None
-    };
-    let by_ai = worded.is_some();
-    let reply = worded.unwrap_or(template);
-    let mut out = json!({
-        "subject": format!("Re: {subject}"), "kind": "auto-reply", "channel": "email", "to": input.from_email.trim(),
-        "body": reply, "mailbox": mailbox.id, "fromEmail": input.from_email.trim(), "ticketNo": no, "byAi": by_ai,
-    });
-    out[link.0] = json!(link.1);
-    if !sender.is_empty() {
-        out["fromName"] = json!(sender);
-    }
-    if !thread.is_empty() {
-        out["threadId"] = json!(thread);
-    }
-    let queued = queue(records, org, out, email).await?;
-    save(
-        records,
-        org,
-        "mailboxes",
-        &mailbox,
-        obj(json!({ "lastReceivedAt": iso(now_ms()) })),
-        email,
-    )
-    .await?;
-    Ok(json!({ "reply": view(&queued), "reference": no, link.0: link.1 }))
 }
 
 /// The latest email threads of every mailbox (or of one), newest first: who wrote, what was answered and how their

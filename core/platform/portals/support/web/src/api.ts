@@ -216,7 +216,7 @@ export const insightsPath = (org: string, from: string, to: string, learning = '
 
 // ---- mail automation ----
 
-export type MailRule = { replyTemplate: string; aiEnabled: boolean; ticketType: string; active: boolean; slaMinHours: number; slaMaxHours: number };
+export type MailRule = { replyTemplate: string; aiEnabled: boolean; ticketType: string; active: boolean; slaMinHours: number; slaMaxHours: number; fromInbox: boolean };
 export const saveMailRule = (org: string, mailbox: string, body: MailRule & { version: number }) =>
   request<{ mailbox: PortalRecord }>(`${supportApi(org)}/mailboxes/${id(mailbox)}/rule`, { method: 'PUT', body });
 export const previewMail = (org: string, body: { mailbox: string; replyTemplate: string; slaMinHours: number; slaMaxHours: number; aiEnabled: boolean }) =>
@@ -245,6 +245,9 @@ export const saveWords = (org: string, mailbox: string, rules: WordRule[]) =>
   request<{ mailbox: PortalRecord }>(`${mailboxPath(org, mailbox)}/words`, { method: 'PUT', body: { rules } });
 /** The mailboxes with an incoming address. The address itself is shown once, when it is made. */
 export type MailAddress = { mailbox: string; since: string; lastUsedAt: string | null };
+/** An inbox connected in Integrations that mails were told of, and whether a support mailbox takes them. */
+export type ConnectedInbox = { mailbox: string; taken: boolean; lastAt: string };
+export type MailSources = { items: MailAddress[]; inboxes?: ConnectedInbox[] };
 export const addressesPath = (org: string) => `${supportApi(org)}/mail/addresses`;
 export const makeAddress = (org: string, mailbox: string) => request<{ url: string }>(`${mailboxPath(org, mailbox)}/address`, { method: 'POST', body: {} });
 export const stopAddress = (org: string, mailbox: string) => request<null>(`${mailboxPath(org, mailbox)}/address`, { method: 'DELETE' });

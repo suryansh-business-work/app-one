@@ -280,6 +280,7 @@
         { "key": "slaMinHours", "label": "Respond within (from, hours)", "type": "number", "defaultValue": 24 },
         { "key": "slaMaxHours", "label": "Respond within (to, hours)", "type": "number", "defaultValue": 48 },
         { "key": "sortingRules", "label": "Word rules", "type": "longtext", "help": "Kept by the Mail automation page." },
+        { "key": "fromInbox", "label": "Reads the connected inbox", "type": "boolean", "defaultValue": false, "help": "Takes the new mails of the inbox with this address that is connected in Integrations. Chosen on the Mail automation page." },
         { "key": "lastReceivedAt", "label": "Last email", "type": "datetime", "list": true },
         { "key": "lastError", "label": "Last error", "type": "text" }
       ]
@@ -501,6 +502,20 @@
         "phone": "$values.phone",
         "description": "$values.message",
         "channel": "web-form",
+        "category": "question",
+        "priority": "medium",
+        "status": "open"
+      }
+    },
+    {
+      "on": "ai.assistant-handovers.created",
+      "action": "create",
+      "module": "tickets",
+      "set": {
+        "subject": "$title",
+        "email": "$values.person",
+        "description": "$values.need",
+        "channel": "app",
         "category": "question",
         "priority": "medium",
         "status": "open"

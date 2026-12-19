@@ -7,9 +7,10 @@
 //!
 //! An incoming address holds a key. It is shown once, when it is made; only its SHA-256 is kept.
 
-use crate::routes::{self, InboundInput, check_assignee, field_error, live, person};
+use crate::mail_in::{InboundInput, receive_mail};
+use crate::routes::{self, check_assignee, field_error, live, person};
 use crate::rules::{self, text};
-use crate::{SYSTEM, help};
+use crate::{SYSTEM, help, inbox};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post, put};
@@ -159,7 +160,7 @@ pub async fn save_rules(
     routes::save(records, org, "mailboxes", &mailbox, set, by).await
 }
 
-fn managers(manager: bool) -> ApiResult<()> {
+pub fn managers(manager: bool) -> ApiResult<()> {
     if manager {
         Ok(())
     } else {
@@ -188,7 +189,8 @@ async fn rules_route(
 
 // ---------- the incoming address ----------
 
-/// Which mailboxes have an incoming address, since when, and when it last took an email. Never the address itself.
+/// Which mailboxes have an incoming address, since when, and when it last took an email (never the address itself);
+/// and the inboxes connected in Integrations that mails were told of.
 pub async fn addresses(records: &Records, org: &str) -> ApiResult<Value> {
     let mut rows = records
         .db
@@ -209,7 +211,7 @@ pub async fn addresses(records: &Records, org: &str) -> ApiResult<Value> {
             "lastUsedAt": iso(&d, "lastUsedAt"),
         }));
     }
-    Ok(json!({ "items": items }))
+    Ok(json!({ "items": items, "inboxes": inbox::inboxes(records, org).await? }))
 }
 
 /// A new incoming address for a mailbox; the one before stops working. The answer is the only time it is shown.
@@ -306,6 +308,7 @@ fn email_of(body: &Value, mailbox: &str) -> InboundInput {
         subject: said(body, &["subject"]).to_owned(),
         body: said(body, &["text", "body", "plain"]).to_owned(),
         thread_id: said(body, &["threadId", "inReplyTo", "messageId"]).to_owned(),
+        ..InboundInput::default()
     }
 }
 
@@ -340,7 +343,7 @@ async fn inbound(
     .await
     .map_err(|_| missing())?;
     let email = email_of(&body, &text(&mailbox.values, "mailbox").unwrap_or_default());
-    let done = routes::receive_mail(records, org, &email, SYSTEM).await?;
+    let done = receive_mail(records, org, &email, SYSTEM).await?;
     // The provider only learns that it arrived: what it opened is the team's.
     Ok(Json(match done.get("skipped") {
         Some(why) => json!({ "received": false, "why": why }),

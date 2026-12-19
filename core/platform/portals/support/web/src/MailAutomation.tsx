@@ -22,7 +22,7 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
-import { addressesPath, listPath, num, previewMail, saveMailRule, str, threadsPath, type MailAddress, type MailThread } from './api.ts';
+import { addressesPath, listPath, num, previewMail, saveMailRule, str, threadsPath, type MailSources, type MailThread } from './api.ts';
 import { Chip, Empty, Loading, Problem, SelectField } from './common.tsx';
 import { useLiveReload } from './live.ts';
 import { IncomingAddress, rowsOf, WordRules } from './MailSorting.tsx';
@@ -42,7 +42,8 @@ export function MailAutomation({ title }: Readonly<{ title: string }>) {
   const [adding, setAdding] = useState(false);
   const [sorting, setSorting] = useState<PortalRecord | null>(null);
   const [addressing, setAddressing] = useState<PortalRecord | null>(null);
-  const addresses = useApi<{ items: MailAddress[] }>(addressesPath(org.slug));
+  const addresses = useApi<MailSources>(addressesPath(org.slug));
+  const waiting = addresses.data?.inboxes?.filter((i) => !i.taken) ?? [];
   const addressOf = (m: PortalRecord) => addresses.data?.items.find((a) => a.mailbox === m.id);
 
   if (editing) {
@@ -52,6 +53,7 @@ export function MailAutomation({ title }: Readonly<{ title: string }>) {
         onDone={() => {
           setEditing(null);
           list.reload();
+          addresses.reload();
         }}
       />
     );
@@ -65,6 +67,11 @@ export function MailAutomation({ title }: Readonly<{ title: string }>) {
         actions={manager && <Button variant="contained" color="inherit" onClick={() => setAdding(true)}>Add mailbox</Button>}
       />
       {!manager && <Alert severity="info">Only owners and admins change mail automation.</Alert>}
+      {manager && waiting.length > 0 && (
+        <Alert severity="info">
+          Integrations reads {waiting.map((i) => i.mailbox).join(', ')}, and Support takes none of those emails. To take them, add the address as a mailbox and choose the connected inbox in its rule.
+        </Alert>
+      )}
       <Card>
         {list.error && !list.data ? <Problem error={list.error} retry={list.reload} /> : list.loading && !list.data ? <Loading /> : !list.data?.items.length ? (
           <Empty>No support mailboxes yet.</Empty>
@@ -90,9 +97,12 @@ export function MailAutomation({ title }: Readonly<{ title: string }>) {
                     <TableCell>{TICKET_TYPES.find((t) => t.value === m.values.ticketType)?.label ?? '—'}</TableCell>
                     <TableCell>{num(m.values.slaMinHours) ?? 24}–{num(m.values.slaMaxHours) ?? 48} hours</TableCell>
                     <TableCell>{rowsOf(m).length || 'None'}</TableCell>
-                    <TableCell>{addressOf(m) ? 'In use' : 'None'}</TableCell>
+                    <TableCell>{[m.values.fromInbox === true && 'Connected inbox', addressOf(m) && 'In use'].filter(Boolean).join(', ') || 'None'}</TableCell>
                     <TableCell><Chip value={m.values.active === false ? 'closed' : 'active'} /></TableCell>
-                    <TableCell>{str(m.values.lastReceivedAt) ? formatDateTime(str(m.values.lastReceivedAt)) : 'None yet'}</TableCell>
+                    <TableCell>
+                      {str(m.values.lastReceivedAt) ? formatDateTime(str(m.values.lastReceivedAt)) : 'None yet'}
+                      {str(m.values.lastError) && <Typography variant="caption" color="error" component="p">{str(m.values.lastError)}</Typography>}
+                    </TableCell>
                     <TableCell align="right">
                       {manager && (
                         <Stack direction="row" sx={{ justifyContent: 'flex-end' }}>
@@ -193,6 +203,7 @@ export function RuleWizard({ mailbox, onDone }: Readonly<{ mailbox: PortalRecord
   const v = mailbox.values;
   const [active, setActive] = useState(v.active !== false);
   const [ticketType, setTicketType] = useState(str(v.ticketType) || 'support');
+  const [fromInbox, setFromInbox] = useState(v.fromInbox === true);
   const [aiEnabled, setAiEnabled] = useState(v.aiEnabled === true);
   const [replyTemplate, setReplyTemplate] = useState(str(v.replyTemplate));
   const [slaMinHours, setMin] = useState(String(num(v.slaMinHours) ?? 24));
@@ -224,7 +235,7 @@ export function RuleWizard({ mailbox, onDone }: Readonly<{ mailbox: PortalRecord
         onSubmit={async () => {
           try {
             await saveMailRule(org.slug, mailbox.id, {
-              replyTemplate: replyTemplate.trim(), aiEnabled, ticketType, active,
+              replyTemplate: replyTemplate.trim(), aiEnabled, ticketType, active, fromInbox,
               slaMinHours: Number(slaMinHours), slaMaxHours: Number(slaMaxHours), version: mailbox.version,
             });
           } catch (error) {
@@ -239,6 +250,10 @@ export function RuleWizard({ mailbox, onDone }: Readonly<{ mailbox: PortalRecord
             content: (
               <Stack spacing={1.5}>
                 <FormControlLabel control={<Switch checked={active} onChange={(e) => setActive(e.target.checked)} />} label="Answer new emails automatically" />
+                <FormControlLabel control={<Switch checked={fromInbox} onChange={(e) => setFromInbox(e.target.checked)} slotProps={{ input: { 'aria-describedby': 'from-inbox' } }} />} label="Take the emails of the connected inbox" />
+                <Typography id="from-inbox" variant="body2" color="text.secondary">
+                  Connect {str(v.mailbox)} in Integrations (Gmail or Microsoft 365) with Read incoming email on. Every new email then opens or answers a ticket. Newsletters, automatic replies and your own emails do not.
+                </Typography>
                 <SelectField label="Each new email opens" value={ticketType} onChange={setTicketType} options={TICKET_TYPES} />
               </Stack>
             ),
