@@ -36,7 +36,7 @@ describe('Send a notice', () => {
     await answer('Send to 3 people?', 'Send');
     expect(await screen.findByText('Sent to 3 people.', undefined, { timeout: 10_000 })).toBeInTheDocument();
     expect(api.to(`POST ${HR}/notices`)[0]!.body).toEqual({ kind: 'general', title: 'Office closed', text: '', link: '', audience: 'all', department: '', employees: [] });
-    expect(screen.getByRole('textbox', { name: /^Title/ })).toHaveValue('');
+    expect(await screen.findByRole('textbox', { name: /^Title/ })).toHaveValue('');
     expect(api.to(`GET ${HR}/notices`)).toHaveLength(2);
   }, 40_000);
 
