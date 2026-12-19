@@ -39,7 +39,7 @@ function settingsValues(rec: Rec) {
     hoursPerDay: n('hoursPerDay'), country: text(rec, 'country'), timeZone: text(rec, 'timeZone'),
     leaveYearStartMonth: text(rec, 'leaveYearStartMonth') || '1', backdateDays: n('backdateDays', 30), trackingStartYear: n('trackingStartYear'),
     payTiming: text(rec, 'payTiming') || 'same-month', payDay: n('payDay', 30), draftLeadDays: n('draftLeadDays', 5), runFromDay: n('runFromDay'),
-    autoDraft: rec.values.autoDraft === true, managerDecides: rec.values.managerDecides === true,
+    autoDraft: rec.values.autoDraft === true, managerDecides: rec.values.managerDecides === true, emailPayslips: rec.values.emailPayslips === true,
     targetReminders: rec.values.targetReminders !== false, targetRemindBefore: n('targetRemindBefore', 3), targetRemindAfter: n('targetRemindAfter', 3),
     salaryTemplate: parseJson<TemplateLine[]>(rec.values.salaryTemplate, []).map((l) => ({
       ...LINE, label: l.label, kind: l.kind, calc: l.calc ?? 'fixed', amount: l.amount ? String(l.amount) : '', targetLinked: l.targetLinked === true,
@@ -128,6 +128,10 @@ function SettingsForm({ org, settings, onSaved }: Readonly<{ org: string; settin
             <FormNumber name="runFromDay" label="Payroll of a month opens on day" hint="Before this day of the month nobody can prepare its payroll. Empty: any day." />
           </Row>
           <FormCheckbox name="autoDraft" label="Prepare the run automatically" hint="On that day a draft is made for you. HR still checks and approves it; a draft you delete is not made again." />
+          <FormCheckbox name="emailPayslips" label="Email payslips when a run is released" hint="Everyone gets theirs as a PDF at their work email. You can also send them from the run." />
+          <Typography variant="body2" color="text.secondary">
+            Pay types, deductions and income tax are in <Link component={RouterLink} to={sectionPath(org, 'pay-rules')}>Payroll rules</Link>.
+          </Typography>
         </Stack>
       </Card>
 

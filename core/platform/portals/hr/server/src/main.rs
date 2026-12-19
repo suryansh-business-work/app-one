@@ -2,6 +2,7 @@
 //! this crate adds the HR desk: hiring, job and pay changes, exits and rehires with history, leave balances and
 //! decisions, bank-detail changes and monthly payroll runs.
 
+mod access;
 mod attendance;
 mod bank;
 #[cfg(test)]
@@ -19,11 +20,20 @@ mod details;
 #[cfg(test)]
 mod exit_tests;
 mod exits;
+mod legal_asks;
+mod letters;
+mod mails;
 mod mcp;
 mod notify;
 #[cfg(test)]
 mod org_tests;
 mod papers;
+mod pay_rules;
+#[cfg(test)]
+mod pay_tests;
+#[cfg(test)]
+mod reach_tests;
+mod reports;
 mod routes;
 mod rules;
 mod setup;
@@ -32,6 +42,7 @@ mod share_tests;
 mod store;
 #[cfg(test)]
 mod tests;
+mod verify;
 
 use futures::FutureExt;
 use mongodb::bson::{Bson, doc};
@@ -83,6 +94,11 @@ impl Extension for Hr {
                 setup::ensure_indexes(records).await,
                 details::ensure_indexes(records).await,
                 exits::ensure_indexes(records).await,
+                pay_rules::ensure_indexes(records).await,
+                mails::ensure_indexes(records).await,
+                verify::ensure_indexes(records).await,
+                access::ensure_indexes(records).await,
+                legal_asks::ensure_indexes(records).await,
             ] {
                 made.map_err(|e| e.to_string())?;
             }
@@ -106,9 +122,12 @@ impl Extension for Hr {
                 &CONTACT_CHANGED,
                 &checklists::TICKED,
                 &details::ABOUT_CHANGED,
+                &mails::MESSAGE_UPDATED,
+                &access::ANSWERED,
             ])
             .chain(&attendance::EVENTS)
             .map(|e| (*e).to_owned())
+            .chain(legal_asks::bindings())
             .collect()
     }
 
@@ -132,6 +151,17 @@ impl Extension for Hr {
         async move {
             if ev.kind == bank::CHANGE_EVENT {
                 return bank::on_change(records, &self.sealer, &self.transit, ev)
+                    .await
+                    .map_err(|e| e.message);
+            }
+            if ev.kind == mails::MESSAGE_UPDATED {
+                return mails::on_message(records, ev).await.map_err(|e| e.message);
+            }
+            if ev.kind == access::ANSWERED {
+                return access::on_answer(records, ev).await.map_err(|e| e.message);
+            }
+            if legal_asks::is_ours(&ev.kind) {
+                return legal_asks::on_event(records, ev)
                     .await
                     .map_err(|e| e.message);
             }
