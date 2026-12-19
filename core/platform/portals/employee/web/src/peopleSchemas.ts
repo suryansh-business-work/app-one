@@ -1,5 +1,5 @@
 /** The rules of the forms about goals, reviews, trainings, attendance, requests and a manager's answers: the server's, checked here first. */
-import { rules, y } from '@dashapp/platform-ui';
+import { rules, y, type FileValue } from '@dashapp/platform-ui';
 
 const NOTE_MAX = 2000;
 const REVIEW_MAX = 8000;
@@ -43,6 +43,28 @@ export const managerSchema = y.object({
   score: share(10).nullable().default(null),
   assessment: assessment(),
   actionPlan: rules.text(REVIEW_MAX),
+});
+
+const files = () => y.array().of(y.mixed<FileValue>().required()).default([]);
+export const ticketSchema = y.object({
+  subject: rules.text(200).required('Say what it is about.'),
+  category: y.string().required('Choose who can help.'),
+  priority: y.string().oneOf(['low', 'medium', 'high']).required(),
+  description: rules.text(5000).required('Say what happened.'),
+  files: files(),
+});
+export const replySchema = y.object({
+  text: rules.text(5000).required('Write something.'),
+  internal: y.boolean().required(),
+  // A note has no files: they would be the asker's too.
+  files: files().when('internal', ([internal], s) => (internal ? s.transform(() => []) : s)),
+});
+export const giveSchema = y.object({ assignee: y.string().ensure() });
+export const whySchema = y.object({ reason: rules.text(5000).required('Say why it cannot wait.') });
+
+export const acceptSchema = y.object({
+  read: y.boolean().required().oneOf([true], 'Read it first, then tick this.'),
+  signedName: rules.text(120).required('Type your name to sign.'),
 });
 
 export const handOverSchema = (today: string) => y.object({
