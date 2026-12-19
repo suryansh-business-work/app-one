@@ -285,7 +285,7 @@ export function makeTheme(mode: Mode, density: Density = 'comfortable'): Theme {
       MuiAvatar: { styleOverrides: { rounded: { borderRadius: tokens.radius } } },
       MuiAlert: { styleOverrides: { root: { padding: d.alert, alignItems: 'center', fontSize: d.body2 } } },
       MuiTooltip: { styleOverrides: { tooltip: { backgroundColor: p.button, color: p.onButton, fontSize: d.caption } } },
-      MuiDialogTitle: { styleOverrides: { root: { fontSize: d.dialogTitleSize, fontWeight: 700, lineHeight: 1.35, padding: d.dialogTitle } } },
+      MuiDialogTitle: { styleOverrides: { root: { overflowWrap: 'anywhere', fontSize: d.dialogTitleSize, fontWeight: 700, lineHeight: 1.35, padding: d.dialogTitle } } },
       MuiDialogContent: {
         defaultProps: { as: DialogArea } as object,
         styleOverrides: { root: { padding: d.dialogContent, '&:focus-visible': { outlineOffset: -2 } } },

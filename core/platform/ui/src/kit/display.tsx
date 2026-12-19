@@ -50,7 +50,7 @@ export function Card({ title, action, children }: Readonly<{ title?: string; act
     <Paper variant="outlined" sx={{ p: 2, minWidth: 0 }}>
       {(title || action) && (
         <Stack direction="row" sx={{ alignItems: 'center', mb: 1.5, gap: 1 }}>
-          {title && <Typography variant="h2" component="h2" sx={{ flexGrow: 1 }}>{title}</Typography>}
+          {title && <Typography variant="h2" component="h2" sx={{ flexGrow: 1, overflowWrap: 'anywhere' }}>{title}</Typography>}
           {action}
         </Stack>
       )}
