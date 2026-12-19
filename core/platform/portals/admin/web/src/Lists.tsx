@@ -2,12 +2,13 @@
  * The organization's plain lists (departments, locations, policies, partners, people who want to hear about a plan):
  * the shared list page, which only owners and admins may write to. The server refuses everyone else as well.
  */
-import { Card, ModuleSection, Problem, Stat, useApi, usePortal } from '@dashapp/platform-ui';
+import { Card, ModuleSection, Problem, Stat, UrlTabs, useApi, usePortal } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Stack from '@mui/material/Stack';
 import { useMemo } from 'react';
 import { interestPath, type Interest } from './api.ts';
 import { ReadOnly, useManager } from './common.tsx';
+import { PartnerPeople } from './PartnerPeople.tsx';
 import { Lines, useModule } from './people.tsx';
 
 type Page = Readonly<{ title: string }>;
@@ -33,7 +34,16 @@ export const Departments = ({ title }: Page) => <ManagedList id="departments" ti
 /** The zones are text for machines here: they are edited under Service areas, and stay as they are in this form. */
 export const Locations = ({ title }: Page) => <ManagedList id="locations" title={title} without="zones" />;
 export const Policies = ({ title }: Page) => <ManagedList id="policies" title={title} />;
-export const Partners = ({ title }: Page) => <ManagedList id="partners" title={title} />;
+/** The companies, and who works for them. */
+export const Partners = ({ title }: Page) => (
+  <UrlTabs
+    label="Partners"
+    items={[
+      { value: 'companies', label: 'Companies', content: <ManagedList id="partners" title={title} without="people" /> },
+      { value: 'people', label: 'People', content: <PartnerPeople /> },
+    ]}
+  />
+);
 
 /** Who asked to hear about membership. A plain member only finds their own address. */
 export function Subscribers({ title }: Page) {

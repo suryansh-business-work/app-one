@@ -6,7 +6,8 @@
 import { randomBytes } from 'node:crypto';
 import { ObjectId } from 'mongodb';
 import { z } from 'zod';
-import { sessions, users, type UserDoc } from '../auth.ts';
+import { endSessions } from '../account/sessions.ts';
+import { users, type UserDoc } from '../auth.ts';
 import { sender, type Sender } from '../mailer.ts';
 import { hashPassword } from '../password.ts';
 import { PUBLIC_MODE } from '../publicMode.ts';
@@ -80,7 +81,7 @@ export async function grantAccess(slug: string, body: unknown, actor: string, se
     password = temporaryPassword();
     await users().updateOne({ _id: existing._id }, { $set: { passwordHash: await hashPassword(password), updatedAt: now } });
     // Whoever had the old password is signed out everywhere.
-    await sessions().deleteMany({ userId: existing._id });
+    await endSessions(existing);
     account = 'reset';
   } else {
     account = 'existing';

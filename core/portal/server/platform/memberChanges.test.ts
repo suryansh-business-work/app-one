@@ -13,6 +13,7 @@ const { getDb } = await import('../db.ts');
 const { receive } = await import('./events.ts');
 const { applyWaiting, memberChanges, parseChangeEvent } = await import('./memberChanges.ts');
 const { createOrg, members, upsertMember } = await import('./tenants.ts');
+const { tellSeen } = await import('./seen.ts');
 const { superAdmins } = await import('./superAdmins.ts');
 const { users } = await import('../auth.ts');
 
@@ -100,6 +101,15 @@ test('access changes are checked again here, applied once, or refused with a rea
     await deliver('admin.member-changes.created', event);
     await ask('invite-1', { action: 'invite', name: 'Ravi', email: 'ravi@acme.com', role: 'member', portals: ['crm'] });
     assert.deepEqual([(await member('ravi@acme.com'))?.version, sent.length, (await told()).length], [1, 1, 0]);
+  });
+
+  await t.test('their organizations hear once a day that someone was there, and only which day', async () => {
+    const at = new Date('2026-12-19T09:30:00Z');
+    assert.equal(await tellSeen('ravi@acme.com', at), 1);
+    assert.equal(await tellSeen('ravi@acme.com', new Date('2026-12-19T22:00:00Z')), 0);
+    assert.equal(await tellSeen('stranger@acme.com', at), 0);
+    const events = await told();
+    assert.deepEqual(events.map((e) => [e.type, e.orgId, e.data]), [['superadmin.member.seen', '', { org: 'acme', email: 'ravi@acme.com', day: '2026-12-19' }]]);
   });
 
   await t.test('access, suspend, restore and remove', async () => {

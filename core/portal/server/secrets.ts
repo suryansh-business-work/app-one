@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR } from './config.ts';
@@ -30,4 +30,13 @@ export function decryptSecret(encoded: string): string {
   const decipher = createDecipheriv('aes-256-gcm', key(), Buffer.from(iv, 'base64url'));
   decipher.setAuthTag(Buffer.from(tag, 'base64url'));
   return Buffer.concat([decipher.update(Buffer.from(ciphertext, 'base64url')), decipher.final()]).toString('utf8');
+}
+
+/**
+ * A hash for codes short enough to guess (six digits, recovery codes): without the key file, a copy of the database
+ * does not help anyone to try them all. `purpose` keeps a hash made for one thing from counting for another.
+ */
+export function keyedHash(purpose: string, value: string): string {
+  const hashKey = Buffer.from(hkdfSync('sha256', key(), '', 'portal code hashes', 32));
+  return createHmac('sha256', hashKey).update(`${purpose}\n${value}`).digest('hex');
 }

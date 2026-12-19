@@ -37,6 +37,19 @@ describe('The plain lists', () => {
   });
 });
 
+describe('Partners', () => {
+  it('keeps the people of a partner on their own tab', async () => {
+    mockApi({ [`GET ${M}/partners`]: pageOf([]), [`GET ${ADMIN}/members`]: { items: [] } });
+    show(Partners);
+    await userEvent.click(await screen.findByRole('button', { name: /^New / }));
+    const dialog = within(await screen.findByRole('dialog'));
+    expect(dialog.queryByLabelText(/^People/)).not.toBeInTheDocument();
+    await userEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
+    await userEvent.click(await screen.findByRole('tab', { name: 'People' }));
+    expect(await screen.findByText('No partners yet. Add a company first.')).toBeInTheDocument();
+  });
+});
+
 describe('Subscribers', () => {
   const INTEREST = `GET ${ADMIN}/plan-interest`;
   const asha = record({ email: 'asha@home.in', status: 'subscribed' });

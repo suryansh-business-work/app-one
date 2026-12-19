@@ -165,6 +165,17 @@ export const DEFAULT_SETTINGS: LoginPageSettings = {
   enabled: false, slug: '', heading: '', text: '', ...DEFAULT_PANEL, brandColor: '#4a1fb8', support: '', showSignUp: true,
 };
 
+// ── One portal's own look on that page (portalLooks.ts) ──────────────────────────────────────────────────────────────
+
+/** Empty fields fall back to the organization's page. */
+export const portalLookSchema = z.object({
+  heading: fields.shape.heading, text: fields.shape.text, panelTitle: panelShape.panelTitle, panelText: panelShape.panelText, imageAlt: panelShape.imageAlt,
+  brandColor: z.union([z.literal(''), fields.shape.brandColor], { error: 'Use a colour such as #4a1fb8' }),
+});
+export type PortalLookSettings = z.infer<typeof portalLookSchema>;
+export const portalLookSaveSchema = portalLookSchema.extend({ version: pictures.version, image: pictures.image });
+export const EMPTY_LOOK: PortalLookSettings = { heading: '', text: '', panelTitle: '', panelText: '', imageAlt: '', brandColor: '' };
+
 // ── The standard page (/signin), set by super-admins ─────────────────────────────────────────────────────────────────
 
 export const standardPageSchema = z.object(panelShape);

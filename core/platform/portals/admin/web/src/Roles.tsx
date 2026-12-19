@@ -2,14 +2,13 @@
  * Roles and permissions: the organization's roles, each with a level per portal (no access, view, edit, manage).
  * Pick a role on the left, set its levels in the matrix, save. System roles keep their names and cannot be deleted.
  */
-import { Card, check, errorMessage, FormDialog, ScrollBox, SectionHeader, StatusChip, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import { Card, errorMessage, FormDialog, FormSelect, FormText, ScrollBox, SectionHeader, StatusChip, useApi, usePortal, useSchemaForm, y, type PortalRecord } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
 import ListItemButton from '@mui/material/ListItemButton';
 import ListItemText from '@mui/material/ListItemText';
-import MenuItem from '@mui/material/MenuItem';
 import Radio from '@mui/material/Radio';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
@@ -22,9 +21,9 @@ import Typography from '@mui/material/Typography';
 import { useMemo, useState } from 'react';
 import { allPath, bool, createRole, deleteRole, LEVELS, matrixOf, savePermissions, str, updateRole, type Level, type Matrix, type Page } from './api.ts';
 import { Empty, Loading, Problem, ReadOnly, text, useManager } from './common.tsx';
-import { Reason } from './people.tsx';
+import { ReasonField } from './forms.tsx';
 import { RoleAbout } from './RoleHistory.tsx';
-import { keyOf, roleSchema } from './schemas.ts';
+import { keyOf, maybeReason, roleSchema } from './schemas.ts';
 
 const same = (a: Matrix, b: Matrix) => {
   const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
@@ -195,12 +194,18 @@ export function Roles({ title }: Readonly<{ title: string }>) {
   );
 }
 
+const WHY = y.object({ reason: maybeReason() });
 const num = (v: unknown) => (typeof v === 'number' ? v : 0);
 
 function DeleteDialog({ role, onClose, onDone }: Readonly<{ role: PortalRecord; onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
-  const [reason, setReason] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(WHY, {
+    defaultValues: { reason: '' },
+    onSubmit: async ({ reason }) => {
+      await deleteRole(org.slug, role, reason);
+      onDone();
+    },
+  });
   return (
     <FormDialog
       title="Delete role"
@@ -208,31 +213,27 @@ function DeleteDialog({ role, onClose, onDone }: Readonly<{ role: PortalRecord; 
       submitLabel="Delete"
       busyLabel="Deleting…"
       danger
+      form={form}
       onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        await deleteRole(org.slug, role, reason);
-        onDone();
-      }}
     >
-      <Reason label="Reason (optional)" value={reason} onChange={setReason} error={errors.reason} />
+      <ReasonField label="Reason (optional)" />
     </FormDialog>
   );
 }
 
-type Draft = { name: string; key: string; description: string; status: string };
-
 /** A new role, one that starts with the permissions of `copy`, or the details of `role`. */
 export function RoleDialog({ role, copy, onClose, onDone }: Readonly<{ role?: PortalRecord; copy?: PortalRecord; onClose: () => void; onDone: (r: PortalRecord) => void }>) {
   const { org } = usePortal();
-  const [draft, setDraft] = useState<Draft>({
-    name: str(role?.values.name),
-    key: str(role?.values.key),
-    description: str((role ?? copy)?.values.description),
-    status: str(role?.values.status) || 'active',
+  const form = useSchemaForm(roleSchema, {
+    defaultValues: {
+      name: str(role?.values.name),
+      key: str(role?.values.key),
+      description: str((role ?? copy)?.values.description),
+      status: str(role?.values.status) || 'active',
+    },
+    onSubmit: async (values) => onDone(role ? await updateRole(org.slug, role, values) : await createRole(org.slug, values, copy?.id)),
   });
   const [keyTouched, setKeyTouched] = useState(Boolean(role));
-  const [errors, setErrors] = useState<Record<string, string>>({});
   const system = bool(role?.values.system);
 
   return (
@@ -240,45 +241,13 @@ export function RoleDialog({ role, copy, onClose, onDone }: Readonly<{ role?: Po
       title={role ? 'Edit role' : 'New role'}
       description={copy && `It starts with the permissions of “${str(copy.values.name)}”. Nobody has it until you give it to them.`}
       submitLabel={role ? 'Save' : 'Add role'}
+      form={form}
       onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(roleSchema, draft);
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        const values = { ...checked.value, status: draft.status };
-        const saved = role ? await updateRole(org.slug, role, values) : await createRole(org.slug, values, copy?.id);
-        onDone(saved);
-      }}
     >
-      <TextField
-        label="Name"
-        value={draft.name}
-        disabled={system}
-        onChange={text((name) => setDraft((d) => ({ ...d, name, key: keyTouched ? d.key : keyOf(name) })))}
-        error={Boolean(errors.name)}
-        helperText={errors.name}
-        size="small"
-        fullWidth
-      />
-      <TextField
-        label="Key"
-        value={draft.key}
-        disabled={Boolean(role)}
-        onChange={text((key) => {
-          setKeyTouched(true);
-          setDraft((d) => ({ ...d, key }));
-        })}
-        error={Boolean(errors.key)}
-        helperText={errors.key ?? 'How other portals refer to the role; it cannot change later.'}
-        size="small"
-        fullWidth
-      />
-      <TextField label="Description" value={draft.description} onChange={text((description) => setDraft((d) => ({ ...d, description })))} error={Boolean(errors.description)} helperText={errors.description} size="small" fullWidth multiline minRows={2} />
-      <TextField select label="Status" value={draft.status} onChange={text((status) => setDraft((d) => ({ ...d, status })))} size="small" fullWidth disabled={system}>
-        <MenuItem value="active">Active</MenuItem>
-        <MenuItem value="archived">Archived</MenuItem>
-      </TextField>
+      <FormText name="name" label="Name" disabled={system} onChange={(name) => !keyTouched && form.setValue('key', keyOf(name))} />
+      <FormText name="key" label="Key" disabled={Boolean(role)} hint="How other portals refer to the role; it cannot change later." onChange={() => setKeyTouched(true)} />
+      <FormText name="description" label="Description" multiline minRows={2} />
+      <FormSelect name="status" label="Status" disabled={system} options={[{ value: 'active', label: 'Active' }, { value: 'archived', label: 'Archived' }]} />
     </FormDialog>
   );
 }

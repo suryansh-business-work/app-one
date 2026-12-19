@@ -3,12 +3,14 @@ import { Alert, Stack } from '@mui/material';
 import { useState, type ReactNode } from 'react';
 import { useForm } from 'react-hook-form';
 import { useLocation, useSearchParams } from 'react-router-dom';
+import type { SecondStep } from '../../server/account/signIn.ts';
 import { signInSchema, type SignInInput } from '../../server/authSchemas.ts';
 import type { PublicLoginPage } from '../../server/platform/loginPageSchemas.ts';
 import { api, type PublicUser } from '../api.ts';
 import { safeNext, useAuth } from '../auth.tsx';
 import { AuthShell, signInWords } from '../components/AuthShell.tsx';
 import { AuthField, AuthLink, FieldLink, FormError, FormNote, PasswordField, SubmitButton } from '../components/login/fields.tsx';
+import { SecondStepForm } from '../components/login/SecondStepForm.tsx';
 import { submitError } from '../components/login/submitError.ts';
 
 /** `base` and `page` come from an organization's own login page (OrgLogin.tsx); without them it is the standard one. */
@@ -22,28 +24,39 @@ export function SignInPage({ base, page, notice }: AuthPageProps) {
   const next = params.get('next');
   const keepNext = next ? `?next=${encodeURIComponent(next)}` : '';
   const [formError, setFormError] = useState<string | null>(null);
+  const [step, setStep] = useState<SecondStep['twoFactor'] | null>(null);
   const { register, handleSubmit, setError, formState: { errors, isSubmitting } } = useForm<SignInInput>({
     resolver: zodResolver(signInSchema),
     defaultValues: { email: '', password: '' },
   });
 
+  const signedIn = async () => {
+    const target = safeNext(next);
+    // /sso is a server page that sends the person back to the portal they came from. An organization's page first
+    // checks that they belong to it.
+    if (target?.kind === 'server' && !base) window.location.assign(target.to);
+    // Learn the role; the signed-in route then forwards to `next`, the organization or the home page.
+    else await refresh();
+  };
+
   const onSubmit = handleSubmit(async (values) => {
     setFormError(null);
     try {
-      await api<PublicUser>('/auth/signin', { method: 'POST', body: values });
-      const target = safeNext(next);
-      // /sso is a server page that sends the person back to the portal they came from. An organization's page first
-      // checks that they belong to it.
-      if (target?.kind === 'server' && !base) {
-        window.location.assign(target.to);
-        return;
-      }
-      // Learn the role; the signed-in route then forwards to `next`, the organization or the home page.
-      await refresh();
+      const reply = await api<PublicUser | SecondStep>('/auth/signin', { method: 'POST', body: values });
+      if ('twoFactor' in reply) setStep(reply.twoFactor);
+      else await signedIn();
     } catch (error) {
       submitError(error, ['email', 'password'], setError, setFormError);
     }
   });
+
+  if (step) {
+    return (
+      <AuthShell page={page} title="One more step" subtitle="Your password is right. Now show that it is you.">
+        <SecondStepForm step={step} color={page?.brandColor} onDone={signedIn} onBack={() => setStep(null)} />
+      </AuthShell>
+    );
+  }
 
   return (
     <AuthShell page={page} notice={passwordChanged ? <Alert severity="success" role="status">Your password was changed. Sign in with the new one.</Alert> : notice} {...signInWords(page)}>

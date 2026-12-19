@@ -3,19 +3,17 @@
  * records created, a role, or activity in a category). Each condition asks only for what it needs. Owners and admins
  * give a badge by hand here; the ones with a rule are given by themselves, or at once with "Check now".
  */
-import { Card, check, errorMessage, fileUrl, FormDialog, notifyError, notifySuccess, SectionHeader, StaffPicker, StatusChip, uploadFile, useApi, usePortal, type FileValue, type PortalRecord } from '@dashapp/platform-ui';
+import {
+  Card, errorMessage, fileUrl, FormDialog, FormSelect, FormStaff, FormSwitch, FormText, notifyError, notifySuccess, SectionHeader, StatusChip, useApi, usePortal, useSchemaForm, type PortalRecord,
+} from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import FormControlLabel from '@mui/material/FormControlLabel';
-import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { allPath, bool, checkBadges, createRecord, deleteRecord, files, giveBadge, num, str, updateRecord, type Page } from './api.ts';
-import { Empty, Loading, Problem, ReadOnly, text, useManager } from './common.tsx';
-import { Reason } from './people.tsx';
+import { Empty, Loading, Problem, ReadOnly, useManager } from './common.tsx';
+import { PicturesField, ReasonField } from './forms.tsx';
 import { badgeSchema, CONDITIONS, giveSchema } from './schemas.ts';
 
 /** "Days as a member: 365". */
@@ -130,116 +128,54 @@ export function Badges({ title }: Readonly<{ title: string }>) {
 /** Gives a badge by hand, with the reason. Nobody gives one to themselves. */
 function GiveDialog({ badges, onClose }: Readonly<{ badges: PortalRecord[]; onClose: () => void }>) {
   const { org } = usePortal();
-  const [draft, setDraft] = useState({ badge: '', email: '', reason: '' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const change = (patch: Partial<typeof draft>) => setDraft((d) => ({ ...d, ...patch }));
+  const form = useSchemaForm(giveSchema, {
+    defaultValues: { badge: '', email: '', reason: '' },
+    onSubmit: async (give) => {
+      await giveBadge(org.slug, give);
+      notifySuccess('Badge given.');
+      onClose();
+    },
+  });
   return (
-    <FormDialog
-      title="Give a badge"
-      submitLabel="Give badge"
-      busyLabel="Giving…"
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(giveSchema, draft);
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        await giveBadge(org.slug, checked.value);
-        notifySuccess('Badge given.');
-        onClose();
-      }}
-    >
-      <TextField select label="Badge" value={draft.badge} onChange={text((badge) => change({ badge }))} error={Boolean(errors.badge)} helperText={errors.badge} size="small" fullWidth>
-        {badges.map((b) => <MenuItem key={b.id} value={b.id}>{str(b.values.title)}</MenuItem>)}
-      </TextField>
-      <StaffPicker label="Who gets it" value={draft.email || null} onChange={(m) => change({ email: m ? m.email : '' })} error={Boolean(errors.email)} helperText={errors.email} />
-      <Reason value={draft.reason} onChange={(reason) => change({ reason })} error={errors.reason} help="They see it next to the badge." />
+    <FormDialog title="Give a badge" submitLabel="Give badge" busyLabel="Giving…" form={form} onClose={onClose}>
+      <FormSelect name="badge" label="Badge" options={optionsOf(badges, 'title')} />
+      <FormStaff name="email" label="Who gets it" />
+      <ReasonField hint="They see it next to the badge." />
     </FormDialog>
   );
 }
+
+const optionsOf = (items: PortalRecord[] | undefined, title: string) => (items ?? []).map((r) => ({ value: r.id, label: str(r.values[title]) }));
 
 export function BadgeDialog({ badge, onClose, onDone }: Readonly<{ badge: PortalRecord | null; onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
   const roles = useApi<Page>(allPath(org.slug, 'roles', 'name'));
   const categories = useApi<Page>(allPath(org.slug, 'categories', 'name'));
   const v = badge?.values ?? {};
-  const [title, setTitle] = useState(str(v.title));
-  const [description, setDescription] = useState(str(v.description));
-  const [condition, setCondition] = useState(str(v.condition) || 'manual');
-  const [threshold, setThreshold] = useState(num(v.threshold) === null ? '' : String(num(v.threshold)));
-  const [role, setRole] = useState(str(v.role));
-  const [category, setCategory] = useState(str(v.category));
-  const [active, setActive] = useState(badge ? bool(v.active) : true);
-  const [image, setImage] = useState<FileValue | null>(files(v.image)[0] ?? null);
+  const form = useSchemaForm(badgeSchema, {
+    defaultValues: {
+      title: str(v.title), description: str(v.description), condition: str(v.condition) || 'manual', threshold: String(num(v.threshold) ?? ''),
+      role: str(v.role), category: str(v.category), active: badge ? bool(v.active) : true, image: files(v.image),
+    },
+    onSubmit: async ({ image, ...rest }) => {
+      const values = { ...rest, image: image[0] ?? null };
+      if (badge) await updateRecord(org.slug, 'badges', badge, values);
+      else await createRecord(org.slug, 'badges', values);
+      onDone();
+    },
+  });
   const [uploading, setUploading] = useState(false);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const rule = CONDITIONS[condition];
-
-  const upload = async (file: File | undefined) => {
-    if (!file) return;
-    if (!file.type.startsWith('image/')) return setErrors((e) => ({ ...e, image: 'Upload an image' }));
-    setUploading(true);
-    try {
-      setImage(await uploadFile(org.slug, file, { module: 'badges', field: 'image' }));
-      setErrors((e) => ({ ...e, image: '' }));
-    } catch (error) {
-      setErrors((e) => ({ ...e, image: error instanceof Error ? error.message : 'The upload failed' }));
-    } finally {
-      setUploading(false);
-    }
-  };
-
+  const rule = CONDITIONS[form.watch('condition')];
   return (
-    <FormDialog
-      title={badge ? 'Edit badge' : 'New badge'}
-      submitLabel={badge ? 'Save' : 'Add badge'}
-      disabled={uploading}
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(badgeSchema, {
-          title,
-          description,
-          condition,
-          threshold: rule?.threshold && threshold.trim() !== '' ? Number(threshold) : null,
-          role: rule?.needs === 'role' ? role || null : null,
-          category: rule?.needs === 'category' ? category || null : null,
-          active,
-        });
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        const values = { ...checked.value, image };
-        if (badge) await updateRecord(org.slug, 'badges', badge, values);
-        else await createRecord(org.slug, 'badges', values);
-        onDone();
-      }}
-    >
-      <TextField label="Title" value={title} onChange={text(setTitle)} error={Boolean(errors.title)} helperText={errors.title} size="small" fullWidth />
-      <TextField label="Description" value={description} onChange={text(setDescription)} error={Boolean(errors.description)} helperText={errors.description} size="small" fullWidth multiline minRows={2} />
-      <TextField select label="Earned by" value={condition} onChange={text(setCondition)} size="small" fullWidth>
-        {Object.entries(CONDITIONS).map(([value, c]) => <MenuItem key={value} value={value}>{c.label}</MenuItem>)}
-      </TextField>
-      {rule?.threshold && (
-        <TextField label={rule.threshold} value={threshold} onChange={text(setThreshold)} error={Boolean(errors.threshold)} helperText={errors.threshold} size="small" fullWidth slotProps={{ htmlInput: { inputMode: 'numeric' } }} />
-      )}
-      {rule?.needs === 'role' && (
-        <TextField select label="Role" value={role} onChange={text(setRole)} error={Boolean(errors.role)} helperText={errors.role} size="small" fullWidth>
-          {(roles.data?.items ?? []).map((r) => <MenuItem key={r.id} value={r.id}>{str(r.values.name)}</MenuItem>)}
-        </TextField>
-      )}
-      {rule?.needs === 'category' && (
-        <TextField select label="Category" value={category} onChange={text(setCategory)} error={Boolean(errors.category)} helperText={errors.category} size="small" fullWidth>
-          {(categories.data?.items ?? []).map((c) => <MenuItem key={c.id} value={c.id}>{str(c.values.name)}</MenuItem>)}
-        </TextField>
-      )}
-      <FormControlLabel control={<Switch checked={active} onChange={(e) => setActive(e.target.checked)} />} label="Members can earn it" />
-      <Stack spacing={0.5}>
-        <Button component="label" variant="outlined" color="inherit">
-          {uploading ? 'Uploading…' : image ? `Image: ${image.name}` : 'Upload image'}
-          <input hidden type="file" accept="image/*" aria-label="Image" onChange={(e) => void upload(e.target.files?.[0])} />
-        </Button>
-        {errors.image && <Typography variant="caption" color="error">{errors.image}</Typography>}
-      </Stack>
+    <FormDialog title={badge ? 'Edit badge' : 'New badge'} submitLabel={badge ? 'Save' : 'Add badge'} disabled={uploading} form={form} onClose={onClose}>
+      <FormText name="title" label="Title" />
+      <FormText name="description" label="Description" multiline minRows={2} />
+      <FormSelect name="condition" label="Earned by" options={Object.entries(CONDITIONS).map(([value, c]) => ({ value, label: c.label }))} />
+      {rule?.threshold && <FormText name="threshold" label={rule.threshold} slotProps={{ htmlInput: { inputMode: 'numeric' } }} />}
+      {rule?.needs === 'role' && <FormSelect name="role" label="Role" options={optionsOf(roles.data?.items, 'name')} />}
+      {rule?.needs === 'category' && <FormSelect name="category" label="Category" options={optionsOf(categories.data?.items, 'name')} />}
+      <FormSwitch name="active" label="Members can earn it" />
+      <PicturesField name="image" label="Image" module="badges" onBusy={setUploading} />
     </FormDialog>
   );
 }

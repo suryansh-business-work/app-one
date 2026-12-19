@@ -41,6 +41,7 @@ describe('Members dashboard', () => {
     expect(await screen.findByRole('progressbar', { name: 'Portal access: HR' })).toBeInTheDocument();
     expect(screen.getAllByText('2 of 3')).toHaveLength(2);
     expect(screen.getByText('Needs attention')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Who comes and goes' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Open members' }));
     expect(screen.getByText('The members page')).toBeInTheDocument();
   });
@@ -51,6 +52,7 @@ describe('Members dashboard', () => {
     expect(await screen.findByRole('progressbar', { name: 'Departments: Design' })).toBeInTheDocument();
     expect(screen.queryByText('Portal access')).not.toBeInTheDocument();
     expect(screen.queryByText('Suspended')).not.toBeInTheDocument();
+    expect(screen.queryByText('Who comes and goes')).not.toBeInTheDocument();
   });
 
   it('shows the empty and the failed states', async () => {

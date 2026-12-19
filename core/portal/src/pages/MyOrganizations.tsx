@@ -38,6 +38,7 @@ export function MyOrganizationsPage() {
               </Box>
               <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}>
                 {org.role !== 'member' && <Button component={Link} to={`/my-organizations/${org.slug}/login-page`}>Login page</Button>}
+                {org.role !== 'member' && <Button component={Link} to={`/my-organizations/${org.slug}/security`}>Security</Button>}
                 <RoleChip role={org.role} />
                 {org.status !== 'active' && <OrgStatusChip status={org.status} />}
               </Box>

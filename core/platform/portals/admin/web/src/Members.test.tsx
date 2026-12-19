@@ -216,6 +216,13 @@ describe('One member', () => {
     expect(await dialog().findByText('Roles are down')).toBeInTheDocument();
   });
 
+  it('shows the days a person was here', async () => {
+    mockApi({ [`GET ${ONE}`]: detail(), [`GET ${ONE}/activity`]: { from: '2025-12-20', to: '2026-12-19', days: [] } });
+    open();
+    await userEvent.click(await screen.findByRole('tab', { name: 'Activity' }));
+    expect(await screen.findByText('Not here in the last year.')).toBeInTheDocument();
+  });
+
   it('edits the details with the work part, and clears the manager', async () => {
     const api = mockApi({
       [`GET ${ONE}`]: detail(),
@@ -228,7 +235,7 @@ describe('One member', () => {
     await userEvent.clear(phone);
     await userEvent.type(phone, 'abc');
     await press('Save');
-    expect(await dialog().findByText('Enter a phone number like +91 98765 43210')).toBeInTheDocument();
+    expect(await dialog().findByText(/^Enter a valid phone number/)).toBeInTheDocument();
     await userEvent.clear(phone);
     const manager = dialog().getByRole('combobox', { name: 'Manager (optional)' });
     await userEvent.click(manager);

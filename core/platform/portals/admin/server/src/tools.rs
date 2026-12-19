@@ -3,9 +3,11 @@
 //! undo, or opens a door to someone, also needs `confirm: true`.
 
 use crate::Admin;
+use crate::activity;
 use crate::awards;
 use crate::email_reports::{self, LogQuery};
 use crate::locations::{self, Place, Zone};
+use crate::partners::{self, Contact};
 use crate::people::{self, Ask, Caller, ProfileInput};
 use crate::plans;
 use crate::rbac;
@@ -123,6 +125,12 @@ args!(ZonesArgs {
     id: String,
     /// Every zone the location serves from now on, each with its PIN codes.
     zones: Vec<Zone>,
+});
+args!(PartnerArgs {
+    /// The partner's id.
+    id: String,
+    /// Everyone who works for the partner from now on: name, email, phone and role (what they do there).
+    people: Vec<Contact>,
 });
 args!(PlaceArgs {
     /// The city.
@@ -479,6 +487,8 @@ pub fn tools(ext: &Arc<Admin>) -> Vec<McpTool> {
         McpTool::write(
             "save_branding",
             "Change the organization's brand: appName, tagline, colours (primaryColor, accentColor and their Dark twins), \
+             tokens (the other colours by theme, as {\"light\": {\"surface\": \"#ffffff\"}, \"dark\": {}}, with the keys \
+             background, surface, text, mutedText, border, success, warning, danger and info; it replaces both themes), \
              font, support contacts and legal links. The answer warns about colours that are hard to read.",
             |call: ToolCall, a: ValuesArgs| async move {
                 let who = Caller::of_tool(&call).await?;
@@ -493,7 +503,8 @@ pub fn tools(ext: &Arc<Admin>) -> Vec<McpTool> {
         ),
         McpTool::write(
             "save_app_settings",
-            "Change dateFormat, timeFormat, timeZone, currency, weekStart, minSignupAge and header features.",
+            "Change dateFormat, timeFormat, timeZone, currency, weekStart, minSignupAge, header features and the targets of \
+             the members dashboard (targetMembers, targetActive in percent).",
             |call: ToolCall, a: ValuesArgs| async move {
                 let who = Caller::of_tool(&call).await?;
                 who.must_manage()?;
@@ -562,6 +573,38 @@ pub fn tools(ext: &Arc<Admin>) -> Vec<McpTool> {
                 locations::suggest(&call.state.records, &call.org, &who, &place).await
             },
         ),
+        McpTool::write(
+            "set_partner_people",
+            "Set the people who work for a partner company. It replaces the partner's whole list.",
+            |call: ToolCall, a: PartnerArgs| async move {
+                let who = Caller::of_tool(&call).await?;
+                partners::save_people(&call.state.records, &call.org, &who, &a.id, &a.people, None)
+                    .await
+                    .map(|r| record(&r))
+            },
+        ),
+        McpTool::read(
+            "get_member_stats",
+            "Who joined, left and was active over the last days next to the period before, by day, with cities and targets.",
+            |call: ToolCall, a: StatsArgs| async move {
+                let who = Caller::of_tool(&call).await?;
+                activity::stats(&call.state.records, &call.org, &who, a.days).await
+            },
+        ),
+        McpTool::read(
+            "get_member_activity",
+            "The days of the last year a person used DashApp. A plain member sees only their own.",
+            |call: ToolCall, a: WhoseArgs| async move {
+                let who = Caller::of_tool(&call).await?;
+                let email = if a.email.trim().is_empty() {
+                    who.email.clone()
+                } else {
+                    a.email
+                };
+                activity::year(&call.state.records, &call.org, &who, &email).await
+            },
+        )
+        .for_members(),
         McpTool::read(
             "get_plan_interest",
             "How many people wait to hear about each membership plan, became members or unsubscribed.",

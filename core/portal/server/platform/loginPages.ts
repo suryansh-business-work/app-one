@@ -10,6 +10,7 @@ import { HttpError, parseInput } from '../validate.ts';
 import { portalIds } from './catalog.ts';
 import { DEFAULT_SETTINGS, linkFromName, linkSlugSchema, loginPageSaveSchema, type LoginPageSettings, type PublicLoginPage } from './loginPageSchemas.ts';
 import { IMAGE_PATH, loginPages, readImages, served, stamp, visitorLimit, WITHOUT_IMAGES, writePage, type ImageKind, type LoginPageDoc, type Served } from './loginPageStore.ts';
+import { portalLooks, publicPortalImage, withPortalLook } from './portalLooks.ts';
 import { isPlatformAdmin, members, orgs, type OrgDoc } from './tenants.ts';
 
 /** One answer for "no such link", "switched off" and "suspended", so the address tells nobody which it is. */
@@ -21,7 +22,7 @@ export const loginLinkBase = (): string => `${PUBLIC_MODE.origin ?? `http://loca
  * The organization, when this person may set up its login page. People outside it get the same answer as for an
  * organization that does not exist.
  */
-async function manageable(org: string, email: string): Promise<Omit<OrgDoc, 'logo'> & { hasLogo: boolean }> {
+export async function manageable(org: string, email: string): Promise<Omit<OrgDoc, 'logo'> & { hasLogo: boolean }> {
   const doc = await orgs().findOne({ _id: org }, { projection: { 'logo.data': 0 } });
   const gone = new HttpError(404, 'No such organization');
   if (!doc) throw gone;
@@ -107,6 +108,7 @@ export async function saveLoginPage(org: string, body: unknown, actor: string): 
 export async function resetLoginPage(org: string, actor: string): Promise<LoginPageView> {
   await manageable(org, actor);
   await loginPages().deleteOne({ _id: org });
+  await portalLooks().deleteMany({ org });
   return getLoginPage(org, actor);
 }
 
@@ -128,11 +130,11 @@ async function live(slug: string, projection: Record<string, 0 | 1>): Promise<{ 
   return { page, org };
 }
 
-export async function publicLoginPage(slug: string, ip: string): Promise<PublicLoginPage> {
+export async function publicLoginPage(slug: string, ip: string, portal: string | null = null): Promise<PublicLoginPage> {
   visitorLimit(ip);
   const { page, org } = await live(slug, WITHOUT_IMAGES);
   const base = `/api/login-pages/${slug}`;
-  return {
+  const look: PublicLoginPage = {
     name: org.name, heading: page.heading, text: page.text,
     imageUrl: page.image ? `${base}/image?v=${stamp(page)}` : null, imageDarkUrl: page.imageDark ? `${base}/image-dark?v=${stamp(page)}` : null,
     imageAlt: page.imageAlt, imageSide: page.imageSide, panelTitle: page.panelTitle ?? '', panelText: page.panelText ?? '',
@@ -140,6 +142,12 @@ export async function publicLoginPage(slug: string, ip: string): Promise<PublicL
     logoUrl: page.logo || org.logo ? `${base}/logo?v=${stamp(page)}.${org.version}` : null,
     support: page.support, showSignUp: page.showSignUp,
   };
+  return portal ? withPortalLook(look, org._id, portal, base) : look;
+}
+
+export async function publicPortalLookImage(slug: string, portal: string, ip: string): Promise<Served> {
+  visitorLimit(ip);
+  return publicPortalImage((await live(slug, { _id: 1 })).page, portal);
 }
 
 export async function publicLoginPageImage(slug: string, kind: ImageKind, ip: string): Promise<Served> {

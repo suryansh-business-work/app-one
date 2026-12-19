@@ -4,22 +4,21 @@
  * request, and a request is decided once.
  */
 import {
-  check, FieldInput, fileUrl, formatDate, formatDateTime, FormDialog, KeyValues, ModuleDataTable, notifySuccess, SectionHeader, StatusChip, useChoices, usePortal,
-  type ColumnFilter, type DataColumn, type FileValue, type PortalRecord, type Tone,
+  fileUrl, formatDate, formatDateTime, FormDialog, FormField, FormRecordInput, FormText, KeyValues, ModuleDataTable, notifySuccess, recordSchema, SectionHeader, StatusChip,
+  useChoices, usePortal, useSchemaForm, type ColumnFilter, type DataColumn, type PortalRecord, type Tone,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
 import { useMemo, useRef, useState } from 'react';
-import { decideApproval, details, files, list, raiseApproval, str, withdrawApproval, type Decision } from './api.ts';
-import { text, useManager } from './common.tsx';
+import { decideApproval, details, files, list, pageIn, raiseApproval, str, withdrawApproval, type Decision } from './api.ts';
+import { useManager } from './common.tsx';
 import { useModule, usePortalNames } from './people.tsx';
-import { decisionSchema, requestSchema } from './schemas.ts';
+import { decisionSchema } from './schemas.ts';
 
 const STATUS: Record<string, { label: string; tone: Tone }> = {
   pending: { label: 'Pending', tone: 'warn' },
@@ -92,36 +91,31 @@ export function Approvals({ title }: Readonly<{ title: string }>) {
 
 /** What someone fills in to ask; the server adds who asked and that it waits. */
 const ASKED = ['title', 'type', 'summary', 'details', 'dueDate', 'attachment'];
-type Form = Record<string, string | FileValue[]>;
 
 /** Asks the owners and admins for something. Access to portals has its own form, on the Members page. */
 function RequestDialog({ onClose, onDone }: Readonly<{ onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
   const types = useChoices('approvals', 'type');
   const fields = useModule('approvals').fields.filter((f) => ASKED.includes(f.key));
-  const [form, setForm] = useState<Form>(() => Object.fromEntries(fields.map((f) => [f.key, f.type === 'file' ? [] : f.key === 'type' ? types.initial('other') : ''])));
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [schema] = useState(() => recordSchema(fields));
+  const form = useSchemaForm(schema, {
+    defaultValues: Object.fromEntries(fields.map((f) => [f.key, f.type === 'file' ? [] : f.key === 'type' ? types.initial('other') : ''])),
+    onSubmit: async (values) => {
+      await raiseApproval(org.slug, Object.fromEntries(Object.entries(values).filter(([, v]) => v !== null)));
+      notifySuccess('Request sent.');
+      onDone();
+    },
+  });
   return (
     <FormDialog
       title="New request"
       description="An owner or admin answers it, and you get an email. To open more portals, ask on the Members page."
       submitLabel="Send request"
       busyLabel="Sending…"
+      form={form}
       onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(requestSchema, form);
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        const filled = Object.entries(form).map(([key, v]) => [key, typeof v === 'string' ? v.trim() : v] as const);
-        await raiseApproval(org.slug, Object.fromEntries(filled.filter(([, v]) => v.length > 0)));
-        notifySuccess('Request sent.');
-        onDone();
-      }}
     >
-      {fields.map((f) => (
-        <FieldInput key={f.key} field={f} value={form[f.key]!} onChange={(v) => setForm((d) => ({ ...d, [f.key]: v as string | FileValue[] }))} error={errors[f.key]} module="approvals" />
-      ))}
+      {fields.map((f) => <FormRecordInput key={f.key} field={f} module="approvals" />)}
     </FormDialog>
   );
 }
@@ -130,21 +124,28 @@ export function ReviewDialog({ approval, canDecide, onClose, onDone }: Readonly<
   const { org, session } = usePortal();
   const types = useChoices('approvals', 'type');
   const portalNames = usePortalNames();
-  const [decision, setDecision] = useState<Decision>('approve');
-  const [notes, setNotes] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(decisionSchema, {
+    defaultValues: { decision: 'approve', notes: '' },
+    onSubmit: async ({ decision, notes }) => {
+      await decideApproval(org.slug, approval, decision, notes);
+      onDone();
+    },
+  });
+  const deny = form.watch('decision') === 'deny';
   const v = approval.values;
   const pending = (str(v.status) || 'pending') === 'pending';
   const own = str(v.requestedBy).toLowerCase() === session.user.email.toLowerCase();
   const lines = details(v.details);
   const attachments = files(v.attachment);
+  const portal = session.apps.find((a) => a.id === v.sourcePortal);
+  const page = pageIn(portal?.url, v.link);
 
   const facts: Array<[string, string]> = [
     ['Type', types.label(v.type)],
     ['Asked by', askedBy(approval)],
     ['Asked on', formatDateTime(approval.createdAt)],
   ];
-  if (str(v.sourcePortal)) facts.push(['From portal', str(v.sourcePortal)]);
+  if (str(v.sourcePortal)) facts.push(['From portal', portalNames([str(v.sourcePortal)])]);
   if (str(v.subjectName) || str(v.subjectEmail)) facts.push(['About', [str(v.subjectName), str(v.subjectEmail)].filter(Boolean).join(' · ')]);
   if (list(v.portals).length > 0) facts.push(['Portals asked for', portalNames(list(v.portals))]);
   if (str(v.dueDate)) facts.push(['Due', formatDate(str(v.dueDate))]);
@@ -161,6 +162,7 @@ export function ReviewDialog({ approval, canDecide, onClose, onDone }: Readonly<
       <KeyValues items={facts} />
       {str(v.summary) && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{str(v.summary)}</Typography>}
       {lines.length > 0 && <KeyValues columns={1} items={lines.map(([label, value]) => [label || 'Note', value])} />}
+      {page && <Link href={page} target="_blank" rel="noreferrer">{`Open it in ${portal!.name}`}</Link>}
       {attachments.length > 0 && (
         <Stack spacing={0.5}>
           {attachments.map((f) => <Link key={f.id} href={fileUrl(org.slug, f.id)} target="_blank" rel="noreferrer">{f.name}</Link>)}
@@ -197,35 +199,22 @@ export function ReviewDialog({ approval, canDecide, onClose, onDone }: Readonly<
   return (
     <FormDialog
       title={str(v.title)}
-      submitLabel={decision === 'approve' ? 'Approve request' : 'Deny request'}
-      busyLabel={decision === 'approve' ? 'Approving…' : 'Denying…'}
-      danger={decision === 'deny'}
+      submitLabel={deny ? 'Deny request' : 'Approve request'}
+      busyLabel={deny ? 'Denying…' : 'Approving…'}
+      danger={deny}
+      form={form}
       onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(decisionSchema, { decision, notes });
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        await decideApproval(org.slug, approval, checked.value.decision, checked.value.notes);
-        onDone();
-      }}
     >
       {body}
-      <ToggleButtonGroup exclusive size="small" value={decision} onChange={(_, d: Decision | null) => d && setDecision(d)} aria-label="Decision">
-        <ToggleButton value="approve">Approve</ToggleButton>
-        <ToggleButton value="deny">Deny</ToggleButton>
-      </ToggleButtonGroup>
-      <TextField
-        label={decision === 'deny' ? 'Reason' : 'Notes (optional)'}
-        value={notes}
-        onChange={text(setNotes)}
-        error={Boolean(errors.notes)}
-        helperText={errors.notes ?? (decision === 'deny' ? 'The requester sees this.' : undefined)}
-        size="small"
-        fullWidth
-        multiline
-        minRows={2}
-      />
+      <FormField<Decision> name="decision">
+        {({ value, onChange }) => (
+          <ToggleButtonGroup exclusive value={value} onChange={(_, d: Decision | null) => d && onChange(d)} aria-label="Decision">
+            <ToggleButton value="approve">Approve</ToggleButton>
+            <ToggleButton value="deny">Deny</ToggleButton>
+          </ToggleButtonGroup>
+        )}
+      </FormField>
+      <FormText name="notes" label={deny ? 'Reason' : 'Notes (optional)'} hint="The requester sees this, also in the email." multiline minRows={2} />
     </FormDialog>
   );
 }

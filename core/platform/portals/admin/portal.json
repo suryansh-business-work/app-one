@@ -179,6 +179,7 @@
         { "key": "requestedBy", "label": "Requested by", "type": "email", "required": true, "list": true, "search": true },
         { "key": "portals", "label": "Portals asked for", "type": "tags", "help": "Approving the request also asks for this access." },
         { "key": "dueDate", "label": "Decide by", "type": "date" },
+        { "key": "link", "label": "Page in that portal", "type": "text", "help": "Where the request is about, such as /o/acme/expenses." },
         { "key": "attachment", "label": "Attachment", "type": "file", "multiple": true },
         { "key": "reviewedBy", "label": "Reviewed by", "type": "email" },
         { "key": "reviewedAt", "label": "Reviewed at", "type": "datetime" },
@@ -201,10 +202,14 @@
         { "key": "logoDark", "label": "Logo on dark backgrounds", "type": "file", "accept": ["image/*"], "maxSizeMb": 5 },
         { "key": "favicon", "label": "Favicon", "type": "file", "accept": ["image/png", "image/webp", "image/gif"], "maxSizeMb": 1 },
         { "key": "loginBackground", "label": "Sign-in background", "type": "file", "accept": ["image/*"], "maxSizeMb": 10 },
+        { "key": "emailLogo", "label": "Email logo", "type": "file", "accept": ["image/*"], "maxSizeMb": 2, "help": "On top of emails. PNG, 400 by 120." },
+        { "key": "appIcon", "label": "App icon", "type": "file", "accept": ["image/*"], "maxSizeMb": 5, "help": "The mobile app. Square, 1024 by 1024." },
+        { "key": "appSplash", "label": "App start screen", "type": "file", "accept": ["image/*"], "maxSizeMb": 10, "help": "While the mobile app opens. 1242 by 2688." },
         { "key": "primaryColor", "label": "Primary colour", "type": "text", "list": true, "help": "A hex colour such as #5B3DF5." },
         { "key": "accentColor", "label": "Accent colour", "type": "text", "help": "A hex colour such as #F59E0B." },
         { "key": "primaryColorDark", "label": "Main colour in dark mode", "type": "text", "help": "Left out, the main colour is used in both." },
         { "key": "accentColorDark", "label": "Accent colour in dark mode", "type": "text" },
+        { "key": "tokens", "label": "Other colours by theme", "type": "longtext", "help": "JSON: light and dark, each with background, surface, text, mutedText, border, success, warning, danger and info. What is left out stays as the app has it." },
         { "key": "colorMode", "label": "Default colour mode", "type": "select", "defaultValue": "light", "options": [{ "value": "light", "label": "Light" }, { "value": "dark", "label": "Dark" }, { "value": "system", "label": "Follow the device" }] },
         { "key": "fontFamily", "label": "Font", "type": "select", "defaultValue": "inter", "options": [{ "value": "inter", "label": "Inter" }, { "value": "roboto", "label": "Roboto" }, { "value": "open-sans", "label": "Open Sans" }, { "value": "lato", "label": "Lato" }, { "value": "poppins", "label": "Poppins" }, { "value": "montserrat", "label": "Montserrat" }, { "value": "nunito", "label": "Nunito" }, { "value": "source-sans-3", "label": "Source Sans 3" }, { "value": "nunito-sans", "label": "Nunito Sans" }, { "value": "noto-sans", "label": "Noto Sans" }, { "value": "work-sans", "label": "Work Sans" }, { "value": "dm-sans", "label": "DM Sans" }, { "value": "manrope", "label": "Manrope" }, { "value": "plus-jakarta-sans", "label": "Plus Jakarta Sans" }, { "value": "outfit", "label": "Outfit" }, { "value": "figtree", "label": "Figtree" }, { "value": "lexend", "label": "Lexend" }, { "value": "urbanist", "label": "Urbanist" }, { "value": "sora", "label": "Sora" }, { "value": "space-grotesk", "label": "Space Grotesk" }, { "value": "rubik", "label": "Rubik" }, { "value": "mulish", "label": "Mulish" }, { "value": "raleway", "label": "Raleway" }, { "value": "quicksand", "label": "Quicksand" }, { "value": "karla", "label": "Karla" }, { "value": "barlow", "label": "Barlow" }, { "value": "public-sans", "label": "Public Sans" }, { "value": "ibm-plex-sans", "label": "IBM Plex Sans" }, { "value": "fira-sans", "label": "Fira Sans" }, { "value": "pt-sans", "label": "PT Sans" }, { "value": "ubuntu", "label": "Ubuntu" }, { "value": "cabin", "label": "Cabin" }, { "value": "hind", "label": "Hind" }, { "value": "mukta", "label": "Mukta" }, { "value": "oswald", "label": "Oswald" }, { "value": "merriweather", "label": "Merriweather" }, { "value": "lora", "label": "Lora" }, { "value": "playfair-display", "label": "Playfair Display" }, { "value": "libre-baskerville", "label": "Libre Baskerville" }, { "value": "roboto-slab", "label": "Roboto Slab" }, { "value": "system", "label": "System font" }] },
         { "key": "supportEmail", "label": "Support email", "type": "email", "list": true },
@@ -232,8 +237,10 @@
         { "key": "currency", "label": "Currency", "type": "text", "defaultValue": "INR", "pattern": "^[A-Z]{3}$", "patternMessage": "Use a three-letter ISO code such as INR or USD." },
         { "key": "weekStart", "label": "Week starts on", "type": "select", "defaultValue": "monday", "options": [{ "value": "monday", "label": "Monday" }, { "value": "sunday", "label": "Sunday" }, { "value": "saturday", "label": "Saturday" }] },
         { "key": "minSignupAge", "label": "Minimum age", "type": "number", "defaultValue": 18, "help": "Whole years, 1 to 120: a date of birth younger than this is refused." },
-        { "key": "chatPortals", "label": "Chat with a coworker in", "type": "multiselect", "options": [{ "value": "admin", "label": "Admin" }, { "value": "analytics", "label": "Analytics" }, { "value": "logs", "label": "Logs" }, { "value": "ai", "label": "AI" }, { "value": "integrations", "label": "Integrations" }, { "value": "crm", "label": "CRM" }, { "value": "marketing", "label": "Marketing" }, { "value": "website", "label": "Website" }, { "value": "communications", "label": "Communications" }, { "value": "finance", "label": "Finance" }, { "value": "legal", "label": "Legal" }, { "value": "support", "label": "Support" }, { "value": "tech", "label": "Tech" }, { "value": "developers", "label": "Developers" }, { "value": "hr", "label": "HR" }, { "value": "employee", "label": "Employee" }] },
-        { "key": "appsPortals", "label": "Apps button in", "type": "multiselect", "options": [{ "value": "admin", "label": "Admin" }, { "value": "analytics", "label": "Analytics" }, { "value": "logs", "label": "Logs" }, { "value": "ai", "label": "AI" }, { "value": "integrations", "label": "Integrations" }, { "value": "crm", "label": "CRM" }, { "value": "marketing", "label": "Marketing" }, { "value": "website", "label": "Website" }, { "value": "communications", "label": "Communications" }, { "value": "finance", "label": "Finance" }, { "value": "legal", "label": "Legal" }, { "value": "support", "label": "Support" }, { "value": "tech", "label": "Tech" }, { "value": "developers", "label": "Developers" }, { "value": "hr", "label": "HR" }, { "value": "employee", "label": "Employee" }] }
+        { "key": "chatPortals", "label": "Chat with a coworker in", "type": "tags", "help": "Portal ids." },
+        { "key": "appsPortals", "label": "Apps button in", "type": "tags", "help": "Portal ids." },
+        { "key": "targetMembers", "label": "Target: members", "type": "number", "help": "The members dashboard compares with it." },
+        { "key": "targetActive", "label": "Target: active members (%)", "type": "number", "help": "How many of every 100 members should be active in a month." }
       ]
     },
     {
@@ -476,6 +483,7 @@
         { "key": "ownerEmail", "label": "Relationship owner", "type": "email", "search": true },
         { "key": "since", "label": "Partner since", "type": "date", "list": true },
         { "key": "commissionPercent", "label": "Commission (%)", "type": "number" },
+        { "key": "people", "label": "People", "type": "longtext", "help": "JSON: who works for the partner, edited in their own form." },
         { "key": "agreement", "label": "Agreement", "type": "file", "accept": ["application/pdf", "image/*", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"] },
         { "key": "notes", "label": "Notes", "type": "longtext" }
       ]

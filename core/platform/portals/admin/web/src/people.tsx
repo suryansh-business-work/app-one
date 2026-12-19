@@ -1,18 +1,14 @@
-/** Words and small pieces the people pages share: roles, statuses, what moved, and the inputs of their dialogs. */
+/** Words and small pieces the people pages share: roles, statuses, and what moved. */
 import { ScrollBox, StatusChip, usePortal, type Module, type Tone } from '@dashapp/platform-ui';
-import Autocomplete from '@mui/material/Autocomplete';
-import Chip from '@mui/material/Chip';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useCallback, useMemo, type ReactNode } from 'react';
 import { LEVELS, type Move, type Person, type PersonStatus } from './api.ts';
-import { text } from './common.tsx';
 
 export const nameOf = (p: Pick<Person, 'name' | 'email'>) => p.name || p.email;
 
@@ -133,34 +129,4 @@ export function Lines({ label, heads, rows }: Readonly<{ label: string; heads: s
       </Table>
     </ScrollBox>
   );
-}
-
-export type Choice = { value: string; label: string };
-
-/** Several choices from a list, as chips. */
-export function Choices({ label, options, value, onChange, error, help }: Readonly<{
-  label: string; options: readonly Choice[]; value: string[]; onChange: (value: string[]) => void; error?: string; help: string;
-}>) {
-  const name = (v: string) => options.find((o) => o.value === v)?.label ?? v;
-  return (
-    <Autocomplete
-      multiple
-      disableCloseOnSelect
-      filterSelectedOptions
-      size="small"
-      options={options.map((o) => o.value)}
-      value={value}
-      getOptionLabel={name}
-      onChange={(_, next) => onChange(next)}
-      renderValue={(selected, itemProps) => selected.map((v, index) => <Chip size="small" label={name(v)} {...itemProps({ index })} key={v} />)}
-      renderInput={(params) => <TextField {...params} label={label} error={Boolean(error)} helperText={error ?? help} />}
-    />
-  );
-}
-
-/** Why: every change of access needs it, and the history keeps it. */
-export function Reason({ value, onChange, error, label = 'Reason', help = 'Kept in the history.' }: Readonly<{
-  value: string; onChange: (value: string) => void; error?: string; label?: string; help?: string;
-}>) {
-  return <TextField label={label} value={value} onChange={text(onChange)} error={Boolean(error)} helperText={error ?? help} size="small" fullWidth multiline minRows={2} />;
 }

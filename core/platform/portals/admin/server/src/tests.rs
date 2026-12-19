@@ -18,6 +18,7 @@ mod awards;
 mod people;
 mod requests;
 mod roles;
+mod signals;
 
 const DEFINITION: &str = include_str!("../../portal.json");
 const ORG: &str = "acme";

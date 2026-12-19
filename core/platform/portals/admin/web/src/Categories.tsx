@@ -3,20 +3,20 @@
  * child with the + on a card; select a card to edit it or delete it with everything under it. An owner may lock one:
  * then nobody renames, hides or deletes it.
  */
-import { ActionButton, Card, check, errorMessage, fileUrl, FormDialog, KeyValues, notifyError, notifySuccess, SectionHeader, StatusChip, TreeEditor, uploadFile, useApi, usePortal, type FileValue, type PortalRecord, type TreeNode } from '@dashapp/platform-ui';
+import {
+  ActionButton, Card, errorMessage, fileUrl, FormDialog, FormSwitch, FormText, KeyValues, notifyError, notifySuccess, SectionHeader, StatusChip, TreeEditor, useApi, usePortal, useSchemaForm,
+  type PortalRecord, type TreeNode,
+} from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
-import Chip from '@mui/material/Chip';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { allPath, bool, createCategory, deleteCategory, files, lockCategory, num, str, updateCategory, type CategoryLevel, type Page } from './api.ts';
-import { Loading, Problem, ReadOnly, text, useManager } from './common.tsx';
+import { Loading, Problem, ReadOnly, useManager } from './common.tsx';
+import { PicturesField } from './forms.tsx';
 import { IconField, IconOf } from './icons.tsx';
-import { categorySchema } from './schemas.ts';
+import { categorySchema, GALLERY_MAX } from './schemas.ts';
 
 export const LEVEL_LABEL: Record<CategoryLevel, string> = { super: 'Super category', category: 'Category', sub: 'Sub-category' };
 const CHILD: Record<CategoryLevel, CategoryLevel | null> = { super: 'category', category: 'sub', sub: null };
@@ -158,9 +158,6 @@ export function Categories({ title }: Readonly<{ title: string }>) {
   );
 }
 
-const GALLERY_MAX = 10;
-type Draft = { name: string; description: string; icon: string; iconDark: string; sortOrder: string; active: boolean };
-
 export function CategoryDialog({ level, parent, category, onClose, onDone }: Readonly<{
   level: CategoryLevel;
   parent: PortalRecord | null;
@@ -170,41 +167,19 @@ export function CategoryDialog({ level, parent, category, onClose, onDone }: Rea
 }>) {
   const { org } = usePortal();
   const v = category?.values ?? {};
-  const [draft, setDraft] = useState<Draft>({
-    name: str(v.name),
-    description: str(v.description),
-    icon: str(v.icon),
-    iconDark: str(v.iconDark),
-    sortOrder: String(num(v.sortOrder) ?? 0),
-    active: category ? bool(v.active) : true,
+  const form = useSchemaForm(categorySchema, {
+    defaultValues: {
+      name: str(v.name), description: str(v.description), icon: str(v.icon), iconDark: str(v.iconDark), sortOrder: String(num(v.sortOrder) ?? 0),
+      active: category ? bool(v.active) : true, image: files(v.image), gallery: files(v.gallery),
+    },
+    onSubmit: async ({ image, ...rest }) => {
+      const values = { ...rest, image: image[0] ?? null };
+      onDone(category ? await updateCategory(org.slug, category, values) : await createCategory(org.slug, { ...values, level, parent: parent?.id ?? null }));
+    },
   });
   const locked = bool(v.locked);
-  const [image, setImage] = useState<FileValue | null>(files(v.image)[0] ?? null);
-  const [gallery, setGallery] = useState<FileValue[]>(files(v.gallery));
   const [uploading, setUploading] = useState(false);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const set = (key: keyof Draft) => text((value) => setDraft((d) => ({ ...d, [key]: value })));
   const what = LEVEL_LABEL[level].toLowerCase();
-
-  const upload = async (field: 'image' | 'gallery', picked: FileList | null) => {
-    const chosen = [...picked!];
-    const say = (message: string) => setErrors((e) => ({ ...e, [field]: message }));
-    if (chosen.some((f) => !f.type.startsWith('image/'))) return say('Upload an image');
-    if (field === 'gallery' && gallery.length + chosen.length > GALLERY_MAX) return say(`Use at most ${GALLERY_MAX} images`);
-    say('');
-    setUploading(true);
-    try {
-      for (const file of chosen) {
-        const value = await uploadFile(org.slug, file, { module: 'categories', field });
-        if (field === 'image') setImage(value);
-        else setGallery((g) => [...g, value]);
-      }
-    } catch (error) {
-      say(errorMessage(error));
-    } finally {
-      setUploading(false);
-    }
-  };
 
   return (
     <FormDialog
@@ -212,42 +187,18 @@ export function CategoryDialog({ level, parent, category, onClose, onDone }: Rea
       description={parent ? `Under ${str(parent.values.name)}` : undefined}
       submitLabel={category ? 'Save' : 'Add'}
       disabled={uploading}
+      form={form}
       onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const order = draft.sortOrder.trim() === '' ? 0 : Number(draft.sortOrder);
-        const checked = check(categorySchema, { ...draft, sortOrder: order });
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        const values = { ...checked.value, image, gallery };
-        const saved = category
-          ? await updateCategory(org.slug, category, values)
-          : await createCategory(org.slug, { ...values, level, parent: parent?.id ?? null });
-        onDone(saved);
-      }}
     >
       {locked && <Alert severity="info">This category is locked: its name and whether it is shown stay as they are.</Alert>}
-      <TextField label="Name" value={draft.name} onChange={set('name')} error={Boolean(errors.name)} helperText={errors.name} size="small" fullWidth disabled={locked} />
-      <TextField label="Description" value={draft.description} onChange={set('description')} error={Boolean(errors.description)} helperText={errors.description} size="small" fullWidth multiline minRows={2} />
-      <IconField label="Icon" value={draft.icon} onChange={(icon) => setDraft((d) => ({ ...d, icon }))} error={errors.icon} help="Type to find one, or paste the address of an image." />
-      <IconField label="Icon on dark" value={draft.iconDark} onChange={(iconDark) => setDraft((d) => ({ ...d, iconDark }))} error={errors.iconDark} help="Left empty, the same icon is used." />
-      <TextField label="Order" value={draft.sortOrder} onChange={set('sortOrder')} error={Boolean(errors.sortOrder)} helperText={errors.sortOrder} size="small" fullWidth slotProps={{ htmlInput: { inputMode: 'numeric' } }} />
-      <FormControlLabel control={<Switch checked={draft.active} disabled={locked} onChange={(e) => setDraft((d) => ({ ...d, active: e.target.checked }))} />} label="Shown to members" />
-      <Stack spacing={0.5}>
-        <Button component="label" variant="outlined" color="inherit">
-          {uploading ? 'Uploading…' : image ? `Image: ${image.name}` : 'Upload image'}
-          <input hidden type="file" accept="image/*" aria-label="Image" onChange={(e) => void upload('image', e.target.files)} />
-        </Button>
-        {errors.image && <Typography variant="caption" color="error">{errors.image}</Typography>}
-      </Stack>
-      <Stack spacing={0.5}>
-        <Button component="label" variant="outlined" color="inherit">
-          Add to the gallery
-          <input hidden multiple type="file" accept="image/*" aria-label="Gallery" onChange={(e) => void upload('gallery', e.target.files)} />
-        </Button>
-        {gallery.map((f) => <Chip key={f.id} label={f.name} onDelete={() => setGallery((g) => g.filter((x) => x.id !== f.id))} sx={{ alignSelf: 'flex-start' }} />)}
-        {errors.gallery && <Typography variant="caption" color="error">{errors.gallery}</Typography>}
-      </Stack>
+      <FormText name="name" label="Name" disabled={locked} />
+      <FormText name="description" label="Description" multiline minRows={2} />
+      <IconField name="icon" label="Icon" help="Type to find one, or paste the address of an image." />
+      <IconField name="iconDark" label="Icon on dark" help="Left empty, the same icon is used." />
+      <FormText name="sortOrder" label="Order" slotProps={{ htmlInput: { inputMode: 'numeric' } }} />
+      <FormSwitch name="active" label="Shown to members" disabled={locked} />
+      <PicturesField name="image" label="Image" module="categories" onBusy={setUploading} />
+      <PicturesField name="gallery" label="Gallery" module="categories" upTo={GALLERY_MAX} onBusy={setUploading} />
     </FormDialog>
   );
 }

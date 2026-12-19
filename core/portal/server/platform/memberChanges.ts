@@ -78,6 +78,12 @@ export async function receiveChange({ kind, change }: ChangeEvent): Promise<void
   );
 }
 
+/** Someone has another address now. What was asked about them, or by them, and still waits goes with them: nobody gets out of a suspension by changing their email. */
+export async function followEmail(from: string, to: string): Promise<void> {
+  await memberChanges().updateMany({ email: from, status: 'waiting' }, { $set: { email: to } });
+  await memberChanges().updateMany({ requestedBy: from, actor: from, status: 'waiting' }, { $set: { requestedBy: to, actor: to } });
+}
+
 /** Why a change cannot be made, in words for the people in the Admin portal. */
 class Refusal extends Error {}
 

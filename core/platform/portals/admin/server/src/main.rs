@@ -2,15 +2,19 @@
 //! a module page cannot do on its own: the people of the organization with their profiles, access and history, the
 //! roles' permission matrix, deciding approval requests, the settings records (branding, app settings) with their
 //! rules, the category tree's levels and cascade delete, the zones a place serves, the badges people hold, the public
-//! list of plans, and email validation (DNS and SMTP checks, kept as a log).
+//! list of plans, who was here on which day, the people of partner companies, approval requests of other portals, and
+//! email validation (DNS and SMTP checks, kept as a log).
 
 mod access;
+mod activity;
 mod approvals;
 mod awards;
 mod categories;
 mod email;
 mod email_reports;
+mod intake;
 mod locations;
+mod partners;
 mod people;
 mod people_routes;
 mod plans;
@@ -38,6 +42,10 @@ pub struct Admin {
 }
 
 impl Extension for Admin {
+    fn init<'a>(&'a self, records: &'a Records) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move { activity::ensure(records).await.map_err(|e| e.to_string()) })
+    }
+
     fn routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
         routes::router(self)
     }
@@ -64,14 +72,19 @@ impl Extension for Admin {
             if draft.module == locations::MODULE {
                 locations::before_write(draft)?;
             }
+            if draft.module == partners::MODULE {
+                partners::before_write(draft);
+            }
             Ok(())
         })
     }
 
-    /// A portal that starts asks what it missed: Admin answers with the organizations' currencies.
+    /// A portal that starts asks what it missed: Admin answers with the organizations' currencies. Other portals send
+    /// what needs an owner's or admin's yes.
     fn bindings(&self) -> Vec<String> {
         let mut all = vec![setup::SNAPSHOT_REQUEST.to_owned()];
         all.extend(plans::bindings());
+        all.extend(intake::bindings());
         all
     }
 
@@ -86,6 +99,12 @@ impl Extension for Admin {
                 if ev.source == plans::READER {
                     plans::tell_all(records).await.map_err(|e| e.message)?;
                 }
+            } else if ev.kind == activity::SEEN {
+                return activity::seen(records, &ev.data)
+                    .await
+                    .map_err(|e| e.message);
+            } else if ev.kind.contains(".approval-requests.") {
+                return intake::on_event(records, ev).await.map_err(|e| e.message);
             } else if ev.kind.starts_with("admin.membership-") {
                 return plans::tell(records, &ev.org_id)
                     .await

@@ -1,6 +1,6 @@
 import { Alert, Button, LinearProgress, Stack, Typography } from '@mui/material';
 import { useCallback, useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import { supportLabel, type PublicLoginPage } from '../../server/platform/loginPageSchemas.ts';
 import { api, ApiError } from '../api.ts';
 import { useAuth } from '../auth.tsx';
@@ -48,7 +48,9 @@ const VIEWS = { signin: SignInPage, signup: SignUpPage, forgot: ForgotPasswordPa
  */
 export function OrgLoginPage({ view = 'signin' }: Readonly<{ view?: keyof typeof VIEWS }>) {
   const { slug, path } = useLink();
-  const { result, retry } = useMaybe<PublicLoginPage>(path);
+  // The portal they came from, when the organization gave it a look of its own.
+  const portal = useSearchParams()[0].get('portal');
+  const { result, retry } = useMaybe<PublicLoginPage>(path && portal ? `${path}?portal=${encodeURIComponent(portal)}` : path);
   if (result.status === 'loading') return <LinearProgress aria-label="Loading" />;
   const Asked = VIEWS[view];
   if (result.status === 'none') return <Asked />;

@@ -129,6 +129,18 @@ export type AccessAsk = { action: ChangeAction; email: string; name?: string; ro
 export const membersPath = (org: string) => `${adminApi(org)}/members`;
 export const memberPath = (org: string, email: string) => `${membersPath(org)}/${encodeURIComponent(email)}`;
 export const memberHistoryPath = (org: string, email: string) => `${memberPath(org, email)}/history`;
+/** The days of the last year someone used DashApp (`YYYY-MM-DD`, oldest first). */
+export type Year = { from: string; to: string; days: string[] };
+export const activityPath = (org: string, email: string) => `${memberPath(org, email)}/activity`;
+/** Who joined, left and was active in a period, next to the one before it. `active`: different people. */
+export type MemberStats = {
+  from: string; to: string; days: string[]; members: number; undated: number; joined: number; left: number; active: number; activeToday: number;
+  previous: { joined: number; left: number; active: number };
+  trend: { joined: number[]; left: number[]; active: number[] };
+  cities: Array<{ label: string; count: number }>;
+  targets: { members: number | null; active: number | null };
+};
+export const memberStatsPath = (org: string, days: number) => `${adminApi(org)}/member-stats?days=${days}`;
 export const saveProfile = (org: string, email: string, values: RecordValues, version: number | undefined, reason: string) =>
   request<PortalRecord>(`${memberPath(org, email)}/profile`, { method: 'PUT', body: { values, version, reason } });
 export const saveMemberRoles = (org: string, email: string, roles: string[], reason: string) =>
@@ -164,21 +176,38 @@ export const lockCategory = (org: string, record: PortalRecord, locked: boolean)
 // ---- Service areas ----
 
 export type Zone = { name: string; pins: string[] };
-/** The zones a location keeps as JSON text; none when it cannot be read. */
-export function zonesOf(raw: unknown): Zone[] {
+/** A list kept as JSON text; empty when it cannot be read. */
+function listIn<T>(raw: unknown): T[] {
   try {
     const v: unknown = JSON.parse(str(raw));
-    return Array.isArray(v) ? (v as Zone[]) : [];
+    return Array.isArray(v) ? (v as T[]) : [];
   } catch {
     return [];
   }
 }
+/** The zones a location keeps. */
+export const zonesOf = (raw: unknown) => listIn<Zone>(raw);
 export type Served = { pin: string; served: boolean; places: Array<{ id: string; name: string; city: string | null; zone: string | null; status: string; launchDate: string | null; note: string | null }> };
 export const saveZones = (org: string, location: PortalRecord, zones: Zone[]) =>
   request<PortalRecord>(`${adminApi(org)}/locations/${encodeURIComponent(location.id)}/zones`, { method: 'PUT', body: { zones, version: location.version } });
 export const suggestZones = (org: string, place: { city: string; state: string; country: string }) =>
   request<{ zones: Zone[] }>(`${adminApi(org)}/suggest-zones`, { method: 'POST', body: place });
 export const findPin = (org: string, pin: string) => request<Served>(withQuery(`${adminApi(org)}/service-area`, `pin=${encodeURIComponent(pin)}`));
+
+/** A page of another portal: its address there. Nothing when the path leads out of that portal. */
+export function pageIn(portal: string | undefined, path: unknown): string | null {
+  if (!portal || !str(path).startsWith('/')) return null;
+  const url = new URL(str(path), portal);
+  return url.origin === new URL(portal).origin ? url.href : null;
+}
+
+// ---- Partners ----
+
+/** Someone who works for a partner; `role` is what they do there. */
+export type Contact = { name: string; email: string; phone: string; role: string };
+export const contactsOf = (raw: unknown) => listIn<Contact>(raw);
+export const savePartnerPeople = (org: string, partner: PortalRecord, people: Contact[]) =>
+  request<PortalRecord>(`${adminApi(org)}/partners/${encodeURIComponent(partner.id)}/people`, { method: 'PUT', body: { people, version: partner.version } });
 
 // ---- Membership ----
 

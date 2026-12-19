@@ -32,6 +32,10 @@ const LoginPageSetupPage = lazy(() => import('./pages/LoginPageSetup.tsx').then(
 const StandardLoginPageSetupPage = lazy(() => import('./pages/StandardLoginPageSetup.tsx').then((m) => ({ default: m.StandardLoginPageSetupPage })));
 const OrgLoginPage = lazy(() => import('./pages/OrgLogin.tsx').then((m) => ({ default: m.OrgLoginPage })));
 const OrgEntryPage = lazy(() => import('./pages/OrgLogin.tsx').then((m) => ({ default: m.OrgEntryPage })));
+const AccountRulesPage = lazy(() => import('./pages/AccountRules.tsx').then((m) => ({ default: m.AccountRulesPage })));
+const AccountSetupPage = lazy(() => import('./pages/AccountSetup.tsx').then((m) => ({ default: m.AccountSetupPage })));
+const OrgSecurityPage = lazy(() => import('./pages/OrgSecurity.tsx').then((m) => ({ default: m.OrgSecurityPage })));
+const PortalLooksPage = lazy(() => import('./pages/PortalLooks.tsx').then((m) => ({ default: m.PortalLooksPage })));
 const AppsPage = lazy(() => import('./pages/Apps.tsx').then((m) => ({ default: m.AppsPage })));
 
 const loading = <LinearProgress aria-label="Loading" />;
@@ -116,6 +120,8 @@ function SignedInLayout({ mode, onToggleMode }: Readonly<{ mode: ThemeMode; onTo
                 <Route path="/organizations" element={<AdminOnly><OrganizationsPage /></AdminOnly>} />
                 <Route path="/organizations/:slug" element={<AdminOnly><OrganizationDetailPage /></AdminOnly>} />
                 <Route path="/organizations/:slug/login-page" element={<AdminOnly><LoginPageSetupPage back="/organizations" /></AdminOnly>} />
+                <Route path="/organizations/:slug/login-page/portals" element={<AdminOnly><PortalLooksPage back="/organizations" /></AdminOnly>} />
+                <Route path="/organizations/:slug/security" element={<AdminOnly><OrgSecurityPage back="/organizations" /></AdminOnly>} />
                 <Route path="/standards" element={<AdminOnly><StandardsPage /></AdminOnly>} />
                 <Route path="/create" element={<AdminOnly><CreateAppPage /></AdminOnly>} />
                 <Route path="/projects" element={<AdminOnly><ProjectsPage /></AdminOnly>} />
@@ -123,11 +129,14 @@ function SignedInLayout({ mode, onToggleMode }: Readonly<{ mode: ThemeMode; onTo
                 <Route path="/projects/:id/portal/:portal" element={<AdminOnly><PortalPage /></AdminOnly>} />
                 <Route path="/config" element={<AdminOnly><ConfigurationPage /></AdminOnly>} />
                 <Route path="/config/login-page" element={<AdminOnly><StandardLoginPageSetupPage /></AdminOnly>} />
+                <Route path="/config/accounts" element={<AdminOnly><AccountRulesPage /></AdminOnly>} />
                 <Route path="/integrations" element={<AdminOnly><IntegrationsPage /></AdminOnly>} />
                 <Route path="/integration-requests" element={<AdminOnly><IntegrationRequestsPage /></AdminOnly>} />
                 <Route path={MEMBER_HOME} element={<MyOrganizationsPage />} />
                 <Route path={`${MEMBER_HOME}/:slug`} element={<MyOrganizationsPage />} />
                 <Route path={`${MEMBER_HOME}/:slug/login-page`} element={<LoginPageSetupPage back={MEMBER_HOME} />} />
+                <Route path={`${MEMBER_HOME}/:slug/login-page/portals`} element={<PortalLooksPage back={MEMBER_HOME} />} />
+                <Route path={`${MEMBER_HOME}/:slug/security`} element={<OrgSecurityPage back={MEMBER_HOME} />} />
                 <Route path="/apps" element={<AppsPage />} />
                 <Route path="/super-admins" element={<AdminOnly><SuperAdminsPage /></AdminOnly>} />
                 <Route path="/profile" element={<ProfilePage />} />
@@ -153,6 +162,7 @@ function PortalRoutes({ mode, onToggleMode }: Readonly<{ mode: ThemeMode; onTogg
   if (state.status === 'loading') return loading;
   // The emailed link works for someone who is signed in too: it signs them out everywhere.
   if (reset || orgReset) return <SignedOutRoutes />;
+  if (state.status === 'signedIn' && state.setup) return <Suspense fallback={loading}><AccountSetupPage setup={state.setup} /></Suspense>;
   // An organization's own login page decides where its people go, outside the signed-in layout.
   if (state.status === 'signedIn' && orgLogin) {
     return <Suspense fallback={loading}><Routes><Route path="/login/:slug/*" element={<OrgEntryPage />} /></Routes></Suspense>;

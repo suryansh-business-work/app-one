@@ -224,7 +224,7 @@ describe('Badges, more cases', () => {
     fireEvent.change(input, { target: { files: [new File(['x'], 'big.png', { type: 'image/png' })] } });
     expect(await screen.findByText('File too large')).toBeInTheDocument();
     fireEvent.change(input, { target: { files: [new File(['x'], 'big.png', { type: 'image/png' })] } });
-    expect(await screen.findByText('The upload failed')).toBeInTheDocument();
+    expect(await screen.findByText('Something went wrong')).toBeInTheDocument();
   });
 
   it('deletes a badge, or keeps it on cancel', async () => {

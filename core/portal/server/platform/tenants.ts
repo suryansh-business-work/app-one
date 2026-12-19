@@ -164,6 +164,8 @@ export async function deleteOrg(slug: string, confirm: unknown, actor: string) {
   }
   await members().deleteMany({ org: slug });
   await loginPages().deleteOne({ _id: slug });
+  await getDb().collection('platformPortalLooks').deleteMany({ org: slug });
+  await getDb().collection<{ _id: string }>('platformOrgSecurity').deleteOne({ _id: slug });
   await getDb().collection('platformMemberChanges').deleteMany({ org: slug });
   await orgs().deleteOne({ _id: slug });
   await queueEvent('superadmin.org.deleted', slug, actor, { slug });

@@ -3,12 +3,14 @@
 
 use crate::Admin;
 use crate::access::Rank;
+use crate::activity;
 use crate::approvals::{self, Decision, Refusal};
 use crate::awards;
 use crate::categories;
 use crate::email;
 use crate::email_reports;
 use crate::locations;
+use crate::partners;
 use crate::people::{self, Caller};
 use crate::people_routes;
 use crate::plans;
@@ -56,6 +58,8 @@ pub fn router(ext: Arc<Admin>) -> Router<AppState> {
         .merge(email_reports::router())
         .merge(locations::router())
         .merge(awards::router())
+        .merge(activity::router())
+        .merge(partners::router())
         .merge(plans::router())
         .layer(Extension(ext))
 }
@@ -389,7 +393,13 @@ pub async fn save_branding(
     mut values: Map<String, Value>,
     version: Option<i64>,
 ) -> ApiResult<RecordView> {
-    let errors = settings::check_branding(&values);
+    let mut errors = settings::check_branding(&values);
+    if let Some(tokens) = values.get("tokens") {
+        match settings::clean_tokens(tokens) {
+            Ok(tokens) => drop(values.insert("tokens".into(), tokens)),
+            Err(m) => drop(errors.insert("tokens".into(), m)),
+        }
+    }
     if !errors.is_empty() {
         return Err(invalid(errors));
     }
@@ -406,7 +416,7 @@ pub async fn save_app(
     mut values: Map<String, Value>,
     version: Option<i64>,
 ) -> ApiResult<RecordView> {
-    let errors = settings::check_app(&values);
+    let errors = settings::check_app(&values, &catalog().ids());
     if !errors.is_empty() {
         return Err(invalid(errors));
     }

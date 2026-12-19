@@ -1,6 +1,6 @@
 import { record } from '@dashapp/platform-ui/testing';
 import { describe, expect, it } from 'vitest';
-import { bool, files, jsonObject, list, matrixOf, num, str } from './api.ts';
+import { bool, files, jsonObject, list, matrixOf, num, pageIn, str } from './api.ts';
 
 describe('Admin API values', () => {
   it('reads plain values and falls back on anything else', () => {
@@ -13,6 +13,13 @@ describe('Admin API values', () => {
     expect(bool('true')).toBe(false);
     expect(list(['a', 2, 'b'])).toEqual(['a', 'b']);
     expect(list('a')).toEqual([]);
+  });
+
+  it('links only to a page of the portal itself', () => {
+    expect(pageIn('https://hr.acme.com', '/o/acme/x')).toBe('https://hr.acme.com/o/acme/x');
+    expect(pageIn('https://hr.acme.com', '//evil.com/x')).toBeNull();
+    expect(pageIn('https://hr.acme.com', 'javascript:alert(1)')).toBeNull();
+    expect(pageIn(undefined, '/x')).toBeNull();
   });
 
   it('reads one file or many', () => {

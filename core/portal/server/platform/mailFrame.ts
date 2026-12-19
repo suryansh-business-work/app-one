@@ -21,7 +21,7 @@ type Frame = {
   title: string; preview: string;
   /** MJML from here on, already escaped. */
   heading: string; body: string;
-  button: { label: string; url: string };
+  button?: { label: string; url: string };
   /** Small print under the button. */
   note?: string;
   /** More sections of the card. */
@@ -52,7 +52,7 @@ export function mailFrame({ title, preview, heading, body, button, note, more = 
         <mj-column>
           <mj-text font-size="20px" font-weight="700">${heading}</mj-text>
           ${body}
-          <mj-button href="${e(button.url)}" background-color="${INK}" color="#ffffff" border-radius="999px" font-weight="600" inner-padding="12px 28px" align="left">${e(button.label)}</mj-button>
+          ${button ? `<mj-button href="${e(button.url)}" background-color="${INK}" color="#ffffff" border-radius="999px" font-weight="600" inner-padding="12px 28px" align="left">${e(button.label)}</mj-button>` : ''}
           ${note ? `<mj-text font-size="13px" color="${MUTED}">${note}</mj-text>` : ''}
         </mj-column>
       </mj-section>

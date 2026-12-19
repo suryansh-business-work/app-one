@@ -1127,7 +1127,7 @@ pub async fn grant_portals(
 
 // ---- What the super-admin says ----
 
-/// `superadmin.member.upserted`, `superadmin.member.removed` and `superadmin.member-change.updated`.
+/// `superadmin.member.upserted`, `.removed`, `.email-changed` and `superadmin.member-change.updated`.
 pub async fn on_event(records: &Records, ev: &Envelope) -> Result<(), String> {
     let text = |k: &str| ev.data.get(k).and_then(Value::as_str).unwrap_or("");
     let org = text("org");
@@ -1140,6 +1140,10 @@ pub async fn on_event(records: &Records, ev: &Envelope) -> Result<(), String> {
         }
         "superadmin.member.removed" => {
             on_member(records, org, &text("email").to_lowercase(), None, ev).await
+        }
+        "superadmin.member.email-changed" => {
+            let [from, to] = ["from", "to"].map(|k| text(k).trim().to_lowercase());
+            on_moved(records, org, &from, &to, ev).await
         }
         "superadmin.member-change.updated" if text("status") == "refused" => {
             on_refused(records, org, text("id"), text("response"), ev).await
@@ -1259,6 +1263,105 @@ async fn on_member(
         by: &by,
     };
     note(records, org, line, Some(format!("superadmin:{}", ev.id))).await
+}
+
+/// Writes `to` wherever an open record of `module` names `from` in one of `fields`.
+async fn rename(
+    records: &Records,
+    org: &str,
+    (module, fields): (&str, &[&str]),
+    open: &Map<String, Value>,
+    (from, to): (&str, &str),
+    by: &str,
+) -> ApiResult<()> {
+    for record in records.all(org, module, open).await? {
+        let set: Map<String, Value> = fields
+            .iter()
+            .filter(|f| str_of(&record.values, f).eq_ignore_ascii_case(from))
+            .map(|f| ((*f).to_owned(), json!(to)))
+            .collect();
+        if !set.is_empty() {
+            save(records, org, module, &record, set, record.version, by).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Someone signs in with another email now. The super-admin tells the new membership first, then this, then that the
+/// old one is gone. What waits goes with them, so nobody gets out of a suspension or approves their own request with a
+/// new address; so do their details, custom roles, badges, reports and days. The old line keeps no contact details.
+async fn on_moved(
+    records: &Records,
+    org: &str,
+    from: &str,
+    to: &str,
+    ev: &Envelope,
+) -> ApiResult<()> {
+    if org.is_empty() || from == to || !is_email(from) || !is_email(to) {
+        return Ok(());
+    }
+    let only = |field: &str, value: &str| Map::from_iter([(field.to_owned(), json!(value))]);
+    for (module, fields, open) in [
+        (
+            CHANGES,
+            &["email", "requestedBy"][..],
+            only("status", "waiting"),
+        ),
+        (
+            "approvals",
+            &["requestedBy", "subjectEmail"][..],
+            only("status", "pending"),
+        ),
+        ("badge-awards", &["email"][..], only("email", from)),
+        (PROFILES, &["manager"][..], only("manager", from)),
+    ] {
+        rename(records, org, (module, fields), &open, (from, to), &ev.actor).await?;
+    }
+    crate::activity::rename(records, org, from, to).await?;
+    let Some(old) = profile_of(records, org, from)
+        .await?
+        .filter(|p| str_of(&p.values, "status") == "active")
+    else {
+        return Ok(()); // nothing known, or told before
+    };
+    let new = profile_of(records, org, to).await?;
+    let empty = |v: Option<&Value>| match v {
+        None | Some(Value::Null) => true,
+        Some(Value::String(s)) => s.trim().is_empty(),
+        Some(Value::Array(a)) => a.is_empty(),
+        Some(_) => false,
+    };
+    let moving = || OWN_FIELDS.iter().chain(&WORK_FIELDS).chain(&["roles"]);
+    let set: Map<String, Value> = moving()
+        .filter(|k| empty(new.as_ref().and_then(|n| n.values.get(**k))))
+        .filter_map(|k| old.values.get(*k).map(|v| ((*k).to_owned(), v.clone())))
+        .collect();
+    let actor = Actor::person(&ev.actor);
+    put_profile(records, org, to, new.as_ref(), set, None, &actor).await?;
+    let mut left: Map<String, Value> = moving()
+        .filter(|k| **k != "name")
+        .map(|k| ((*k).to_owned(), Value::Null))
+        .collect();
+    left.insert("status".into(), json!("left"));
+    save(records, org, PROFILES, &old, left, old.version, &ev.actor).await?;
+    for (email, step) in [(to, "to"), (from, "from")] {
+        let line = Line {
+            email,
+            action: "profile",
+            step: "saved",
+            changes: moved("email", json!(from), json!(to)).into_iter().collect(),
+            reason: "They sign in with another address now.",
+            by: &ev.actor,
+        };
+        note(
+            records,
+            org,
+            line,
+            Some(format!("superadmin:{}:{step}", ev.id)),
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 async fn on_refused(

@@ -13,6 +13,8 @@ export type LoginPageDoc = {
   _id: string; slug: string | null; enabled: boolean; heading: string; text: string; imageAlt: string; imageSide: ImageSide;
   panelTitle?: string; panelText?: string; brandColor: string; support: string; showSignUp: boolean;
   image: StoredImage | null; imageDark?: StoredImage | null; logo: StoredImage | null;
+  /** Portals send signed-out visitors of the organization here (portalLooks.ts). */
+  fromPortals?: boolean;
   version: number; createdAt: Date; updatedAt: Date; updatedBy: string;
 };
 

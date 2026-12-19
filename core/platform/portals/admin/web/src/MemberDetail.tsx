@@ -11,6 +11,7 @@ import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { LEVELS, memberHistoryPath, memberPath, str, type HistoryLine, type PersonDetail } from './api.ts';
+import { YearOf } from './Activity.tsx';
 import { PersonBadges } from './BadgeAwards.tsx';
 import { useManager } from './common.tsx';
 import { AccessDialog, CancelDialog, ProfileDialog, RolesDialog, TakeDialog, type Take } from './MemberDialogs.tsx';
@@ -30,6 +31,7 @@ export function MemberDetail({ email }: Readonly<{ email: string }>) {
     ? [
         { value: 'details', label: 'Details', content: <Details person={full} /> },
         { value: 'access', label: 'Access', content: <Access person={full} onRoles={() => setOpen('roles')} /> },
+        { value: 'activity', label: 'Activity', content: <YearOf email={full.email} /> },
         { value: 'badges', label: 'Badges', content: <PersonBadges email={full.email} /> },
         { value: 'history', label: 'History', content: <History key={`${full.profile?.version}/${full.waiting?.id}`} email={full.email} /> },
       ]

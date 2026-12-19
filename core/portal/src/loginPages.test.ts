@@ -122,6 +122,32 @@ test('a forgotten password: the pages ask for an email, then for the new passwor
   assert.match(broken, /href="\/login\/acme\/forgot"/);
 });
 
+test('the second step asks for one code at a time and offers the other ways', async () => {
+  const step = { challenge: 'x', methods: ['app', 'message', 'recovery'], channel: { id: 'email', to: 'a••••@acme.com' } };
+  const page = await html('/src/components/login/SecondStepForm.tsx', 'SecondStepForm', { step, color: '#ffd400' });
+  assertLabelled(page);
+  assert.match(page, /Code from your authenticator app/);
+  assert.match(page, /autoComplete="one-time-code"/i);
+  assert.match(page, /inputMode="numeric"/i);
+  assert.match(page, /Send me a code.*Use a recovery code.*Back to the password/s);
+  const message = await html('/src/components/login/SecondStepForm.tsx', 'SecondStepForm', { step: { ...step, methods: ['message'] } });
+  assert.match(message, /Send a code to a••••@acme\.com/);
+  assert.doesNotMatch(message, /authenticator|recovery/);
+});
+
+test('the QR code is a picture with a name, dark on white', async () => {
+  const page = await html('/src/components/security/QrPicture.tsx', 'QrPicture', { text: 'otpauth://totp/DashApp:asha@acme.com?secret=ABC' });
+  assert.match(page, /<svg[^>]*viewBox="0 0 49 49"[^>]*role="img"[^>]*aria-label="QR code for your authenticator app"/);
+  assert.match(page, /<path d="M4 4h1v1h-1zM5 4h1/);
+});
+
+test('the page for a missing second step says who asks for it, and lets people leave', async () => {
+  const page = await html('/src/pages/AccountSetup.tsx', 'AccountSetupPage', { setup: { rule: 'app', orgs: ['Acme', 'Globex'] } }, '/?next=%2Fsso');
+  assert.match(page, /<h1[^>]*>Make your account safer<\/h1>/);
+  assert.match(page, /Acme, Globex ask everyone for an authenticator app/);
+  assert.match(page, /Sign out/);
+});
+
 test('the preview follows the form, with what is not valid yet left out', () => {
   const view = { org: { slug: 'acme', name: 'Acme', logoUrl: '/org-logo' }, settings: { ...DEFAULT_SETTINGS, support: 'mailto:old@acme.com' }, imageUrl: '/saved', imageDarkUrl: null, logoUrl: '/own-logo' };
   const values = toForm(view.settings);

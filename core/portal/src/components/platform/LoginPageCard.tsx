@@ -26,6 +26,16 @@ export function LoginPageCard({ org }: Readonly<{ org: Org }>) {
   );
 }
 
+/** What its people need to sign in. */
+export function SecurityCard({ org }: Readonly<{ org: Org }>) {
+  return <SetupCard title="Sign-in security" to={`/organizations/${org.slug}/security`} action="Open" text="Require two-step sign-in, set a minimum age, and help someone who lost their phone." />;
+}
+
+/** The rules for every account. */
+export function AccountRulesCard() {
+  return <SetupCard title="Account rules" to="/config/accounts" action="Open" text="Minimum age, the terms people agree to, and deleting an account." />;
+}
+
 /** The same for the page everyone else sees. */
 export function StandardLoginPageCard() {
   return (

@@ -44,7 +44,9 @@ test('sends people back only to platform portals', () => {
 });
 
 test('reads the catalog and builds portal addresses', () => {
-  assert.equal(catalog().apps.length, 25);
+  const { apps } = catalog();
+  assert.ok(apps.length >= 25);
+  for (const key of ['id', 'port'] as const) assert.equal(new Set(apps.map((app) => app[key])).size, apps.length, `every ${key} once`);
   assert.ok(portalIds().includes('integrations'));
   assert.ok(portalIds().includes('hr'));
   assert.equal(appUrl('hr'), 'https://hr.dashapp.cloud');

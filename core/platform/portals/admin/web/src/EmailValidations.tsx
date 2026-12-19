@@ -2,7 +2,7 @@
  * Email validations: check an address (syntax, mail server, mailbox, throwaway and role addresses), see how checks
  * went over the last days and by portal, and read the log of every check with what each test found.
  */
-import { Card, check, formatDateTime, FormDialog, KeyValues, ScrollBox, SectionHeader, Stat, StatusChip, useApi, useDebounced, usePortal, type PortalRecord, type Tone } from '@dashapp/platform-ui';
+import { Card, formatDateTime, FormDialog, FormText, KeyValues, ScrollBox, SectionHeader, Stat, StatusChip, useApi, useDebounced, usePortal, useSchemaForm, type PortalRecord, type Tone } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -267,24 +267,17 @@ function Log({ onOpen }: Readonly<{ onOpen: (r: PortalRecord) => void }>) {
 
 export function CheckDialog({ onClose, onDone }: Readonly<{ onClose: () => void; onDone: (v: Validation) => void }>) {
   const { org } = usePortal();
-  const [email, setEmail] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(emailSchema, { defaultValues: { email: '' }, onSubmit: async ({ email }) => onDone(await checkEmail(org.slug, email)) });
   return (
     <FormDialog
       title="Check an email"
       description="Looks up the domain's mail server and asks it about the mailbox, without sending anything."
       submitLabel="Check"
       busyLabel="Checking…"
+      form={form}
       onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(emailSchema, { email });
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        onDone(await checkEmail(org.slug, checked.value.email));
-      }}
     >
-      <TextField label="Email" value={email} onChange={text(setEmail)} error={Boolean(errors.email)} helperText={errors.email} size="small" fullWidth autoFocus />
+      <FormText name="email" label="Email" autoFocus />
     </FormDialog>
   );
 }

@@ -102,7 +102,7 @@ describe('Approvals, asking and taking back', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'New request' }));
     const dialog = within(screen.getByRole('dialog'));
     await userEvent.click(dialog.getByRole('button', { name: 'Send request' }));
-    expect(await dialog.findByText('Say what you ask for')).toBeInTheDocument();
+    expect(await dialog.findByText('Title is required')).toBeInTheDocument();
     await userEvent.type(dialog.getByLabelText(/^Title/), ' New chair ');
     await userEvent.type(dialog.getByLabelText(/^Summary/), 'Mine is broken');
     await userEvent.click(dialog.getByRole('button', { name: 'Send request' }));
@@ -145,6 +145,7 @@ describe('Approvals, more cases', () => {
     },
     { id: 'a4' },
   );
+  const trip = record({ title: 'Trip to Pune', status: 'pending', sourcePortal: 'hr', link: '/o/acme/requests/t1' }, { id: 'a8' });
   const odd = record({ title: 'Odd one', type: 'travel', status: 'parked' }, { id: 'a5', createdBy: 'system@acme.com' });
   const blank = record({ title: 'No status', subjectEmail: 'x@acme.com' }, { id: 'a6' });
 
@@ -168,6 +169,15 @@ describe('Approvals, more cases', () => {
     expect(within(dialog).getByRole('link', { name: 'quote.pdf' })).toHaveAttribute('href', expect.stringContaining('f1'));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('leads to the page of the portal that asked', async () => {
+    mockApi({ [`GET ${M}/approvals`]: pageOf([trip]) });
+    page();
+    await userEvent.click(await screen.findByRole('row', { name: 'Open Trip to Pune' }));
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.getByText('From portal')).toBeInTheDocument();
+    expect(dialog.getByRole('link', { name: 'Open it in HR' })).toHaveAttribute('href', expect.stringMatching(/^https:.*\/o\/acme\/requests\/t1$/));
   });
 
   it('shows a denial note as a warning', async () => {

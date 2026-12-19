@@ -2,6 +2,7 @@ import Add from '@mui/icons-material/Add';
 import DeleteOutline from '@mui/icons-material/DeleteOutlineOutlined';
 import MailOutline from '@mui/icons-material/MailOutlined';
 import LockReset from '@mui/icons-material/LockReset';
+import PhonelinkErase from '@mui/icons-material/PhonelinkEraseOutlined';
 import {
   Alert, Box, Button, Card, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, FormControlLabel, IconButton,
   InputAdornment, Skeleton, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Tooltip, Typography,
@@ -11,6 +12,7 @@ import { useMemo, useState, type FormEvent } from 'react';
 import type { SuperAdminAccess, SuperAdminList, SuperAdminView } from '../../server/platform/superAdmins.ts';
 import { api, ApiError, useApi } from '../api.ts';
 import { useAuth } from '../auth.tsx';
+import { ResetTwoFactorDialog } from '../components/account/ResetTwoFactorDialog.tsx';
 import { Page } from '../components/Page.tsx';
 import { formatDate, formatRelative } from '../dates.tsx';
 
@@ -150,6 +152,7 @@ export function SuperAdminsPage() {
   const [result, setResult] = useState<SuperAdminAccess | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [query, setQuery] = useState('');
+  const [secondStep, setSecondStep] = useState<{ email: string; done: boolean } | null>(null);
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -225,6 +228,11 @@ export function SuperAdminsPage() {
                           <IconButton size="small" aria-label={`Reset the password of ${admin.email}`} disabled={self || !admin.hasAccount} onClick={() => setConfirm({ kind: 'reset', admin })}><LockReset fontSize="small" /></IconButton>
                         </span>
                       </Tooltip>
+                      <Tooltip title={self ? 'Change your own under Profile, Security' : 'Reset two-step sign-in'}>
+                        <span>
+                          <IconButton size="small" aria-label={`Reset two-step sign-in of ${admin.email}`} disabled={self || !admin.hasAccount} onClick={() => setSecondStep({ email: admin.email, done: false })}><PhonelinkErase fontSize="small" /></IconButton>
+                        </span>
+                      </Tooltip>
                       <Tooltip title={fixed ? 'Set in the server configuration' : self ? 'You cannot remove yourself' : 'Remove super-admin'}>
                         <span>
                           <IconButton size="small" color="error" aria-label={`Remove ${admin.email}`} disabled={fixed || self} onClick={() => setConfirm({ kind: 'remove', admin })}><DeleteOutline fontSize="small" /></IconButton>
@@ -239,6 +247,8 @@ export function SuperAdminsPage() {
         </TableContainer>
       </Card>
 
+      {secondStep?.done && <Alert severity="success" role="status" onClose={() => setSecondStep(null)}>Two-step sign-in of {secondStep.email} was reset.</Alert>}
+      {secondStep && !secondStep.done && <ResetTwoFactorDialog email={secondStep.email} path="/platform/accounts/reset-two-factor" onClose={() => setSecondStep(null)} onDone={() => setSecondStep({ ...secondStep, done: true })} />}
       {adding && <AddDialog mailConfigured={data.mailConfigured} onClose={() => setAdding(false)} onDone={done} />}
       {confirm && <ConfirmDialog confirm={confirm} onClose={() => setConfirm(null)} onDone={done} />}
       {result && <ResultDialog result={result} onClose={() => setResult(null)} />}

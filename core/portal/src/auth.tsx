@@ -1,11 +1,15 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import type { RuleFor } from '../server/account/orgSecurity.ts';
 import { api, UNAUTHORIZED_EVENT, type DbStatus, type PublicUser } from './api.ts';
 
-/** `admin` is a platform administrator; everyone else is an invited member who only sees their organizations. */
+/**
+ * `admin` is a platform administrator; everyone else is an invited member who only sees their organizations. `setup`:
+ * an organization waits for this person's second step, and nothing else opens until then.
+ */
 type AuthState =
   | { status: 'loading' }
   | { status: 'signedOut'; db: DbStatus | null }
-  | { status: 'signedIn'; user: PublicUser; admin: boolean };
+  | { status: 'signedIn'; user: PublicUser; admin: boolean; setup?: RuleFor | undefined };
 
 type AuthContextValue = {
   state: AuthState;
@@ -21,8 +25,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async () => {
     try {
-      const me = await api<{ user: PublicUser | null; admin?: boolean; db: DbStatus }>('/auth/me');
-      setState(me.user ? { status: 'signedIn', user: me.user, admin: me.admin === true } : { status: 'signedOut', db: me.db });
+      const me = await api<{ user: PublicUser | null; admin?: boolean; setup?: RuleFor; db: DbStatus }>('/auth/me');
+      setState(me.user ? { status: 'signedIn', user: me.user, admin: me.admin === true, setup: me.setup } : { status: 'signedOut', db: me.db });
     } catch {
       setState({ status: 'signedOut', db: null });
     }

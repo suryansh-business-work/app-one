@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useApi, type FileEntry } from '../api.ts';
 import { Page } from '../components/Page.tsx';
 import { FileBrowser } from '../components/FileBrowser.tsx';
-import { StandardLoginPageCard } from '../components/platform/LoginPageCard.tsx';
+import { AccountRulesCard, StandardLoginPageCard } from '../components/platform/LoginPageCard.tsx';
 import { SettingsForm } from '../components/SettingsForm.tsx';
 
 export function ConfigurationPage() {
@@ -23,6 +23,7 @@ export function ConfigurationPage() {
       ) : (
         <>
           <StandardLoginPageCard />
+          <AccountRulesCard />
           <SettingsForm />
         </>
       )}

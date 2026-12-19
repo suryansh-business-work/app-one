@@ -3,17 +3,18 @@
  * coming soon, live, paused, closed). Type a PIN code to see who serves it; the website asks the same question.
  */
 import {
-  Card, Empty, errorMessage, formatDate, FormDialog, Loading, notifySuccess, Problem, RepeatingRows, SectionHeader, StatusChip, useApi, useChoices, usePortal, type PortalRecord, type Tone,
+  Card, Empty, errorMessage, Form, formatDate, FormDialog, FormRows, FormSubmit, FormText, Loading, notifySuccess, Problem, SectionHeader, StatusChip, useApi, useChoices, usePortal, useSchemaForm,
+  type PortalRecord, type Tone,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { useState, type SubmitEvent } from 'react';
+import { useState } from 'react';
 import { allPath, bool, findPin, saveZones, str, suggestZones, zonesOf, type Page, type Served, type Zone } from './api.ts';
-import { ReadOnly, text, useManager } from './common.tsx';
+import { ReadOnly, useManager } from './common.tsx';
 import { Lines } from './people.tsx';
+import { pinSchema, zonesSchema } from './schemas.ts';
 
 const TONE: Record<string, Tone> = { live: 'good', 'coming-soon': 'info', paused: 'warn', closed: 'bad' };
 const LIVE = 'live';
@@ -92,25 +93,22 @@ export function ServiceAreas({ title }: Readonly<{ title: string }>) {
 /** "Do we serve this PIN code?" */
 function PinCheck() {
   const { org } = usePortal();
-  const [pin, setPin] = useState('');
   const [answer, setAnswer] = useState<Served | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  const ask = async (e: SubmitEvent) => {
-    e.preventDefault();
-    setAnswer(null);
-    setProblem(null);
-    try {
+  const form = useSchemaForm(pinSchema, {
+    defaultValues: { pin: '' },
+    onSubmit: async ({ pin }) => {
+      setAnswer(null);
       setAnswer(await findPin(org.slug, pin));
-    } catch (error) {
-      setProblem(errorMessage(error));
-    }
-  };
+    },
+  });
   return (
     <Card title="Check a PIN code">
-      <Stack component="form" onSubmit={(e) => void ask(e)} direction="row" spacing={1} sx={{ alignItems: 'flex-start', mb: answer ? 1.5 : 0 }}>
-        <TextField label="PIN code" value={pin} onChange={text(setPin)} error={Boolean(problem)} helperText={problem} size="small" />
-        <Button type="submit" variant="outlined" color="inherit">Check</Button>
-      </Stack>
+      <Form form={form} label="Check a PIN code" sx={{ mb: answer ? 1.5 : 0 }}>
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }}>
+          <FormText name="pin" label="PIN code" fullWidth={false} />
+          <FormSubmit variant="outlined" busyLabel="Checking…" sx={{ minHeight: 40 }}>Check</FormSubmit>
+        </Stack>
+      </Form>
       {answer && (
         <Stack spacing={1}>
           <Alert severity={answer.served ? 'success' : 'warning'}>{answer.served ? `${answer.pin} is served.` : `${answer.pin} is not served yet.`}</Alert>
@@ -145,8 +143,14 @@ export function withSuggested(rows: readonly Row[], found: readonly Zone[]): Row
 function ZonesDialog({ place, onClose, onDone }: Readonly<{ place: PortalRecord; onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
   const v = place.values;
-  const [rows, setRows] = useState<Row[]>(() => zonesOf(v.zones).map(toRow));
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(zonesSchema, {
+    defaultValues: { zones: zonesOf(v.zones).map(toRow) },
+    onSubmit: async ({ zones }) => {
+      await saveZones(org.slug, place, zones.map(toZone));
+      notifySuccess('Zones saved.');
+      onDone();
+    },
+  });
   const [asking, setAsking] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const suggest = async () => {
@@ -154,8 +158,7 @@ function ZonesDialog({ place, onClose, onDone }: Readonly<{ place: PortalRecord;
     setNote(null);
     try {
       const { zones } = await suggestZones(org.slug, { city: str(v.city), state: str(v.state), country: str(v.country) });
-      const next = withSuggested(rows, zones);
-      setRows(next);
+      form.setValue('zones', withSuggested(form.getValues('zones'), zones), { shouldDirty: true });
       setNote({ ok: true, text: 'Check what the AI found before you save: a code can be wrong.' });
     } catch (error) {
       setNote({ ok: false, text: errorMessage(error) });
@@ -170,38 +173,22 @@ function ZonesDialog({ place, onClose, onDone }: Readonly<{ place: PortalRecord;
       submitLabel="Save zones"
       maxWidth="md"
       disabled={asking}
+      form={form}
       onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        setErrors({});
-        await saveZones(org.slug, place, rows.map(toZone));
-        notifySuccess('Zones saved.');
-        onDone();
-      }}
     >
       <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
         <Button variant="outlined" color="inherit" disabled={asking || !str(v.city)} onClick={() => void suggest()}>{asking ? 'Asking the AI…' : 'Suggest zones with AI'}</Button>
         {!str(v.city) && <Typography variant="caption" color="text.secondary">Give the location a city first.</Typography>}
       </Stack>
       {note && <Alert severity={note.ok ? 'info' : 'error'}>{note.text}</Alert>}
-      <RepeatingRows<Row>
-        label="Zones"
-        prefix="zones"
-        rows={rows}
-        onChange={setRows}
-        newRow={() => ({ name: '', pins: '' })}
-        errors={errors}
-        error={errors.zones}
-        max={200}
-        addLabel="Add a zone"
-        rowTitle={(_, i) => `Zone ${i + 1}`}
-        renderRow={(row, { errors: wrong, set, nameOf }) => (
+      <FormRows<Row> name="zones" label="Zones" newRow={() => ({ name: '', pins: '' })} max={200} addLabel="Add a zone" rowTitle={(_, i) => `Zone ${i + 1}`}>
+        {(nameOf) => (
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-            <TextField label="Name" name={nameOf('name')} value={row.name} onChange={text((name) => set('name', name))} error={Boolean(wrong.name)} helperText={wrong.name} size="small" sx={{ minWidth: 200 }} />
-            <TextField label="PIN codes" name={nameOf('pins')} value={row.pins} onChange={text((pins) => set('pins', pins))} error={Boolean(wrong.pins)} helperText={wrong.pins} size="small" fullWidth multiline />
+            <FormText name={nameOf('name')} label="Name" sx={{ flex: 1 }} />
+            <FormText name={nameOf('pins')} label="PIN codes" multiline sx={{ flex: 2 }} />
           </Stack>
         )}
-      />
+      </FormRows>
     </FormDialog>
   );
 }

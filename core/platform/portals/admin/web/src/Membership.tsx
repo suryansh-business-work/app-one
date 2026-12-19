@@ -2,23 +2,19 @@
  * Membership: the plans members can join (price, billing, a badge, a colour) and the benefits table that compares
  * them, one row per benefit and one column per plan. A plan's key names its column, so it cannot change later.
  */
-import { Card, check, formatMoney, FormDialog, moneyLabel, ScrollBox, SectionHeader, StatusChip, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import { Card, formatMoney, FormDialog, FormSelect, FormSwitch, FormText, moneyLabel, ScrollBox, SectionHeader, StatusChip, useApi, usePortal, useSchemaForm, type PortalRecord } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import FormControlLabel from '@mui/material/FormControlLabel';
-import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { allPath, bool, createRecord, deleteRecord, jsonObject, num, str, updateRecord, type Page } from './api.ts';
-import { Empty, Loading, Problem, ReadOnly, text, useManager } from './common.tsx';
+import { Empty, Loading, Problem, ReadOnly, useManager } from './common.tsx';
 import { benefitSchema, keyOf, planSchema } from './schemas.ts';
 
 export const BILLING: Record<string, string> = { free: 'Free', monthly: 'Monthly', quarterly: 'Quarterly', yearly: 'Yearly', 'one-time': 'One time' };
@@ -116,86 +112,43 @@ export function Plans({ title }: Readonly<{ title: string }>) {
   );
 }
 
-type PlanDraft = {
-  name: string; key: string; tagline: string; priceLabel: string; priceNote: string; price: string; billing: string;
-  badgeLabel: string; accentColor: string; ctaLabel: string; sortOrder: string; active: boolean;
-};
-
 export function PlanDialog({ plan, nextOrder, onClose, onDone }: Readonly<{ plan: PortalRecord | null; nextOrder: number; onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
   const v = plan?.values ?? {};
-  const [draft, setDraft] = useState<PlanDraft>({
-    name: str(v.name), key: str(v.key), tagline: str(v.tagline), priceLabel: str(v.priceLabel), priceNote: str(v.priceNote),
-    price: num(v.price) === null ? '' : String(num(v.price)), billing: str(v.billing) || 'monthly', badgeLabel: str(v.badgeLabel),
-    accentColor: str(v.accentColor), ctaLabel: str(v.ctaLabel), sortOrder: String(num(v.sortOrder) ?? nextOrder), active: plan ? bool(v.active) : true,
+  const form = useSchemaForm(planSchema, {
+    defaultValues: {
+      name: str(v.name), key: str(v.key), tagline: str(v.tagline), priceLabel: str(v.priceLabel), priceNote: str(v.priceNote), price: String(num(v.price) ?? ''), billing: str(v.billing) || 'monthly',
+      badgeLabel: str(v.badgeLabel), accentColor: str(v.accentColor), ctaLabel: str(v.ctaLabel), sortOrder: String(num(v.sortOrder) ?? nextOrder), active: plan ? bool(v.active) : true,
+    },
+    onSubmit: async (values) => {
+      if (plan) await updateRecord(org.slug, 'membership-plans', plan, values);
+      else await createRecord(org.slug, 'membership-plans', values);
+      onDone();
+    },
   });
   const [keyTouched, setKeyTouched] = useState(Boolean(plan));
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const set = (key: keyof PlanDraft) => text((value) => setDraft((d) => ({ ...d, [key]: value })));
-  const field = (key: keyof PlanDraft, label: string, extra: object = {}) => (
-    <TextField label={label} value={draft[key]} onChange={set(key)} error={Boolean(errors[key])} helperText={errors[key]} size="small" fullWidth {...extra} />
-  );
+  const pair = { direction: { xs: 'column', sm: 'row' }, spacing: { xs: 2.5, sm: 1 } } as const;
 
   return (
-    <FormDialog
-      title={plan ? 'Edit plan' : 'New plan'}
-      submitLabel={plan ? 'Save' : 'Add plan'}
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const input = {
-          ...draft,
-          price: draft.price.trim() === '' ? null : Number(draft.price),
-          sortOrder: draft.sortOrder.trim() === '' ? 0 : Number(draft.sortOrder),
-        };
-        const checked = check(planSchema, input);
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        if (plan) await updateRecord(org.slug, 'membership-plans', plan, checked.value);
-        else await createRecord(org.slug, 'membership-plans', checked.value);
-        onDone();
-      }}
-    >
-      <TextField
-        label="Name"
-        value={draft.name}
-        onChange={text((name) => setDraft((d) => ({ ...d, name, key: keyTouched ? d.key : keyOf(name).slice(0, 40) })))}
-        error={Boolean(errors.name)}
-        helperText={errors.name}
-        size="small"
-        fullWidth
-      />
-      <TextField
-        label="Key"
-        value={draft.key}
-        disabled={Boolean(plan)}
-        onChange={text((key) => {
-          setKeyTouched(true);
-          setDraft((d) => ({ ...d, key }));
-        })}
-        error={Boolean(errors.key)}
-        helperText={errors.key ?? 'Names the plan’s column in the benefits table; it cannot change later.'}
-        size="small"
-        fullWidth
-      />
-      {field('tagline', 'Tagline')}
-      <Stack direction="row" spacing={1}>
-        {field('price', moneyLabel('Price ({currency})'), { slotProps: { htmlInput: { inputMode: 'decimal' } } })}
-        <TextField select label="Billing" value={draft.billing} onChange={set('billing')} size="small" fullWidth>
-          {Object.entries(BILLING).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
-        </TextField>
+    <FormDialog title={plan ? 'Edit plan' : 'New plan'} submitLabel={plan ? 'Save' : 'Add plan'} form={form} onClose={onClose}>
+      <FormText name="name" label="Name" onChange={(name) => !keyTouched && form.setValue('key', keyOf(name).slice(0, 40))} />
+      <FormText name="key" label="Key" disabled={Boolean(plan)} hint="Names the plan’s column in the benefits table; it cannot change later." onChange={() => setKeyTouched(true)} />
+      <FormText name="tagline" label="Tagline" />
+      <Stack {...pair}>
+        <FormText name="price" label={moneyLabel('Price ({currency})')} slotProps={{ htmlInput: { inputMode: 'decimal' } }} />
+        <FormSelect name="billing" label="Billing" options={Object.entries(BILLING).map(([value, label]) => ({ value, label }))} />
       </Stack>
-      {field('priceLabel', 'Price label', { helperText: errors.priceLabel ?? 'Shown instead of the price, e.g. “499 a month”' })}
-      {field('priceNote', 'Price note')}
-      <Stack direction="row" spacing={1}>
-        {field('badgeLabel', 'Badge')}
-        {field('accentColor', 'Colour', { placeholder: '#5B3DF5' })}
+      <FormText name="priceLabel" label="Price label" hint="Shown instead of the price, e.g. “499 a month”" />
+      <FormText name="priceNote" label="Price note" />
+      <Stack {...pair}>
+        <FormText name="badgeLabel" label="Badge" />
+        <FormText name="accentColor" label="Colour" placeholder="#5B3DF5" />
       </Stack>
-      <Stack direction="row" spacing={1}>
-        {field('ctaLabel', 'Button text')}
-        {field('sortOrder', 'Order', { slotProps: { htmlInput: { inputMode: 'numeric' } } })}
+      <Stack {...pair}>
+        <FormText name="ctaLabel" label="Button text" />
+        <FormText name="sortOrder" label="Order" slotProps={{ htmlInput: { inputMode: 'numeric' } }} />
       </Stack>
-      <FormControlLabel control={<Switch checked={draft.active} onChange={(e) => setDraft((d) => ({ ...d, active: e.target.checked }))} />} label="Shown to people" />
+      <FormSwitch name="active" label="Shown to people" />
     </FormDialog>
   );
 }
@@ -319,61 +272,28 @@ export function BenefitDialog({ benefit, plans, groups, onClose, onDone }: Reado
 }>) {
   const { org } = usePortal();
   const v = benefit?.values ?? {};
-  const [label, setLabel] = useState(str(v.label));
-  const [group, setGroup] = useState(str(v.group) || groups[0] || '');
-  const [sortOrder, setSortOrder] = useState(String(num(v.sortOrder) ?? 0));
-  const [active, setActive] = useState(benefit ? bool(v.active) : true);
-  const [cells, setCells] = useState<Record<string, string>>(() => {
-    const stored = benefit ? cellsOf(benefit) : {};
-    return Object.fromEntries(plans.map((p) => [str(p.values.key), stored[str(p.values.key)] ?? '']));
+  const stored = benefit ? cellsOf(benefit) : {};
+  const form = useSchemaForm(benefitSchema, {
+    defaultValues: {
+      label: str(v.label), group: str(v.group) || groups[0] || '', sortOrder: String(num(v.sortOrder) ?? 0), active: benefit ? bool(v.active) : true,
+      cells: plans.map((p) => ({ plan: str(p.values.key), text: stored[str(p.values.key)] ?? '' })),
+    },
+    onSubmit: async ({ cells, ...rest }) => {
+      const values = { ...rest, cells: JSON.stringify(Object.fromEntries(cells.filter((c) => c.text).map((c) => [c.plan, c.text]))) };
+      if (benefit) await updateRecord(org.slug, 'membership-benefits', benefit, values);
+      else await createRecord(org.slug, 'membership-benefits', values);
+      onDone();
+    },
   });
-  const [errors, setErrors] = useState<Record<string, string>>({});
 
   return (
-    <FormDialog
-      title={benefit ? 'Edit benefit' : 'New benefit'}
-      submitLabel={benefit ? 'Save' : 'Add benefit'}
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(benefitSchema, { label, group, sortOrder: sortOrder.trim() === '' ? 0 : Number(sortOrder), active, cells });
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        const kept = Object.fromEntries(Object.entries(checked.value.cells).filter(([, c]) => c !== ''));
-        const values = { ...checked.value, cells: JSON.stringify(kept) };
-        if (benefit) await updateRecord(org.slug, 'membership-benefits', benefit, values);
-        else await createRecord(org.slug, 'membership-benefits', values);
-        onDone();
-      }}
-    >
-      <TextField label="Benefit" value={label} onChange={text(setLabel)} error={Boolean(errors.label)} helperText={errors.label} size="small" fullWidth />
-      <TextField
-        label="Group"
-        value={group}
-        onChange={text(setGroup)}
-        error={Boolean(errors.group)}
-        helperText={errors.group ?? (groups.length ? `Existing: ${groups.join(', ')}` : undefined)}
-        size="small"
-        fullWidth
-      />
-      <TextField label="Order" value={sortOrder} onChange={text(setSortOrder)} error={Boolean(errors.sortOrder)} helperText={errors.sortOrder} size="small" fullWidth />
+    <FormDialog title={benefit ? 'Edit benefit' : 'New benefit'} submitLabel={benefit ? 'Save' : 'Add benefit'} form={form} onClose={onClose}>
+      <FormText name="label" label="Benefit" />
+      <FormText name="group" label="Group" hint={groups.length ? `Existing: ${groups.join(', ')}` : undefined} />
+      <FormText name="sortOrder" label="Order" slotProps={{ htmlInput: { inputMode: 'numeric' } }} />
       <Typography variant="subtitle2">What each plan gets</Typography>
-      {plans.map((p) => {
-        const key = str(p.values.key);
-        return (
-          <TextField
-            key={p.id}
-            label={str(p.values.name)}
-            value={cells[key]}
-            onChange={text((c) => setCells((old) => ({ ...old, [key]: c })))}
-            error={Boolean(errors[`cells.${key}`])}
-            helperText={errors[`cells.${key}`] ?? 'Empty: not included'}
-            size="small"
-            fullWidth
-          />
-        );
-      })}
-      <FormControlLabel control={<Switch checked={active} onChange={(e) => setActive(e.target.checked)} />} label="Shown in the table" />
+      {plans.map((p, index) => <FormText key={p.id} name={`cells.${index}.text`} label={str(p.values.name)} hint="Empty: not included" />)}
+      <FormSwitch name="active" label="Shown in the table" />
     </FormDialog>
   );
 }

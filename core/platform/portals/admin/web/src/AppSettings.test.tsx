@@ -65,10 +65,25 @@ describe('App settings', () => {
     expect(api.to(`PUT ${PATH}`)[0]?.body).toEqual({
       values: {
         name: 'App settings', dateFormat: 'dd/MM/yyyy', timeFormat: 'HH:mm', timeZone: 'Asia/Kolkata', currency: 'USD', weekStart: 'monday',
-        minSignupAge: 16, chatPortals: ['crm', 'hr'], appsPortals: ['crm', 'hr'],
+        minSignupAge: 16, chatPortals: ['crm', 'hr'], appsPortals: ['crm', 'hr'], targetMembers: null, targetActive: null,
       },
       version: 7,
     });
+  });
+
+  it('keeps the targets of the members dashboard', async () => {
+    const api = mockApi({ [`GET ${PATH}`]: { record: { ...stored, values: { ...stored.values, targetMembers: 50, targetActive: 80 } } }, [`PUT ${PATH}`]: { record: stored } });
+    page();
+    const active = await screen.findByLabelText('Active members, in percent');
+    expect(active).toHaveValue('80');
+    await userEvent.type(active, '0');
+    await userEvent.clear(screen.getByLabelText('Members to reach'));
+    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Enter a whole number from 1 to 100')).toBeInTheDocument();
+    await userEvent.type(active, '{Backspace}');
+    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    expect(api.to(`PUT ${PATH}`)[0]?.body).toMatchObject({ values: { targetMembers: null, targetActive: 80 } });
   });
 
   it('shows a failed load and a read-only view', async () => {

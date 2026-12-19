@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
 import { findAgentBinary, isSkillLinked, linkSkill, type AgentKind } from './agents.ts';
-import { changePassword, currentUserDoc, issueAppToken, refreshSso, requireUser, signIn, signOut, signUp, toPublic } from './auth.ts';
+import { accountRoutes } from './account/routes.ts';
+import { changePassword, currentSession, refreshSso, requireUser, signOut, signUp, toPublic } from './auth.ts';
 import { isPlatformAdmin } from './platform/tenants.ts';
 import { startChange } from './changeApp.ts';
 import { APPS_DIR, REPO_ROOT, SKILL_DIR } from './config.ts';
@@ -18,7 +19,7 @@ import { platformRoutes } from './platform/routes.ts';
 import { portalRoutes } from './portals/routes.ts';
 import { removePortalData } from './portals/service.ts';
 import { requestPasswordReset, resetPassword } from './passwordReset.ts';
-import { changeEmail, deletePhoto, getProfile, sendPhoto, signOutOtherSessions, updateProfile, uploadPhoto } from './profile.ts';
+import { deletePhoto, getProfile, sendPhoto, updateProfile, uploadPhoto } from './profile.ts';
 import { getProjectConfig, removeProjectConfig } from './projectConfig.ts';
 import { readSettings, settingsSchema, writeSettings } from './settings.ts';
 import { HttpError, parseInput, standardTitleSchema } from './validate.ts';
@@ -28,9 +29,10 @@ export type Context = { req: IncomingMessage; res: ServerResponse; url: URL; par
 type Handler = (context: Context) => Promise<unknown>;
 /**
  * Routes are private (signed-in users only) unless `public` is true. Private routes are for platform admins only
- * unless `member` is true: invited members may use their profile and the organization launcher, nothing else.
+ * unless `member` is true: invited members may use their profile and the organization launcher, nothing else. While an
+ * organization waits for the person's second step, only the routes with `setup` answer.
  */
-export type Route = { method: string; pattern: RegExp; handler: Handler; public?: boolean; member?: boolean };
+export type Route = { method: string; pattern: RegExp; handler: Handler; public?: boolean; member?: boolean; setup?: boolean };
 
 const agentSchema = z.enum(['claude', 'codex']);
 const ID = '([0-9a-f-]{36})';
@@ -48,28 +50,24 @@ function openFolder(target: string): void {
 }
 
 export const routes: Route[] = [
+  ...accountRoutes,
   { method: 'POST', pattern: /^\/api\/auth\/signup$/, public: true, handler: async ({ req, res, body }) => signUp(req, res, body) },
-  { method: 'POST', pattern: /^\/api\/auth\/signin$/, public: true, handler: async ({ req, res, body }) => signIn(req, res, body) },
-  { method: 'POST', pattern: /^\/api\/auth\/token$/, public: true, handler: async ({ req, body }) => issueAppToken(req, body) },
-  { method: 'POST', pattern: /^\/api\/auth\/token$/, public: true, handler: async ({ req, body }) => issueAppToken(req, body) },
   { method: 'POST', pattern: /^\/api\/auth\/forgot$/, public: true, handler: async ({ req, body }) => requestPasswordReset(req, body) },
   { method: 'POST', pattern: /^\/api\/auth\/reset$/, public: true, handler: async ({ req, body }) => resetPassword(req, body) },
   {
     method: 'GET', pattern: /^\/api\/auth\/me$/, public: true, handler: async ({ req, res }) => {
       const status = dbStatus();
-      const doc = status.connected ? await currentUserDoc(req) : null;
+      const open = status.connected ? await currentSession(req) : null;
+      if (!open) return { user: null, admin: false, db: status };
       // Keep the portals' sign-in fresh while the super-admin is open.
-      if (doc) refreshSso(res, doc);
-      return { user: doc ? toPublic(doc) : null, admin: doc ? isPlatformAdmin(doc.email) : false, db: status };
+      const setup = await refreshSso(res, open.user, open.session._id);
+      return { user: toPublic(open.user), admin: isPlatformAdmin(open.user.email), db: status, ...(setup ? { setup } : {}) };
     },
   },
-  { method: 'POST', pattern: /^\/api\/auth\/signout$/, member: true, handler: async ({ req, res }) => signOut(req, res) },
-  { member: true, method: 'GET', pattern: /^\/api\/profile$/, handler: async ({ req }) => getProfile(req) },
-  { member: true, method: 'PUT', pattern: /^\/api\/profile$/, handler: async ({ req, body }) => updateProfile(req, body) },
-  { member: true, method: 'PUT', pattern: /^\/api\/profile\/email$/, handler: async ({ req, body }) => changeEmail(req, body) },
-  { member: true, method: 'PUT', pattern: /^\/api\/profile\/password$/, handler: async ({ req, body }) => changePassword(req, body) },
-  { member: true, method: 'PUT', pattern: /^\/api\/profile\/password$/, handler: async ({ req, body }) => changePassword(req, body) },
-  { member: true, method: 'POST', pattern: /^\/api\/profile\/sessions\/revoke-others$/, handler: async ({ req }) => signOutOtherSessions(req) },
+  { method: 'POST', pattern: /^\/api\/auth\/signout$/, member: true, setup: true, handler: async ({ req, res }) => signOut(req, res) },
+  { member: true, setup: true, method: 'GET', pattern: /^\/api\/profile$/, handler: async ({ req }) => getProfile(req) },
+  { member: true, setup: true, method: 'PUT', pattern: /^\/api\/profile$/, handler: async ({ req, body }) => updateProfile(req, body) },
+  { member: true, setup: true, method: 'PUT', pattern: /^\/api\/profile\/password$/, handler: async ({ req, body }) => changePassword(req, body) },
   { member: true, method: 'POST', pattern: /^\/api\/profile\/photo$/, handler: async ({ req, body }) => uploadPhoto(req, body) },
   { member: true, method: 'DELETE', pattern: /^\/api\/profile\/photo$/, handler: async ({ req }) => deletePhoto(req) },
   {

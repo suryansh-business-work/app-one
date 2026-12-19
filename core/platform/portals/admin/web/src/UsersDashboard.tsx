@@ -1,15 +1,14 @@
-/** Members dashboard: how many people there are, by role, portal and department, and how many need attention. */
-import { Card, SectionHeader, sectionPath, Stat, useApi, usePortal } from '@dashapp/platform-ui';
+/** Members dashboard: how many people there are, by role, portal and department, who needs attention, and how that changes. */
+import { SectionHeader, sectionPath, Stat, useApi, usePortal } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import LinearProgress from '@mui/material/LinearProgress';
 import Stack from '@mui/material/Stack';
-import Typography from '@mui/material/Typography';
 import { useNavigate } from 'react-router-dom';
 import { membersPath, type Person } from './api.ts';
-import { Empty, Loading, Problem, useManager } from './common.tsx';
+import { Bars, type Bar } from './Bars.tsx';
+import { Loading, Problem, useManager } from './common.tsx';
+import { MemberTrends } from './MemberStats.tsx';
 
-type Bar = { label: string; count: number };
 export type Figures = {
   total: number; owners: number; admins: number; portals: Bar[]; departments: Bar[]; withoutPortals: number; suspended: number; invited: number; attention: number;
 };
@@ -33,28 +32,6 @@ export function figures(people: Person[], catalog: ReadonlyArray<{ id: string; n
     invited: having('invited'),
     attention: count((p) => Boolean(p.issues?.length)),
   };
-}
-
-function Bars({ title, bars, total }: Readonly<{ title: string; bars: Bar[]; total: number }>) {
-  return (
-    <Box sx={{ flex: 1, width: '100%' }}>
-      <Card title={title}>
-        {bars.length === 0 ? <Empty>No members yet.</Empty> : (
-          <Stack spacing={1}>
-            {bars.map((b) => (
-              <Box key={b.label}>
-                <Stack direction="row" sx={{ justifyContent: 'space-between' }}>
-                  <Typography variant="body2">{b.label}</Typography>
-                  <Typography variant="body2" color="text.secondary">{`${b.count} of ${total}`}</Typography>
-                </Stack>
-                <LinearProgress variant="determinate" value={(b.count / total) * 100} aria-label={`${title}: ${b.label}`} />
-              </Box>
-            ))}
-          </Stack>
-        )}
-      </Card>
-    </Box>
-  );
 }
 
 export function UsersDashboard({ title }: Readonly<{ title: string }>) {
@@ -90,6 +67,7 @@ export function UsersDashboard({ title }: Readonly<{ title: string }>) {
         {manager && <Bars title="Portal access" bars={f.portals} total={f.total} />}
         <Bars title="Departments" bars={f.departments} total={f.total} />
       </Stack>
+      {manager && <MemberTrends />}
     </Stack>
   );
 }

@@ -79,6 +79,7 @@ import Watch from '@mui/icons-material/WatchOutlined';
 import Wifi from '@mui/icons-material/WifiOutlined';
 import Work from '@mui/icons-material/WorkOutlineOutlined';
 import Yard from '@mui/icons-material/YardOutlined';
+import { useFormField } from '@dashapp/platform-ui';
 import Autocomplete from '@mui/material/Autocomplete';
 import Box from '@mui/material/Box';
 import Stack from '@mui/material/Stack';
@@ -110,13 +111,14 @@ export function IconOf({ name }: Readonly<{ name: string }>) {
 }
 
 /** Picks an icon by looking for its name, or takes the address of an image. */
-export function IconField({ label, value, onChange, error, help }: Readonly<{ label: string; value: string; onChange: (name: string) => void; error?: string; help: string }>) {
+export function IconField({ name, label, help }: Readonly<{ name: string; label: string; help: string }>) {
+  const { value, onChange, onBlur, inputRef, error } = useFormField<string>(name);
   return (
     <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }}>
       <Autocomplete
         freeSolo
         fullWidth
-        size="small"
+        onBlur={onBlur}
         options={NAMES}
         inputValue={value}
         onInputChange={(_, next) => onChange(next)}
@@ -127,7 +129,7 @@ export function IconField({ label, value, onChange, error, help }: Readonly<{ la
             {words(name)}
           </Box>
         )}
-        renderInput={(params) => <TextField {...params} label={label} error={Boolean(error)} helperText={error ?? help} />}
+        renderInput={(params) => <TextField {...params} name={name} inputRef={inputRef} label={label} error={Boolean(error)} helperText={error ?? help} />}
       />
       <Box sx={{ width: 24, pt: 1 }}><IconOf name={value} /></Box>
     </Stack>

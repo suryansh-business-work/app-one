@@ -1,12 +1,27 @@
 import { z } from 'zod';
 
 /** Shared by the server and the sign-in and sign-up forms. Depends only on Zod so the browser can import it. */
-const emailSchema = z.string().trim().toLowerCase().max(254, 'Use 254 characters or fewer').pipe(z.email('Enter a valid email address'));
+export const emailSchema = z.string().trim().toLowerCase().max(254, 'Use 254 characters or fewer').pipe(z.email('Enter a valid email address'));
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Optional date of birth as YYYY-MM-DD; an empty string clears it. */
+export const dobSchema = z
+  .string()
+  .trim()
+  .refine((value) => value === '' || ISO_DATE.test(value), 'Use the format YYYY-MM-DD')
+  .refine((value) => {
+    if (value === '') return true;
+    const date = new Date(`${value}T00:00:00Z`);
+    return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value) && value >= '1900-01-01' && date.getTime() <= Date.now();
+  }, 'Enter a real date between 1900 and today');
 
 export const signUpSchema = z.object({
   name: z.string().trim().min(1, 'Enter your name').max(80, 'Use 80 characters or fewer'),
   email: emailSchema,
   password: z.string().min(8, 'Use at least 8 characters').max(128, 'Use 128 characters or fewer'),
+  /** Asked only where there is a minimum age; the server decides (account/policy.ts). */
+  dob: dobSchema.optional(),
 });
 
 export const signInSchema = z.object({
@@ -29,19 +44,6 @@ export const passwordChangeSchema = z.object({
   currentPassword: z.string().min(1, 'Enter your current password').max(128),
   newPassword: z.string().min(8, 'Use at least 8 characters').max(128, 'Use 128 characters or fewer'),
 });
-
-const ISO_DATE =/^\d{4}-\d{2}-\d{2}$/;
-
-/** Optional date of birth as YYYY-MM-DD; an empty string clears it. */
-export const dobSchema = z
-  .string()
-  .trim()
-  .refine((value) => value === '' || ISO_DATE.test(value), 'Use the format YYYY-MM-DD')
-  .refine((value) => {
-    if (value === '') return true;
-    const date = new Date(`${value}T00:00:00Z`);
-    return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value) && value >= '1900-01-01' && date.getTime() <= Date.now();
-  }, 'Enter a real date between 1900 and today');
 
 export const profileSchema = z.object({
   name: z.string().trim().min(1, 'Enter your name').max(80, 'Use 80 characters or fewer'),

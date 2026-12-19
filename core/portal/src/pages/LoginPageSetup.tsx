@@ -22,6 +22,7 @@ export function LoginPageSetupPage({ back }: Readonly<{ back: string }>) {
         </MuiLink>
       )}
       icon={data && <OrgLogo name={data.org.name} logoUrl={data.org.logoUrl} size={52} />}
+      actions={<Button component={Link} to={`${back}/${slug}/login-page/portals`} variant="outlined">Look for each portal</Button>}
       badge={data && <Chip label={data.settings.enabled ? 'On' : 'Off'} color={data.settings.enabled ? 'success' : 'default'} variant="outlined" />}
       description={<>
         A sign-in page with your own image, words, logo and colour, on its own link.
