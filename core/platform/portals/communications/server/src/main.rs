@@ -6,10 +6,16 @@
 //! what it sends, so every message obeys the mail preferences and the sending rules on its way to `queued`. Notices
 //! the other portals publish become emails here too (`notices`).
 
+mod campaigns;
+#[cfg(test)]
+mod campaigns_tests;
 mod catalogue;
 mod compose;
 #[cfg(test)]
 mod compose_tests;
+mod design;
+#[cfg(test)]
+mod design_tests;
 mod desk;
 #[cfg(test)]
 mod desk_tests;
@@ -22,8 +28,12 @@ mod notices;
 mod notices_tests;
 mod outbox;
 mod preferences;
+mod roster;
 mod routes;
 mod rules;
+mod secrets;
+#[cfg(test)]
+mod secrets_tests;
 #[cfg(test)]
 mod tests;
 mod traffic;
@@ -42,6 +52,13 @@ use std::time::Duration;
 const CSP: &str = "default-src 'self'; img-src 'self' data: https:; media-src 'self' https:; style-src 'self' 'unsafe-inline'; \
 font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'";
 
+/// This portal's own events about its messages.
+const OWN_MESSAGES: [&str; 3] = [
+    "communications.messages.created",
+    "communications.messages.updated",
+    "communications.messages.deleted",
+];
+
 pub struct Communications;
 
 impl Extension for Communications {
@@ -54,13 +71,18 @@ impl Extension for Communications {
     }
 
     fn init<'a>(&'a self, records: &'a Records) -> BoxFuture<'a, Result<(), String>> {
-        Box::pin(envelope::ensure_indexes(records))
+        Box::pin(async move {
+            envelope::ensure_indexes(records).await?;
+            roster::ensure_indexes(records).await?;
+            secrets::ensure(records).await
+        })
     }
 
     fn bindings(&self) -> Vec<String> {
         notices::EVENTS
             .iter()
             .chain(&[catalogue::DELETED])
+            .chain(&OWN_MESSAGES)
             .map(|e| (*e).to_owned())
             .collect()
     }
@@ -77,6 +99,10 @@ impl Extension for Communications {
                 ("messages", WriteKind::Create | WriteKind::Update) => {
                     let was = draft.current.as_ref().map(|c| &c.values);
                     outbox::prepare(records, &draft.org, was, &mut draft.values).await
+                }
+                ("templates", WriteKind::Create | WriteKind::Update) => {
+                    let was = draft.current.as_ref().map(|c| &c.values);
+                    design::prepare(was, &mut draft.values)
                 }
                 ("fragments", WriteKind::Delete) => {
                     let id = draft.current.as_ref().map_or("", |c| c.id.as_str());
@@ -98,7 +124,8 @@ impl Extension for Communications {
     }
 
     /// What Integrations reports about a call becomes a line of the call's event log, a notice of another portal an
-    /// email, and a template the provider dropped leaves the list.
+    /// email, and a template the provider dropped leaves the list. The portal hears about its own messages too: the
+    /// text of a secret one is handed to Integrations then.
     fn on_event<'a>(
         &'a self,
         records: &'a Records,
@@ -107,6 +134,8 @@ impl Extension for Communications {
         Box::pin(async move {
             let done = if ev.kind.starts_with("integrations.deliveries.") {
                 call_event(records, ev).await
+            } else if OWN_MESSAGES.contains(&ev.kind.as_str()) && ev.source == "communications" {
+                secrets::heard(records, ev).await
             } else if ev.kind == catalogue::DELETED {
                 catalogue::forget(records, ev).await
             } else if notices::EVENTS.contains(&ev.kind.as_str()) {
@@ -114,7 +143,8 @@ impl Extension for Communications {
             } else {
                 Ok(())
             };
-            done.map_err(|e| e.message)
+            done.map_err(|e| e.message)?;
+            secrets::mark(records, ev).await.map_err(|e| e.message)
         })
     }
 
@@ -126,9 +156,22 @@ impl Extension for Communications {
         mcp::tools()
     }
 
-    /// Scheduled messages go at their moment, messages on hold as soon as their channel runs and has room.
+    /// Scheduled messages go at their moment, messages on hold as soon as their channel runs and has room. The texts
+    /// of secret messages that are no longer needed are erased. Running campaigns write their next batch.
     fn schedules(self: Arc<Self>) -> Vec<Schedule> {
-        vec![Schedule::every(
+        let campaigns = Schedule::every(
+            "communications.campaigns",
+            Duration::from_secs(60),
+            |records| async move {
+                for org in schedule::orgs(&records).await? {
+                    campaigns::round(&records, &org)
+                        .await
+                        .map_err(|e| e.message)?;
+                }
+                Ok(())
+            },
+        );
+        let held = Schedule::every(
             "communications.release-held",
             Duration::from_secs(60),
             |records| async move {
@@ -140,9 +183,13 @@ impl Extension for Communications {
                         .await
                         .map_err(|e| e.message)?;
                 }
-                Ok(())
+                secrets::sweep(&records).await.map_err(|e| e.message)?;
+                secrets::hide_old_when_due(&records)
+                    .await
+                    .map_err(|e| e.message)
             },
-        )]
+        );
+        vec![held, campaigns]
     }
 
     fn ai_prompts(&self) -> Vec<portal_engine::ai::PromptDef> {

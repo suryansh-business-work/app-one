@@ -4,13 +4,13 @@
 
 use crate::catalogue::{self, Button};
 use crate::rules::{self, text};
-use crate::{envelope, library, outbox, routes};
+use crate::{envelope, library, outbox, routes, secrets};
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::mail::escape;
 use portal_engine::records::{Actor, RecordView, Records};
 use portal_engine::values::FieldErrors;
 use regex::Regex;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::OnceLock;
@@ -19,7 +19,9 @@ use std::sync::OnceLock;
 pub const PEOPLE_MAX: usize = 200;
 const SCHEDULE_DAYS: i64 = 365;
 
-#[derive(Debug, Default, Deserialize, portal_engine::mcp::schemars::JsonSchema)]
+#[derive(
+    Debug, Default, Clone, Serialize, Deserialize, portal_engine::mcp::schemars::JsonSchema,
+)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 #[schemars(crate = "portal_engine::mcp::schemars")]
 pub struct Compose {
@@ -58,7 +60,9 @@ pub struct Compose {
     pub send_at: String,
 }
 
-#[derive(Debug, Default, Clone, Deserialize, portal_engine::mcp::schemars::JsonSchema)]
+#[derive(
+    Debug, Default, Clone, Serialize, Deserialize, portal_engine::mcp::schemars::JsonSchema,
+)]
 #[serde(default)]
 #[schemars(crate = "portal_engine::mcp::schemars")]
 pub struct FileRef {
@@ -83,28 +87,26 @@ struct People {
     twice: usize,
 }
 
+/// What tells one person of a channel from another: the bare address or the digits of the number. None when nothing
+/// can be sent there.
+pub fn person_key(channel: &str, one: &str) -> Option<String> {
+    if channel == "email" {
+        return rules::single_email(&rules::bare_address(one));
+    }
+    if one.chars().any(char::is_alphabetic) {
+        return None;
+    }
+    Some(rules::phone_digits(one)).filter(|digits| digits.len() >= 8)
+}
+
 fn people(channel: &str, raw: &str) -> People {
     let mut out = People::default();
     let mut seen = HashSet::new();
     for one in outbox::people(raw) {
-        let key = if channel == "email" {
-            rules::single_email(&rules::bare_address(&one)).unwrap_or_default()
-        } else if one.chars().any(char::is_alphabetic) {
-            String::new()
-        } else {
-            rules::phone_digits(&one)
-        };
-        let usable = if channel == "email" {
-            !key.is_empty()
-        } else {
-            key.len() >= 8
-        };
-        if !usable {
-            out.wrong.push(one);
-        } else if seen.insert(key) {
-            out.good.push(one);
-        } else {
-            out.twice += 1;
+        match person_key(channel, &one) {
+            None => out.wrong.push(one),
+            Some(key) if seen.insert(key.clone()) => out.good.push(one),
+            Some(_) => out.twice += 1,
         }
     }
     out
@@ -130,16 +132,30 @@ fn as_html(typed: &str) -> String {
         .join("\n")
 }
 
+/// What a list says about one person, by the name of its column.
+pub type Columns = BTreeMap<String, String>;
+
 /// The message without its recipient, and what a person sees of it.
 #[derive(Debug, Default)]
-struct Written {
-    values: Map<String, Value>,
-    preview: Value,
-    errors: FieldErrors,
-    warnings: Vec<String>,
+pub struct Written {
+    pub values: Map<String, Value>,
+    pub preview: Value,
+    pub errors: FieldErrors,
+    pub warnings: Vec<String>,
+    /// Written for one person of a list: the variables nobody gave a value.
+    pub open: Vec<String>,
 }
 
 impl Written {
+    /// Keeps the variables that are still written in a text for one person.
+    fn leftover(&mut self, text: &str) {
+        for name in rules::detect_variables(text) {
+            if name != "unsubscribe_url" && !self.open.contains(&name) {
+                self.open.push(name);
+            }
+        }
+    }
+
     fn wrong(&mut self, field: &str, why: impl Into<String>) {
         self.errors
             .entry(field.to_owned())
@@ -151,11 +167,32 @@ impl Written {
     }
 }
 
+/// The values of the message's variables. For one person of a list, a value may name a column (`{{city}}`), and a
+/// variable without a value takes the column of the same name.
+fn filled(
+    given: &BTreeMap<String, String>,
+    columns: Option<&Columns>,
+    as_text: fn(&str) -> String,
+) -> HashMap<String, String> {
+    let Some(columns) = columns else {
+        return given.clone().into_iter().collect();
+    };
+    let mut out: HashMap<String, String> = columns
+        .iter()
+        .map(|(k, v)| (k.clone(), as_text(v)))
+        .collect();
+    let own = out.clone();
+    for (k, v) in given.iter().filter(|(_, v)| !v.trim().is_empty()) {
+        out.insert(k.clone(), rules::apply_vars(v, &own));
+    }
+    out
+}
+
 /// Every variable with its value on one line, the way the providers want parameters; a missing one is an error.
 fn parameters(
     w: &mut Written,
     keys: &[String],
-    given: &BTreeMap<String, String>,
+    given: &HashMap<String, String>,
 ) -> HashMap<String, String> {
     let mut out = HashMap::new();
     let mut missing = Vec::new();
@@ -201,8 +238,16 @@ fn off(values: &Map<String, Value>) -> bool {
     values.get("active").and_then(Value::as_bool) == Some(false)
 }
 
-async fn email(records: &Records, org: &str, b: &Compose, w: &mut Written) -> ApiResult<()> {
-    let vars: HashMap<String, String> = b.vars.clone().into_iter().collect();
+async fn email(
+    records: &Records,
+    org: &str,
+    b: &Compose,
+    columns: Option<&Columns>,
+    w: &mut Written,
+) -> ApiResult<()> {
+    // What a list says is text: inside the HTML it cannot become markup, in the subject it stays as it is.
+    let vars = filled(&b.vars, columns, escape);
+    let plain = filled(&b.vars, columns, str::to_owned);
     let (template, wrap) = if let Some(t) = own_template(records, org, b).await? {
         if off(&t.values) {
             w.wrong("template", "This template is switched off");
@@ -225,15 +270,21 @@ async fn email(records: &Records, org: &str, b: &Compose, w: &mut Written) -> Ap
         (typed, b.fragment.trim().to_owned())
     };
     let fragment = routes::fragment(records, org, Some(&wrap)).await?;
-    let r = routes::rendered(&template, fragment, &vars);
+    let mut r = routes::rendered(&template, fragment, &vars);
+    if columns.is_some() {
+        r.subject = rules::apply_vars(&text(&template, "subject"), &plain);
+        w.leftover(&r.subject);
+        w.leftover(&r.html);
+    }
     if let Some(why) = r.errors.first().cloned().or_else(|| routes::too_long(&r)) {
         w.wrong("body", why);
     }
     w.warnings.extend(r.warnings.iter().cloned());
     w.set("subject", r.subject.clone());
     w.set("body", r.html.clone());
-    if !vars.is_empty() {
-        w.set("variables", json!(b.vars).to_string());
+    if !plain.is_empty() {
+        let sorted: BTreeMap<_, _> = plain.iter().collect();
+        w.set("variables", json!(sorted).to_string());
     }
     w.preview = json!({ "subject": r.subject, "html": r.html });
     for (key, v) in [
@@ -263,8 +314,12 @@ fn bubble(
     })
 }
 
-fn typed_text(b: &Compose, w: &mut Written) {
-    let body = b.body.trim();
+fn typed_text(b: &Compose, columns: Option<&Columns>, w: &mut Written) {
+    let mut body = b.body.trim().to_owned();
+    if columns.is_some() {
+        body = rules::apply_vars(&body, &filled(&b.vars, columns, str::to_owned));
+        w.leftover(&body);
+    }
     let media = b.media_url.trim();
     if body.is_empty() {
         w.wrong("body", "Write a message");
@@ -275,13 +330,19 @@ fn typed_text(b: &Compose, w: &mut Written) {
                 .to_owned(),
         );
     }
-    w.set("body", body);
+    w.set("body", body.as_str());
     w.set("mediaUrl", media);
-    w.preview = bubble(&Map::new(), body, "", &[], media);
+    w.preview = bubble(&Map::new(), &body, "", &[], media);
 }
 
 /// An SMS or WhatsApp message.
-async fn short(records: &Records, org: &str, b: &Compose, w: &mut Written) -> ApiResult<()> {
+async fn short(
+    records: &Records,
+    org: &str,
+    b: &Compose,
+    columns: Option<&Columns>,
+    w: &mut Written,
+) -> ApiResult<()> {
     let whatsapp = b.channel == "whatsapp";
     let listed = whatsapp && !b.approved.trim().is_empty();
     let t = if listed {
@@ -291,7 +352,7 @@ async fn short(records: &Records, org: &str, b: &Compose, w: &mut Written) -> Ap
     } else if let Some(t) = own_template(records, org, b).await? {
         t.values
     } else {
-        typed_text(b, w);
+        typed_text(b, columns, w);
         return Ok(());
     };
     let approved = text(&t, "status") == "approved";
@@ -321,8 +382,15 @@ async fn short(records: &Records, org: &str, b: &Compose, w: &mut Written) -> Ap
         }
     }
     let keys = catalogue::variables(&t);
-    let vars = parameters(w, &keys, &b.vars);
+    let vars = parameters(w, &keys, &filled(&b.vars, columns, str::to_owned));
     let body = rules::apply_vars(&text(&t, "body"), &vars);
+    if columns.is_some() {
+        for k in &keys {
+            // Without a value the name of the variable is what is missing.
+            let v = vars.get(k).filter(|v| !v.is_empty());
+            w.leftover(v.map_or(&format!("{{{{{k}}}}}"), |v| v));
+        }
+    }
     w.set("body", body.clone());
     let header = text(&t, "header");
     let mut media = b.media_url.trim().to_owned();
@@ -343,7 +411,13 @@ async fn short(records: &Records, org: &str, b: &Compose, w: &mut Written) -> Ap
     Ok(())
 }
 
-async fn write(records: &Records, org: &str, b: &Compose) -> ApiResult<Written> {
+/// Writes the message, for one person of a list when `columns` is given.
+pub async fn write(
+    records: &Records,
+    org: &str,
+    b: &Compose,
+    columns: Option<&Columns>,
+) -> ApiResult<Written> {
     if !outbox::CHANNELS.contains(&b.channel.as_str()) {
         return Err(routes::invalid(&[(
             "channel",
@@ -363,9 +437,9 @@ async fn write(records: &Records, org: &str, b: &Compose) -> ApiResult<Written> 
     }
     w.set("category", category);
     if b.channel == "email" {
-        email(records, org, b, &mut w).await?;
+        email(records, org, b, columns, &mut w).await?;
     } else {
-        short(records, org, b, &mut w).await?;
+        short(records, org, b, columns, &mut w).await?;
     }
     for (field, why) in envelope::check(&mut w.values) {
         w.wrong(&field, why);
@@ -383,7 +457,7 @@ async fn write(records: &Records, org: &str, b: &Compose) -> ApiResult<Written> 
 }
 
 /// The moment to send at (None for now), or what is wrong with it.
-fn moment(raw: &str, now: i64) -> Result<Option<String>, String> {
+pub fn moment(raw: &str, now: i64) -> Result<Option<String>, String> {
     if raw.trim().is_empty() {
         return Ok(None);
     }
@@ -404,7 +478,7 @@ struct Ready {
 }
 
 async fn ready(records: &Records, org: &str, b: &Compose) -> ApiResult<Ready> {
-    let mut w = write(records, org, b).await?;
+    let mut w = write(records, org, b, None).await?;
     let to = people(&b.channel, &b.to);
     if !to.wrong.is_empty() {
         let some: Vec<&str> = to.wrong.iter().take(5).map(String::as_str).collect();
@@ -434,13 +508,54 @@ async fn ready(records: &Records, org: &str, b: &Compose) -> ApiResult<Ready> {
     })
 }
 
+/// What the sending rules make of `reach` messages.
+pub struct Outlook {
+    /// How many fit in the daily limit now (None: no limit).
+    pub room: Option<i64>,
+    pub cost: Option<f64>,
+    /// Over how many days the daily limit spreads them.
+    pub days: i64,
+}
+
+pub async fn outlook(
+    records: &Records,
+    org: &str,
+    channel: &str,
+    category: &str,
+    reach: i64,
+    warnings: &mut Vec<String>,
+) -> ApiResult<Outlook> {
+    let set = outbox::rules_of(records, org, channel).await?;
+    let name = outbox::channel_name(channel);
+    if set.paused {
+        warnings.push(format!(
+            "{name} sending is paused, so it waits until it is switched on again."
+        ));
+    }
+    let (mut room, mut days) = (None, 1);
+    if set.daily_cap > 0 {
+        let used = outbox::sent_today(records, org, channel).await?;
+        let left = (set.daily_cap - i64::try_from(used).unwrap_or(i64::MAX)).max(0);
+        if left < reach {
+            warnings.push(format!(
+                "Only {left} more {name} messages fit in the daily limit now; the rest waits for room."
+            ));
+            days += (reach - left + set.daily_cap - 1) / set.daily_cap;
+        }
+        room = Some(left);
+    }
+    #[allow(clippy::cast_precision_loss)]
+    let cost = set
+        .rate(category)
+        .map(|rate| (rate * reach as f64 * 100.0).round() / 100.0);
+    Ok(Outlook { room, cost, days })
+}
+
 /// What would happen: nothing is saved or sent.
 pub async fn check(records: &Records, org: &str, b: &Compose) -> ApiResult<Value> {
     let r = ready(records, org, b).await?;
     let mut warnings = r.written.warnings;
     let category = text(&r.written.values, "category");
-    let set = outbox::rules_of(records, org, &b.channel).await?;
-    let name = outbox::channel_name(&b.channel);
     let changes = routes::changes(records, org).await?;
     let opted_out: Vec<&String> =
         r.to.good
@@ -448,26 +563,8 @@ pub async fn check(records: &Records, org: &str, b: &Compose) -> ApiResult<Value
             .filter(|p| rules::blocked(&changes, &b.channel, p, &category))
             .collect();
     let reach = i64::try_from(r.to.good.len() - opted_out.len()).unwrap_or(i64::MAX);
-    if set.paused {
-        warnings.push(format!(
-            "{name} sending is paused, so it waits until it is switched on again."
-        ));
-    }
-    let mut room = None;
-    if set.daily_cap > 0 {
-        let used = outbox::sent_today(records, org, &b.channel).await?;
-        let left = (set.daily_cap - i64::try_from(used).unwrap_or(i64::MAX)).max(0);
-        if left < reach {
-            warnings.push(format!(
-                "Only {left} more {name} messages fit in the daily limit now; the rest waits for room."
-            ));
-        }
-        room = Some(left);
-    }
-    #[allow(clippy::cast_precision_loss)]
-    let cost = set
-        .rate(&category)
-        .map(|rate| (rate * reach as f64 * 100.0).round() / 100.0);
+    let Outlook { room, cost, .. } =
+        outlook(records, org, &b.channel, &category, reach, &mut warnings).await?;
     Ok(json!({
         "ready": r.written.errors.is_empty(), "errors": r.written.errors, "warnings": warnings,
         "people": r.to.good.len(), "reach": reach, "duplicates": r.to.twice, "wrong": r.to.wrong,
@@ -495,7 +592,8 @@ pub async fn send(records: &Records, org: &str, b: &Compose, actor: &Actor) -> A
         values.insert("status".into(), json!(status));
         values.insert("sendAt".into(), json!(r.send_at));
         let made = outbox::create(records, org, values, actor).await?;
-        *counts.entry(text(&made.values, "status")).or_default() += 1;
+        let status = secrets::told(&text(&made.values, "status")).to_owned();
+        *counts.entry(status).or_default() += 1;
         ids.push(made.id);
     }
     Ok(json!({ "ids": ids, "counts": counts, "sendAt": r.send_at }))

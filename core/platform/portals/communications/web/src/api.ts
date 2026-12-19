@@ -1,4 +1,5 @@
 /** The Communications portal's own API (`/api/o/:org/...`, server/src/routes.rs) and the shapes it answers with. */
+import type { Design } from './design.ts';
 import { moduleApi, orgApi, recordApi, request, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
 import type { Health } from './deskApi.ts';
 
@@ -29,7 +30,7 @@ export type TemplateUsage = {
 };
 
 export type Rendered = { html: string; subject: string; errors: string[]; warnings: string[]; variables: string[]; wrapped: boolean };
-export type RenderInput = { body: string; subject: string; fragment: string | null; footerNote: string; vars: Record<string, string> };
+export type RenderInput = { design?: Design; body: string; subject: string; fragment: string | null; footerNote: string; vars: Record<string, string> };
 
 export type CategoryRow = { category: string; opted_out_now: number; opt_outs: number; opt_ins: number };
 export type PreferenceSummary = {
@@ -123,7 +124,7 @@ export const listPath = (org: string, module: string, filters: Record<string, st
 };
 export type { RecordPage };
 
-export const render = (org: string, body: RenderInput) => request<Rendered>(`${orgApi(org)}/email/render`, { method: 'POST', body });
+export const render = (org: string, body: RenderInput) => request<Rendered & { body?: string }>(`${orgApi(org)}/email/render`, { method: 'POST', body });
 export const sendTest = (org: string, id: string, body: { to: string; vars: Record<string, string> }) =>
   request<{ ok: boolean; message: string; record: PortalRecord; warnings: string[] }>(`${orgApi(org)}/email/templates/${enc(id)}/test`, { method: 'POST', body });
 export const recordChange = (org: string, body: PreferenceInput) => request<PortalRecord>(`${orgApi(org)}/preferences`, { method: 'POST', body });

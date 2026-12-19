@@ -7,6 +7,9 @@ const enc = encodeURIComponent;
 
 // ---- Logs ----
 
+/** Is a message with this status handed to Integrations? One that carries a code is `sending` instead of `queued`. */
+export const onItsWay = (status: unknown) => status === 'queued' || status === 'sending';
+
 export type LogPage = { items: PortalRecord[]; total: number; page: number; pageSize: number; counts: Record<string, number> };
 /** What a log page always asks for: filter fields, exact texts and the window it was logged in. */
 export type LogScope = { filters: Record<string, string>; exact: Record<string, string>; from: string; to: string };
@@ -37,7 +40,11 @@ export const cancelMessages = (org: string, ids: string[]) => request<CancelAnsw
 
 export type Step = { state: string; label: string; at: string | null; detail: string };
 export type Advice = { code: string; title: string; advice: string };
-export type Delivery = { timeline: Step[]; failure: Advice | null; retryBlock: string | null; message: PortalRecord };
+/**
+ * `hidden`: what stands in place of the text of a message that carries a code or a private link. `tookMs`: how long it
+ * took from the queue to the provider.
+ */
+export type Delivery = { timeline: Step[]; failure: Advice | null; retryBlock: string | null; hidden?: string | null; tookMs?: number | null; message: PortalRecord };
 export const deliveryPath = (org: string, id: string) => `${orgApi(org)}/messages/${enc(id)}/delivery`;
 
 // ---- Writing a message ----

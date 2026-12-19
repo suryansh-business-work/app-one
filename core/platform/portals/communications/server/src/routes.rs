@@ -3,7 +3,7 @@
 //! dashboard and the Slack summary. Every route needs access to the organization in this portal.
 
 use crate::rules::{self, CallRow, Change, Fragment, LogRow, OtpRow, Turn};
-use crate::{desk, outbox, preferences, traffic};
+use crate::{design, desk, outbox, preferences, secrets, traffic};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
@@ -165,6 +165,8 @@ pub fn vars_of(value: &Value) -> ApiResult<HashMap<String, String>> {
 pub struct RenderBody {
     /// The template's HTML with {{variables}}.
     body: String,
+    /// The blocks it is made of, instead of HTML.
+    design: Option<design::Design>,
     subject: String,
     /// The fragment's id, for its header and footer.
     fragment: Option<String>,
@@ -187,11 +189,20 @@ async fn render(
 pub async fn render_of(records: &Records, org: &str, b: &RenderBody) -> ApiResult<Value> {
     let vars = vars_of(&b.vars)?;
     let frag = fragment(records, org, b.fragment.as_deref()).await?;
+    // The HTML of the blocks is answered too, for whoever goes on by hand.
+    let body = match &b.design {
+        Some(d) => design::html(d).map_err(refuse)?,
+        None => b.body.clone(),
+    };
     let mut template = Map::new();
-    template.insert("body".into(), json!(b.body));
+    template.insert("body".into(), json!(body));
     template.insert("subject".into(), json!(b.subject));
     template.insert("footerNote".into(), json!(b.footer_note));
-    Ok(json!(rendered(&template, frag, &vars)))
+    let mut out = json!(rendered(&template, frag, &vars));
+    if b.design.is_some() {
+        out["body"] = json!(body);
+    }
+    Ok(out)
 }
 
 #[derive(Deserialize)]
@@ -334,7 +345,7 @@ pub async fn test_email(
     r.subject = format!("[Test] {}", r.subject);
     let values = message(&to, &t.values, &r, &vars, "queued", "", "test");
     let made = outbox::create(records, org, values, actor).await?;
-    let said = if rules::text(&made.values, "status") == "queued" {
+    let said = if secrets::on_its_way(&rules::text(&made.values, "status")) {
         format!("Test queued to {to}.")
     } else {
         format!(

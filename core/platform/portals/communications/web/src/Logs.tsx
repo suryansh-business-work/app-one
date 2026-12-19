@@ -1,5 +1,5 @@
 /** The log pages: emails, WhatsApp messages, Slack messages, sign-in codes, calls and what happened during calls. */
-import { SectionHeader, sectionPath, useApi, usePortal, type Module } from '@dashapp/platform-ui';
+import { SectionHeader, sectionPath, useApi, useDebounced, usePortal, type Module } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
@@ -31,7 +31,7 @@ export function EmailLogs({ title }: Page) {
     <LogPage title={title} description="Every email the organization sent or tried to send: what was skipped and why, what failed and the provider's reason.">
       <LogTable
         module={useModule('messages')} tableId="communications.email-logs" label="Emails" pinned={{ channel: 'email' }}
-        tabs={['scheduled', 'queued', 'held', 'sent', 'delivered', 'read', 'skipped', 'failed', 'cancelled']} filters={['category', 'origin']}
+        tabs={['scheduled', 'queued', 'sending', 'held', 'sent', 'delivered', 'read', 'skipped', 'failed', 'cancelled']} filters={['category', 'origin']}
         columns={['recipient', 'subject', 'template', 'status', 'category', 'sentAt']} retry
         detail={(r, refresh) => <MessageDetail key={r.id} record={r} onChanged={refresh} />} empty="No emails yet."
       />
@@ -44,7 +44,7 @@ export function WhatsappLogs({ title }: Page) {
     <LogPage title={title} description="Every WhatsApp message: the template, whether it was delivered and read, what it cost, and why one failed.">
       <LogTable
         module={useModule('messages')} tableId="communications.whatsapp-logs" label="WhatsApp messages" pinned={{ channel: 'whatsapp' }}
-        tabs={['scheduled', 'queued', 'held', 'sent', 'delivered', 'read', 'skipped', 'failed', 'cancelled']} filters={['category', 'origin']}
+        tabs={['scheduled', 'queued', 'sending', 'held', 'sent', 'delivered', 'read', 'skipped', 'failed', 'cancelled']} filters={['category', 'origin']}
         columns={['recipient', 'template', 'status', 'category', 'cost', 'sentAt', 'readAt']} retry
         detail={(r, refresh) => <MessageDetail key={r.id} record={r} onChanged={refresh} />} empty="No WhatsApp messages yet."
       />
@@ -87,19 +87,31 @@ export function OtpLogs({ title }: Page) {
 export function Calls({ title }: Page) {
   const { org } = usePortal();
   const [carrier, setCarrier] = useState('');
+  const [numbers, setNumbers] = useState({ phone: '', fromNumber: '' });
+  // Numbers are kept without spaces, and matched whole.
+  const { phone, fromNumber } = useDebounced(numbers, 400);
+  const number = (key: keyof typeof numbers, label: string) => (
+    <TextField size="small" type="tel" label={label} placeholder="+919876543210" value={numbers[key]} onChange={(e) => setNumbers({ ...numbers, [key]: e.target.value.replace(/[\s()-]/g, '') })} sx={{ width: 170 }} />
+  );
   const stats = useApi<CallStats>(callStatsPath(org.slug, 366));
   const carriers = (stats.data?.providers ?? []).map((p) => p.provider).filter(Boolean);
   return (
     <LogPage title={title} description="Every call, in and out: who, through which carrier, how long, what it cost, with the recording and transcript.">
       <LogTable
-        module={useModule('calls')} tableId="communications.calls" label="Calls" exact={{ provider: carrier }}
+        module={useModule('calls')} tableId="communications.calls" label="Calls" exact={{ provider: carrier, phone, fromNumber }}
         tabs={['ringing', 'in-progress', 'completed', 'busy', 'no-answer', 'failed', 'cancelled']} filters={['direction', 'mode']}
         columns={['contact', 'phone', 'direction', 'fromNumber', 'provider', 'status', 'startedAt', 'durationSeconds']}
-        extraFilters={carriers.length > 0 && (
-          <TextField select size="small" label="Carrier" value={carrier} onChange={(e) => setCarrier(e.target.value)} sx={{ minWidth: 150 }}>
-            <MenuItem value="">Any</MenuItem>
-            {carriers.map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
-          </TextField>
+        extraFilters={(
+          <>
+            {carriers.length > 0 && (
+              <TextField select size="small" label="Carrier" value={carrier} onChange={(e) => setCarrier(e.target.value)} sx={{ minWidth: 150 }}>
+                <MenuItem value="">Any</MenuItem>
+                {carriers.map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
+              </TextField>
+            )}
+            {number('phone', 'Their number')}
+            {number('fromNumber', 'Calling from')}
+          </>
         )}
         detail={(r) => <CallDetail key={r.id} record={r} />} empty="No calls yet."
       />

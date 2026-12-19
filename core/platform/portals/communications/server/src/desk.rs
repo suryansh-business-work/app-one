@@ -2,8 +2,8 @@
 //! templates. Every one needs access to the organization in this portal; deleting logs and changing the sending rules
 //! or which notices go out needs an owner or admin.
 
-use crate::routes::{Params, TestBody, today, vars_of, viewer};
-use crate::{catalogue, compose, library, logs, notices, outbox, traffic};
+use crate::routes::{Params, TestBody, int, today, vars_of, viewer};
+use crate::{campaigns, catalogue, compose, library, logs, notices, outbox, traffic};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post, put};
@@ -23,6 +23,17 @@ pub fn router() -> Router<AppState> {
         .route("/o/{org}/messages/retry", post(retry))
         .route("/o/{org}/messages/cancel", post(cancel))
         .route("/o/{org}/messages/{id}/delivery", get(delivery))
+        .route(
+            "/o/{org}/campaigns",
+            get(campaign_list).post(campaign_create),
+        )
+        .route(
+            "/o/{org}/campaigns/{id}",
+            get(campaign).put(campaign_save).delete(campaign_delete),
+        )
+        .route("/o/{org}/campaigns/{id}/check", get(campaign_check))
+        .route("/o/{org}/campaigns/{id}/test", post(campaign_test))
+        .route("/o/{org}/campaigns/{id}/do/{action}", post(campaign_do))
         .route("/o/{org}/compose", get(compose_options))
         .route("/o/{org}/compose/check", post(compose_check))
         .route("/o/{org}/compose/send", post(compose_send))
@@ -147,6 +158,106 @@ async fn compose_send(
     let actor = person(&state, &headers, &org).await?;
     let done = compose::send(&state.records, &org, &b, &actor).await?;
     Ok((StatusCode::CREATED, Json(done)))
+}
+
+async fn campaign_list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+) -> Answer {
+    viewer(&state, &headers, &org).await?;
+    Ok(Json(campaigns::list(&state.records, &org).await?))
+}
+
+async fn campaign(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+) -> Answer {
+    viewer(&state, &headers, &org).await?;
+    Ok(Json(campaigns::detail(&state.records, &org, &id).await?))
+}
+
+async fn campaign_create(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Json(b): Json<campaigns::Draft>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let actor = person(&state, &headers, &org).await?;
+    let made = campaigns::save(&state.records, &org, None, &b, &actor).await?;
+    Ok((StatusCode::CREATED, Json(made)))
+}
+
+#[derive(Deserialize)]
+struct CampaignBody {
+    version: i64,
+    campaign: campaigns::Draft,
+}
+
+async fn campaign_save(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+    Json(b): Json<CampaignBody>,
+) -> Answer {
+    let actor = person(&state, &headers, &org).await?;
+    let at = Some((id.as_str(), Some(b.version)));
+    Ok(Json(
+        campaigns::save(&state.records, &org, at, &b.campaign, &actor).await?,
+    ))
+}
+
+async fn campaign_delete(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+    Query(q): Params,
+) -> Answer {
+    let actor = person(&state, &headers, &org).await?;
+    let version = int(&q, "version");
+    Ok(Json(
+        campaigns::delete(&state.records, &org, &id, version, &actor).await?,
+    ))
+}
+
+async fn campaign_check(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+) -> Answer {
+    viewer(&state, &headers, &org).await?;
+    Ok(Json(campaigns::check(&state.records, &org, &id).await?))
+}
+
+#[derive(Deserialize)]
+struct CampaignTest {
+    to: String,
+}
+
+async fn campaign_test(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+    Json(b): Json<CampaignTest>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let actor = person(&state, &headers, &org).await?;
+    let done = campaigns::test(&state.records, &org, &id, &b.to, &actor).await?;
+    Ok((StatusCode::CREATED, Json(done)))
+}
+
+/// start, pause, resume, cancel, retry or copy.
+async fn campaign_do(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id, action)): Path<(String, String, String)>,
+) -> Answer {
+    let (user, access) = state.org(&headers, &org).await?;
+    let boss = !limited(&user, &access);
+    let actor = Actor::person(&user.email);
+    Ok(Json(
+        campaigns::act(&state.records, &org, &id, &action, boss, &actor).await?,
+    ))
 }
 
 async fn provider_templates(

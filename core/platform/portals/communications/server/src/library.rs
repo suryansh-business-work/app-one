@@ -285,7 +285,14 @@ const HEADER: &str = "<!doctype html>\n<html>\n<body style=\"margin:0;background
 const FOOTER: &str = "<hr style=\"border:0;border-top:1px solid #e5e7eb;margin:24px 0\">\n<p style=\"font-size:12px;color:#6b7280\">{{footer_note}}</p>\n<p style=\"font-size:12px;color:#6b7280\">{{company}}</p>\n</div>\n</body>\n</html>";
 
 /// The texts a reset puts back.
-const TEMPLATE_KEYS: [&str; 5] = ["category", "description", "subject", "body", "variables"];
+const TEMPLATE_KEYS: [&str; 6] = [
+    "category",
+    "description",
+    "subject",
+    "body",
+    "variables",
+    "design",
+];
 const FRAGMENT_KEYS: [&str; 2] = ["header", "footer"];
 
 fn object(v: Value) -> Map<String, Value> {

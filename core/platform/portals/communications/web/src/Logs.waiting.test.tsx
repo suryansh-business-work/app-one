@@ -5,8 +5,8 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Delivery } from './deskApi.ts';
 import { API, definition, member } from './fixtures.ts';
-import { EmailLogs } from './Logs.tsx';
-import { cancelLine } from './LogTable.tsx';
+import { EmailLogs, WhatsappLogs } from './Logs.tsx';
+import { cancelLine, HIDDEN } from './LogTable.tsx';
 import { MessageDetail } from './MessageDetail.tsx';
 
 const MESSAGES = `GET ${API}/logs/messages`;
@@ -21,6 +21,34 @@ const base = { [MESSAGES]: list, [`GET ${API}/messages/w1/delivery`]: story(wait
 const show = (ui: React.ReactElement) => renderPage(ui, { definition, session: member });
 
 beforeEach(() => localStorage.clear());
+
+describe('Messages that carry a code', () => {
+  const code = mail('c1', { status: 'sending', subject: 'Sign-in code', template: 'otp', secret: true, secretRef: 'k3y', nextTryAt: '2026-12-19T10:00:00Z' });
+  const told = { ...story(code, 'queued', 'Handed to Integrations'), hidden: HIDDEN };
+
+  it('says that the text is hidden, in the list and the detail', async () => {
+    mockApi({ [MESSAGES]: { ...list, items: [code, waiting], total: 2, counts: { sending: 1, scheduled: 1 } }, [`GET ${API}/messages/c1/delivery`]: told });
+    show(<EmailLogs title="Email logs" />);
+    const row = (await screen.findByText('Sign-in code')).closest('tr') as HTMLElement;
+    expect(within(row).getByText(HIDDEN)).toBeInTheDocument();
+    expect(within(row).getByText('Trying again')).toBeInTheDocument();
+    expect(screen.getAllByText(HIDDEN)).toHaveLength(1);
+    expect(screen.getByRole('tab', { name: 'Being sent (1)' })).toBeInTheDocument();
+    await userEvent.click(within(row).getByText('Sign-in code'));
+    const panel = within(await screen.findByRole('dialog'));
+    expect(await panel.findByText(/Nobody can read its text here/)).toBeInTheDocument();
+    expect(panel.getByRole('button', { name: 'Cancel message' })).toBeInTheDocument();
+    expect(panel.queryByRole('button', { name: 'Queue again' })).not.toBeInTheDocument();
+    expect(panel.queryByText('k3y')).not.toBeInTheDocument();
+  });
+
+  it('says it under the template of a WhatsApp message', async () => {
+    mockApi({ [MESSAGES]: { ...list, items: [code, mail('c2', { channel: 'whatsapp', status: 'sent' })], total: 2 } });
+    show(<WhatsappLogs title="WhatsApp logs" />);
+    const row = (await screen.findByText('otp')).closest('tr') as HTMLElement;
+    expect(within(row).getByText(HIDDEN)).toBeInTheDocument();
+  });
+});
 
 describe('Messages that did not go out yet', () => {
   it('shows what is scheduled, tried again and cancelled', async () => {

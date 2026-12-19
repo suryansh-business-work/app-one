@@ -2,7 +2,7 @@
 //! of every status, deleting old rows, sending failed messages again, and one message's story from queued to read
 //! with what to do about a failure.
 
-use crate::{outbox, rules};
+use crate::{outbox, rules, secrets};
 use mongodb::bson::{Bson, Document, doc};
 use portal_engine::def::{Dir, FieldType, Module};
 use portal_engine::error::{ApiError, ApiResult};
@@ -22,9 +22,10 @@ const LOGS: [(&str, &str); 5] = [
     ("call-events", "level"),
 ];
 /// Rows still on their way are never deleted.
-const MOVING: [&str; 6] = [
+const MOVING: [&str; 7] = [
     "scheduled",
     "queued",
+    secrets::SENDING,
     "held",
     "initiated",
     "ringing",
@@ -252,6 +253,9 @@ pub fn retry_block(values: &Map<String, Value>) -> Option<&'static str> {
     if rules::text(values, "category") == "authentication" {
         return Some("A sign-in code is not sent again: ask for a new one.");
     }
+    if let Some(why) = secrets::resend_block(values) {
+        return Some(why);
+    }
     let template_only =
         rules::text(values, "channel") != "email" && !rules::text(values, "template").is_empty();
     if rules::text(values, "body").is_empty() && !template_only {
@@ -293,7 +297,7 @@ pub async fn retry(
                 "This message no longer exists.".to_owned(),
             ),
         };
-        queued += usize::from(status == "queued");
+        queued += usize::from(secrets::on_its_way(&status));
         held += usize::from(status == "held");
         items.push(json!({ "id": id, "status": status, "reason": reason }));
     }
@@ -368,7 +372,7 @@ pub fn timeline(values: &Map<String, Value>, created_at: &str) -> Vec<Step> {
     }
     match status.as_str() {
         "scheduled" => out.push(step("scheduled", "Waits for its time", at("sendAt"), "")),
-        "queued" if at("nextTryAt").is_some() => {
+        "queued" | secrets::SENDING if at("nextTryAt").is_some() => {
             out.push(step("retrying", "Trying again", at("nextTryAt"), &error));
         }
         "held" => out.push(step("held", "On hold", None, &error)),
@@ -529,7 +533,13 @@ pub fn explain(error: &str) -> Option<Advice> {
     )
 }
 
-/// One message with its steps, what its failure means, and whether it can be sent again.
+/// How long the message took from the queue to the provider, in milliseconds.
+fn took(values: &Map<String, Value>) -> Option<i64> {
+    let at = |key: &str| rules::millis(&rules::text(values, key));
+    Some(at("sentAt")? - at("queuedAt")?).filter(|ms| *ms >= 0)
+}
+
+/// One message with its steps, how long it took, what its failure means, and whether it can be sent again.
 pub async fn delivery(records: &Records, org: &str, id: &str) -> ApiResult<Value> {
     let m = records
         .get(org, "messages", id)
@@ -544,6 +554,8 @@ pub async fn delivery(records: &Records, org: &str, id: &str) -> ApiResult<Value
         "timeline": timeline(&m.values, &m.created_at),
         "failure": if stopped { explain(&rules::text(&m.values, "error")) } else { None },
         "retryBlock": retry_block(&m.values),
+        "hidden": secrets::note(&m.values),
+        "tookMs": took(&m.values),
         "message": m,
     }))
 }
@@ -598,6 +610,22 @@ mod tests {
         );
         assert_eq!(
             block(json!({ "status": "skipped", "channel": "sms", "body": "Hi" })),
+            None
+        );
+    }
+
+    #[test]
+    fn measures_the_way_to_the_provider() {
+        let took = |x| took(&v(x));
+        let at = "2026-12-10T10:00:00.000Z";
+        assert_eq!(
+            took(json!({ "queuedAt": at, "sentAt": "2026-12-10T10:00:02.500Z" })),
+            Some(2500)
+        );
+        assert_eq!(took(json!({ "queuedAt": at })), None);
+        // The provider's clock may be behind ours.
+        assert_eq!(
+            took(json!({ "queuedAt": at, "sentAt": "2026-12-10T09:59:59.000Z" })),
             None
         );
     }

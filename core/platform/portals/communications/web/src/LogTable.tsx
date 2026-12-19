@@ -8,6 +8,7 @@ import {
   type BulkAction, type ColumnFilter, type DataColumn, type FetchRows, type Module, type PortalRecord, type TableSelection,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
+import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
@@ -16,9 +17,11 @@ import Tabs from '@mui/material/Tabs';
 import TextField from '@mui/material/TextField';
 import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
+import Typography from '@mui/material/Typography';
 import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
+import { str } from './api.ts';
 import { count, statusTone } from './common.tsx';
-import { cancelMessages, deleteRows, logPath, retryMessages, type CancelAnswer, type LogPage, type LogScope, type RetryAnswer } from './deskApi.ts';
+import { cancelMessages, deleteRows, logPath, onItsWay, retryMessages, type CancelAnswer, type LogPage, type LogScope, type RetryAnswer } from './deskApi.ts';
 
 /** The start of a day in this browser's time, as an instant; '' for no day. */
 const startOf = (day: string) => (dates.isDay(day) ? new Date(`${day}T00:00:00`).toISOString() : '');
@@ -44,7 +47,21 @@ export const cancelLine = (a: CancelAnswer) =>
   `${a.cancelled} cancelled${a.refused ? ` · ${a.refused} not: ${a.items.find((i) => i.status === 'refused')?.reason ?? 'refused'}` : ''}`;
 
 /** A queued message that Integrations is trying again, because the provider could not be reached, says so. */
-const tryingAgain = (field: string, r: PortalRecord) => field === 'status' && r.values.status === 'queued' && Boolean(r.values.nextTryAt);
+const tryingAgain = (field: string, r: PortalRecord) => field === 'status' && onItsWay(r.values.status) && Boolean(r.values.nextTryAt);
+
+/** What stands under the subject of a message that carries a code (secrets.rs). */
+export const HIDDEN = 'Hidden: it carries a code';
+
+function TextCell({ record: r, field }: Readonly<{ record: PortalRecord; field: string }>) {
+  const text = str(r.values[field]) || '—';
+  if (!r.values.secret) return text;
+  return (
+    <Box>
+      {text}
+      <Typography variant="caption" color="text.secondary" component="div">{HIDDEN}</Typography>
+    </Box>
+  );
+}
 
 const AGES: Array<[number, string]> = [[30, '30 days'], [90, '90 days'], [180, '6 months'], [365, 'One year']];
 
@@ -100,9 +117,12 @@ export type LogTableProps = Readonly<{
   empty: string;
 }>;
 
-export function LogTable({ module, tableId, label, pinned = {}, exact = {}, tabs, tabField = 'status', filters = [], columns, extraFilters, retry, detail, empty }: LogTableProps) {
+export function LogTable({ module: whole, tableId, label, pinned = {}, exact = {}, tabs, tabField = 'status', filters = [], columns, extraFilters, retry, detail, empty }: LogTableProps) {
   const { org, session } = usePortal();
   const today = dates.todayKey();
+  // The key of a hidden text says nothing to anyone.
+  const module = useMemo<Module>(() => ({ ...whole, fields: whole.fields.filter((f) => f.key !== 'secretRef') }), [whole]);
+  const textField = columns.includes('subject') ? 'subject' : 'template';
   const [tab, setTab] = useState('');
   const [chosen, setChosen] = useState<Record<string, string>>({});
   const [range, setRange] = useState('all');
@@ -144,7 +164,7 @@ export function LogTable({ module, tableId, label, pinned = {}, exact = {}, tabs
           const v = r.values[c.field];
           if (tryingAgain(c.field, r)) return <StatusChip label="Trying again" tone="warn" />;
           return typeof v === 'string' && v ? <StatusChip label={f.options?.find((o) => o.value === v)?.label ?? v} tone={statusTone(c.field, v) ?? 'neutral'} /> : '—';
-        } } : {};
+        } } : f?.key === textField ? { render: (r: PortalRecord) => <TextCell record={r} field={textField} /> } : {};
         return { ...c, hidden: !order.includes(c.field), filterable: false, ...chip };
       })
       .sort((a, b) => at(a.field) - at(b.field));

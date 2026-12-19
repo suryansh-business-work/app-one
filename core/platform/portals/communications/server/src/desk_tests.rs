@@ -2,7 +2,7 @@
 //! end against MongoDB.
 
 use crate::tests::{ORG, World, world};
-use crate::{routes, rules};
+use crate::{routes, rules, secrets};
 use axum::http::{Method, StatusCode};
 use mongodb::bson::{DateTime, doc};
 use portal_engine::events::Envelope;
@@ -442,10 +442,11 @@ async fn limits_per_person_and_day_and_what_a_message_costs() {
 }
 
 #[tokio::test]
-async fn a_personal_link_stays_only_until_the_message_is_out() {
+async fn a_preference_link_stays_only_until_the_message_is_out() {
     let (w, _, _) = world().await;
-    let link = format!("https://support.dashapp.cloud/s/{}", "a".repeat(43));
-    let body = format!("Your tickets: {link}");
+    // Links of other portals are hidden from the start: secrets_tests.rs.
+    let link = format!("{}s/{}", secrets::own_base(), "a".repeat(43));
+    let body = format!("Your choices: {link}");
     let m = w
         .seed(
             "messages",
@@ -463,7 +464,7 @@ async fn a_personal_link_stays_only_until_the_message_is_out() {
     let sent = w.message(&m).await;
     assert_eq!(
         sent["body"],
-        "Your tickets: https://support.dashapp.cloud/s/…"
+        format!("Your choices: {}s/…", secrets::own_base())
     );
     w.h.drop().await;
 }

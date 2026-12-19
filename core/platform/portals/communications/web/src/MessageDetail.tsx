@@ -14,14 +14,14 @@ import Tabs from '@mui/material/Tabs';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { str, varsOf } from './api.ts';
-import { Loading, Problem } from './common.tsx';
+import { duration, Loading, Problem } from './common.tsx';
 import { useWhatsappTemplate } from './whatsapp.ts';
 import { cancelMessages, deliveryPath, retryMessages, type Delivery, type Step } from './deskApi.ts';
 import { buttonsOf, fillText, WhatsappBubble } from './WhatsappBubble.tsx';
 
 const DOT: Record<string, string> = { failed: 'error.main', skipped: 'warning.main', held: 'warning.main', retrying: 'warning.main', scheduled: 'info.main', cancelled: 'text.disabled' };
 /** What still waits here and can be cancelled (outbox.rs STOPPABLE). */
-const WAITING = ['draft', 'scheduled', 'queued', 'held'];
+const WAITING = ['draft', 'scheduled', 'queued', 'sending', 'held'];
 const COPIES: Array<[string, string]> = [['cc', 'Copy to'], ['bcc', 'Hidden copy to'], ['replyTo', 'Answers go to']];
 
 export function Timeline({ steps }: Readonly<{ steps: Step[] }>) {
@@ -140,6 +140,8 @@ export function MessageDetail({ record, onChanged }: Readonly<{ record: PortalRe
       )}
       {problem && <Alert severity="error">{problem}</Alert>}
       <Timeline steps={data.timeline} />
+      {data.hidden && <Alert severity="info"><AlertTitle>{data.hidden}</AlertTitle>Nobody can read its text here. It is erased as soon as the message is handed to the provider, and the message cannot be sent again.</Alert>}
+      {typeof data.tookMs === 'number' && <Typography variant="body2">Went out {data.tookMs < 1000 ? 'in less than a second' : `after ${duration(data.tookMs / 1000)}`}</Typography>}
       {typeof cost === 'number' && <Typography variant="body2">Cost: {formatMoney(cost)}</Typography>}
       {copies.length > 0 && <KeyValues items={copies} />}
       {vars.length > 0 && (

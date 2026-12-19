@@ -1,5 +1,6 @@
 import type { CustomSections } from '@dashapp/platform-ui';
 import { CallsDashboard } from './CallsDashboard.tsx';
+import { Campaigns } from './Campaigns.tsx';
 import { Compose } from './Compose.tsx';
 import { EmailDashboard } from './EmailDashboard.tsx';
 import { EmailTemplates } from './EmailTemplates.tsx';
@@ -18,6 +19,7 @@ import { WhatsappTemplates } from './WhatsappTemplates.tsx';
 export const custom: CustomSections = {
   dashboard: Dashboard,
   compose: Compose,
+  campaigns: Campaigns,
   'sending-rules': SendingRules,
   notices: Notices,
   'email-dashboard': EmailDashboard,

@@ -4,7 +4,7 @@
 //! step happened and what it cost. The organization sets the limits and rates per channel in `sending-rules`.
 
 use crate::rules::{self, flag, number, text};
-use crate::{envelope, preferences, routes};
+use crate::{envelope, preferences, routes, secrets};
 use mongodb::bson::{Bson, Document, doc};
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::links::hide_links;
@@ -18,7 +18,7 @@ pub const CHANNELS: [&str; 3] = ["email", "sms", "whatsapp"];
 /// The statuses of a message the provider took.
 pub const OUT: [&str; 3] = ["sent", "delivered", "read"];
 /// The statuses of a message that can still be stopped.
-pub const STOPPABLE: [&str; 4] = ["draft", "scheduled", "held", "queued"];
+pub const STOPPABLE: [&str; 5] = ["draft", "scheduled", "held", "queued", secrets::SENDING];
 /// How many waiting messages one release lets go.
 const RELEASE_MAX: i64 = 200;
 /// The moments the provider reports.
@@ -104,7 +104,7 @@ pub fn people(to: &str) -> Vec<String> {
 fn handed_over(org: &str, channel: &str, since_ms: i64) -> Document {
     doc! {
         "orgId": org, "deletedAt": Bson::Null, "values.channel": channel,
-        "values.status": { "$in": ["queued", "sent", "delivered", "read"] },
+        "values.status": { "$in": ["queued", secrets::SENDING, "sent", "delivered", "read"] },
         "values.queuedAt": { "$gte": rules::iso(since_ms) },
     }
 }
@@ -150,8 +150,20 @@ fn stop(values: &mut Map<String, Value>, status: &str, why: String) {
     put(values, "error", why);
 }
 
-/// Runs on every write of a message: `was` is the message as it is now (None when it is created).
+/// Runs on every write of a message: `was` is the message as it is now (None when it is created). The text of a
+/// secret one is there for the rules only: it never stays in the record ([`secrets`]).
 pub async fn prepare(
+    records: &Records,
+    org: &str,
+    was: Option<&Map<String, Value>>,
+    values: &mut Map<String, Value>,
+) -> ApiResult<()> {
+    let opened = secrets::open(records, org, was, values).await?;
+    steps(records, org, was, values).await?;
+    secrets::close(records, org, was, values, &opened).await
+}
+
+async fn steps(
     records: &Records,
     org: &str,
     was: Option<&Map<String, Value>>,
@@ -193,7 +205,7 @@ pub async fn prepare(
         }
         put(values, "status", "queued");
     }
-    if status != "queued" && !text(values, "nextTryAt").is_empty() {
+    if !secrets::on_its_way(&status) && !text(values, "nextTryAt").is_empty() {
         put(values, "nextTryAt", Value::Null);
     }
     // A provider's reports can arrive out of order: read never goes back to delivered or sent.
@@ -478,7 +490,8 @@ pub async fn release(records: &Records, org: &str) -> ApiResult<usize> {
         }
         for m in rows {
             let after = requeue(records, org, &m, &actor).await?;
-            gone += usize::from(after.is_some_and(|r| text(&r.values, "status") == "queued"));
+            gone +=
+                usize::from(after.is_some_and(|r| secrets::on_its_way(&text(&r.values, "status"))));
         }
     }
     Ok(gone)

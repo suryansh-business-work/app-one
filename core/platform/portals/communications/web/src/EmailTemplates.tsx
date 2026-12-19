@@ -1,6 +1,6 @@
 /**
  * Email templates: the list on the left (with how much each was used), an editor on the right with a live preview
- * through the template's fragment, its variables with sample values, an AI writer, and a test send to one address.
+ * through the template's fragment, written in HTML or made of blocks, its variables with sample values, an AI writer, and a test send to one address.
  * Ready-made templates can be added, and put back as they were after a change.
  */
 import {
@@ -25,11 +25,13 @@ import Typography from '@mui/material/Typography';
 import { useEffect, useRef, useState } from 'react';
 import {
   createRecord, detectVariables, listPath, render, sendTest, str, updateRecord, usagePath, variablesOf,
-  type Rendered, type TemplateUsage, type Variable,
+  type Rendered, type RenderInput, type TemplateUsage, type Variable,
 } from './api.ts';
 import { categoryLabel, Empty, Loading, Problem } from './common.tsx';
 import { draftEmail, installStarters, libraryPath, removeRecord, resetToOriginal, type Library } from './deskApi.ts';
 import { useRecords } from './records.ts';
+import { designOf, firstDesign } from './design.ts';
+import { EmailDesigner } from './EmailDesigner.tsx';
 import { editorSchema, templateSchema, testSchema } from './schemas.ts';
 
 const CATEGORIES = ['transactional', 'authentication', 'marketing', 'service', 'notification', 'support', 'billing', 'legal', 'internal'];
@@ -43,13 +45,15 @@ export function usageLine(u: TemplateUsage | undefined): string {
   return `${counts} · Never sent, last attempt ${u.last_attempt_at ? formatDateTime(u.last_attempt_at) : '—'}`;
 }
 
-type Draft = { subject: string; body: string; footerNote: string; fragment: string; active: boolean; samples: Record<string, string> };
+/** `design` is the JSON of its blocks; empty when the body is written in HTML. */
+type Draft = { subject: string; body: string; design: string; footerNote: string; fragment: string; active: boolean; samples: Record<string, string> };
 
 function draftOf(t: PortalRecord): Draft {
   const vars = variablesOf(t.values.variables);
   return {
     subject: str(t.values.subject),
     body: str(t.values.body),
+    design: designOf(str(t.values.design)) ? str(t.values.design) : '',
     footerNote: str(t.values.footerNote),
     fragment: str(t.values.fragment),
     active: t.values.active !== false,
@@ -59,13 +63,13 @@ function draftOf(t: PortalRecord): Draft {
 
 /** The variables the draft uses (the footer sentence is filled by the template itself), each with its sample. */
 export function draftVariables(d: Draft): Variable[] {
-  return detectVariables(`${d.subject}\n${d.body}\n${d.footerNote}`)
+  return detectVariables(`${d.subject}\n${d.design || d.body}\n${d.footerNote}`)
     .filter((k) => k !== 'footer_note')
     .map((key) => ({ key, sample: d.samples[key] ?? '' }));
 }
 
 /** A draft as it is saved: what counts as a change, and what autosave has already tried. */
-const snapshot = (d: Draft) => JSON.stringify([d.subject.trim(), d.body.trim(), d.footerNote.trim(), d.fragment, d.active, draftVariables(d)]);
+const snapshot = (d: Draft) => JSON.stringify([d.subject.trim(), d.design || d.body.trim(), d.footerNote.trim(), d.fragment, d.active, draftVariables(d)]);
 
 function CreateDialog({ org, onClose, onCreated }: Readonly<{ org: string; onClose: () => void; onCreated: (r: PortalRecord) => void }>) {
   const [draft, setDraft] = useState({ name: '', description: '', category: 'transactional', subject: '' });
@@ -136,7 +140,7 @@ function WriterDialog({ org, category, draft, onWritten, onClose }: Readonly<{ o
     onWritten(a.subject, a.body, Object.fromEntries(a.variables.map((v) => [v.key, v.sample ?? ''])));
   };
   return (
-    <FormDialog title="Write with AI" description="The AI sees this template as it is now. Read what it wrote before you save." submitLabel="Write" busyLabel="Writing…" onSubmit={submit} onFieldErrors={(f) => setError(f.instruction)} onClose={onClose}>
+    <FormDialog title="Write with AI" description={`The AI sees this template as it is now. Read what it wrote before you save.${draft.design ? ' It writes HTML, which takes the place of the blocks.' : ''}`} submitLabel="Write" busyLabel="Writing…" onSubmit={submit} onFieldErrors={(f) => setError(f.instruction)} onClose={onClose}>
       <TextField label="What should the email say?" value={instruction} onChange={(e) => setInstruction(e.target.value)} required multiline minRows={3} error={!!error} helperText={error ?? 'For example: shorter and friendlier, or: tell people their booking is confirmed, with the date and place.'} />
     </FormDialog>
   );
@@ -165,6 +169,12 @@ function StarterDialog({ org, library, onAdded, onClose }: Readonly<{ org: strin
   );
 }
 
+/** What the preview shows: the blocks when it has any, else the HTML. */
+const inputOf = (d: Draft, vars: Record<string, string>): RenderInput => ({
+  ...(d.design ? { design: designOf(d.design)!, body: '' } : { body: d.body }),
+  subject: d.subject, fragment: d.fragment || null, footerNote: d.footerNote, vars,
+});
+
 type EditorProps = Readonly<{
   org: string; template: PortalRecord; fragments: PortalRecord[]; usage?: TemplateUsage; manager: boolean;
   /** It is a ready-made template that was changed. */
@@ -192,7 +202,7 @@ function Editor({ org, template, fragments, usage, manager, resettable, autosave
   useEffect(() => {
     const { draft: d, vars: v } = JSON.parse(settled) as { draft: Draft; vars: Record<string, string> };
     let live = true;
-    render(org, { body: d.body, subject: d.subject, fragment: d.fragment || null, footerNote: d.footerNote, vars: v })
+    render(org, inputOf(d, v))
       .then((r) => { if (live) { setPreview(r); setPreviewError(null); } })
       .catch((e: unknown) => { if (live) setPreviewError(errorMessage(e)); });
     return () => { live = false; };
@@ -208,7 +218,8 @@ function Editor({ org, template, fragments, usage, manager, resettable, autosave
     try {
       onSaved(await updateRecord(org, 'templates', template, {
         subject: c.value.subject,
-        body: draft.body,
+        // The server writes the body of one made of blocks.
+        ...(draft.design ? { design: draft.design } : { design: null, body: draft.body }),
         footerNote: c.value.footerNote,
         fragment: draft.fragment || null,
         active: draft.active,
@@ -248,6 +259,15 @@ function Editor({ org, template, fragments, usage, manager, resettable, autosave
     onDeleted();
   });
 
+  const toBlocks = () => act({ title: 'Make it with blocks?', message: 'It starts with a heading and a text. The HTML it has now is replaced when you save.', confirmLabel: 'Use blocks' }, async () => {
+    setDraft((d) => ({ ...d, design: JSON.stringify(firstDesign(d.subject)) }));
+  });
+  const toHtml = () => act({ title: 'Go on in HTML?', message: 'You get the HTML of these blocks to change by hand. The blocks are gone when you save.', confirmLabel: 'Use HTML' }, async () => {
+    const { body } = await render(org, inputOf(draft, vars));
+    setDraft((d) => ({ ...d, body: body!, design: '' }));
+  });
+  const design = designOf(draft.design);
+
   return (
     <Stack spacing={1.5}>
       <Stack direction="row" sx={{ alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
@@ -275,7 +295,14 @@ function Editor({ org, template, fragments, usage, manager, resettable, autosave
             {fragments.map((f) => <MenuItem key={f.id} value={f.id}>{str(f.values.name)}{f.values.active === false ? ' (off)' : ''}</MenuItem>)}
           </TextField>
           <TextField label="Footer note" value={draft.footerNote} onChange={set('footerNote')} error={!!errors.footerNote} helperText={errors.footerNote ?? 'Fills {{footer_note}} in the fragment, e.g. "You get this because you joined {{company}}."'} />
-          <CodeEditor label="Body (HTML)" language="html" value={draft.body} onChange={(body) => setDraft((d) => ({ ...d, body }))} height={360} error={!!errors.body} helperText={errors.body} />
+          {design ? (
+            <EmailDesigner design={design} onChange={(d) => setDraft((now) => ({ ...now, design: JSON.stringify(d) }))} onHtml={() => void toHtml()} />
+          ) : (
+            <>
+              <CodeEditor label="Body (HTML)" language="html" value={draft.body} onChange={(body) => setDraft((d) => ({ ...d, body }))} height={360} error={!!errors.body} helperText={errors.body} />
+              <Box><Button onClick={() => void toBlocks()}>Make it with blocks</Button></Box>
+            </>
+          )}
           <Card title="Variables">
             {variables.length === 0 ? (
               <Empty>No {'{{variables}}'} in the subject, body or footer note.</Empty>
@@ -304,7 +331,7 @@ function Editor({ org, template, fragments, usage, manager, resettable, autosave
       {writing && (
         <WriterDialog
           org={org} category={str(template.values.category)} draft={draft} onClose={() => setWriting(false)}
-          onWritten={(subject, body, samples) => { setDraft((d) => ({ ...d, subject, body, samples: { ...samples, ...d.samples } })); setWriting(false); }}
+          onWritten={(subject, body, samples) => { setDraft((d) => ({ ...d, subject, body, design: '', samples: { ...samples, ...d.samples } })); setWriting(false); }}
         />
       )}
     </Stack>

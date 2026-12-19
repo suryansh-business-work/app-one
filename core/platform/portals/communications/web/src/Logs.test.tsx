@@ -76,6 +76,15 @@ describe('Email logs', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 
+  it('says how long an email took to go out', async () => {
+    const api = mockApi({ ...base, [`GET ${API}/messages/m1/delivery`]: delivery(sent, { tookMs: 400 }), [`GET ${API}/messages/m2/delivery`]: delivery(failed, { tookMs: 125_000 }) });
+    renderPage(<MessageDetail record={sent} onChanged={() => undefined} />, { definition, session: member });
+    expect(await screen.findByText('Went out in less than a second')).toBeInTheDocument();
+    expect(api.to(`GET ${API}/messages/m1/delivery`)).toHaveLength(1);
+    renderPage(<MessageDetail record={failed} onChanged={() => undefined} />, { definition, session: member });
+    expect(await screen.findByText('Went out after 2m 05s')).toBeInTheDocument();
+  });
+
   it('copies the HTML, or says when the browser refuses', async () => {
     const user = userEvent.setup();
     show(<EmailBody html="<p>Hi</p>" />);
@@ -284,7 +293,7 @@ describe('Slack, sign-in code and call logs', () => {
     expect(api.to(`GET ${API}/logs/otp-logs`)).toHaveLength(1);
   });
 
-  it('filters calls by carrier', async () => {
+  it('filters calls by carrier and by number', async () => {
     const provider = { calls: 1, answered: 1, failed: 0, ai_calls: 0, talk_seconds: 1, cost: 0, currency: '', costed_calls: 0, avg_cost_per_call: null };
     const api = mockApi({
       [`GET ${API}/calls/stats`]: { days: 366, from: '', to: '', providers: [{ provider: 'exotel', ...provider }, { provider: '', ...provider }], aiLatency: { turns: 0 } },
@@ -295,6 +304,9 @@ describe('Slack, sign-in code and call logs', () => {
     await userEvent.click(await screen.findByRole('option', { name: 'exotel' }));
     await waitFor(() => expect(api.to(`GET ${API}/logs/calls`).at(-1)!.query.get('eq.provider')).toBe('exotel'));
     expect(screen.queryAllByRole('option', { name: '' })).toHaveLength(0);
+    await userEvent.type(screen.getByLabelText('Their number'), '+91 98765-43210');
+    await userEvent.type(screen.getByLabelText('Calling from'), '+91 22');
+    await waitFor(() => expect(Object.fromEntries(api.to(`GET ${API}/logs/calls`).at(-1)!.query)).toMatchObject({ 'eq.phone': '+919876543210', 'eq.fromNumber': '+9122', 'eq.provider': 'exotel' }));
   });
 
   it('opens a call with its recording, transcript and events', async () => {

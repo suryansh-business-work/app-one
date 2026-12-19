@@ -2,7 +2,8 @@
 //! as the routes, so opt-outs, pauses and limits hold here too.
 
 use crate::{
-    catalogue, compose, library, logs, notices, outbox, preferences, routes, rules, traffic,
+    campaigns, catalogue, compose, design, library, logs, notices, outbox, preferences, routes,
+    rules, traffic,
 };
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::mcp::schemars::{self, JsonSchema};
@@ -60,6 +61,52 @@ struct CancelArgs {
 struct MessageDraft {
     /// The message and who gets it.
     message: compose::Compose,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CampaignArgs {
+    /// The campaign's id.
+    campaign_id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CampaignSave {
+    /// The campaign to change; leave it out for a new one. All its fields are replaced, so read it first.
+    #[serde(default)]
+    campaign_id: Option<String>,
+    campaign: campaigns::Draft,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CampaignTestArgs {
+    /// The campaign's id.
+    campaign_id: String,
+    /// One address or number.
+    to: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CampaignAct {
+    /// The campaign's id.
+    campaign_id: String,
+    /// start, pause, resume, cancel (for good), retry (sends its failed messages again) or copy (a new draft).
+    action: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct DesignArgs {
+    /// The email template's id.
+    template_id: String,
+    /// All of its blocks, from top to bottom.
+    design: design::Design,
+    /// A new subject; left out, it stays.
+    #[serde(default)]
+    subject: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -244,7 +291,7 @@ fn reads() -> Vec<McpTool> {
         ),
         McpTool::read(
             "get_message_delivery",
-            "One message's story (created, handed over, sent, delivered, read or failed), what a failure means and what to do, and whether it can be sent again.",
+            "One message's story (created, handed over, sent, delivered, read or failed), what a failure means and what to do, and whether it can be sent again. The text of a message that carries a code or a private link is never shown (hidden says so).",
             |call: ToolCall, a: MessageArgs| async move {
                 logs::delivery(&call.state.records, &call.org, &a.message_id).await
             },
@@ -273,7 +320,7 @@ fn reads() -> Vec<McpTool> {
         ),
         McpTool::read(
             "preview_email",
-            "Renders an email (HTML with {{variables}}) through a fragment with the values given, with warnings for what is missing. Nothing is saved or sent.",
+            "Renders an email (HTML with {{variables}}, or a design made of blocks) through a fragment with the values given, with warnings for what is missing. Nothing is saved or sent.",
             |call: ToolCall, a: routes::RenderBody| async move {
                 routes::render_of(&call.state.records, &call.org, &a).await
             },
@@ -290,6 +337,27 @@ fn reads() -> Vec<McpTool> {
             "Checks an email, SMS or WhatsApp message before it is sent: who it reaches, who opted out, wrong addresses, missing variables, limits, what it costs, and how it looks. Nothing is saved or sent.",
             |call: ToolCall, a: MessageDraft| async move {
                 compose::check(&call.state.records, &call.org, &a.message).await
+            },
+        ),
+        McpTool::read(
+            "list_campaigns",
+            "The campaigns (one message to a list of people) with their status, how many people, and how many messages were sent, delivered, read, skipped and failed.",
+            |call: ToolCall, _: NoArgs| async move {
+                campaigns::list(&call.state.records, &call.org).await
+            },
+        ),
+        McpTool::read(
+            "get_campaign",
+            "One campaign: its message, the columns and first people of its list, how many are left and how it went.",
+            |call: ToolCall, a: CampaignArgs| async move {
+                campaigns::detail(&call.state.records, &call.org, &a.campaign_id).await
+            },
+        ),
+        McpTool::read(
+            "check_campaign",
+            "Checks a campaign before it starts: what is wrong, who it reaches, who opted out or has no value for a variable, what it costs, how many days it takes, and how it looks. Nothing is sent.",
+            |call: ToolCall, a: CampaignArgs| async move {
+                campaigns::check(&call.state.records, &call.org, &a.campaign_id).await
             },
         ),
         McpTool::read(
@@ -369,7 +437,7 @@ fn writes() -> Vec<McpTool> {
     vec![
         McpTool::write(
             "retry_messages",
-            "Sends failed, skipped or cancelled messages again (never sign-in codes). Opt-outs, pauses and limits still hold; each id comes back with what became of it. Ask the user first.",
+            "Sends failed, skipped or cancelled messages again (never one that carried a code or a private link). Opt-outs, pauses and limits still hold; each id comes back with what became of it. Ask the user first.",
             |call: ToolCall, a: RetryArgs| async move {
                 logs::retry(&call.state.records, &call.org, &a.message_ids, &call.actor).await
             },
@@ -380,6 +448,42 @@ fn writes() -> Vec<McpTool> {
             "Sends an email, SMS or WhatsApp message to up to 200 people, now or at sendAt; each gets a message of their own. Run check_message first and show the user what it says. Ask the user first.",
             |call: ToolCall, a: MessageDraft| async move {
                 compose::send(&call.state.records, &call.org, &a.message, &call.actor).await
+            },
+        )
+        .confirmed(),
+        McpTool::write(
+            "save_campaign",
+            "Writes a campaign: one email, SMS or WhatsApp message for a list of up to 10 000 people, with their own values, for now, a set time, or every few days. It is a draft until change_campaign starts it.",
+            |call: ToolCall, a: CampaignSave| async move {
+                let at = a.campaign_id.as_deref().map(|id| (id, None));
+                campaigns::save(&call.state.records, &call.org, at, &a.campaign, &call.actor).await
+            },
+        ),
+        McpTool::write(
+            "send_campaign_test",
+            "Sends what one person of the campaign's list would get to another address or number. Ask the user first.",
+            |call: ToolCall, a: CampaignTestArgs| async move {
+                let r = &call.state.records;
+                campaigns::test(r, &call.org, &a.campaign_id, &a.to, &call.actor).await
+            },
+        )
+        .confirmed(),
+        McpTool::write(
+            "change_campaign",
+            "Starts, pauses, resumes, cancels, retries or copies a campaign. Starting writes to everyone on the list: run check_campaign first, show the user what it says and ask.",
+            |call: ToolCall, a: CampaignAct| async move {
+                let boss = call.person.as_ref().is_none_or(|p| p.manages());
+                let r = &call.state.records;
+                campaigns::act(r, &call.org, &a.campaign_id, &a.action, boss, &call.actor).await
+            },
+        )
+        .confirmed(),
+        McpTool::write(
+            "delete_campaign",
+            "Deletes a campaign that sends nothing any more, with its list of people. Its messages stay in the log. Ask the user first.",
+            |call: ToolCall, a: CampaignArgs| async move {
+                let r = &call.state.records;
+                campaigns::delete(r, &call.org, &a.campaign_id, None, &call.actor).await
             },
         )
         .confirmed(),
@@ -445,6 +549,14 @@ fn writes() -> Vec<McpTool> {
             |call: ToolCall, a: ResetArgs| async move { reset(&call, &a).await },
         )
         .confirmed(),
+        McpTool::write(
+            "design_email_template",
+            "Makes an email template out of blocks (heading, text, button, image, divider, spacer, columns) that look right in every mail app. It replaces the template's blocks or HTML: read it first, and show the user preview_email before you save.",
+            |call: ToolCall, a: DesignArgs| async move {
+                let r = &call.state.records;
+                design::save(r, &call.org, &a.template_id, &a.design, &a.subject, &call.actor).await
+            },
+        ),
         McpTool::write(
             "connect_fragment",
             "Wraps email templates in a fragment (its header and footer) at once. Use dryRun first to see what would change.",

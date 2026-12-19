@@ -2,7 +2,7 @@
 //! template), what it cost, why messages did not go, how the month stands against its target. And the watch for
 //! messages that silently stop: waiting with nobody taking them, or every recent one refused.
 
-use crate::{logs, outbox, routes, rules};
+use crate::{logs, outbox, routes, rules, secrets};
 use mongodb::bson::{Bson, DateTime, Document, doc};
 use portal_engine::calendar;
 use portal_engine::error::{ApiError, ApiResult};
@@ -126,7 +126,7 @@ impl Counts {
         self.read += u64::from(s == "read");
         self.failed += u64::from(s == "failed");
         self.skipped += u64::from(s == "skipped");
-        self.waiting += u64::from(matches!(s, "scheduled" | "queued" | "held"));
+        self.waiting += u64::from(matches!(s, "scheduled" | "held") || secrets::on_its_way(s));
         self.cost = ((self.cost + r.cost) * 100.0).round() / 100.0;
     }
 
@@ -302,7 +302,10 @@ pub async fn health(records: &Records, org: &str, channel: &str) -> ApiResult<Ve
         }
         let coll = records.coll(module);
         let mut stuck = base.clone();
-        stuck.insert("values.status", "queued");
+        stuck.insert(
+            "values.status",
+            doc! { "$in": ["queued", secrets::SENDING] },
+        );
         let late = DateTime::from_millis(routes::now_ms() - STUCK_MS);
         stuck.insert("updatedAt", doc! { "$lt": late });
         // One that Integrations tries again later is not stuck.
