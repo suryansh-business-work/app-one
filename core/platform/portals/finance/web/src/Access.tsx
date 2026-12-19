@@ -1,12 +1,12 @@
 /** Read-only people: a member who may see every page and figure of Finance and change nothing, like an analyst or an auditor. */
-import { Card, formatDateTime, FormDialog, notifySuccess, SectionHeader, StatusChip, useApi, usePortal } from '@dashapp/platform-ui';
+import { Card, formatDateTime, notifySuccess, SectionHeader, StatusChip, useApi, usePortal } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
 import { useState } from 'react';
 import { Loaded, Rows, useManager, type Cell } from './common.tsx';
+import { NoteDialog } from './Dialogs.tsx';
 import { accessPath, saveAccess, type Access as Answer, type Person } from './desk.ts';
-import { Field } from './Field.tsx';
 
 const ROLES: Record<string, string> = { owner: 'Owner', admin: 'Admin', member: 'Member' };
 const COLUMNS: Array<Cell<Person>> = [
@@ -42,20 +42,15 @@ export function Access({ title }: Readonly<{ title: string }>) {
 
 function AccessDialog({ person, onClose, onDone }: Readonly<{ person: Person; onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
-  const [note, setNote] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
   const what = person.readOnly ? 'Let them write again' : 'Make them read-only';
   return (
-    <FormDialog
-      title={`${what}: ${person.email}`} submitLabel={what} onClose={onClose} onFieldErrors={setErrors}
+    <NoteDialog
+      title={`${what}: ${person.email}`} submitLabel={what} onClose={onClose} label="Reason" missing="Say why." hint="It is kept in the change history."
       description={person.readOnly ? 'They can enter and change what every member can.' : 'They see every page and figure. Every change they try is refused, here and through their own tools.'}
-      onSubmit={async () => {
-        if (!note.trim()) return { fields: { note: 'Say why.' } };
-        await saveAccess(org.slug, { email: person.email, readOnly: !person.readOnly, note: note.trim() });
+      save={async (note) => {
+        await saveAccess(org.slug, { email: person.email, readOnly: !person.readOnly, note });
         onDone();
       }}
-    >
-      <Field label="Reason" value={note} onChange={setNote} error={errors.note} help="It is kept in the change history." />
-    </FormDialog>
+    />
   );
 }

@@ -32,12 +32,12 @@ beforeEach(mockDownloads);
 describe('The invoice draft', () => {
   it('reads a kept draft, and a new one has one empty line', () => {
     const d = draftFrom(invoice(), false);
-    expect(d.lines).toEqual([
+    expect(d.items).toEqual([
       { description: 'Consulting', unit: 'hour', quantity: '2', unitPrice: '500', discountPct: '10', tax: 'old' }, { description: 'Free sample', unit: '', quantity: '1', unitPrice: '0', discountPct: '0', tax: 'lost' },
       { description: 'Travel', unit: '', quantity: '1', unitPrice: '20', discountPct: '0', tax: '' },
     ]);
     expect(d.taxInclusive).toBe(true);
-    expect(draftFrom(null, true)).toMatchObject({ taxInclusive: true, customer: '', lines: [{ quantity: '1' }] });
+    expect(draftFrom(null, true)).toMatchObject({ taxInclusive: true, customer: '', items: [{ quantity: '1' }] });
     expect(draftFrom(record({}, { id: 'x' }), true)).toMatchObject({ taxInclusive: false });
   });
 
@@ -57,7 +57,7 @@ describe('The invoice draft', () => {
 
 describe('Invoices', () => {
   it('writes a new draft priced by the server, shows what is wrong, then opens it', async () => {
-    const api = mockApi(routes({ [`GET ${I}/i1`]: draft(), [`POST ${I}`]: { status: 422, body: { error: 'Check the highlighted fields.', fields: { customer: 'Say who the invoice is for.', 'items.0.description': 'Say what this line is for.' } } } }));
+    const api = mockApi(routes({ [`GET ${I}/i1`]: draft(), [`POST ${I}`]: { status: 422, body: { error: 'Check the highlighted fields.', fields: { 'items.1.description': 'This line needs a name.' } } } }));
     page();
     const make = await screen.findByRole('button', { name: 'New invoice' });
     await waitFor(() => expect(make).toBeEnabled());
@@ -78,10 +78,14 @@ describe('Invoices', () => {
     await press(form, 'Add line');
     await waitFor(() => expect((api.to(`POST ${I}/preview`).at(-1)?.body as { lines: unknown[] }).lines).toEqual([expect.objectContaining({ description: 'Consulting', unitPrice: 400, tax: 'r1' })]));
     expect(await within(form).findByText('₹1,180.00')).toBeInTheDocument();
+    put(within(form).getAllByLabelText('Description')[1]!, 'Travel');
+    put(within(form).getAllByLabelText('Price (₹)')[1]!, '0');
+    await press(form, 'Save draft');
+    expect(await within(form).findByText('This line needs a name.')).toBeInTheDocument();
     api.set(`POST ${I}`, { status: 201, body: { record: invoice({ status: 'draft' }) } });
     await press(form, 'Save draft');
     expect(await screen.findByRole('dialog', { name: 'Draft invoice' })).toBeInTheDocument();
-    expect(api.to(`POST ${I}`).at(-1)?.body).toMatchObject({ customer: 'Kiran', taxInclusive: true, lines: [{ description: 'Consulting', quantity: 2.5, unitPrice: 400, unit: 'hour', discountPct: 5, tax: 'r1' }, { quantity: 1, unitPrice: 0 }] });
+    expect(api.to(`POST ${I}`).at(-1)?.body).toMatchObject({ customer: 'Kiran', taxInclusive: true, lines: [{ description: 'Consulting', quantity: 2.5, unitPrice: 400, unit: 'hour', discountPct: 5, tax: 'r1' }, { description: 'Travel', quantity: 1, unitPrice: 0 }] });
     expect(api.to(`GET ${M('invoices')}`).length).toBeGreaterThan(1);
   });
 
@@ -104,7 +108,7 @@ describe('Invoices', () => {
   });
 
   it('edits and issues a draft', async () => {
-    const api = mockApi(routes({ [`GET ${I}/i1`]: draft(), [`PUT ${I}/i1`]: { record: invoice() }, [`POST ${I}/i1/issue`]: { status: 422, body: { error: 'Check the highlighted fields.', fields: { dueDate: 'The due day is before the invoice.' } } } }));
+    const api = mockApi(routes({ [`GET ${I}/i1`]: draft(), [`PUT ${I}/i1`]: { record: invoice() }, [`POST ${I}/i1/issue`]: { status: 422, body: { error: 'Check the highlighted fields.', fields: { issueDate: 'The due day is before the invoice.' } } } }));
     page();
     const drawer = await open('Draft invoice');
     await press(drawer, 'PDF');
@@ -209,8 +213,8 @@ describe('Invoices', () => {
     expect(within(drawer).getByText(/No such mailbox/)).toBeInTheDocument();
     await press(drawer, 'Record payment');
     const dialog = await screen.findByRole('dialog', { name: 'Record a payment' });
-    const amount = within(dialog).getByLabelText('Amount (₹)');
-    expect(amount).toHaveValue(1000);
+    const amount = within(dialog).getByLabelText('Amount');
+    expect(amount).toHaveValue('1000');
     put(amount, '1500');
     await press(dialog, 'Record payment');
     expect(await within(dialog).findByText('At most 1000.00 is still due.')).toBeInTheDocument();
@@ -245,8 +249,8 @@ describe('Invoices', () => {
     expect(within(dialog).getByRole('button', { name: 'Match' })).toBeDisabled();
     await userEvent.click(await within(dialog).findByLabelText('Payment'));
     await userEvent.click(await screen.findByRole('option', { name: 'PAY-7 · no name · ₹4,000.00 free' }));
-    const amount = within(dialog).getByLabelText('Amount (₹)');
-    expect(amount).toHaveValue(1000);
+    const amount = within(dialog).getByLabelText('Amount');
+    expect(amount).toHaveValue('1000');
     put(amount, '900');
     await press(dialog, 'Match');
     await gone('Match a payment');

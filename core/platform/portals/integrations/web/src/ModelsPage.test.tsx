@@ -58,15 +58,16 @@ describe('AI models', () => {
   });
 
   it('writes an own price, and refuses what is no number', async () => {
-    const api = mockApi({ [PAGE]: page, 'PUT /api/o/acme/ai-models/m1/price': page });
+    const api = mockApi({ [PAGE]: page, 'PUT /api/o/acme/ai-models/m1/price': page, 'PUT /api/o/acme/ai-models/m2/price': page });
     show();
     await userEvent.click(within(await table()).getByText('Small'));
     expect(dialog().getByText(/\$3 in and \$15 out, from the public price list/)).toBeInTheDocument();
     const [input, output] = [dialog().getByLabelText('Dollars for a million tokens in'), dialog().getByLabelText('Dollars for a million tokens out')];
     await userEvent.type(input, 'x');
     await userEvent.type(output, '-1');
-    expect(dialog().getAllByText('A number, 0 or more.')).toHaveLength(2);
-    expect(dialog().getByRole('button', { name: 'Save' })).toBeDisabled();
+    await userEvent.click(dialog().getByRole('button', { name: 'Save' }));
+    expect(await dialog().findAllByText('A number, 0 or more.')).toHaveLength(2);
+    expect(api.to('PUT /api/o/acme/ai-models/m1/price')).toHaveLength(0);
     await userEvent.clear(input);
     await userEvent.clear(output);
     await userEvent.type(output, '12.5');
@@ -74,6 +75,12 @@ describe('AI models', () => {
     await userEvent.click(dialog().getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('The price of Small is saved.')).toBeInTheDocument();
     expect(api.to('PUT /api/o/acme/ai-models/m1/price')[0]?.body).toEqual({ input: null, output: 12.5, ends: '2027-05-31' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(within(await table()).getByText('Grand'));
+    await userEvent.clear(dialog().getByLabelText('Dollars for a million tokens out'));
+    await userEvent.type(dialog().getByLabelText('Dollars for a million tokens in'), '2');
+    await userEvent.click(dialog().getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.to('PUT /api/o/acme/ai-models/m2/price')[0]?.body).toEqual({ input: 2, output: null, ends: '' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await userEvent.click(within(await table()).getByText('Painter'));
     expect(dialog().getByText(/no price is known/)).toBeInTheDocument();
@@ -93,9 +100,10 @@ describe('AI models', () => {
     await userEvent.clear(input);
     await userEvent.type(input, 'a');
     await userEvent.type(output, 'b');
+    await userEvent.click(dialog().getByRole('button', { name: 'Save' }));
+    expect(await dialog().findAllByText('A number, 0 or more.')).toHaveLength(2);
     expect(dialog().getByText('A whole number from 1 to 365.')).toBeInTheDocument();
-    expect(dialog().getAllByText('A number, 0 or more.')).toHaveLength(2);
-    expect(dialog().getByRole('button', { name: 'Save' })).toBeDisabled();
+    expect(api.to('PUT /api/o/acme/ai-model-limits')).toHaveLength(0);
     await userEvent.clear(days);
     await userEvent.type(days, '60');
     await userEvent.clear(input);
@@ -106,6 +114,11 @@ describe('AI models', () => {
     expect(await screen.findByText('The warnings are saved.')).toBeInTheDocument();
     expect(api.to('PUT /api/o/acme/ai-model-limits')[0]?.body).toEqual({ dearInput: null, dearOutput: 40, warnDays: 60 });
     expect(await screen.findByText(/Dear from no price on/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: 'Warnings' }));
+    await userEvent.type(dialog().getByLabelText(/for a million tokens in$/), '4');
+    await userEvent.click(dialog().getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.to('PUT /api/o/acme/ai-model-limits')[1]?.body).toEqual({ dearInput: 4, dearOutput: null, warnDays: 60 }));
   });
 
   it('chooses the model of a kind of question', async () => {

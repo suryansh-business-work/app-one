@@ -57,6 +57,7 @@ pub fn bindings() -> Vec<String> {
             AI_REQUESTS.to_owned(),
             LOOKUPS.to_owned(),
             crate::shipping::REQUESTS.to_owned(),
+            crate::payments::REQUESTS.to_owned(),
             crate::social::REMOVALS.to_owned(),
             crate::inbound::SNAPSHOT.to_owned(),
         ])
@@ -78,6 +79,12 @@ impl PartialEq for Outbound {
     fn eq(&self, other: &Self) -> bool {
         format!("{self:?}") == format!("{other:?}")
     }
+}
+
+/// What a portal asks, while it still waits for an answer.
+pub fn queued(ev: &Envelope) -> Option<Map<String, Value>> {
+    let values = ev.data.get("values")?.as_object()?;
+    (s(values, "status") == "queued").then(|| values.clone())
 }
 
 fn s(values: &Map<String, Value>, key: &str) -> String {
@@ -622,20 +629,16 @@ async fn chosen(records: &Records, conn: &store::Conn, model: &str) -> Result<()
 /// an allowance is used up. The answer goes back in its own event and is
 /// not stored here; the delivery keeps who asked, which model answered and the tokens it took.
 pub async fn answer(ext: &Integrations, records: &Records, ev: &Envelope) -> Result<(), String> {
-    let values = ev
-        .data
-        .get("values")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
+    let Some(values) = queued(ev) else {
+        return Ok(());
+    };
     let source = source_ref(ev).ok_or("the event has no record id")?;
     let org = ev.org_id.as_str();
-    if s(&values, "status") != "queued"
-        || records
-            .find_by_source(org, MODULE, &source)
-            .await
-            .map_err(|e| e.message)?
-            .is_some()
+    if records
+        .find_by_source(org, MODULE, &source)
+        .await
+        .map_err(|e| e.message)?
+        .is_some()
     {
         return Ok(());
     }
@@ -753,15 +756,9 @@ pub fn is_lookup(ev: &Envelope) -> bool {
 /// Answers one lookup on the organization's connection for it. The delivery keeps who asked and how it ended, never
 /// what was looked up or found. "What is connected?" (`status`) is answered at once and not logged.
 pub async fn look_up(ext: &Integrations, records: &Records, ev: &Envelope) -> Result<(), String> {
-    let values = ev
-        .data
-        .get("values")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    if s(&values, "status") != "queued" {
+    let Some(values) = queued(ev) else {
         return Ok(());
-    }
+    };
     let source = source_ref(ev).ok_or("the event has no record id")?;
     let org = ev.org_id.as_str();
     let kind = s(&values, "kind");
@@ -1009,6 +1006,6 @@ mod tests {
         assert_eq!((otp.channel, otp.slot), ("otp", "otp"));
         assert_eq!(otp.recipient, "+91 98765 43210");
         assert!(plan("communications", "otp-logs", &v(json!({}))).is_err());
-        assert_eq!(bindings().len(), 26);
+        assert_eq!(bindings().len(), 27);
     }
 }

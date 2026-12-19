@@ -25,7 +25,7 @@ impl World {
     }
 
     /// HR drafts a run of `lines` and Ravi approves it; answers Finance's run.
-    async fn run(&self, lines: &[(&str, Value)]) -> String {
+    pub(crate) async fn run(&self, lines: &[(&str, Value)]) -> String {
         for (id, more) in lines {
             self.line(id, more).await;
         }

@@ -27,7 +27,7 @@ export type DocSettingsAnswer = {
 
 export type LineDraft = { description: string; unit: string; quantity: string; unitPrice: string; discountPct: string; tax: string };
 export type InvoiceDraft = {
-  customer: string; customerEmail: string; customerPhone: string; billingAddress: string; customerTaxId: string; reference: string; lines: LineDraft[];
+  customer: string; customerEmail: string; customerPhone: string; billingAddress: string; customerTaxId: string; reference: string; items: LineDraft[];
   taxInclusive: boolean; issueDate: string; dueDate: string; paymentUrl: string; terms: string; notes: string;
 };
 export type InvoiceDetail = {
@@ -47,14 +47,17 @@ export const paymentPath = (org: string, id: string, rest = '') => `${financeApi
 const post = <T>(path: string, body: unknown = {}) => request<T>(path, { method: 'POST', body });
 type Saved = { record: PortalRecord };
 
+type AnyLine = { quantity: string | number; unitPrice: string | number; discountPct: string | number };
+/** A draft as it is typed or as it was checked. */
+export type InvoiceValues = Omit<InvoiceDraft, 'items'> & { items: ReadonlyArray<Omit<LineDraft, keyof AnyLine> & AnyLine> };
 /** The draft as the server takes it: typed numbers as numbers. */
-export const invoiceBody = (d: InvoiceDraft) => ({
+export const invoiceBody = ({ items, ...d }: InvoiceValues) => ({
   ...d,
-  lines: d.lines.map((l) => ({ ...l, quantity: Number(l.quantity), unitPrice: Number(l.unitPrice), discountPct: Number(l.discountPct) })),
+  lines: items.map((l) => ({ ...l, quantity: Number(l.quantity), unitPrice: Number(l.unitPrice), discountPct: Number(l.discountPct) })),
 });
-export const priceInvoice = (org: string, d: InvoiceDraft) => post<Totals>(`${root(org)}/preview`, invoiceBody(d));
-export const createInvoice = (org: string, d: InvoiceDraft) => post<Saved>(root(org), invoiceBody(d));
-export const updateInvoice = (org: string, id: string, version: number, d: InvoiceDraft) =>
+export const priceInvoice = (org: string, d: InvoiceValues) => post<Totals>(`${root(org)}/preview`, invoiceBody(d));
+export const createInvoice = (org: string, d: InvoiceValues) => post<Saved>(root(org), invoiceBody(d));
+export const updateInvoice = (org: string, id: string, version: number, d: InvoiceValues) =>
   request<Saved>(invoicePath(org, id), { method: 'PUT', body: { version, invoice: invoiceBody(d) } });
 export const issueInvoice = (org: string, id: string, body: { issueDate: string; send: boolean; message: string }) => post<Saved>(invoicePath(org, id, '/issue'), body);
 export const sendInvoice = (org: string, id: string, body: { to: string; message: string }) => post<Saved>(invoicePath(org, id, '/send'), body);
@@ -78,6 +81,8 @@ export type PaymentFilter = { q: string; status: string; method: string; from: s
 export type Step = { at: string; kind: string; what: string; by: string; amount: number | null };
 export type PaymentDetailData = {
   record: PortalRecord; free: number; invoices: Array<{ id: string; number: string; amount: number; status: string }>; refunds: PortalRecord[]; cases: PortalRecord[]; story: Step[]; progress: Progress;
+  /** When the gateway was asked about it, and what it said. */
+  asked: Array<{ at: string; by: string; said: string }>;
 };
 /** `path?a=1` with only the words that are filled. */
 export const queryPath = (path: string, words: Record<string, string>) =>

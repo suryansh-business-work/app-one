@@ -6,7 +6,7 @@ import { admin, definition, FIN, noSteps } from './fixtures.ts';
 import { Trace } from './Trace.tsx';
 
 const T = `GET ${FIN}/trace`;
-const found = { record: record({ reference: 'PAY-1', status: 'success', total: 100 }, { id: 'p1' }), free: 100, invoices: [], refunds: [], cases: [], story: [], progress: noSteps };
+const found = { record: record({ reference: 'PAY-1', status: 'success', total: 100 }, { id: 'p1' }), free: 100, invoices: [], refunds: [], cases: [], asked: [], story: [], progress: noSteps };
 const find = async (words: string) => {
   const box = screen.getByLabelText('ID, reference or email');
   await userEvent.clear(box);

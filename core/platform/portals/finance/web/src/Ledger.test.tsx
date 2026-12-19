@@ -123,7 +123,7 @@ describe('Ledger', () => {
     expect(await within(dialog).findByText('Say what it was for.')).toBeInTheDocument();
     expect(within(dialog).getByText('Pick a category.')).toBeInTheDocument();
     await userEvent.type(within(dialog).getByLabelText('What was it for'), 'Team lunch');
-    await userEvent.type(within(dialog).getByLabelText('Amount (₹)'), '600');
+    await userEvent.type(within(dialog).getByLabelText('Amount'), '600');
     await userEvent.click(within(dialog).getByLabelText('Category'));
     await userEvent.click(screen.getByRole('option', { name: 'Transport' }));
     await userEvent.click(within(dialog).getByLabelText('Paid with'));
@@ -139,10 +139,10 @@ describe('Ledger', () => {
     await userEvent.setup({ pointerEventsCheck: 0 }).upload(file, new File(['x'], 'lunch.pdf', { type: 'application/pdf' }));
     expect(await within(dialog).findByText('lunch.pdf')).toBeInTheDocument();
     expect(urls).toEqual(['/api/o/acme/files?module=ledger&field=attachment']);
-    await userEvent.type(within(dialog).getByLabelText('Paid back so far (₹)'), '700');
+    await userEvent.type(within(dialog).getByLabelText('Paid back so far'), '700');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(await within(dialog).findByText('Cannot be more than the expense.')).toBeInTheDocument();
-    fireEvent.change(within(dialog).getByLabelText('Paid back so far (₹)'), { target: { value: '100' } });
+    fireEvent.change(within(dialog).getByLabelText('Paid back so far'), { target: { value: '100' } });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await gone('New expense');
     expect(api.to(`POST ${L}`)[0]?.body).toMatchObject({
@@ -158,7 +158,7 @@ describe('Ledger', () => {
     page();
     await userEvent.click(within(await open()).getByRole('button', { name: 'Edit' }));
     const dialog = await screen.findByRole('dialog', { name: 'Edit expense' });
-    const amount = within(dialog).getByLabelText('Amount (₹)');
+    const amount = within(dialog).getByLabelText('Amount');
     fireEvent.change(amount, { target: { value: '200' } });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(await within(dialog).findByText('Cannot be less than the refunds already recorded.')).toBeInTheDocument();
@@ -175,7 +175,7 @@ describe('Ledger', () => {
     page();
     await userEvent.click(within(await open()).getByRole('button', { name: 'Refunds' }));
     const dialog = await screen.findByRole('dialog', { name: 'Refunds on “Cab to client”' });
-    const amount = () => within(dialog).getByLabelText('Refund amount (₹)');
+    const amount = () => within(dialog).getByLabelText('Refund amount');
     fireEvent.change(amount(), { target: { value: '800' } });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Add refund' }));
     expect(await within(dialog).findByText('Refund cannot exceed the remaining expense amount.')).toBeInTheDocument();
@@ -244,8 +244,8 @@ describe('Ledger', () => {
     await gone('Refunds on “Stamp paper”');
     await userEvent.click(within(drawer).getByRole('button', { name: 'Edit' }));
     const dialog = await screen.findByRole('dialog', { name: 'Edit expense' });
-    expect(within(dialog).getByLabelText('Amount (₹)')).toHaveValue('');
-    fireEvent.change(within(dialog).getByLabelText('Amount (₹)'), { target: { value: '50' } });
+    expect(within(dialog).getByLabelText('Amount')).toHaveValue('');
+    fireEvent.change(within(dialog).getByLabelText('Amount'), { target: { value: '50' } });
     await userEvent.click(within(dialog).getByLabelText('Paid with'));
     await userEvent.click(screen.getByRole('option', { name: 'UPI' }));
     await userEvent.click(within(dialog).getByLabelText('Spent on a'));

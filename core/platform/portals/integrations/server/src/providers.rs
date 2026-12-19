@@ -44,6 +44,8 @@ pub enum Category {
     Stock,
     /// Checks of tax numbers and who they belong to.
     Kyc,
+    /// Payment gateways and bank payouts: payments, refunds, payouts and settlements.
+    Payments,
 }
 
 impl Category {
@@ -71,6 +73,7 @@ impl Category {
             Self::Speech => "speech",
             Self::Stock => "stock",
             Self::Kyc => "kyc",
+            Self::Payments => "payments",
         }
     }
 }

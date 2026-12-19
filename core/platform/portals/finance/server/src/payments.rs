@@ -350,6 +350,7 @@ pub async fn detail(records: &Records, org: &str, id: &str) -> ApiResult<Value> 
     Ok(json!({
         "record": r, "free": crate::billing::major(free_of(&r, &matches)), "invoices": on, "refunds": refunds,
         "cases": cases, "story": story, "progress": crate::steps::of(records, org, &r).await?,
+        "asked": crate::gateway::asked(records, org, id).await?,
     }))
 }
 
@@ -560,12 +561,8 @@ pub async fn refund_detail(records: &Records, org: &str, id: &str) -> ApiResult<
         others = records.all(org, "refunds", &mine).await?;
         others.retain(|o| o.id != r.id);
         let number = text(&p.values, "gatewayOrderId").unwrap_or_default();
-        let known = crate::orders::orders(records, org).await?;
-        if let Some(d) = known
-            .iter()
-            .find(|d| crate::orders::word(d, "number") == number)
-        {
-            order = crate::orders::facts(d);
+        if let Some(d) = crate::orders::numbered(records, org, &number).await? {
+            order = crate::orders::facts(&d);
         }
     }
     let open = matches!(status_of(&r).as_str(), "requested" | "processing");
@@ -699,6 +696,7 @@ pub async fn refund_step(
 ) -> ApiResult<RecordView> {
     let saved = hold(records, org, MONEY_LOCK, async {
         let current = one(records, org, "refunds", id).await?;
+        crate::gateway::free(records, org, by, "refunds", id).await?;
         let status = status_of(&current);
         let attempts = number(&current.values, "attempts");
         let reference = s.reference.trim();

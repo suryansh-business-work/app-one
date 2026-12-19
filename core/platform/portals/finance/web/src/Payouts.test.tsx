@@ -152,7 +152,7 @@ describe('Payouts', () => {
     expect(within(dialog).getByText(/^Asked for .*\.$/)).not.toHaveTextContent('collected');
     await userEvent.click(within(dialog).getByLabelText('Release'));
     await userEvent.click(await screen.findByRole('option', { name: 'In part' }));
-    await userEvent.type(within(dialog).getByLabelText('Amount to release (₹)'), '1200');
+    await userEvent.type(within(dialog).getByLabelText('Amount to release'), '1200');
     await userEvent.type(within(dialog).getByLabelText('Reason'), 'Half the hours are disputed');
     expect(within(dialog).queryByLabelText('Who funds the shortfall')).not.toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Approve' }));
@@ -161,6 +161,18 @@ describe('Payouts', () => {
       status: 'approved', approvalType: 'partial', approvedAmount: 1200, approvalReason: 'Half the hours are disputed', fundingNote: '',
     });
   }, 20_000);
+
+  it('asks who funds a part above what was collected', async () => {
+    mockApi(routes());
+    page();
+    await userEvent.click(await screen.findByRole('button', { name: 'Review' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.click(within(dialog).getByLabelText('Release'));
+    await userEvent.click(await screen.findByRole('option', { name: 'In part' }));
+    expect(within(dialog).queryByLabelText('Who funds the shortfall')).not.toBeInTheDocument();
+    await userEvent.type(within(dialog).getByLabelText('Amount to release'), '4500');
+    expect(within(dialog).getByText(/500\.00 more than was collected/)).toBeInTheDocument();
+  });
 
   it('cancels a review and a payout, and records a failed payout with what went wrong', async () => {
     const unasked = record({ payee: 'Blank Ltd', kind: 'supplier', status: 'pending' }, { id: 'p4' });

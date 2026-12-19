@@ -9,7 +9,7 @@ use crate::http::{Ctx, json_or_error, truncate};
 use crate::messaging::intl_digits;
 use crate::oauth::value_str;
 use crate::providers::Category;
-use crate::routes::{Ext, SendBody, find, manager, test_outbound};
+use crate::routes::{Ext, SendBody, find, manager, opened, test_outbound};
 use crate::store::{self, Conn, Status};
 use crate::templates;
 use axum::extract::{Path, Query, State};
@@ -461,8 +461,7 @@ async fn number_route(
 ) -> ApiResult<Json<Value>> {
     manager(&state, &headers, &org).await?;
     testing(&state, &headers, &org, TESTING)?;
-    let d = find(&state, &org, &id).await?;
-    let conn = store::open(&ext.vault, &d).map_err(ApiError::bad_request)?;
+    let (_, conn) = opened(&ext, &state, &org, &id).await?;
     Ok(Json(
         json!({ "checks": look(&ext, &state.records, &conn).await? }),
     ))

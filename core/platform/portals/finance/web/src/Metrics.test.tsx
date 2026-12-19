@@ -27,7 +27,7 @@ describe('MetricsDrawer', () => {
   it('explains every figure, and adds, changes and deletes own ones', async () => {
     const api = mockApi({
       [`GET ${FIN}/startup`]: startup, [`GET ${FIN}/settings`]: settingsAnswer(), [`GET ${path}`]: figures, [`DELETE ${path}/nps`]: { deleted: true },
-      [`PUT ${path}`]: { status: 422, body: { error: 'Check the highlighted fields.', fields: { label: 'Name the figure.' } } },
+      [`PUT ${path}`]: { status: 422, body: { error: 'Check the highlighted fields.', fields: { label: 'This name is taken.' } } },
     });
     renderPage(<Startup title="Startup dashboard" />, { session: admin, definition });
     await screen.findByText('Revenue by month');
@@ -42,8 +42,11 @@ describe('MetricsDrawer', () => {
     const add = await screen.findByRole('dialog', { name: 'Add a figure' });
     const save = (dialog: HTMLElement) => userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await save(add);
-    expect(await within(add).findByText('Name the figure.')).toBeInTheDocument();
-    expect(api.to(`PUT ${path}`)[0]?.body).toEqual({ key: '', label: '', unit: 'number', group: '', meaning: '', formula: '', month, value: null });
+    expect(await within(add).findByText(/^Name the figure/)).toBeInTheDocument();
+    await userEvent.type(within(add).getByLabelText('Name'), 'NPS');
+    await save(add);
+    expect(await within(add).findByText('This name is taken.')).toBeInTheDocument();
+    expect(api.to(`PUT ${path}`)[0]?.body).toEqual({ key: '', label: 'NPS', unit: 'number', group: '', meaning: '', formula: '', month, value: null });
     await userEvent.click(within(add).getByRole('button', { name: 'Cancel' }));
     await closed();
     api.set(`PUT ${path}`, figures);

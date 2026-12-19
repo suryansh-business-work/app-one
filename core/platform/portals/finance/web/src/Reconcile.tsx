@@ -1,18 +1,21 @@
 /**
- * Reconcile: what the shop and the client portal reported against what Finance recorded, payments that wait too long
+ * Reconcile: what the shop, the client portal and the payment gateway reported against what Finance recorded, payments that wait too long
  * and payments that look entered twice. A difference that is right is explained once and leaves the list.
  */
-import { Card, formatDate, formatDateTime, formatMoney, FormDialog, notifySuccess, SectionHeader, useApi, usePortal } from '@dashapp/platform-ui';
+import { Card, dates, formatDate, formatDateTime, formatMoney, notifySuccess, SectionHeader, useApi, usePortal } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
 import { useState } from 'react';
-import { Loaded, ReadOnlyNote, Rows, Tiles, useManager, type Cell } from './common.tsx';
+import { Loaded, RangePicker, ReadOnlyNote, Rows, Tiles, useManager, type Cell } from './common.tsx';
 import { explainDifference, reconcilePath, type Difference, type Explained, type Reconciled } from './desk.ts';
-import { Field } from './Field.tsx';
+import { NoteDialog } from './Dialogs.tsx';
 import { PaymentDrawer } from './PaymentDetail.tsx';
 
-const FROM = { shop: 'the shop', client: 'the client portal', finance: 'Finance' };
-const KIND = { payment: 'Paid amount differs', refund: 'Refunded amount differs', waiting: 'No answer about the payment', twice: 'Looks entered twice' };
+const FROM = { shop: 'the shop', client: 'the client portal', finance: 'Finance', gateway: 'the payment gateway' };
+const KIND = {
+  payment: 'Paid amount differs', refund: 'Refunded amount differs', waiting: 'No answer about the payment', twice: 'Looks entered twice',
+  currency: 'Paid in another currency', unsettled: 'The gateway never paid it out', settlement: 'A settlement does not add up',
+};
 
 const COLUMNS: Array<Cell<Difference>> = [
   { label: 'What', value: (r) => KIND[r.kind] },
@@ -27,13 +30,17 @@ const WHY: Cell<Explained> = { label: 'Why it is right', value: (r) => `${r.note
 export function Reconcile({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
   const manager = useManager();
-  const answer = useApi<Reconciled>(reconcilePath(org.slug));
+  const [days, setDays] = useState<{ from: string; to: string } | null>(null);
+  const answer = useApi<Reconciled>(reconcilePath(org.slug, days));
+  const today = dates.todayKey();
+  const shown = days ?? { from: dates.addDays(today, -365), to: today };
   const [explaining, setExplaining] = useState<Difference | null>(null);
   const [payment, setPayment] = useState<string | null>(null);
   const openPayment = (r: Difference) => r.payment && <Button size="small" color="inherit" aria-label={`Open payment of ${r.number}`} onClick={() => setPayment(r.payment)}>Open payment</Button>;
   return (
     <Stack spacing={2}>
       <SectionHeader title={title} description="Payments and refunds as they were reported, against what is recorded here." />
+      <RangePicker {...shown} onChange={setDays} />
       {!manager && <ReadOnlyNote />}
       <Loaded from={answer}>
         {(d) => (
@@ -60,18 +67,13 @@ export function Reconcile({ title }: Readonly<{ title: string }>) {
 
 function ExplainDialog({ difference, onClose, onDone }: Readonly<{ difference: Difference; onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
-  const [note, setNote] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
   return (
-    <FormDialog
-      title={`Explain ${difference.number}`} description={`${KIND[difference.kind]}. It comes back when the amounts change again.`} submitLabel="It is right" onClose={onClose} onFieldErrors={setErrors}
-      onSubmit={async () => {
-        if (!note.trim()) return { fields: { note: 'Say why this is right.' } };
-        await explainDifference(org.slug, difference.key, note.trim());
+    <NoteDialog
+      title={`Explain ${difference.number}`} description={`${KIND[difference.kind]}. It comes back when the amounts change again.`} submitLabel="It is right" onClose={onClose} label="Why it is right" missing="Say why this is right." rows={2}
+      save={async (note) => {
+        await explainDifference(org.slug, difference.key, note);
         onDone();
       }}
-    >
-      <Field label="Why it is right" rows={2} value={note} onChange={setNote} error={errors.note} />
-    </FormDialog>
+    />
   );
 }

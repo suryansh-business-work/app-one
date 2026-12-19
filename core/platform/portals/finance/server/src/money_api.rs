@@ -3,6 +3,7 @@
 //! the figures of the dashboards, and who may only read. Any member may look; a decision needs an owner or admin.
 
 use crate::access::{self, Access};
+use crate::gateway::{self, Keys, Question, Rules, ToSend};
 use crate::metrics::{self, OwnMetric};
 use crate::orders::{self, Days, OrderRefund};
 use crate::payees::{self, AccountCheck, Cycle};
@@ -13,12 +14,12 @@ use crate::report::{self, MailReport};
 use crate::routes::{Scenario, manager, member, writer};
 use crate::rules::{is_day, today};
 use crate::steps::{self, Outcome, Verified};
-use crate::{alerts, month, pdf};
+use crate::{alerts, gateway_news, month, pdf};
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::response::Response;
 use axum::routing::{delete, get, post, put};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use portal_engine::error::ApiResult;
 use portal_engine::http::AppState;
 use serde::Deserialize;
@@ -113,8 +114,9 @@ macro_rules! does_to {
     };
 }
 
-pub fn router() -> Router<AppState> {
+pub fn router(keys: Keys) -> Router<AppState> {
     Router::new()
+        .merge(through_gateway().layer(Extension(keys)))
         .merge(money_in())
         .merge(money_out())
         .merge(figures())
@@ -140,7 +142,7 @@ fn money_in() -> Router<AppState> {
             "/o/{org}/finance/refunds/{id}",
             asks_of!(payments::refund_detail),
         )
-        .route("/o/{org}/finance/reconcile", asks!(reconcile::list))
+        .route("/o/{org}/finance/reconcile", get(reconcile_list))
         .route(
             "/o/{org}/finance/reconcile/explain",
             does!(post, manager, Explain, reconcile::explain),
@@ -153,6 +155,85 @@ fn money_in() -> Router<AppState> {
             "/o/{org}/finance/failed-payments/{id}/verify",
             does_to!(manager, Verified, steps::verify),
         )
+}
+
+/// What goes through the connected payment gateway, and what it says.
+fn through_gateway() -> Router<AppState> {
+    Router::new()
+        .route(
+            "/o/{org}/finance/gateway",
+            get(gateway_page).put(gateway_set),
+        )
+        .route("/o/{org}/finance/gateway/ready", get(gateway_ready))
+        .route("/o/{org}/finance/gateway/send", post(gateway_send))
+        .route(
+            "/o/{org}/finance/gateway/ask",
+            does!(post, manager, Question, gateway::ask),
+        )
+        .route(
+            "/o/{org}/finance/withdrawals/{id}/check-with-bank",
+            post(gateway_check),
+        )
+        .route(
+            "/o/{org}/finance/settlements",
+            asks!(gateway_news::settlements),
+        )
+}
+
+async fn gateway_page(
+    State(s): State<AppState>,
+    Extension(keys): Extension<Keys>,
+    h: HeaderMap,
+    Path(org): Org,
+) -> Answer {
+    member(&s, &h, &org).await?;
+    let money = manager(&s, &h, &org).await.is_ok();
+    gateway::page(&s.records, &org, keys.transit.is_some(), money)
+        .await
+        .map(Json)
+}
+
+async fn gateway_set(
+    State(s): State<AppState>,
+    Extension(keys): Extension<Keys>,
+    h: HeaderMap,
+    Path(org): Org,
+    Json(rules): Json<Rules>,
+) -> Answer {
+    let by = manager(&s, &h, &org).await?;
+    gateway::set(&s.records, &keys, &org, &by, &rules)
+        .await
+        .map(Json)
+}
+
+async fn gateway_ready(State(s): State<AppState>, h: HeaderMap, Path(org): Org) -> Answer {
+    let by = manager(&s, &h, &org).await?;
+    gateway::waiting(&s.records, &org, &by).await.map(Json)
+}
+
+async fn gateway_send(
+    State(s): State<AppState>,
+    Extension(keys): Extension<Keys>,
+    h: HeaderMap,
+    Path(org): Org,
+    Json(what): Json<ToSend>,
+) -> Answer {
+    let by = manager(&s, &h, &org).await?;
+    gateway::send_all(&s.records, &keys, &org, &by, &what)
+        .await
+        .map(Json)
+}
+
+async fn gateway_check(
+    State(s): State<AppState>,
+    Extension(keys): Extension<Keys>,
+    h: HeaderMap,
+    Path((org, id)): OrgId,
+) -> Answer {
+    let by = manager(&s, &h, &org).await?;
+    gateway::check_account(&s.records, &keys, &org, &by, &id)
+        .await
+        .map(Json)
 }
 
 fn money_out() -> Router<AppState> {
@@ -200,6 +281,16 @@ fn figures() -> Router<AppState> {
             "/o/{org}/finance/access",
             get(access_list).merge(does!(put, manager, Access, access::set)),
         )
+}
+
+async fn reconcile_list(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path(org): Org,
+    Query(days): Query<Days>,
+) -> Answer {
+    member(&s, &h, &org).await?;
+    reconcile::list(&s.records, &org, &days).await.map(Json)
 }
 
 async fn cancellations(

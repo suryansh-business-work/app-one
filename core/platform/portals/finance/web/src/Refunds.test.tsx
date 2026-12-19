@@ -8,7 +8,7 @@ import { isFull, Refunds, stepsOf, withShare } from './Refunds.tsx';
 const log = JSON.stringify([{ at: '2026-12-02T10:00:00Z', by: 'priya@acme.com', action: 'asked', note: 'Late' }, { at: '2026-12-03T10:00:00Z', by: 'priya@acme.com', action: 'checked' }]);
 const refund = (over: Record<string, unknown> = {}) => record({ reference: 'REF-1', customer: 'Kiran', amount: 180, orderTotal: 1180, status: 'requested', attempts: 0, payment: 'p1', log, ...over }, { id: 'r1' });
 const whole = record({ reference: 'REF-2', amount: 50, orderTotal: 50, status: 'failed', error: 'Bank said no', gatewayRefundId: 'rf_1' }, { id: 'r2' });
-const payment = { record: record({ reference: 'PAY-1', status: 'pending' }, { id: 'p1' }), free: 0, invoices: [], refunds: [], cases: [], story: [], progress: noSteps };
+const payment = { record: record({ reference: 'PAY-1', status: 'pending' }, { id: 'p1' }), free: 0, invoices: [], refunds: [], cases: [], asked: [], story: [], progress: noSteps };
 const routes = (over: Record<string, unknown> = {}) => ({
   [`GET ${M('refunds')}`]: { items: [refund(), whole], total: 2, page: 1, pageSize: 25 }, 'GET /api/o/acme/views/finance.refunds': { items: [] }, [`GET ${FIN}/payments/p1`]: payment, ...over,
 });
@@ -29,7 +29,7 @@ describe('Refunds', () => {
   });
 
   it('moves a refund on, with a reason when it goes wrong', async () => {
-    const api = mockApi(routes({ [`POST ${FIN}/refunds/r1/step`]: { status: 422, body: { error: 'Check the highlighted fields.', fields: { note: 'Say what went wrong.' } } } }));
+    const api = mockApi(routes({ [`POST ${FIN}/refunds/r1/step`]: { status: 422, body: { error: 'Check the highlighted fields.', fields: { note: 'Say more than that.' } } } }));
     page();
     expect(await screen.findByText('Partial')).toBeInTheDocument();
     expect(screen.getByText('Full')).toBeInTheDocument();
@@ -38,7 +38,10 @@ describe('Refunds', () => {
     await userEvent.click(within(drawer).getByRole('button', { name: 'Mark as failed' }));
     const failed = await screen.findByRole('dialog', { name: 'Mark as failed: REF-1' });
     await userEvent.click(within(failed).getByRole('button', { name: 'Mark as failed' }));
-    expect(await within(failed).findByText('Say what went wrong.')).toBeInTheDocument();
+    expect(await within(failed).findByText('Say why.')).toBeInTheDocument();
+    await userEvent.type(within(failed).getByLabelText('What went wrong'), 'No');
+    await userEvent.click(within(failed).getByRole('button', { name: 'Mark as failed' }));
+    expect(await within(failed).findByText('Say more than that.')).toBeInTheDocument();
     await userEvent.click(within(failed).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: /Mark as failed/ })).not.toBeInTheDocument());
     api.set(`POST ${FIN}/refunds/r1/step`, { record: refund({ status: 'refunded', gatewayRefundId: 'rf_9' }) });

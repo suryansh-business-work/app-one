@@ -72,6 +72,15 @@ describe('Receive messages', () => {
     expect(screen.queryByText(/What people write/)).not.toBeInTheDocument();
   });
 
+  it('shows a payment gateway what to choose, and that nothing is taken in without the secret', async () => {
+    mockApi({ [POST]: address({ messages: false, reports: false, payments: true, signed: false }) });
+    renderPage(<ReceiveDialog org="acme" connection={line('razorpay')} onClose={() => undefined} />);
+    expect(await screen.findByRole('heading', { name: 'Receive payment news · Main line' })).toBeInTheDocument();
+    expect(screen.getByText(/Finance then hears of every payment/)).not.toHaveTextContent('delivered');
+    expect(screen.getByText(/settlement\.processed/)).toBeInTheDocument();
+    expect(screen.getByText(/Until then every post is refused/)).toBeInTheDocument();
+  });
+
   it('asks nothing of a person when the provider is told with every message', async () => {
     mockApi({ [POST]: address({ messages: false, automatic: true, signed: true }) });
     renderPage(<ReceiveDialog org="acme" connection={line('twilio-sms')} onClose={() => undefined} />);

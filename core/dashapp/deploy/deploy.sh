@@ -151,6 +151,15 @@ grep -v '^BANK_TRANSIT_KEY=' platform/hr.env > platform/hr.env.tmp || true
 grep '^BANK_TRANSIT_KEY=' platform/employee.env >> platform/hr.env.tmp
 install -m 600 platform/hr.env.tmp platform/hr.env
 rm -f platform/hr.env.tmp
+# Finance seals the account of a payout with PAYOUT_TRANSIT_KEY and Integrations opens it: the same line in both files,
+# nowhere else. Losing it only affects payouts still on the way.
+if ! grep -q '^PAYOUT_TRANSIT_KEY=' platform/finance.env; then
+  printf 'PAYOUT_TRANSIT_KEY=%s\n' "$(openssl rand -base64 32)" >> platform/finance.env
+fi
+grep -v '^PAYOUT_TRANSIT_KEY=' platform/integrations.env > platform/integrations.env.tmp || true
+grep '^PAYOUT_TRANSIT_KEY=' platform/finance.env >> platform/integrations.env.tmp
+install -m 600 platform/integrations.env.tmp platform/integrations.env
+rm -f platform/integrations.env.tmp
 # Tech seals the Razorpay secrets with PAYMENTS_KEY and Client opens them: the same line in both files, nowhere else.
 # Losing it means pasting the Razorpay secrets into Tech → Payments again.
 if ! grep -q '^PAYMENTS_KEY=' platform/tech.env; then

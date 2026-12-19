@@ -1,52 +1,40 @@
-import { errorMessage, formatMoney } from '@dashapp/platform-ui';
-import { Alert, Button, Chip, Stack, TextField, Typography } from '@mui/material';
+import { Form, formatMoney, FormMoney, FormSubmit, FormText, useSchemaForm } from '@dashapp/platform-ui';
+import { Chip, Stack, Typography } from '@mui/material';
 import { useState } from 'react';
 import { shippingRates } from './api.ts';
 import { ListDialog, Rows } from './LogDialogs.tsx';
+import { ratesSchema } from './schemas.ts';
 import type { Connection, ShippingRates } from './types.ts';
 
 const days = (n: number) => `${n} ${n === 1 ? 'day' : 'days'}`;
 
 /** What carriers ask for a parcel of this weight. Nothing is booked. */
 export function RatesDialog({ org, connection, onClose }: Readonly<{ org: string; connection: Connection; onClose: () => void }>) {
-  const [toPostcode, setTo] = useState('');
-  const [weightKg, setWeight] = useState('0.5');
-  const [cod, setCod] = useState('');
-  const [busy, setBusy] = useState(false);
   const [answer, setAnswer] = useState<ShippingRates | null>(null);
-  const [problem, setProblem] = useState('');
-  async function ask() {
-    setBusy(true);
-    setProblem('');
-    setAnswer(null);
-    try {
-      setAnswer(await shippingRates(org, connection.id, { toPostcode, weightKg, cod }));
-    } catch (err) {
-      setProblem(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
-  }
+  const form = useSchemaForm(ratesSchema, {
+    defaultValues: { toPostcode: '', weightKg: '0.5', cod: '' },
+    onSubmit: async ({ toPostcode, weightKg, cod }) => {
+      setAnswer(null);
+      setAnswer(await shippingRates(org, connection.id, { toPostcode, weightKg: String(weightKg), cod: String(cod ?? '') }));
+    },
+  });
   return (
     <ListDialog
       title={`What a parcel costs · ${connection.name}`}
       note="Nothing is booked by asking."
       error={null}
-      loading={busy}
+      loading={form.busy}
       empty={answer?.rates.length === 0 ? `No carrier goes from ${answer.fromPostcode} to ${answer.toPostcode} with this parcel.` : null}
       onClose={onClose}
-      actions={
-        <Button onClick={() => void ask()} disabled={busy || !toPostcode.trim() || !(Number(weightKg) > 0)}>
-          Ask carriers
-        </Button>
-      }
     >
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ my: 1 }}>
-        <TextField size="small" label="To postcode" value={toPostcode} onChange={(e) => setTo(e.target.value)} />
-        <TextField size="small" label="Weight in kg" value={weightKg} onChange={(e) => setWeight(e.target.value)} slotProps={{ htmlInput: { inputMode: 'decimal' } }} />
-        <TextField size="small" label="To collect at the door" value={cod} onChange={(e) => setCod(e.target.value)} slotProps={{ htmlInput: { inputMode: 'decimal' } }} />
-      </Stack>
-      {problem && <Alert severity="error">{problem}</Alert>}
+      <Form form={form} label="The parcel" sx={{ my: 1 }}>
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+          <FormText name="toPostcode" label="To postcode" />
+          <FormText name="weightKg" label="Weight in kg" slotProps={{ htmlInput: { inputMode: 'decimal' } }} />
+          <FormMoney name="cod" label="To collect at the door" />
+        </Stack>
+        <FormSubmit busyLabel="Asking…" sx={{ alignSelf: 'flex-start' }}>Ask carriers</FormSubmit>
+      </Form>
       {answer && (
         <Rows>
           {answer.rates.map((r) => (

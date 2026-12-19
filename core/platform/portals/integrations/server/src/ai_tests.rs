@@ -252,6 +252,7 @@ pub async fn acme(ctx: crate::http::Ctx) -> Harness {
         ctx,
         asking: Arc::new(tokio::sync::Semaphore::new(1)),
         pushing: Arc::new(tokio::sync::Semaphore::new(1)),
+        transit: portal_engine::seal::Sealer::from_base64(portal_engine::seal::DEV_KEY, "").ok(),
         origin: "https://integrations.example".into(),
     };
     let h = Harness::with_ext(crate::DEFINITION, true, true, Some(Arc::new(ext))).await;

@@ -10,8 +10,8 @@ use crate::payments::{self, RefundRequest};
 use crate::routes::{obj, one_error, refuse, status_of, view};
 use crate::rules::{self, number, text};
 use futures::TryStreamExt;
-use mongodb::Collection;
-use mongodb::bson::{Document, doc};
+use mongodb::bson::{Bson, DateTime, Document, doc};
+use mongodb::{Collection, IndexModel};
 use portal_engine::calendar::{add_days, day_number};
 use portal_engine::error::ApiResult;
 use portal_engine::events::Envelope;
@@ -20,11 +20,14 @@ use portal_engine::records::{RecordView, Records};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub const ORDERS: &str = "_shop_orders";
 const RETURNS: &str = "_shop_returns";
 /// Money owed to a customer for this many days is stuck.
 pub const STUCK_DAYS: i64 = 3;
+/// Records asked for in one query.
+pub const CHUNK: usize = 5000;
 
 /// "changed-mind" as people read it: "Changed mind".
 fn words(value: &str) -> String {
@@ -89,20 +92,41 @@ pub async fn keep_newer(
     }
 }
 
-/// The copies of one kind of an organization, the newest change first; practice orders are left out.
-pub async fn every(records: &Records, coll: &str, org: &str) -> ApiResult<Vec<Document>> {
-    let coll: Collection<Document> = records.db.collection(coll);
-    Ok(coll
-        .find(doc! { "orgId": org, "test": { "$ne": true } })
-        .sort(doc! { "at": -1 })
-        .await?
-        .try_collect()
-        .await?)
+/// What the lists of orders, returns and the client portal's invoices are asked by.
+pub async fn ensure_indexes(records: &Records) -> ApiResult<()> {
+    for (coll, key) in [
+        (ORDERS, "at"),
+        (ORDERS, "number"),
+        (ORDERS, "status"),
+        (RETURNS, "status"),
+        ("_client_invoices", "at"),
+        ("_client_payments", "invoice"),
+    ] {
+        let coll: Collection<Document> = records.db.collection(coll);
+        let index = IndexModel::builder().keys(doc! { "orgId": 1, key: 1 });
+        coll.create_index(index.build()).await?;
+    }
+    Ok(())
 }
 
-/// The shop's orders.
-pub async fn orders(records: &Records, org: &str) -> ApiResult<Vec<Document>> {
-    every(records, ORDERS, org).await
+/// The copies of one kind of an organization that match, the newest change first; practice orders are left out.
+pub async fn some(
+    records: &Records,
+    coll: &str,
+    org: &str,
+    more: Document,
+) -> ApiResult<Vec<Document>> {
+    let coll: Collection<Document> = records.db.collection(coll);
+    let mut mine = doc! { "orgId": org, "test": { "$ne": true } };
+    mine.extend(more);
+    let found = coll.find(mine).sort(doc! { "at": -1 }).await?;
+    Ok(found.try_collect().await?)
+}
+
+/// The shop's order with this number.
+pub async fn numbered(records: &Records, org: &str, number: &str) -> ApiResult<Option<Document>> {
+    let mine = doc! { "number": number };
+    Ok(some(records, ORDERS, org, mine).await?.into_iter().next())
 }
 
 pub fn word<'a>(d: &'a Document, key: &str) -> &'a str {
@@ -187,11 +211,9 @@ fn days_since(day: &str, today: &str) -> i64 {
 /// Cancelled orders with money left on them, and returns whose money did not go back yet.
 async fn owed(records: &Records, org: &str) -> ApiResult<Vec<Owed>> {
     let mut out = Vec::new();
-    for d in orders(records, org).await? {
+    let more = doc! { "status": "cancelled", "$expr": { "$gt": ["$paid", "$refunded"] } };
+    for d in some(records, ORDERS, org, more).await? {
         let left = sum(&d, "paid") - sum(&d, "refunded");
-        if word(&d, "status") != "cancelled" || left <= 0 {
-            continue;
-        }
         let since = [word(&d, "since"), word(&d, "at")]
             .into_iter()
             .find(|s| !s.is_empty())
@@ -206,11 +228,9 @@ async fn owed(records: &Records, org: &str) -> ApiResult<Vec<Owed>> {
             facts: d,
         });
     }
-    for d in every(records, RETURNS, org).await? {
+    let open = doc! { "status": { "$in": ["approved", "received"] }, "amount": { "$gt": 0 } };
+    for d in some(records, RETURNS, org, open).await? {
         let amount = sum(&d, "amount");
-        if !matches!(word(&d, "status"), "approved" | "received") || amount <= 0 {
-            continue;
-        }
         out.push(Owed {
             kind: "return",
             key: id_of(&d).to_owned(),
@@ -230,18 +250,77 @@ pub async fn payments_of(records: &Records, org: &str, order: &str) -> ApiResult
     records.all(org, "payments", &mine).await
 }
 
+/// The live records of a module that match, with only the fields in `few` when it names some. Unlike
+/// `Records::all` it has no most, so it is asked for little at a time.
+pub async fn found(
+    records: &Records,
+    org: &str,
+    module: &str,
+    more: Document,
+    few: &[&str],
+) -> ApiResult<Vec<RecordView>> {
+    let mut mine = doc! { "orgId": org, "deletedAt": Bson::Null };
+    mine.extend(more);
+    let mut only = Document::new();
+    for key in few {
+        only.insert(format!("values.{key}"), 1);
+    }
+    if !few.is_empty() {
+        only.extend(doc! { "orgId": 1, "createdAt": 1, "source": 1 });
+    }
+    let all = records.coll(module);
+    let found = all.find(mine).projection(only);
+    let found = found.sort(doc! { "createdAt": 1, "_id": 1 }).await?;
+    let found: Vec<Document> = found.try_collect().await?;
+    Ok(found.iter().map(RecordView::from_doc).collect())
+}
+
+/// The statuses of a refund nobody finished.
+pub const OPEN: [&str; 3] = ["requested", "processing", "failed"];
+
+pub fn is_open(r: &RecordView) -> bool {
+    OPEN.contains(&status_of(r).as_str())
+}
+
+/// Every refund on the payments of an order.
+pub async fn refunds_of(records: &Records, org: &str, order: &str) -> ApiResult<Vec<RecordView>> {
+    let paid = payments_of(records, org, order).await?;
+    let ids: Vec<&str> = paid.iter().map(|p| p.id.as_str()).collect();
+    let mine = doc! { "values.payment": { "$in": ids } };
+    found(records, org, "refunds", mine, &[]).await
+}
+
 /// Refunds Finance already asked for on an order's payments and nobody finished.
 pub async fn open_refunds(records: &Records, org: &str, order: &str) -> ApiResult<Vec<RecordView>> {
-    let mut out = Vec::new();
-    for p in payments_of(records, org, order).await? {
-        let mine = obj(json!({ "payment": p.id }));
-        out.extend(
-            records
-                .all(org, "refunds", &mine)
-                .await?
-                .into_iter()
-                .filter(|r| matches!(status_of(r).as_str(), "requested" | "processing" | "failed")),
-        );
+    let mut all = refunds_of(records, org, order).await?;
+    all.retain(is_open);
+    Ok(all)
+}
+
+/// The same for many orders at once, by order number.
+async fn open_by_order(
+    records: &Records,
+    org: &str,
+    owed: &[Owed],
+) -> ApiResult<HashMap<String, Vec<RecordView>>> {
+    let mut out: HashMap<String, Vec<RecordView>> = HashMap::new();
+    for some in owed.chunks(CHUNK) {
+        let numbers: Vec<&str> = some.iter().map(|o| o.number.as_str()).collect();
+        let mine = doc! { "values.gateway": SHOP, "values.gatewayOrderId": { "$in": numbers } };
+        let paid = found(records, org, "payments", mine, &["gatewayOrderId"]).await?;
+        let order: HashMap<&str, String> = paid
+            .iter()
+            .filter_map(|p| Some((p.id.as_str(), text(&p.values, "gatewayOrderId")?)))
+            .collect();
+        let ids: Vec<&str> = order.keys().copied().collect();
+        let mine =
+            doc! { "values.payment": { "$in": ids }, "values.status": { "$in": OPEN.to_vec() } };
+        for r in found(records, org, "refunds", mine, &[]).await? {
+            let payment = text(&r.values, "payment").unwrap_or_default();
+            if let Some(number) = order.get(payment.as_str()) {
+                out.entry(number.clone()).or_default().push(r);
+            }
+        }
     }
     Ok(out)
 }
@@ -250,8 +329,10 @@ pub async fn open_refunds(records: &Records, org: &str, order: &str) -> ApiResul
 pub async fn queue(records: &Records, org: &str, today: &str) -> ApiResult<Value> {
     let mut rows = Vec::new();
     let (mut total, mut stuck) = (0, 0);
-    for o in owed(records, org).await? {
-        let asked = open_refunds(records, org, &o.number).await?;
+    let all = owed(records, org).await?;
+    let open = open_by_order(records, org, &all).await?;
+    for o in all {
+        let asked = open.get(&o.number).map(Vec::as_slice).unwrap_or_default();
         let days = days_since(&o.since, today);
         let late = days >= STUCK_DAYS;
         total += o.amount;
@@ -386,20 +467,54 @@ pub async fn stuck(records: &Records, org: &str) -> ApiResult<usize> {
 
 // ---- Cancellations ----
 
-/// The days of a report, both included; empty for no limit.
+/// The days of a report, both included; without a first day the year before the last one.
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Days {
-    /// First day, `YYYY-MM-DD`.
+    /// First day, `YYYY-MM-DD`; empty for the last 12 months.
     pub from: String,
-    /// Last day, `YYYY-MM-DD`.
+    /// Last day, `YYYY-MM-DD`; empty for today.
     pub to: String,
 }
 
 impl Days {
-    pub fn hold(&self, day: &str) -> bool {
-        (!rules::is_day(&self.from) || day >= self.from.as_str())
-            && (!rules::is_day(&self.to) || day <= self.to.as_str())
+    pub fn first(&self) -> String {
+        if rules::is_day(&self.from) {
+            return self.from.clone();
+        }
+        let last = if rules::is_day(&self.to) {
+            self.to.clone()
+        } else {
+            rules::today()
+        };
+        add_days(&last, -365)
+    }
+
+    /// The first day after the period, when it has a last one.
+    fn after(&self) -> Option<String> {
+        rules::is_day(&self.to).then(|| add_days(&self.to, 1))
+    }
+
+    /// The period as a filter of a time kept as text.
+    pub fn times(&self) -> Document {
+        let mut d = doc! { "$gte": self.first() };
+        if let Some(after) = self.after() {
+            d.insert("$lt", after);
+        }
+        d
+    }
+
+    /// The period as a filter of when a record was made.
+    pub fn made(&self) -> Document {
+        let at = |day: &str| {
+            let at = DateTime::parse_rfc3339_str(format!("{day}T00:00:00Z"));
+            at.unwrap_or_else(|_| DateTime::now())
+        };
+        let mut d = doc! { "$gte": at(&self.first()) };
+        if let Some(after) = self.after() {
+            d.insert("$lt", at(&after));
+        }
+        d
     }
 }
 
@@ -461,28 +576,38 @@ fn refund_cancelled(r: &RecordView) -> Option<Cancelled> {
     })
 }
 
+/// The payments among `ids` that pay an order of the shop.
+async fn of_shop(records: &Records, org: &str, ids: &[String]) -> ApiResult<HashSet<String>> {
+    let mut out = HashSet::new();
+    for some_ids in ids.chunks(CHUNK) {
+        let mine = doc! { "_id": { "$in": some_ids } };
+        let paid = found(records, org, "payments", mine, &["gatewayOrderId"]).await?;
+        let of = |p: &RecordView| text(&p.values, "gatewayOrderId");
+        let numbers: Vec<String> = paid.iter().filter_map(of).collect();
+        let known = doc! { "number": { "$in": numbers } };
+        let known = some(records, ORDERS, org, known).await?;
+        let known: HashSet<&str> = known.iter().map(|d| word(d, "number")).collect();
+        let ours = |p: &&RecordView| of(p).is_some_and(|n| known.contains(n.as_str()));
+        out.extend(paid.iter().filter(ours).map(|p| p.id.clone()));
+    }
+    Ok(out)
+}
+
 /// `GET …/cancellations`: what cancellations cost in a period, by month and reason, and each of them.
 pub async fn cancellations(records: &Records, org: &str, days: &Days) -> ApiResult<Value> {
-    let shop = orders(records, org).await?;
-    let numbers: std::collections::HashSet<&str> = shop.iter().map(|d| word(d, "number")).collect();
+    let gone = doc! { "status": "cancelled", "paid": { "$gt": 0 }, "since": days.times() };
+    let shop = some(records, ORDERS, org, gone).await?;
     let mut all: Vec<Cancelled> = shop.iter().filter_map(order_cancelled).collect();
-    let payments = crate::routes::every(records, org, "payments").await?;
-    let shops = |r: &RecordView| {
-        let mine = text(&r.values, "payment");
-        payments.iter().any(|p| {
-            Some(&p.id) == mine.as_ref()
-                && text(&p.values, "gatewayOrderId").is_some_and(|n| numbers.contains(n.as_str()))
-        })
-    };
+    let mine = doc! { "values.kind": "cancellation", "createdAt": days.made() };
+    let refunds = found(records, org, "refunds", mine, &[]).await?;
+    let payment = |r: &RecordView| text(&r.values, "payment");
+    let ids: Vec<String> = refunds.iter().filter_map(payment).collect();
+    let shops = of_shop(records, org, &ids).await?;
     // A refund of a shop order is counted with its order.
-    all.extend(
-        crate::routes::every(records, org, "refunds")
-            .await?
-            .iter()
-            .filter(|r| !shops(r))
-            .filter_map(refund_cancelled),
-    );
-    all.retain(|c| days.hold(&c.day));
+    let own = refunds
+        .iter()
+        .filter(|r| payment(r).is_none_or(|p| !shops.contains(&p)));
+    all.extend(own.filter_map(refund_cancelled));
     all.sort_by(|a, b| b.day.cmp(&a.day));
     let total = |pick: &dyn Fn(&Cancelled) -> i64| all.iter().map(pick).sum::<i64>();
     let (paid, back, waiting) = (
@@ -491,8 +616,7 @@ pub async fn cancellations(records: &Records, org: &str, days: &Days) -> ApiResu
         total(&|c| c.waiting),
     );
     let group = |key: &dyn Fn(&Cancelled) -> String| {
-        let mut by: std::collections::BTreeMap<String, (i64, i64)> =
-            std::collections::BTreeMap::new();
+        let mut by: BTreeMap<String, (i64, i64)> = BTreeMap::new();
         for c in &all {
             let e = by.entry(key(c)).or_default();
             e.0 += 1;
@@ -510,7 +634,7 @@ pub async fn cancellations(records: &Records, org: &str, days: &Days) -> ApiResu
         }
     };
     Ok(json!({
-        "count": all.len(), "paid": major(paid), "back": major(back), "waiting": major(waiting),
+        "from": days.first(), "count": all.len(), "paid": major(paid), "back": major(back), "waiting": major(waiting),
         "kept": major(paid - back - waiting),
         "byMonth": group(&|c| c.day.get(..7).unwrap_or_default().to_owned()),
         "byReason": group(&reason),
@@ -533,10 +657,22 @@ mod tests {
         assert_eq!(days_since("2026-12-01T10:00:00Z", "2026-12-04"), 3);
         assert_eq!(days_since("2026-12-05", "2026-12-04"), 0);
         assert_eq!(days_since("", "2026-12-04"), 0);
-        let d = Days {
-            from: "2026-12-01".into(),
-            to: "2026-12-31".into(),
+    }
+
+    #[test]
+    fn a_period_is_the_last_year_when_nobody_says() {
+        let days = |from: &str, to: &str| Days {
+            from: from.into(),
+            to: to.into(),
         };
-        assert!(d.hold("2026-12-31") && !d.hold("2027-01-01") && !d.hold("2026-11-30"));
+        let december = days("2026-12-01", "2026-12-31");
+        assert_eq!(
+            december.times(),
+            doc! { "$gte": "2026-12-01", "$lt": "2027-01-01" }
+        );
+        assert_eq!(december.made().len(), 2);
+        assert_eq!(days("", "2026-12-31").first(), "2025-12-31");
+        assert_eq!(Days::default().first(), add_days(&rules::today(), -365));
+        assert_eq!(Days::default().times().len(), 1);
     }
 }

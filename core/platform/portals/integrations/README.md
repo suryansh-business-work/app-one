@@ -20,6 +20,7 @@ A portal saves a request record with status `queued`. Integrations listens for t
 | `<portal>.ai-requests` | ai | The model chosen for the kind of question, else the default AI connection usable by the portal (OpenAI, Claude, Gemini and the others in `ai.rs`). With `values.ask` (`prompt`, `model`, `images`) a person picked the model, which must be one the connection offers, or sent pictures along. |
 | `<portal>.lookup-requests` | lookup | The default connection of the kind's slot usable by the portal (`lookups.rs`, `services.rs`). |
 | `<portal>.shipping-requests` | shipping | The default courier connection usable by the portal (`shipping.rs`). |
+| `finance.payment-requests` | payment | A refund: the gateway the payment came through, else the default one. A payout or an account check: the default payout connection (`payments.rs`). |
 
 An AI request is answered with the event `integrations.ai-answers.created` (the text, model and tokens, or why it
 failed). The `deliveries` record keeps the feature, model, tokens and outcome, never the prompt or the answer. Answers
@@ -152,6 +153,44 @@ An order is booked once, however often it is asked; a booking that broke off goe
 order can be booked again. A parcel that was picked up cannot be cancelled. The customer's name, phone and address go to the
 courier and are not kept here. Shiprocket counts in rupees: `currency` says so, so compare it with the organization's own.
 
+## Payments
+
+Gateways (Razorpay, Stripe) and bank payouts (RazorpayX) sit behind one trait (`gateway.rs`); a new one is one more adapter.
+Amounts are whole numbers of the currency's smallest unit, and a fee includes its tax.
+
+**Ask**: `finance.payment-requests.created` with `status: "queued"`, a `kind`, your own `requestId` and a `reference` you get back:
+
+| `kind` | Needs | Answer |
+| --- | --- | --- |
+| `refund` | `paymentId` (the gateway's), `amount`, `currency` | `integrations.refunds.updated`: `processing`, `refunded`, `failed` |
+| `payout` | `account` (sealed), `amount`, `currency`, `purpose` (`salary`, `refund` or `payout`) | `integrations.payouts.updated`: `processing`, `paid`, `failed`, `reversed` |
+| `account-check` | `account` (sealed) | `integrations.account-checks.updated`: `processing`, `verified`, `failed`, with `registeredName` and `last4` |
+| `status` (any portal) | `paymentId` | `integrations.payment-answers.created`: `payment` is what the gateway says now, or null when it does not know it |
+
+The answers carry the `source` of the request. Only Finance moves money: the same request of another portal is refused.
+
+- **Once.** One `requestId` is sent one time. It is kept as a claim, which is turned from "new" to "sent" before the gateway is
+  called, and its number is the gateway's idempotency key. The same request again only tells how the first one stands.
+- **No clear answer** (a timeout, a 5xx) stays `processing`. The gateway is asked what it knows by our number: after 5 minutes,
+  then hourly, then daily. One it does not know after 15 minutes is `failed`. Nothing is sent a second time.
+- **Never sent.** A `failed` with `sent: false` did not leave the server: nothing is connected, the account could not be read, or
+  the amount is missing.
+- **Accounts stay sealed.** `account` is JSON `{ method, holder, number, code, upi, name, email }`, sealed with `PAYOUT_TRANSIT_KEY` (32 bytes in
+  base64, the same for Finance and Integrations) for `<org>|payout|<requestId>`. It is opened for the one call and is in no log or
+  event. Without that key payouts and account checks are refused; refunds and payment news work.
+- **News never goes back.** An event of the gateway is told once (by its id), and one older than what is known changes nothing.
+
+**Payment news** goes to every portal as `integrations.payments.updated`: `provider`, `providerPaymentId`, `providerOrderId`, `reference`,
+`status` (`authorised`, `captured`, `failed`), `amount`, `currency`, `fee`, `tax`, `method`, `bankReference`, `error`, `occurredAt`. The
+`reference` is what the shop put into the notes (Razorpay) or metadata (Stripe) of the order.
+
+**Settlements** are read once a day, and soon after a gateway says that it paid out: `integrations.settlements.created` with
+`settlementId`, `payments` (`{ providerPaymentId, amount, fee, tax }`), `refunds`, `total`, `currency`, `bankReference`, `settledAt`. More than
+1000 payments come in several events (`part` of `parts`).
+
+Stripe pays nobody else out, so payouts need RazorpayX, which sends rupees to Indian accounts and UPI ids only. A key that starts
+with `rzp_test_` or `sk_test_` moves no real money; the test of the connection says which it is.
+
 ## Incoming email
 
 With **Read incoming email** on, the inbox of a Gmail or Microsoft 365 connection is read every two minutes (`mailbox.rs`), and
@@ -166,7 +205,7 @@ drafts, spam and trash are not told. SMTP connections cannot be read: IMAP would
 ## Delivery reports and incoming messages
 
 `POST /api/inbound/{connection}/{token}` takes both. The address is under More → **Receive messages and reports** (or
-**Receive reports**) of a connection; Twilio, Plivo, Vonage and Exotel are told it with every message, so nothing is set up there.
+**Receive reports**, for a gateway **Receive payment news**) of a connection; Twilio, Plivo, Vonage and Exotel are told it with every message, so nothing is set up there.
 
 | Providers | Reports | Signature |
 | --- | --- | --- |
@@ -177,6 +216,10 @@ drafts, spam and trash are not told. SMTP connections cannot be read: IMAP would
 | MSG91, Exotel, Plivo (calls) | delivered, failed; how a call ended | None: the secret in the address |
 | SendGrid, Resend, Mailgun, Postal | delivered, opened (read), bounced, dropped | The provider's own key |
 | Postmark, Brevo | delivered, opened (read), bounced | None: the secret in the address |
+| Razorpay, RazorpayX | payments, refunds, payouts, settlements | `X-Razorpay-Signature` with the webhook secret; posts older than 26 hours are refused (it tries again for a day) |
+| Stripe | payments, refunds, payouts | `Stripe-Signature` with the signing secret, at most 5 minutes old |
+
+A gateway's post is refused when its connection has no webhook secret.
 
 Signatures are compared in constant time; a wrong one is refused with 403. Posts are limited to 256 KB and to a number
 per minute and address. A report finds its delivery by the provider's message id and changes it like a "sent" does, so
@@ -200,6 +243,7 @@ Plivo (SMS), Exotel and Resend, once after two hours and once after a day (`reco
 | `integrations.ai-models.created`, `.updated`, `.deleted` | The models the AI connections can use; all again for the AI portal on `platform.snapshot.requested` | The fields of the module `ai-models` |
 | `integrations.message-rates.*` | The organization's message prices; all again (as `.updated`) for marketing on `platform.snapshot.requested` | `name`, `category`, `countryCode`, `price` |
 | `integrations.inbound-emails.created`, `integrations.shipping-answers.created`, `integrations.shipments.*`, `integrations.post-removal-answers.created` | See above | See above |
+| `integrations.payments.updated`, `.refunds.updated`, `.payouts.updated`, `.account-checks.updated`, `.settlements.created`, `.payment-answers.created` | See Payments | See Payments |
 | `integrations.push-tokens.expired` | A push service no longer knows a device | `device`, `reason`; `source` is `marketing.push-devices:<id>` |
 
 Templates are read every 6 hours, when Meta says one changed, and on **Read templates now**. A message naming a template
@@ -263,9 +307,10 @@ Reading connections and `attention` is open to members; everything else asks for
 `check_whatsapp_message`, `estimate_whatsapp_cost`, `list_ai_models`, `set_ai_model`, `list_ai_catalogue`, `sync_ai_models`,
 `set_ai_model_price`, `set_ai_default`, `set_ai_cost_limits`, `get_shipping_rates`, `track_shipment`, `get_shipping_label`,
 `cancel_shipment`, `read_mailbox`, `remove_published_post`, `search_stock_media`, `transcribe_recording`, `check_tax_number`,
-`upload_file_to_storage` and `refresh_delivery_status`, for owners and admins. No tool takes or shows a key. Making another connection the default, switching one on or off, giving a portal another
+`upload_file_to_storage`, `get_gateway_payment` (what a gateway says of one payment now), `read_gateway_settlements` and
+`refresh_delivery_status`, for owners and admins. No tool takes or shows a key. Making another connection the default, switching one on or off, giving a portal another
 one, joining a channel, choosing a default channel or a model, cancelling a parcel, deleting a post and checking a tax number ask
-for a confirmation.
+for a confirmation. Money moves only from Finance: its tools `send_to_gateway` and `refund_payment` do that.
 
 ## Providers added for Communications
 
@@ -289,4 +334,6 @@ Connections with what needs attention, the connect form, Send a test (`SendTestD
 and then the code for an OTP widget, a token for push), where to enter the address for reports (`ReceiveDialog.tsx`) and the
 logs of one connection (`LogDialogs.tsx`: diagnostics, webhook log, provider calls, call records), what its account has
 (`AccountDialogs.tsx`), what each portal uses (`PortalsPage.tsx`), the AI models with their prices and defaults (`ModelsPage.tsx`) and
-the parcels (`ShipmentsPage.tsx`; `RatesDialog.tsx` asks a courier for its prices). Run the tests with `npx vitest run --root portals/integrations/web` from `core/platform`.
+the parcels (`ShipmentsPage.tsx`; `RatesDialog.tsx` asks a courier for its prices). Forms use React Hook Form with
+Yup schemas (`schemas.ts`; the fields of a connection come from `providers.json`, and so do their checks): what is wrong shows under its
+field. A dialog that stays open after it did its work is a `StayDialog.tsx`. Run the tests with `npx vitest run --root portals/integrations/web` from `core/platform`.

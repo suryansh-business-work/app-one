@@ -63,8 +63,8 @@ describe('PayrollRunDrawer', () => {
     expect(within(dialog).getByText(/^₹1,800\.10 in all\./)).toBeInTheDocument();
     expect(within(dialog).getByText('Asha, Bela')).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Mark paid' }));
-    await userEvent.type(await within(dialog).findByLabelText('Bank reference'), 'UTR-9');
-    expect(within(dialog).getByText('Enter the bank reference.')).toBeInTheDocument();
+    expect(await within(dialog).findByText('Enter the bank reference.')).toBeInTheDocument();
+    await userEvent.type(within(dialog).getByLabelText('Bank reference'), 'UTR-9');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Mark paid' }));
     await toast('1 person updated. Left out: Bela: You cannot pay your own salary.');
     expect(api.to(`POST ${path}/salaries`)[0]?.body).toEqual({ ids: ['s1', 's2'], outcome: 'paid', reference: 'UTR-9', note: '' });

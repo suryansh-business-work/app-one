@@ -2,15 +2,15 @@
  * Payees and cycles: everyone who asked for money or got it, with what they asked for, what is approved and what was
  * paid, all their requests together, and the day their money goes out. Each payee may have a cycle of their own.
  */
-import { Card, DetailDrawer, formatDate, formatMoney, FormDialog, KeyValues, notifySuccess, PanelSection, SectionHeader, StatusChip, useApi, usePortal } from '@dashapp/platform-ui';
+import { Card, DetailDrawer, formatDate, formatMoney, FormDialog, FormSelect, FormText, KeyValues, notifySuccess, PanelSection, SectionHeader, StatusChip, useApi, usePortal, useSchemaForm, y } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import { useState } from 'react';
 import { Empty, Loaded, ReadOnlyNote, Rows, Status, Tiles, useManager, type Cell } from './common.tsx';
 import { payeesPath, saveCycle, type Payee, type PayeeItem, type Payees as Answer } from './desk.ts';
-import { Field } from './Field.tsx';
 import { methodName } from './methods.ts';
+import { words } from './schemas.ts';
 
 const CYCLES = [
   { value: 'default', label: 'As their kind of payee' }, { value: 'immediate', label: 'As soon as approved' }, { value: 'weekly', label: 'Weekly' }, { value: 'month-end', label: 'At month end' },
@@ -19,6 +19,7 @@ const DAYS = [
   { value: 'mon', label: 'Monday' }, { value: 'tue', label: 'Tuesday' }, { value: 'wed', label: 'Wednesday' }, { value: 'thu', label: 'Thursday' }, { value: 'fri', label: 'Friday' },
   { value: 'sat', label: 'Saturday' }, { value: 'sun', label: 'Sunday' },
 ];
+const CYCLE = y.object({ cycle: y.string().required(), day: y.string().required(), note: words('Say why.') });
 const nameIn = (options: ReadonlyArray<{ value: string; label: string }>, value: string) => options.find((o) => o.value === value)?.label ?? value;
 
 /** "Weekly, on Friday". */
@@ -84,20 +85,18 @@ export function Payees({ title }: Readonly<{ title: string }>) {
 
 function CycleDialog({ payee, onClose, onDone }: Readonly<{ payee: Payee; onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
-  const [draft, setDraft] = useState({ cycle: payee.cycle, day: payee.day || 'fri', note: '' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(CYCLE, {
+    defaultValues: { cycle: payee.cycle, day: payee.day || 'fri', note: '' },
+    onSubmit: async ({ cycle, day, note }) => {
+      await saveCycle(org.slug, { payee: payee.key, cycle, day: cycle === 'weekly' ? day : '', note });
+      onDone();
+    },
+  });
   return (
-    <FormDialog
-      title={`Payout cycle of ${payee.name}`} description="Requests approved from now on are due by it. Those approved already keep their day." onClose={onClose} onFieldErrors={setErrors}
-      onSubmit={async () => {
-        if (!draft.note.trim()) return { fields: { note: 'Say why.' } };
-        await saveCycle(org.slug, { payee: payee.key, cycle: draft.cycle, day: draft.cycle === 'weekly' ? draft.day : '', note: draft.note.trim() });
-        onDone();
-      }}
-    >
-      <Field label="Paid" value={draft.cycle} options={CYCLES} onChange={(cycle) => setDraft((d) => ({ ...d, cycle }))} error={errors.cycle} />
-      {draft.cycle === 'weekly' && <Field label="On" value={draft.day} options={DAYS} onChange={(day) => setDraft((d) => ({ ...d, day }))} error={errors.day} />}
-      <Field label="Reason" value={draft.note} onChange={(note) => setDraft((d) => ({ ...d, note }))} error={errors.note} help="It is kept in the change history." />
+    <FormDialog form={form} title={`Payout cycle of ${payee.name}`} description="Requests approved from now on are due by it. Those approved already keep their day." onClose={onClose}>
+      <FormSelect name="cycle" label="Paid" options={CYCLES} />
+      {form.watch('cycle') === 'weekly' && <FormSelect name="day" label="On" options={DAYS} />}
+      <FormText name="note" label="Reason" hint="It is kept in the change history." />
     </FormDialog>
   );
 }

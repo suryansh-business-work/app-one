@@ -11,7 +11,7 @@ use crate::health::{TESTING, testing};
 use crate::http::{Ctx, json_or_error, truncate};
 use crate::inbound::queue;
 use crate::oauth::{self, value_str};
-use crate::routes::{Ext, find, manager};
+use crate::routes::{Ext, manager, opened};
 use crate::store::{self, Conn, Status};
 use crate::webhooks::{expires, expiry};
 use axum::extract::{Path, State};
@@ -608,8 +608,7 @@ pub async fn by_hand(
     org: &str,
     id: &str,
 ) -> ApiResult<Value> {
-    let d = find(state, org, id).await?;
-    let conn = store::open(&ext.vault, &d).map_err(ApiError::bad_request)?;
+    let (d, conn) = opened(ext, state, org, id).await?;
     if !supported(&conn.provider.id) {
         return Err(ApiError::bad_request(
             "Only Gmail and Microsoft 365 mailboxes can be read.",

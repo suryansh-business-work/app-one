@@ -99,6 +99,15 @@
       ]
     },
     {
+      "id": "payments",
+      "name": "Payments",
+      "summary": "Money customers pay, refunds, and payouts to bank accounts.",
+      "slots": [
+        "payments",
+        "payouts"
+      ]
+    },
+    {
       "id": "shipping",
       "name": "Shipping",
       "summary": "Couriers that take parcels to customers.",
@@ -263,6 +272,16 @@
       "id": "verify",
       "name": "Email checks",
       "summary": "Checks whether an email address can receive mail."
+    },
+    {
+      "id": "payments",
+      "name": "Payment gateway",
+      "summary": "Tells Finance what customers paid, refunds them and reports what reached your bank."
+    },
+    {
+      "id": "payouts",
+      "name": "Bank payouts",
+      "summary": "Pays suppliers, partners and salaries from your account, and checks bank accounts."
     },
     {
       "id": "shipping",
@@ -3988,6 +4007,126 @@
       ],
       "setup": [
         "Read the licence of each song: some may not be used in advertising."
+      ]
+    },
+    {
+      "id": "razorpay",
+      "name": "Razorpay",
+      "category": "payments",
+      "color": "#0C2451",
+      "icon": null,
+      "monogram": "RZ",
+      "auth": "key",
+      "summary": "Cards, UPI, netbanking and wallets in India.",
+      "docs": "https://razorpay.com/docs/api/",
+      "fields": [
+        {
+          "key": "key_id",
+          "label": "Key id",
+          "secret": false,
+          "required": true,
+          "help": "Razorpay → Account & settings → API keys. A key that starts with rzp_test_ moves no real money.",
+          "placeholder": "rzp_live_…"
+        },
+        {
+          "key": "key_secret",
+          "label": "Key secret",
+          "secret": true,
+          "required": true
+        },
+        {
+          "key": "webhook_secret",
+          "label": "Webhook secret",
+          "secret": true,
+          "required": false,
+          "help": "Any long password you make up: enter the same one here and at Razorpay. Without it no payment news is taken in."
+        }
+      ],
+      "setup": [
+        "Save the connection, then open More → Receive payment news and copy its address.",
+        "In Razorpay open Account & settings → Webhooks, paste the address and the webhook secret, and choose payment.authorized, payment.captured, payment.failed, refund.created, refund.processed, refund.failed and settlement.processed.",
+        "Put your own order or invoice number into the notes of an order as “reference”: Finance then knows what was paid."
+      ]
+    },
+    {
+      "id": "stripe",
+      "name": "Stripe",
+      "category": "payments",
+      "color": "#635BFF",
+      "icon": null,
+      "monogram": "St",
+      "auth": "key",
+      "summary": "Cards and wallets worldwide. Payouts to others need another provider.",
+      "docs": "https://docs.stripe.com/api",
+      "fields": [
+        {
+          "key": "secret_key",
+          "label": "Secret or restricted key",
+          "secret": true,
+          "required": true,
+          "help": "Stripe → Developers → API keys. A restricted key needs: payment intents, charges, balance and payouts (read), refunds (write)."
+        },
+        {
+          "key": "webhook_secret",
+          "label": "Webhook secret",
+          "secret": true,
+          "required": false,
+          "help": "Stripe shows it after the webhook is made: it starts with whsec_. Without it no payment news is taken in."
+        }
+      ],
+      "setup": [
+        "Save the connection, then open More → Receive payment news and copy its address.",
+        "In Stripe open Developers → Webhooks, add the address and choose payment_intent.succeeded, payment_intent.amount_capturable_updated, payment_intent.payment_failed, payment_intent.canceled, refund.created, refund.updated, refund.failed and payout.paid.",
+        "Copy the signing secret into this connection (Edit).",
+        "Put your own order or invoice number into the metadata as “reference”: Finance then knows what was paid."
+      ]
+    },
+    {
+      "id": "razorpayx",
+      "name": "RazorpayX",
+      "category": "payments",
+      "slot": "payouts",
+      "color": "#3395FF",
+      "icon": null,
+      "monogram": "RX",
+      "auth": "key",
+      "summary": "Payouts to Indian bank accounts and UPI ids, and account checks.",
+      "docs": "https://razorpay.com/docs/api/x/",
+      "fields": [
+        {
+          "key": "key_id",
+          "label": "Key id",
+          "secret": false,
+          "required": true,
+          "help": "RazorpayX → Settings → Developer controls → API keys.",
+          "placeholder": "rzp_live_…"
+        },
+        {
+          "key": "key_secret",
+          "label": "Key secret",
+          "secret": true,
+          "required": true
+        },
+        {
+          "key": "account_number",
+          "label": "RazorpayX account number",
+          "secret": true,
+          "required": true,
+          "help": "The account money is paid from: RazorpayX → Banking. It is not your own bank’s number."
+        },
+        {
+          "key": "webhook_secret",
+          "label": "Webhook secret",
+          "secret": true,
+          "required": false,
+          "help": "Any long password you make up: enter the same one here and at RazorpayX. Without it no payout news is taken in."
+        }
+      ],
+      "setup": [
+        "In RazorpayX open Settings → Developer controls → Webhooks, paste the address from More → Receive payment news and the webhook secret, and choose every payout event and fund_account.validation.completed and .failed.",
+        "Allow the address of your DashApp server under IP allowlist: RazorpayX refuses payouts from others.",
+        "Each check of a bank account sends a small amount and costs a fee.",
+        "Switch payouts on in Finance → Settings → Gateway. Until then money moves by hand."
       ]
     }
   ]

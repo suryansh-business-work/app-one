@@ -8,7 +8,7 @@ use crate::receipts;
 use crate::routes::{Ext, find, manager};
 use crate::signatures::{self, Post, Signature, same};
 use crate::store::{self, Conn};
-use crate::{Integrations, templates};
+use crate::{Integrations, payments, templates};
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, Method, StatusCode};
@@ -142,6 +142,8 @@ struct Handled {
     matched: usize,
     unknown: usize,
     templates: bool,
+    /// News of a payment gateway.
+    payments: usize,
     /// Messages were left alone: the connection is switched off.
     off: bool,
     items: Vec<Value>,
@@ -155,6 +157,8 @@ impl Handled {
             "reports"
         } else if self.templates {
             "templates"
+        } else if self.payments > 0 {
+            "payments"
         } else {
             "other"
         }
@@ -204,6 +208,11 @@ async fn process(
     h.matched = tally.matched;
     h.unknown = tally.unknown;
     h.templates = templates::on_post(records, conn, posted).await?;
+    if let Some(news) = payments::hear(records, conn, posted).await? {
+        h.payments = 1;
+        h.items
+            .push(json!({ "what": "payment", "reference": news.reference, "state": news.state, "who": "" }));
+    }
     h.items.truncate(20);
     Ok(h)
 }
@@ -318,12 +327,18 @@ async fn receive(
         log_refused(records, &conn, "refused", body.len()).await?;
         return Err(ApiError::forbidden("The signature does not match."));
     }
-    let Some((posted, _)) = parsed else {
+    let Some((mut posted, _)) = parsed else {
         log_refused(records, &conn, "unreadable", body.len()).await?;
         return Err(ApiError::bad_request(
             "The body is neither JSON nor a form.",
         ));
     };
+    // Razorpay names its event in a header only; with the body it is there for a replay too.
+    if let Some(event) = headers.get("x-razorpay-event-id")
+        && let Some(o) = posted.as_object_mut()
+    {
+        o.insert("_event".into(), json!(event.to_str().unwrap_or_default()));
+    }
     // Switched off, a connection neither sends nor receives. What was sent before still gets its reports, and the
     // provider its 200, or it would post again.
     let active = d.get_bool("active").unwrap_or(true);

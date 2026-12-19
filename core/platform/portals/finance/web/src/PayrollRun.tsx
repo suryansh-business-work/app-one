@@ -4,7 +4,7 @@
  * nothing is left but held ones. The amounts are shown to owners and admins only.
  */
 import {
-  DataTable, DetailDrawer, formatDate, formatDateTime, formatMoney, FormDialog, KeyValues, notifySuccess, notifyWarning, PanelSection, Stat, StatusChip, useApi, usePortal,
+  DataTable, DetailDrawer, formatDate, formatDateTime, formatMoney, FormDialog, FormText, KeyValues, notifySuccess, notifyWarning, PanelSection, Stat, StatusChip, useApi, usePortal, useSchemaForm,
   type BulkAction, type DataColumn, type PortalRecord,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
@@ -14,8 +14,8 @@ import Stack from '@mui/material/Stack';
 import { useMemo, useState } from 'react';
 import { num, payrollPath, payRun, stepSalaries, str, type PayrollPage, type Salary, type SalaryOutcome, type SalaryStatus } from './api.ts';
 import { Loading, Problem, Status, useManager } from './common.tsx';
-import { Field } from './Field.tsx';
 import { SalaryDrawer } from './SalaryDrawer.tsx';
+import { salaryStepSchema } from './schemas.ts';
 
 type Step = { outcome: SalaryOutcome; label: string; from: SalaryStatus[]; title: string; needs?: 'reference' | 'note'; destructive?: boolean };
 /** What Finance can write down for salaries, and the states each starts from. */
@@ -118,53 +118,49 @@ export function PayrollRunDrawer({ id, onClose, onAct, onChange }: Readonly<{ id
 
 function StepDialog({ run, step, salaries, money, onClose, onDone }: Readonly<{ run: string; step: Step; salaries: Salary[]; money: boolean; onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
-  const [draft, setDraft] = useState({ reference: '', note: '' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
   // In whole minor units, so the sum on screen is the sum the bank gets.
   const total = salaries.reduce((sum, s) => sum + Math.round((s.pay?.net ?? 0) * 100), 0) / 100;
+  const form = useSchemaForm(salaryStepSchema(step.needs), {
+    defaultValues: { reference: '', note: '' },
+    onSubmit: async (values) => {
+      // The server takes 200 at a time.
+      let done = 0;
+      const skipped: Array<{ employee: string; why: string }> = [];
+      for (let at = 0; at < salaries.length; at += 200) {
+        const answer = await stepSalaries(org.slug, run, { ids: salaries.slice(at, at + 200).map((s) => s.id), outcome: step.outcome, ...values });
+        done += answer.done;
+        skipped.push(...answer.skipped);
+      }
+      if (skipped.length) notifyWarning(`${people(done)} updated. Left out: ${skippedText(skipped)}`);
+      else notifySuccess(`${people(done)} updated.`);
+      onDone();
+    },
+  });
   return (
     <FormDialog
-      title={`${step.title}: ${people(salaries.length)}`}
-      description={`${money ? `${formatMoney(total)} in all. ` : ''}This writes down what happened. The money itself moves at your bank.`}
-      submitLabel={step.label} danger={step.destructive} onClose={onClose} onFieldErrors={setErrors}
-      onSubmit={async () => {
-        if (step.needs === 'reference' && !draft.reference.trim()) return { fields: { reference: 'Enter the bank reference.' } as Record<string, string> };
-        if (step.needs === 'note' && draft.note.trim().length < 3) return { fields: { note: 'Say why, in at least 3 characters.' } as Record<string, string> };
-        // The server takes 200 at a time.
-        let done = 0;
-        const skipped: Array<{ employee: string; why: string }> = [];
-        for (let at = 0; at < salaries.length; at += 200) {
-          const answer = await stepSalaries(org.slug, run, { ids: salaries.slice(at, at + 200).map((s) => s.id), outcome: step.outcome, reference: draft.reference.trim(), note: draft.note.trim() });
-          done += answer.done;
-          skipped.push(...answer.skipped);
-        }
-        if (skipped.length) notifyWarning(`${people(done)} updated. Left out: ${skippedText(skipped)}`);
-        else notifySuccess(`${people(done)} updated.`);
-        onDone();
-      }}
+      form={form} title={`${step.title}: ${people(salaries.length)}`} description={`${money ? `${formatMoney(total)} in all. ` : ''}This writes down what happened. The money itself moves at your bank.`}
+      submitLabel={step.label} danger={step.destructive} onClose={onClose}
     >
       <StatusChip label={salaries.slice(0, 5).map((s) => str(s.values.employee)).join(', ') + (salaries.length > 5 ? ` and ${salaries.length - 5} more` : '')} />
-      {step.needs === 'reference' && <Field label="Bank reference" value={draft.reference} onChange={(reference) => setDraft((d) => ({ ...d, reference }))} error={errors.reference} />}
-      {step.needs === 'note' && <Field label={step.outcome === 'hold' ? 'Why it is held' : 'What went wrong'} rows={2} value={draft.note} onChange={(note) => setDraft((d) => ({ ...d, note }))} error={errors.note} />}
+      {step.needs === 'reference' && <FormText name="reference" label="Bank reference" />}
+      {step.needs === 'note' && <FormText name="note" label={step.outcome === 'hold' ? 'Why it is held' : 'What went wrong'} multiline minRows={2} />}
     </FormDialog>
   );
 }
 
 function WholeDialog({ run, onClose, onDone }: Readonly<{ run: PortalRecord; onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
-  const [reference, setReference] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(salaryStepSchema('reference'), {
+    defaultValues: { reference: '' },
+    onSubmit: async ({ reference }) => {
+      await payRun(org.slug, run.id, reference);
+      notifySuccess('The run is marked paid.');
+      onDone();
+    },
+  });
   return (
-    <FormDialog
-      title={`Mark payroll for ${str(run.values.month)} paid`} description={`Net pay ${formatMoney(num(run.values.net))} for ${people(num(run.values.employees) ?? 0)}.`} submitLabel="Mark paid" onClose={onClose} onFieldErrors={setErrors}
-      onSubmit={async () => {
-        if (!reference.trim()) return { fields: { reference: 'Enter the bank reference.' } };
-        await payRun(org.slug, run.id, reference.trim());
-        notifySuccess('The run is marked paid.');
-        onDone();
-      }}
-    >
-      <Field label="Bank reference" value={reference} onChange={setReference} error={errors.reference} />
+    <FormDialog form={form} title={`Mark payroll for ${str(run.values.month)} paid`} description={`Net pay ${formatMoney(num(run.values.net))} for ${people(num(run.values.employees) ?? 0)}.`} submitLabel="Mark paid" onClose={onClose}>
+      <FormText name="reference" label="Bank reference" />
     </FormDialog>
   );
 }

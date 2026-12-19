@@ -92,8 +92,7 @@ pub async fn fetch(ctx: &Ctx, conn: &Conn) -> Result<Vec<Value>, String> {
 }
 
 async fn opened(state: &AppState, ext: &Integrations, org: &str, id: &str) -> ApiResult<Conn> {
-    let d = find(state, org, id).await?;
-    let conn = store::open(&ext.vault, &d).map_err(ApiError::bad_request)?;
+    let (_, conn) = crate::routes::opened(ext, state, org, id).await?;
     if conn.provider.category != Category::Ai {
         return Err(ApiError::bad_request("This is not an AI connection."));
     }

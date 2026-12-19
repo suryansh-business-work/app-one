@@ -268,8 +268,7 @@ async fn join(ctx: &Ctx, conn: &Conn, id: &str) -> Result<Value, String> {
 /* ---------------------------------- routes --------------------------------- */
 
 async fn opened(state: &AppState, ext: &Integrations, org: &str, id: &str) -> ApiResult<Conn> {
-    let d = find(state, org, id).await?;
-    let conn = store::open(&ext.vault, &d).map_err(ApiError::bad_request)?;
+    let (_, conn) = crate::routes::opened(ext, state, org, id).await?;
     if conn.provider.id != "slack" {
         return Err(ApiError::bad_request("This is not a Slack connection."));
     }

@@ -25,9 +25,9 @@ describe('FailedPayments', () => {
   it('opens a case with the proof, the payment and what happened', async () => {
     const proof = [{ id: 'f1', name: 'statement.pdf', mime: 'application/pdf', size: 10 }];
     const rich = record({ customer: 'Uma', amount: 80, mode: 'refundable', status: 'open', payment: 'p9', evidence: proof, verification: 'captured' }, { id: 'f9' });
-    const payment = { record: record({ reference: 'PAY-9', status: 'success', total: 80, customerEmail: 'uma@example.com' }, { id: 'p9' }), free: 0, invoices: [], refunds: [], cases: [], story: [], progress: noSteps };
+    const payment = { record: record({ reference: 'PAY-9', status: 'success', total: 80, customerEmail: 'uma@example.com' }, { id: 'p9' }), free: 0, invoices: [], refunds: [], cases: [], asked: [], story: [], progress: noSteps };
     const api = mockApi(routes({
-      [`GET ${M('failed-payments')}`]: byStatus({ open: [rich], approved: [approved] }), [`GET ${FIN}/payments/p9`]: payment, [`POST ${FIN}/failed-payments/f9/review`]: { record: rich }, [`POST ${FIN}/payments/p9/receipt`]: { sent: true },
+      [`GET ${M('failed-payments')}`]: byStatus({ open: [rich], approved: [approved] }), [`GET ${FIN}/payments/p9`]: payment, [`POST ${FIN}/failed-payments/f9/review`]: { record: rich }, [`POST ${FIN}/payments/p9/receipt`]: { sent: true }, [`POST ${FIN}/gateway/ask`]: { asked: true },
     }));
     page();
     const details = async (table: string) => userEvent.click(within(await screen.findByRole('table', { name: table })).getByRole('button', { name: 'Details' }));
@@ -35,6 +35,9 @@ describe('FailedPayments', () => {
     const drawer = await screen.findByRole('dialog', { name: 'Uma' });
     expect(within(drawer).getByRole('link', { name: 'statement.pdf' })).toHaveAttribute('href', '/api/o/acme/files/f1');
     expect(within(drawer).getByText('Money captured')).toBeInTheDocument();
+    await userEvent.click(within(drawer).getByRole('button', { name: 'Ask the gateway' }));
+    await toast('The gateway is asked. Its answer shows here by itself.');
+    expect(api.to(`POST ${FIN}/gateway/ask`)[0]?.body).toEqual({ module: 'failed-payments', id: 'f9' });
     await userEvent.click(within(drawer).getByRole('button', { name: 'Open the payment' }));
     const paid = await screen.findByRole('dialog', { name: 'PAY-9' });
     const before = api.to(`GET ${M('failed-payments')}`).length;

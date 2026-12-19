@@ -46,7 +46,7 @@ describe('Startup', () => {
     await userEvent.clear(cash);
     await userEvent.type(cash, '-5');
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByText('Enter an amount of 0 or more.')).toBeInTheDocument();
+    expect(await screen.findByText('Amounts cannot be negative')).toBeInTheDocument();
     expect(api.to(`PUT ${FIN}/settings`)).toHaveLength(0);
   });
 
@@ -121,7 +121,7 @@ describe('RoundOffs', () => {
     const row = { id: 'p1', day: '2026-12-02', reference: 'PAY-1', customer: 'Kiran', total: 1180, roundOff: 0.4, status: 'success', method: 'upi' };
     const api = mockApi({
       [`GET ${FIN}/round-offs`]: { count: 1, total: 0.4, rows: [row] },
-      [`GET ${FIN}/payments/p1`]: { record: record({ reference: 'PAY-1', status: 'success', total: 1180 }, { id: 'p1' }), free: 0, invoices: [], refunds: [], cases: [], story: [], progress: noSteps },
+      [`GET ${FIN}/payments/p1`]: { record: record({ reference: 'PAY-1', status: 'success', total: 1180 }, { id: 'p1' }), free: 0, invoices: [], refunds: [], cases: [], asked: [], story: [], progress: noSteps },
     });
     renderPage(<RoundOffs title="Round-offs" />, { session: admin, definition });
     await screen.findByText('PAY-1');

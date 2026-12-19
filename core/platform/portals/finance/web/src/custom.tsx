@@ -9,6 +9,7 @@ import { DocSettings } from './DocSettings.tsx';
 import { Expenses } from './Expenses.tsx';
 import { ExpenseSettings } from './ExpenseSettings.tsx';
 import { FailedPayments } from './FailedPayments.tsx';
+import { Gateway } from './Gateway.tsx';
 import { History } from './History.tsx';
 import { Invoices } from './Invoices.tsx';
 import { Ledger } from './Ledger.tsx';
@@ -57,6 +58,7 @@ export const custom: CustomSections = {
   expenses: Expenses,
   'expense-settings': ExpenseSettings,
   'profit-calculator': ProfitCalculator,
+  gateway: Gateway,
   deductions: Deductions,
   alerts: Alerts,
   access: Access,

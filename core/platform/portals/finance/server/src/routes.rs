@@ -1282,8 +1282,14 @@ pub(crate) async fn do_release_paid(
     s: &Settle,
 ) -> ApiResult<Value> {
     let current = one(records, org, "payouts", id).await?;
+    crate::gateway::free(records, org, email, "payouts", id).await?;
     let retry = s.outcome == "retry";
-    if status_of(&current) != if retry { "failed" } else { "approved" } {
+    let may = if retry {
+        &["failed"][..]
+    } else {
+        &["approved", "processing"][..]
+    };
+    if !may.contains(&status_of(&current).as_str()) {
         return Err(refuse(if retry {
             "Only a failed release can be paid again."
         } else {
@@ -1413,6 +1419,7 @@ pub(crate) async fn do_withdrawal_settle(
     s: &Settle,
 ) -> ApiResult<Value> {
     let current = one(records, org, "withdrawals", id).await?;
+    crate::gateway::free(records, org, email, "withdrawals", id).await?;
     let status = status_of(&current);
     // A failed one may be sent again.
     let again = status == "failed" && s.outcome == "processing";
@@ -1656,6 +1663,7 @@ pub(crate) async fn do_transfer_settle(
     s: &Settle,
 ) -> ApiResult<Value> {
     let current = one(records, org, "transfers", id).await?;
+    crate::gateway::free(records, org, email, "transfers", id).await?;
     let status = status_of(&current);
     let tries = number(&current.values, "attempts");
     let mut set = match (s.outcome.as_str(), status.as_str()) {

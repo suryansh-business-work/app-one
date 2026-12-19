@@ -23,7 +23,7 @@ describe('Rentals', () => {
     await userEvent.click(screen.getByRole('option', { name: 'Returned damaged' }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Close rental' }));
     expect(await within(dialog).findByText('Enter what the damage costs.')).toBeInTheDocument();
-    await userEvent.type(within(dialog).getByLabelText('Damage claim (₹)'), '250');
+    await userEvent.type(within(dialog).getByLabelText('Damage claim'), '250');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Close rental' }));
     await screen.findByRole('table', { name: 'Out on rent' });
     expect(api.to(`POST ${FIN}/rentals/r1/close`)[0]?.body).toEqual({ outcome: 'damaged', damageClaim: 250, notes: '' });

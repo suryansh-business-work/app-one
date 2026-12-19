@@ -2,7 +2,7 @@
  * The figures behind the Startup dashboard: what each one means and how it is worked out, and the organization's own
  * figures (a survey's score, the size of the waiting list), entered month by month in a form of real fields.
  */
-import { Card, dates, DetailDrawer, formatMoney, FormDialog, PanelSection, useApi, useConfirm, usePortal } from '@dashapp/platform-ui';
+import { Card, dates, DetailDrawer, formatMoney, FormDialog, FormNumber, FormSelect, FormText, PanelSection, useApi, useConfirm, usePortal, useSchemaForm } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
@@ -10,7 +10,7 @@ import Typography from '@mui/material/Typography';
 import { useState, type ReactNode } from 'react';
 import { attempt, deltaText, Empty, Loaded, Tiles, useManager } from './common.tsx';
 import { deleteFigure, metricsPath, saveFigure, type Meanings, type MetricUnit, type OwnFigure, type OwnInPeriod } from './desk.ts';
-import { Field } from './Field.tsx';
+import { figureSchema } from './schemas.ts';
 
 export const showUnit = (value: number, unit: MetricUnit): string => (unit === 'money' ? formatMoney(value) : unit === 'pct' ? `${value}%` : String(value));
 
@@ -91,28 +91,23 @@ const UNITS = [{ value: 'number', label: 'A number' }, { value: 'money', label: 
 function FigureDialog({ figure, onClose, onDone }: Readonly<{ figure: OwnFigure | null; onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
   const valueIn = (month: string) => String(figure?.values.find((v) => v.month === month)?.value ?? '');
-  const [draft, setDraft] = useState(() => {
-    const month = dates.monthOf(dates.todayKey());
-    return { label: figure?.label ?? '', unit: figure?.unit as string ?? 'number', group: figure?.group ?? '', meaning: figure?.meaning ?? '', formula: figure?.formula ?? '', month, value: valueIn(month) };
+  const month = dates.monthOf(dates.todayKey());
+  const form = useSchemaForm(figureSchema, {
+    defaultValues: { label: figure?.label ?? '', unit: figure?.unit as string ?? 'number', group: figure?.group ?? '', meaning: figure?.meaning ?? '', formula: figure?.formula ?? '', month, value: valueIn(month) },
+    onSubmit: async (values) => {
+      await saveFigure(org.slug, { ...values, key: figure?.key ?? '', value: values.value ?? null });
+      onDone();
+    },
   });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const set = (key: keyof typeof draft) => (value: string) => setDraft((d) => ({ ...d, [key]: value }));
   return (
-    <FormDialog
-      title={figure ? `Change ${figure.label}` : 'Add a figure'} onClose={onClose} onFieldErrors={setErrors}
-      onSubmit={async () => {
-        setErrors({});
-        await saveFigure(org.slug, { ...draft, key: figure?.key ?? '', value: draft.value.trim() ? Number(draft.value) : null });
-        onDone();
-      }}
-    >
-      <Field label="Name" value={draft.label} onChange={set('label')} error={errors.label} />
-      <Field label="It is" value={draft.unit} options={UNITS} onChange={set('unit')} error={errors.unit} />
-      <Field label="Group" value={draft.group} onChange={set('group')} error={errors.group} help="Where it stands on the dashboard, like Marketing or Product." />
-      <Field label="What it tells" rows={2} value={draft.meaning} onChange={set('meaning')} error={errors.meaning} />
-      <Field label="How it is worked out" value={draft.formula} onChange={set('formula')} error={errors.formula} />
-      <Field label="Month" type="month" value={draft.month} onChange={(month) => setDraft((d) => ({ ...d, month, value: valueIn(month) }))} error={errors.month} />
-      <Field label="Value that month" type="number" value={draft.value} onChange={set('value')} error={errors.value} help="Empty takes the month's value away." />
+    <FormDialog form={form} title={figure ? `Change ${figure.label}` : 'Add a figure'} onClose={onClose}>
+      <FormText name="label" label="Name" />
+      <FormSelect name="unit" label="It is" options={UNITS} />
+      <FormText name="group" label="Group" hint="Where it stands on the dashboard, like Marketing or Product." />
+      <FormText name="meaning" label="What it tells" multiline minRows={2} />
+      <FormText name="formula" label="How it is worked out" />
+      <FormText name="month" label="Month" type="month" slotProps={{ inputLabel: { shrink: true } }} onChange={(next) => form.setValue('value', valueIn(next))} />
+      <FormNumber name="value" label="Value that month" hint="Empty takes the month's value away." />
     </FormDialog>
   );
 }

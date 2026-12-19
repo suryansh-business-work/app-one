@@ -125,11 +125,21 @@ describe('BankChecks', () => {
     expect(screen.queryByRole('button', { name: /Check the account/ })).not.toBeInTheDocument();
   });
 
+  it('asks the bank through the gateway where payouts go through it', async () => {
+    const ask = `POST ${FIN}/withdrawals/w1/check-with-bank`;
+    const api = mockApi({ [path]: { waiting, checks: [], byBank: true }, [ask]: { asked: true } });
+    renderPage(<BankChecks title="Bank account checks" />, { session: admin, definition });
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask the bank about Asha' }));
+    await toast('The bank is asked. Its answer shows here by itself.');
+    expect(api.to(ask)).toHaveLength(1);
+    expect(api.to(path)).toHaveLength(2);
+  });
+
   it('records a check with the name at the bank, and one that failed', async () => {
     const check = (id: string) => `POST ${FIN}/withdrawals/${id}/check`;
     const api = mockApi({
       [path]: { waiting, checks: [] }, [`POST ${FIN}/withdrawals/w1/account`]: { accountNumber: 'DE89370400440532013000' },
-      [check('w1')]: { status: 422, body: { error: 'Check the highlighted fields.', fields: { registeredName: 'Enter the name the bank holds.' } } }, [check('w2')]: { record: {}, match: 0 },
+      [check('w1')]: { status: 422, body: { error: 'Check the highlighted fields.', fields: { reference: 'This reference was used before.' } } }, [check('w2')]: { record: {}, match: 0 },
     });
     renderPage(<BankChecks title="Bank account checks" />, { session: admin, definition });
     expect(await screen.findByText('No account was checked yet.')).toBeInTheDocument();
@@ -143,9 +153,11 @@ describe('BankChecks', () => {
     expect(await within(dialog).findByText('DE89370400440532013000')).toBeInTheDocument();
     await send(dialog);
     expect(await within(dialog).findByText('Enter the name the bank holds.')).toBeInTheDocument();
-    api.set(check('w1'), { record: {}, match: 88 });
     await userEvent.type(within(dialog).getByLabelText('Name at the bank'), 'Asha R Rao');
     await userEvent.type(within(dialog).getByLabelText('Bank reference'), 'T-9');
+    await send(dialog);
+    expect(await within(dialog).findByText('This reference was used before.')).toBeInTheDocument();
+    api.set(check('w1'), { record: {}, match: 88 });
     await send(dialog);
     await toast('The account is checked. The names match 88%.');
     expect(api.to(check('w1'))[1]?.body).toEqual({ outcome: 'verified', registeredName: 'Asha R Rao', reference: 'T-9', note: '' });

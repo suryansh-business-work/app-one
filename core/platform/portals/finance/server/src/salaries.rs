@@ -4,6 +4,7 @@
 //! `_payroll_lines` and are shown only to owners and admins, on the run's page.
 
 use crate::billing::{major, minor};
+use crate::gateway;
 use crate::intake::BY;
 use crate::locks::hold;
 use crate::routes::{
@@ -299,6 +300,9 @@ async fn move_one(
     )
     .await
     .map_err(|e| no(e.message))?;
+    gateway::free(records, org, by, "salaries", id)
+        .await
+        .map_err(|e| no(e.message))?;
     let status = status_of(&current);
     let to = next(&s.outcome, &status).ok_or_else(|| {
         no(format!(
@@ -382,27 +386,66 @@ pub async fn step(
             let why = skipped[0]["why"].as_str().unwrap_or_default().to_owned();
             return Err(refuse(why));
         }
-        let now: Vec<String> = salaries(records, org, id)
-            .await?
-            .iter()
-            .map(status_of)
-            .collect();
-        // What is held is not part of this payment: paying it later opens the run again.
-        let finished = now.iter().any(|s| s == "paid")
-            && now.iter().all(|s| matches!(s.as_str(), "paid" | "held"));
-        let set = match (finished, status_of(&run).as_str()) {
-            (true, "released") => json!({
-                "status": "completed", "completedAt": rules::now_rfc3339(), "completedBy": by,
-            }),
-            (false, "completed") => json!({
-                "status": "released", "completedAt": null, "completedBy": null,
-            }),
-            _ => json!({}),
-        };
-        if set["status"].is_string() {
-            save(records, org, "payroll", &run, obj(set), by).await?;
-        }
+        let finished = close_run(records, org, by, &run).await?;
         Ok(json!({ "done": done, "skipped": skipped, "completed": finished }))
+    })
+    .await
+}
+
+/// A run is paid once every salary that is not held is, and open again when one comes back. Answers whether it is paid.
+async fn close_run(records: &Records, org: &str, by: &str, run: &RecordView) -> ApiResult<bool> {
+    let now: Vec<String> = salaries(records, org, &run.id)
+        .await?
+        .iter()
+        .map(status_of)
+        .collect();
+    // What is held is not part of this payment: paying it later opens the run again.
+    let finished = now.iter().any(|s| s == "paid")
+        && now.iter().all(|s| matches!(s.as_str(), "paid" | "held"));
+    let set = match (finished, status_of(run).as_str()) {
+        (true, "released") => json!({
+            "status": "completed", "completedAt": rules::now_rfc3339(), "completedBy": by,
+        }),
+        (false, "completed") => json!({
+            "status": "released", "completedAt": null, "completedBy": null,
+        }),
+        _ => return Ok(finished),
+    };
+    save(records, org, "payroll", run, obj(set), by).await?;
+    Ok(finished)
+}
+
+/// What a salary is paid through the gateway, with its run: a released one, the net of HR's line.
+pub async fn to_pay(
+    records: &Records,
+    org: &str,
+    salary: &RecordView,
+) -> ApiResult<(RecordView, i64)> {
+    let run = text(&salary.values, "run").unwrap_or_default();
+    let run = one(records, org, "payroll", &run).await?;
+    if status_of(&run) != "released" {
+        return Err(refuse(
+            "Release the payroll run before paying its salaries.",
+        ));
+    }
+    let lines = lines_of(records, org, &run).await?;
+    let mine = |l: &&Line| salary.source.as_deref() == Some(&format!("{LINE}{}", l.id));
+    let net = lines.iter().find(mine).map_or(0, |l| l.net);
+    Ok((run, net))
+}
+
+/// Writes down what the bank did with a salary the gateway paid, and what that makes of its run.
+pub async fn bank_said(
+    records: &Records,
+    org: &str,
+    salary: &RecordView,
+    set: Map<String, Value>,
+) -> ApiResult<()> {
+    let run = text(&salary.values, "run").unwrap_or_default();
+    hold(records, org, &run_lock(&run), async {
+        save(records, org, "salaries", salary, set, BY).await?;
+        let run = one(records, org, "payroll", &run).await?;
+        close_run(records, org, BY, &run).await.map(|_| ())
     })
     .await
 }

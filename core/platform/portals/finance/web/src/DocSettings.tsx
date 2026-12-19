@@ -2,53 +2,57 @@
  * Invoice settings: whose name the documents carry, how invoices are numbered, the tax rates and terms they offer,
  * when late ones are reminded, and the words of every document, with a live sample beside them.
  */
-import { Card, errorMessage, notifyError, notifySuccess, RepeatingRows, SectionHeader, useApi, useDebounced, usePortal, zodErrors, z, ApiError } from '@dashapp/platform-ui';
+import { ApiError, Card, errorMessage, Form, FormNumber, FormRows, FormSelect, FormSubmit, FormSwitch, FormText, notifySuccess, rules, SectionHeader, useApi, useDebounced, usePortal, useSchemaForm, y } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
 import { useEffect, useState, type ReactNode } from 'react';
 import { docSettingsPath, previewDocument, saveDocSettings, type DocSettings as Settings, type DocSettingsAnswer, type PaperData, type Template } from './billing.ts';
 import { Loading, Problem, ReadOnlyNote, useManager } from './common.tsx';
 import { Field } from './Field.tsx';
 import { PaperView } from './Paper.tsx';
+import { pct, words } from './schemas.ts';
 
 type RateDraft = { id: string; name: string; pct: string; parts: string };
-type Draft = Omit<Settings, 'taxRates' | 'reminderDays'> & { taxRates: RateDraft[]; reminderDays: string };
+type Draft = Omit<Settings, 'taxRates' | 'reminderDays' | 'yearStartMonth' | 'numberDigits' | 'paymentTermsDays'> & { taxRates: RateDraft[]; reminderDays: string; yearStartMonth: string; numberDigits: string; paymentTermsDays: string };
 
 const MONTHS = [{ value: '0', label: 'Never' }, ...['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'].map((m, i) => ({ value: String(i + 1), label: `Every ${m}` }))];
 const EMPTY: Template = { heading: '', terms: '', footer: '', note: '' };
-const words = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean);
+const list = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean);
 
-export const draftOf = (s: Settings): Draft => ({
+/** The settings as the form holds them, with words for each of `kinds`. */
+export const draftOf = (s: Settings, kinds: readonly string[]): Draft => ({
   ...s,
+  yearStartMonth: String(s.yearStartMonth), numberDigits: String(s.numberDigits), paymentTermsDays: String(s.paymentTermsDays),
+  templates: Object.fromEntries(kinds.map((kind) => [kind, s.templates[kind] ?? EMPTY])),
   taxRates: s.taxRates.map((r) => ({ id: r.id, name: r.name, pct: String(r.pct), parts: r.parts.map((p) => `${p.name} ${p.pct}`).join(', ') })),
   reminderDays: s.reminderDays.join(', '),
 });
 
-const typed = z.object({
-  reminderDays: z.string().refine((s) => words(s).every((d) => /^-?\d{1,3}$/.test(d)), 'Write whole days with commas between, like -3, 1, 7.'),
-  taxRates: z.array(z.object({ parts: z.string().refine((s) => words(s).every((p) => /^.+\s\d+(\.\d+)?$/.test(p)), 'Write each part with its percentage, like CGST 9, SGST 9.') })),
+const PREFIX = 'Use 1 to 12 letters, digits or dashes (INV).';
+const PARTS = 'Write each part with its percentage, like CGST 9, SGST 9.';
+const onOff = () => y.boolean().required();
+const template = y.object({ heading: rules.text(60), terms: rules.text(4000), footer: rules.text(300), note: rules.text(2000) });
+/** Whether the parts add up to the rate, the server says: it knows how they are rounded. */
+export const settingsSchema = y.object({
+  businessName: rules.text(200), address: rules.text(600), supportEmail: rules.email(), supportPhone: rules.text(40), payInstructions: rules.text(2000),
+  invoicePrefix: y.string().trim().required(PREFIX).matches(/^[A-Za-z0-9-]{1,12}$/, PREFIX),
+  yearStartMonth: rules.whole(0, 12), numberDigits: rules.whole(3, 8, 'Choose 3 to 8 digits.'), paymentTermsDays: rules.whole(0, 365, 'Enter 0 to 365 days.'),
+  taxInclusive: onOff(), roundTotal: onOff(), remindersOn: onOff(), notifyPayees: onOff(),
+  reminderDays: rules.text(60).test('days', 'Write whole days with commas between, like -3, 1, 7.', (s) => list(s).every((d) => /^-?\d{1,3}$/.test(d)))
+    .when('remindersOn', ([on], s) => (on ? s.required('Say on which days to remind.') : s)),
+  taxRates: y.array(y.object({ id: rules.text(), name: words('Name the rate (up to 60 characters).', 60), pct: pct(100), parts: rules.text(300).test('parts', PARTS, (s) => list(s).every((p) => /^.+\s\d+(\.\d+)?$/.test(p))) })).max(30).required(),
+  templates: y.lazy((all: Record<string, unknown>) => y.object(Object.fromEntries(Object.keys(all).map((kind) => [kind, template])))),
 });
 
-/** The draft as the server takes it, or what is mistyped in the two lists written as text. */
-export function settingsOf(d: Draft): { settings: Settings; errors: null } | { settings: null; errors: Record<string, string> } {
-  const checked = typed.safeParse(d);
-  if (!checked.success) return { settings: null, errors: zodErrors(checked.error) };
-  return {
-    errors: null,
-    settings: {
-      ...d,
-      reminderDays: words(d.reminderDays).map(Number),
-      taxRates: d.taxRates.map((r) => ({
-        id: r.id, name: r.name, pct: Number(r.pct),
-        parts: words(r.parts).map((p) => ({ name: p.slice(0, p.lastIndexOf(' ')).trim(), pct: Number(p.slice(p.lastIndexOf(' ') + 1)) })),
-      })),
-    },
-  };
-}
+type Checked = Omit<Draft, 'taxRates' | 'yearStartMonth' | 'numberDigits' | 'paymentTermsDays'> & Pick<Settings, 'yearStartMonth' | 'numberDigits' | 'paymentTermsDays'> & { taxRates: Array<Omit<RateDraft, 'pct'> & { pct: number }> };
+/** The checked draft as the server takes it: the two lists written as text are lists again. */
+export const settingsOf = (d: Checked): Settings => ({
+  ...d,
+  reminderDays: list(d.reminderDays).map(Number),
+  taxRates: d.taxRates.map(({ parts, ...r }) => ({ ...r, parts: list(parts).map((p) => ({ name: p.slice(0, p.lastIndexOf(' ')).trim(), pct: Number(p.slice(p.lastIndexOf(' ') + 1)) })) })),
+});
 
 export function DocSettings({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
@@ -56,114 +60,93 @@ export function DocSettings({ title }: Readonly<{ title: string }>) {
   return (
     <Stack spacing={2}>
       <SectionHeader title={title} description="How invoices, receipts and payment statements look, are numbered and remind." />
-      {loaded.error ? <Problem error={loaded.error} retry={loaded.reload} /> : !loaded.data ? <Loading /> : <Form key={loaded.data.version} answer={loaded.data} reload={loaded.reload} />}
+      {loaded.error ? <Problem error={loaded.error} retry={loaded.reload} /> : !loaded.data ? <Loading /> : <SettingsPage key={loaded.data.version} answer={loaded.data} reload={loaded.reload} />}
     </Stack>
   );
 }
 
-function Form({ answer, reload }: Readonly<{ answer: DocSettingsAnswer; reload: () => void }>) {
+function SettingsPage({ answer, reload }: Readonly<{ answer: DocSettingsAnswer; reload: () => void }>) {
   const { org } = usePortal();
   const manager = useManager();
-  const [draft, setDraft] = useState(() => draftOf(answer.settings));
-  const [errors, setErrors] = useState<Record<string, string>>({});
   const [stale, setStale] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [kind, setKind] = useState('invoice');
-  const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }));
-
-  const save = async () => {
-    const made = settingsOf(draft);
-    setErrors(made.errors ?? {});
-    if (!made.settings) return;
-    setBusy(true);
-    try {
-      await saveDocSettings(org.slug, made.settings, answer.version);
+  const form = useSchemaForm(settingsSchema, {
+    defaultValues: draftOf(answer.settings, answer.kinds.map((k) => k.id)),
+    onSubmit: async (values) => {
+      try {
+        await saveDocSettings(org.slug, settingsOf(values as Checked), answer.version);
+      } catch (error) {
+        setStale(error instanceof ApiError && error.status === 409);
+        throw error;
+      }
       notifySuccess('Saved. New documents use these settings.');
       reload();
-    } catch (error) {
-      if (error instanceof ApiError) {
-        setErrors(error.fields);
-        setStale(error.status === 409);
-      }
-      notifyError(errorMessage(error));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  type TextKey = 'businessName' | 'address' | 'supportEmail' | 'supportPhone' | 'invoicePrefix' | 'payInstructions' | 'reminderDays';
-  const text = (key: TextKey, label: string, help?: string, rows?: number) => <Field label={label} value={draft[key]} onChange={(v) => set(key, v)} error={errors[key]} help={help} rows={rows} disabled={!manager} />;
-  const number = (key: 'numberDigits' | 'paymentTermsDays', label: string) => <Field label={label} type="number" value={String(draft[key])} onChange={(v) => set(key, Number(v))} error={errors[key]} disabled={!manager} />;
-  const toggle = (key: 'taxInclusive' | 'roundTotal' | 'remindersOn' | 'notifyPayees', label: string) => (
-    <FormControlLabel control={<Switch checked={draft[key]} disabled={!manager} onChange={(e) => set(key, e.target.checked)} />} label={label} />
-  );
-  const card = (name: string, children: ReactNode) => <Card title={name}><Stack spacing={1.5}>{children}</Stack></Card>;
-  const current = draft.templates[kind] ?? EMPTY;
-  const part = (key: keyof Template, label: string, rows?: number, help?: string) => (
-    <Field label={label} value={current[key]} rows={rows} help={help} error={errors[`templates.${kind}.${key}`]} disabled={!manager} onChange={(v) => set('templates', { ...draft.templates, [kind]: { ...current, [key]: v } })} />
-  );
+    },
+  });
+  const locked = { disabled: !manager };
+  const part = (key: keyof Template) => ({ name: `templates.${kind}.${key}`, ...locked });
+  const card = (name: string, children: ReactNode) => <Card title={name}><Stack spacing={2}>{children}</Stack></Card>;
 
   return (
     <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'minmax(0, 1fr) minmax(0, 1fr)' }, alignItems: 'start' }}>
-      <Stack spacing={2}>
+      <Form form={form} label="Invoice settings">
         {!manager && <ReadOnlyNote />}
         {stale && <Alert severity="warning" action={<Button color="inherit" size="small" onClick={reload}>Load the newest</Button>}>Someone else saved these settings. Load them and make your change again.</Alert>}
         {card('Business', <>
-          {text('businessName', 'Business name', `Empty: ${answer.business}.`)}
-          {text('address', 'Address', undefined, 2)}
-          {text('supportEmail', 'Email for questions')}
-          {text('supportPhone', 'Phone for questions')}
-          {text('payInstructions', 'How to pay', 'Shown on every invoice: the account or link to pay to.', 3)}
+          <FormText name="businessName" label="Business name" hint={`Empty: ${answer.business}.`} {...locked} />
+          <FormText name="address" label="Address" multiline minRows={2} {...locked} />
+          <FormText name="supportEmail" label="Email for questions" {...locked} />
+          <FormText name="supportPhone" label="Phone for questions" {...locked} />
+          <FormText name="payInstructions" label="How to pay" hint="Shown on every invoice: the account or link to pay to." multiline minRows={3} {...locked} />
         </>)}
         {card('Numbers', <>
-          {text('invoicePrefix', 'Invoice prefix', `The first number in a series looks like ${answer.nextNumber}.`)}
-          <Field label="Start again from 1" value={String(draft.yearStartMonth)} onChange={(v) => set('yearStartMonth', Number(v))} options={MONTHS} error={errors.yearStartMonth} disabled={!manager} />
-          {number('numberDigits', 'Digits')}
-          {number('paymentTermsDays', 'Days to pay')}
+          <FormText name="invoicePrefix" label="Invoice prefix" hint={`The first number in a series looks like ${answer.nextNumber}.`} {...locked} />
+          <FormSelect name="yearStartMonth" label="Start again from 1" options={MONTHS} {...locked} />
+          <FormNumber name="numberDigits" label="Digits" {...locked} />
+          <FormNumber name="paymentTermsDays" label="Days to pay" {...locked} />
         </>)}
         {card('Tax and rounding', <>
-          <RepeatingRows
-            label="Tax rates" rows={draft.taxRates} onChange={(rates) => set('taxRates', rates)} newRow={() => ({ id: '', name: '', pct: '', parts: '' })} prefix="taxRates" errors={errors} error={errors.taxRates} max={30} addLabel="Add tax rate" disabled={!manager}
-            renderRow={(r, { errors: e, set: put }) => (
-              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-                <Field label="Name" value={r.name} onChange={(v) => put('name', v)} error={e.name} disabled={!manager} />
-                <Field label="Rate (%)" type="number" value={r.pct} onChange={(v) => put('pct', v)} error={e.pct} disabled={!manager} />
-                <Field label="Parts" value={r.parts} onChange={(v) => put('parts', v)} error={e.parts} help="Like CGST 9, SGST 9. Empty for one tax." disabled={!manager} />
+          <FormRows name="taxRates" label="Tax rates" newRow={() => ({ id: '', name: '', pct: '', parts: '' })} max={30} addLabel="Add tax rate" {...locked}>
+            {(nameOf) => (
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+                <FormText name={nameOf('name')} label="Name" {...locked} />
+                <FormNumber name={nameOf('pct')} label="Rate (%)" {...locked} />
+                <FormText name={nameOf('parts')} label="Parts" hint="Like CGST 9, SGST 9. Empty for one tax." {...locked} />
               </Stack>
             )}
-          />
-          {toggle('taxInclusive', 'New invoices have the tax inside the price')}
-          {toggle('roundTotal', 'Round totals to a whole amount')}
+          </FormRows>
+          <FormSwitch name="taxInclusive" label="New invoices have the tax inside the price" {...locked} />
+          <FormSwitch name="roundTotal" label="Round totals to a whole amount" {...locked} />
         </>)}
         {card('Emails', <>
-          {toggle('remindersOn', 'Remind customers of unpaid invoices')}
-          {text('reminderDays', 'Remind on these days', 'Days from the due date: -3 is 3 days before, 7 is a week late.')}
-          {toggle('notifyPayees', 'Tell payees when a payment is approved, sent or failed')}
+          <FormSwitch name="remindersOn" label="Remind customers of unpaid invoices" {...locked} />
+          <FormText name="reminderDays" label="Remind on these days" hint="Days from the due date: -3 is 3 days before, 7 is a week late." {...locked} />
+          <FormSwitch name="notifyPayees" label="Tell payees when a payment is approved, sent or failed" {...locked} />
         </>)}
         {card('Words', <>
           <Field label="Document" value={kind} onChange={setKind} options={answer.kinds.map((k) => ({ value: k.id, label: k.label }))} />
-          {part('heading', 'Heading', undefined, `Empty: ${answer.kinds.find((k) => k.id === kind)!.heading}.`)}
-          {part('terms', 'Terms', 3)}
-          {part('footer', 'Footer')}
-          {part('note', 'Message in its email', 2)}
+          <FormText key={`${kind}-heading`} {...part('heading')} label="Heading" hint={`Empty: ${answer.kinds.find((k) => k.id === kind)!.heading}.`} />
+          <FormText key={`${kind}-terms`} {...part('terms')} label="Terms" multiline minRows={3} />
+          <FormText key={`${kind}-footer`} {...part('footer')} label="Footer" />
+          <FormText key={`${kind}-note`} {...part('note')} label="Message in its email" multiline minRows={2} />
         </>)}
-        {manager && <Box><Button variant="contained" color="inherit" disabled={busy} onClick={() => void save()}>{busy ? 'Saving…' : 'Save settings'}</Button></Box>}
-      </Stack>
-      <Sample org={org.slug} kind={kind} draft={draft} />
+        {manager && <FormSubmit sx={{ alignSelf: 'flex-start' }}>Save settings</FormSubmit>}
+      </Form>
+      <Sample org={org.slug} kind={kind} draft={JSON.stringify(form.watch())} />
     </Box>
   );
 }
 
 /** The document with the words being typed, made by the server like the real one. */
-function Sample({ org, kind, draft }: Readonly<{ org: string; kind: string; draft: Draft }>) {
+function Sample({ org, kind, draft }: Readonly<{ org: string; kind: string; draft: string }>) {
   const ready = useDebounced(draft, 500);
   const [paper, setPaper] = useState<PaperData | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
-    const made = settingsOf(ready);
-    if (!made.settings) return undefined;
+    const typed: unknown = JSON.parse(ready);
+    if (!settingsSchema.isValidSync(typed)) return undefined;
     let live = true;
-    previewDocument(org, kind, made.settings).then(
+    previewDocument(org, kind, settingsOf(settingsSchema.cast(typed, { stripUnknown: true }) as Checked)).then(
       (a) => { if (live) { setPaper(a.paper); setProblem(null); } },
       (e: unknown) => { if (live) setProblem(errorMessage(e)); },
     );

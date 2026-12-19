@@ -55,9 +55,9 @@ const STATUS: Record<Connection['status'], { label: string; color: 'success' | '
 };
 
 /** Kinds of connection that only answer a test: nothing is sent through them from here. */
-const TEST_ONLY = new Set<Provider['category']>(['maps', 'store', 'code', 'domains', 'analytics', 'search', 'verify', 'shipping', 'login', 'speech', 'stock', 'kyc']);
+const TEST_ONLY = new Set<Provider['category']>(['maps', 'store', 'code', 'domains', 'analytics', 'search', 'verify', 'shipping', 'login', 'speech', 'stock', 'kyc', 'payments']);
 
-/** The one thing a connection can do besides a test: send, ask or upload. Maps, stores, code, DNS, analytics, couriers and the services portals ask only test. */
+/** The one thing a connection can do besides a test: send, ask or upload. Maps, stores, code, DNS, analytics, couriers, payment gateways and the services portals ask only test. */
 export function primaryAction(provider: Provider): { action: RowAction; label: string } | null {
   if (provider.category === 'storage') return { action: 'upload', label: 'Upload' };
   if (provider.category === 'ai') return { action: 'send', label: 'Try a prompt' };
@@ -73,6 +73,12 @@ function accountLabel(c: Connection): string | null {
 
 /** "₹120.00", or the plain number for providers that count in credits. */
 export const creditText = (b: { amount: number; currency: string }): string => (b.currency ? formatMoney(b.amount, b.currency) : `${b.amount} credits`);
+
+/** What its provider posts to us. */
+export function receives(p: Provider): string {
+  if (p.category === 'payments') return 'Receive payment news';
+  return p.can?.includes('messages') ? 'Receive messages and reports' : 'Receive reports';
+}
 
 const count = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
 
@@ -162,7 +168,7 @@ export function ConnectionRow({ c, provider, canManage, busy, act }: Readonly<{ 
             <MenuItem onClick={pick('edit')}>Edit</MenuItem>
             {!c.isDefault && <MenuItem onClick={pick('default')}>Make default</MenuItem>}
             {primary && <MenuItem onClick={pick(primary.action)}>{primary.label}</MenuItem>}
-            {can('messages', 'reports') && <MenuItem onClick={pick('receive')}>{can('messages') ? 'Receive messages and reports' : 'Receive reports'}</MenuItem>}
+            {can('messages', 'reports') && <MenuItem onClick={pick('receive')}>{receives(provider)}</MenuItem>}
             {EXTRAS.filter((e) => can(...e.needs) && (e.action !== 'mail' || c.config.read_mail === 'yes')).map((e) => (
               <MenuItem key={e.action} onClick={pick(e.action)}>
                 {e.label}

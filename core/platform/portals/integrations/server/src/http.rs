@@ -156,6 +156,13 @@ impl std::fmt::Display for Failed {
     }
 }
 
+impl Failed {
+    /// Was the connection never made, so that nothing went out?
+    pub fn not_sent(&self) -> bool {
+        self.unreached
+    }
+}
+
 impl From<&Inside> for Failed {
     fn from(e: &Inside) -> Self {
         Self {
@@ -420,6 +427,7 @@ pub fn provider_message(body: &Value) -> Option<String> {
                 "detail",
                 "title",
                 "error_message",
+                "description",
             ]
             .iter()
             .find_map(|k| o.get(*k).and_then(Value::as_str).map(str::to_owned)),

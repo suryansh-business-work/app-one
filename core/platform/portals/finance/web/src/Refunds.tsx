@@ -3,7 +3,7 @@
  * drops it, which gives its amount back to the payment. An open refund shows how it is made up, the order it is for, the
  * payment's other refunds and whether it is stuck.
  */
-import { DetailDrawer, formatDate, formatMoney, FormDialog, KeyValues, ModuleDataTable, PanelSection, SectionHeader, StatusChip, useApi, usePortal, type DataColumn, type PortalRecord } from '@dashapp/platform-ui';
+import { DetailDrawer, formatDate, formatMoney, FormDialog, FormText, KeyValues, ModuleDataTable, PanelSection, SectionHeader, StatusChip, useApi, usePortal, useSchemaForm, type DataColumn, type PortalRecord } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
@@ -12,10 +12,10 @@ import { jsonList, num, str } from './api.ts';
 import { stepRefund, type Step } from './billing.ts';
 import { Loaded, ReadOnlyNote, Status, useManager } from './common.tsx';
 import { refundDetailPath, type RefundDetail } from './desk.ts';
-import { Field } from './Field.tsx';
 import { Row } from './Invoices.tsx';
 import { PaymentDrawer } from './PaymentDetail.tsx';
 import { RefundParts } from './RefundParts.tsx';
+import { refundStepSchema } from './schemas.ts';
 import { Trail } from './Trail.tsx';
 
 type Outcome = 'processing' | 'refunded' | 'failed' | 'dropped';
@@ -110,17 +110,17 @@ function RefundPage({ id }: Readonly<{ id: string }>) {
 
 function StepDialog({ refund, step, onClose, onDone }: Readonly<{ refund: PortalRecord; step: (typeof STEPS)[number]; onClose: () => void; onDone: (r: PortalRecord) => void }>) {
   const { org } = usePortal();
-  const [draft, setDraft] = useState({ reference: str(refund.values.gatewayRefundId), note: '' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(refundStepSchema(step.note), {
+    defaultValues: { reference: str(refund.values.gatewayRefundId), note: '' },
+    onSubmit: async (values) => onDone((await stepRefund(org.slug, refund.id, { outcome: step.outcome, ...values })).record),
+  });
   return (
     <FormDialog
-      title={`${step.label}: ${str(refund.values.reference)}`}
+      form={form} title={`${step.label}: ${str(refund.values.reference)}`} submitLabel={step.label} danger={step.outcome === 'dropped'} onClose={onClose}
       description={step.outcome === 'dropped' ? 'It will not be paid, and its amount can be refunded again on the payment.' : 'This writes down what happened. The money itself moves at your bank or gateway.'}
-      submitLabel={step.label} danger={step.outcome === 'dropped'} onClose={onClose} onFieldErrors={setErrors}
-      onSubmit={async () => { onDone((await stepRefund(org.slug, refund.id, { outcome: step.outcome, ...draft })).record); }}
     >
-      {!step.note && <Field label="Reference" value={draft.reference} onChange={(reference) => setDraft((d) => ({ ...d, reference }))} error={errors.reference} help="The bank's or gateway's number, when there is one." />}
-      <Field label={step.note ? 'What went wrong' : 'Note'} rows={2} value={draft.note} onChange={(note) => setDraft((d) => ({ ...d, note }))} error={errors.note} />
+      {!step.note && <FormText name="reference" label="Reference" hint="The bank's or gateway's number, when there is one." />}
+      <FormText name="note" label={step.note ? 'What went wrong' : 'Note'} multiline minRows={2} />
     </FormDialog>
   );
 }

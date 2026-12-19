@@ -254,6 +254,40 @@ fn hub(secret: &str, given: &str, body: &[u8]) -> bool {
     same(given.strip_prefix("sha256=").unwrap_or(given), &due)
 }
 
+/// A gateway signs a post when it makes it; older ones are somebody's copy. Razorpay repeats a post for a day with the
+/// same signature, Stripe signs each try anew.
+const RAZORPAY_OLD: i64 = 26 * 3600;
+const STRIPE_OLD: i64 = 300;
+
+fn fresh(at: i64, old: i64) -> bool {
+    let age = crate::gateway::now() / 1000 - at;
+    (-300..=old).contains(&age)
+}
+
+fn razorpay(secret: &str, p: &Post) -> bool {
+    let v: serde_json::Value = serde_json::from_slice(p.body).unwrap_or_default();
+    hub(secret, p.header("x-razorpay-signature"), p.body)
+        && fresh(crate::gateway::int(&v["created_at"]), RAZORPAY_OLD)
+}
+
+/// Stripe: `t=<time>,v1=<hex>` over `<time>.<body>`; several signatures while a secret is changed.
+fn stripe(secret: &str, p: &Post) -> bool {
+    let parts: Vec<(&str, &str)> = p
+        .header("stripe-signature")
+        .split(',')
+        .filter_map(|x| x.trim().split_once('='))
+        .collect();
+    let time = parts.iter().find(|(k, _)| *k == "t").map_or("", |(_, v)| v);
+    let due = hex::encode(hmac256(secret.as_bytes(), &[time.as_bytes(), b".", p.body]));
+    time.parse().is_ok_and(|t| fresh(t, STRIPE_OLD))
+        && parts.iter().any(|(k, v)| *k == "v1" && same(v, &due))
+}
+
+/// News about money counts only when it is proven: without a key in the connection it is refused.
+fn must(key: &str, check: impl FnOnce(&str) -> bool) -> Signature {
+    Signature::of(!key.is_empty() && check(key))
+}
+
 /// With a key in the connection the signature must be right; without one nothing can be said.
 fn when(key: &str, check: impl FnOnce(&str) -> bool) -> Signature {
     if key.is_empty() {
@@ -296,6 +330,8 @@ pub fn check(conn: &Conn, p: &Post) -> Signature {
         "resend" => when(&conn.secret("webhook_secret"), |k| resend(k, p)),
         "mailgun" => when(&conn.secret("webhook_signing_key"), |k| mailgun(k, p.body)),
         "postal" => when(&conn.cfg("webhook_key"), |k| postal(k, p)),
+        "razorpay" | "razorpayx" => must(&conn.secret("webhook_secret"), |k| razorpay(k, p)),
+        "stripe" => must(&conn.secret("webhook_secret"), |k| stripe(k, p)),
         _ => Signature::Unchecked,
     }
 }
@@ -304,7 +340,9 @@ pub fn check(conn: &Conn, p: &Post) -> Signature {
 pub fn configured(conn: &Conn) -> Option<bool> {
     let (field, secret) = match conn.provider.id.as_str() {
         "meta-whatsapp" | "wapi" => ("app_secret", true),
-        "interakt" | "aisensy" | "resend" => ("webhook_secret", true),
+        "interakt" | "aisensy" | "resend" | "razorpay" | "razorpayx" | "stripe" => {
+            ("webhook_secret", true)
+        }
         "twilio-sms" | "twilio-voice" | "plivo-sms" => ("auth_token", true),
         "vonage" => ("signature_secret", true),
         "mailgun" => ("webhook_signing_key", true),

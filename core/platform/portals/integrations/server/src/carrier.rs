@@ -7,7 +7,7 @@ use crate::health::{TESTING, testing};
 use crate::http::{Ctx, json_or_error};
 use crate::messaging::{exotel_host, intl_digits, msg91_refusal};
 use crate::oauth::value_str;
-use crate::routes::{Ext, find, manager};
+use crate::routes::{Ext, manager, opened};
 use crate::store::{self, Conn};
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
@@ -506,7 +506,7 @@ pub async fn code_step(
     Err(format!("MSG91: {why}"))
 }
 
-async fn opened(
+async fn tried(
     state: &AppState,
     ext: &Integrations,
     headers: &HeaderMap,
@@ -515,8 +515,7 @@ async fn opened(
 ) -> ApiResult<Conn> {
     manager(state, headers, org).await?;
     testing(state, headers, org, TESTING)?;
-    let d = find(state, org, id).await?;
-    store::open(&ext.vault, &d).map_err(ApiError::bad_request)
+    Ok(opened(ext, state, org, id).await?.1)
 }
 
 async fn balance_route(
@@ -525,7 +524,7 @@ async fn balance_route(
     headers: HeaderMap,
     Path((org, id)): Path<(String, String)>,
 ) -> ApiResult<Json<Value>> {
-    let conn = opened(&state, &ext, &headers, &org, &id).await?;
+    let conn = tried(&state, &ext, &headers, &org, &id).await?;
     let b = keep_balance(&ext, &state.records, &conn).await?;
     Ok(Json(json!({ "balance": b, "low": is_low(&conn, &b) })))
 }
@@ -565,7 +564,7 @@ async fn records_route(
     Path((org, id)): Path<(String, String)>,
     Query(q): Query<RecordsQuery>,
 ) -> ApiResult<Json<Value>> {
-    let conn = opened(&state, &ext, &headers, &org, &id).await?;
+    let conn = tried(&state, &ext, &headers, &org, &id).await?;
     Ok(Json(read_records(&ext, &state.records, &conn, &q).await?))
 }
 
@@ -591,7 +590,7 @@ async fn call_route(
     headers: HeaderMap,
     Path((org, id, call)): Path<(String, String, String)>,
 ) -> ApiResult<Json<Value>> {
-    let conn = opened(&state, &ext, &headers, &org, &id).await?;
+    let conn = tried(&state, &ext, &headers, &org, &id).await?;
     Ok(Json(read_call(&ext, &state.records, &conn, &call).await?))
 }
 
@@ -612,7 +611,7 @@ async fn code_route(
     Path((org, id)): Path<(String, String)>,
     Json(b): Json<CodeBody>,
 ) -> ApiResult<Json<Value>> {
-    let conn = opened(&state, &ext, &headers, &org, &id).await?;
+    let conn = tried(&state, &ext, &headers, &org, &id).await?;
     let purpose = if b.step == "check" {
         "check code"
     } else {

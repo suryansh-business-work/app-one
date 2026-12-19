@@ -9,8 +9,8 @@ use crate::routes::{SendBody, activate, choose_default, find, views};
 use crate::store::{self, Conn};
 use crate::webhooks::{self, LogQuery};
 use crate::{
-    ai_tools, health, mailbox, models, portals_map, reconcile, services_tools, shipping_tools,
-    slack, social, templates, whatsapp,
+    ai_tools, health, mailbox, models, payments_tools, portals_map, reconcile, services_tools,
+    shipping_tools, slack, social, templates, whatsapp,
 };
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::mcp::schemars::JsonSchema;
@@ -372,6 +372,7 @@ pub fn tools(ext: &Arc<Integrations>) -> Vec<McpTool> {
     all.extend(changing(ext));
     all.extend(ai_tools::tools(ext));
     all.extend(shipping_tools::tools(ext));
+    all.extend(payments_tools::tools(ext));
     all.extend(services_tools::tools(ext));
     all
 }

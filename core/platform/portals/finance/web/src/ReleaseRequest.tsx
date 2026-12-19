@@ -3,85 +3,81 @@
  * Finance approves all of it at once (or each payee alone, from the lists), and keeps the bills with each payee.
  */
 import {
-  DetailDrawer, errorMessage, FieldInput, formatDate, formatDateTime, formatMoney, FormDialog, KeyValues, moneyLabel, notifyError, notifySuccess, PanelSection, RepeatingRows, useApi, useChoices, usePortal,
+  DetailDrawer, errorMessage, FieldInput, formatDate, formatDateTime, FormDate, formatMoney, FormDialog, FormMoney, FormRows, FormSelect, FormText, KeyValues, notifyError, notifySuccess, PanelSection, rules, useApi, useChoices, useFormScope,
+  usePortal, useSchemaForm, y,
   type FileValue, type PortalRecord,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
+import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { num, str } from './api.ts';
 import { newRequestId } from './billing.ts';
 import { FileLinks, Loaded, Status, Tiles, useManager } from './common.tsx';
 import { approveReleases, askReleases, releasePath, saveProof, type Part, type ReleasePage } from './desk.ts';
-import { Field, type FieldProps } from './Field.tsx';
+import { Two } from './Dialogs.tsx';
+import { askSchema, words } from './schemas.ts';
+
+const APPROVE = y.object({ note: words('Say why these are right.', 1000), fundingNote: rules.text(2000) });
 
 // ---- Asking ----
 
-type PartDraft = { label: string; amount: string };
-type RowDraft = { payee: string; payeeEmail: string; kind: string; description: string; collected: string; amount: string; parts: PartDraft[] };
-const two = { display: 'grid', gap: 1.5, gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))' } };
-/** What a row asks for: the parts together when there are any. */
-const amountOf = (r: RowDraft) => (r.parts.length > 0 ? Math.round(r.parts.reduce((sum, p) => sum + (Number(p.amount) || 0), 0) * 100) / 100 : Number(r.amount) || 0);
+type PartDraft = { label: string; amount: string | number };
+/** What a payee's parts come to together. */
+const sumOf = (parts: readonly PartDraft[]) => Math.round(parts.reduce((sum, p) => sum + (Number(p.amount) || 0), 0) * 100) / 100;
 
 export function AskDialog({ onClose, onDone }: Readonly<{ onClose: () => void; onDone: (request: string) => void }>) {
   const { org } = usePortal();
   const kinds = useChoices('payouts', 'kind');
-  const blank = (): RowDraft => ({ payee: '', payeeEmail: '', kind: kinds.initial('partner'), description: '', collected: '', amount: '', parts: [] });
-  const [head, setHead] = useState({ title: '', terms: '', periodStart: '', periodEnd: '' });
-  const [rows, setRows] = useState<RowDraft[]>(() => [blank()]);
+  const blank = () => ({ payee: '', payeeEmail: '', kind: kinds.initial('partner'), description: '', collected: '', amount: '', breakdown: [] as PartDraft[] });
   const [requestId] = useState(newRequestId);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const field = (key: keyof typeof head, label: string, extra: { type?: string; rows?: number; help?: string } = {}) => (
-    <Field label={label} value={head[key]} onChange={(v) => setHead((h) => ({ ...h, [key]: v }))} error={errors[key]} {...extra} />
-  );
+  const form = useSchemaForm(askSchema, {
+    defaultValues: { title: '', terms: '', periodStart: '', periodEnd: '', rows: [blank()] },
+    onSubmit: async ({ rows, ...head }) => {
+      const page = await askReleases(org.slug, { ...head, requestId, rows: rows.map((r) => ({ ...r, collected: r.collected ?? null, amount: r.amount ?? sumOf(r.breakdown) })) });
+      onDone(page.request);
+    },
+  });
   return (
-    <FormDialog
-      title="Ask for releases" description="One request for everyone who is paid together. Each payee becomes a release of their own." submitLabel="Ask for them" maxWidth="md" onClose={onClose} onFieldErrors={setErrors}
-      onSubmit={async () => {
-        setErrors({});
-        const page = await askReleases(org.slug, {
-          ...head, requestId,
-          rows: rows.map(({ parts, collected, ...r }) => ({
-            ...r, collected: collected.trim() ? Number(collected) : null, amount: amountOf({ ...r, collected, parts }), breakdown: parts.map((p) => ({ label: p.label.trim(), amount: Number(p.amount) || 0 })),
-          })),
-        });
-        onDone(page.request);
-      }}
-    >
-      {field('title', 'Name of the request', { help: 'Like "Workshops in December".' })}
-      <Box sx={two}>{field('periodStart', 'Period from', { type: 'date' })}{field('periodEnd', 'Period to', { type: 'date' })}</Box>
-      {field('terms', 'Agreed terms', { rows: 2, help: 'What the payees agreed to, in a few lines.' })}
-      <RepeatingRows<RowDraft>
-        label="Payees" rows={rows} onChange={setRows} newRow={blank} prefix="rows" errors={errors} error={errors.rows} min={1} max={100} addLabel="Add a payee" rowTitle={(r, i) => r.payee || `Payee ${i + 1}`}
-        renderRow={(r, { set, errors: wrong }) => <PayeeRow row={r} set={set} errors={wrong} kinds={kinds.offered()} />}
-      />
+    <FormDialog form={form} title="Ask for releases" description="One request for everyone who is paid together. Each payee becomes a release of their own." submitLabel="Ask for them" maxWidth="md" onClose={onClose}>
+      <FormText name="title" label="Name of the request" hint={'Like "Workshops in December".'} />
+      <Two>
+        <FormDate name="periodStart" label="Period from" />
+        <FormDate name="periodEnd" label="Period to" />
+      </Two>
+      <FormText name="terms" label="Agreed terms" hint="What the payees agreed to, in a few lines." multiline minRows={2} />
+      <FormRows name="rows" label="Payees" newRow={blank} min={1} max={100} addLabel="Add a payee" rowTitle={(r, i) => r.payee || `Payee ${i + 1}`}>
+        {(nameOf) => <PayeeFields nameOf={nameOf} kinds={kinds.offered()} />}
+      </FormRows>
     </FormDialog>
   );
 }
 
-function PayeeRow({ row: r, set, errors, kinds }: Readonly<{ row: RowDraft; set: <K extends keyof RowDraft>(key: K, value: RowDraft[K]) => void; errors: Record<string, string>; kinds: Array<{ value: string; label: string }> }>) {
-  const text = (key: Exclude<keyof RowDraft, 'parts'>, label: string, extra: Partial<FieldProps> = {}) => <Field label={label} value={r[key]} onChange={(v) => set(key, v)} error={errors[key]} {...extra} />;
-  const summed = r.parts.length > 0;
+function PayeeFields({ nameOf, kinds }: Readonly<{ nameOf: (field: string) => string; kinds: Array<{ value: string; label: string }> }>) {
+  const parts = useFormScope().watch(nameOf('breakdown')) as PartDraft[];
   return (
-    <Stack spacing={1.5}>
-      <Box sx={two}>
-        {text('payee', 'Payee')}{text('payeeEmail', 'Payee email')}
-        {text('kind', 'Payee type', { options: kinds })}{text('description', 'For')}
-        {text('collected', moneyLabel('Collected ({currency})'), { type: 'number', help: 'What their work brought in, when you know it.' })}
-        {text('amount', moneyLabel('Amount ({currency})'), summed ? { value: String(amountOf(r)), disabled: true, help: 'The parts together.' } : { type: 'number' })}
-      </Box>
-      <RepeatingRows<PartDraft>
-        label="Parts" rows={r.parts} onChange={(parts) => set('parts', parts)} newRow={() => ({ label: '', amount: '' })} prefix="parts" error={errors.breakdown} addLabel="Add a part" rowTitle={(_, i) => `Part ${i + 1}`}
-        renderRow={(p, part) => (
-          <Box sx={two}>
-            <Field label="Part" value={p.label} onChange={(v) => part.set('label', v)} />
-            <Field label={moneyLabel('Part amount ({currency})')} type="number" value={p.amount} onChange={(v) => part.set('amount', v)} help="Below 0 for a deduction." />
-          </Box>
+    <Stack spacing={2}>
+      <Two>
+        <FormText name={nameOf('payee')} label="Payee" />
+        <FormText name={nameOf('payeeEmail')} label="Payee email" />
+        <FormSelect name={nameOf('kind')} label="Payee type" options={kinds} />
+        <FormText name={nameOf('description')} label="For" />
+        <FormMoney name={nameOf('collected')} label="Collected" hint="What their work brought in, when you know it." />
+        {parts.length > 0
+          ? <TextField label="Amount" value={formatMoney(sumOf(parts))} helperText="The parts together." disabled fullWidth />
+          : <FormMoney name={nameOf('amount')} label="Amount" />}
+      </Two>
+      <FormRows name={nameOf('breakdown')} label="Parts" newRow={(): PartDraft => ({ label: '', amount: '' })} addLabel="Add a part" rowTitle={(_, i) => `Part ${i + 1}`}>
+        {(part) => (
+          <Two>
+            <FormText name={part('label')} label="Part" />
+            <FormMoney name={part('amount')} label="Part amount" hint="Below 0 for a deduction." />
+          </Two>
         )}
-      />
+      </FormRows>
     </Stack>
   );
 }
@@ -159,19 +155,20 @@ function PayeePart({ record: r, parts, onChange }: Readonly<{ record: PortalReco
 
 function ApproveDialog({ page, onClose, onDone }: Readonly<{ page: ReleasePage; onClose: () => void; onDone: (approved: number, left: Array<{ id: string; payee: string; why: string }>) => void }>) {
   const { org } = usePortal();
-  const [draft, setDraft] = useState({ note: '', fundingNote: '' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(APPROVE, {
+    defaultValues: { note: '', fundingNote: '' },
+    onSubmit: async (values) => {
+      const answer = await approveReleases(org.slug, page.request, values);
+      onDone(answer.approved, answer.left);
+    },
+  });
   return (
     <FormDialog
-      title={`Approve ${page.waiting} ${page.waiting === 1 ? 'release' : 'releases'}`} description="Each one is approved in full, by the same rules as alone. One that may not be approved stays and says why." submitLabel="Approve all" onClose={onClose} onFieldErrors={setErrors}
-      onSubmit={async () => {
-        if (!draft.note.trim()) return { fields: { note: 'Say why these are right.' } };
-        const answer = await approveReleases(org.slug, page.request, { note: draft.note.trim(), fundingNote: draft.fundingNote.trim() });
-        onDone(answer.approved, answer.left);
-      }}
+      form={form} title={`Approve ${page.waiting} ${page.waiting === 1 ? 'release' : 'releases'}`} submitLabel="Approve all" onClose={onClose}
+      description="Each one is approved in full, by the same rules as alone. One that may not be approved stays and says why."
     >
-      <Field label="Reason" rows={2} value={draft.note} onChange={(note) => setDraft((d) => ({ ...d, note }))} error={errors.note} />
-      <Field label="Who funds a shortfall" rows={2} value={draft.fundingNote} onChange={(fundingNote) => setDraft((d) => ({ ...d, fundingNote }))} error={errors.fundingNote} help="Needed when one asks for more than was collected." />
+      <FormText name="note" label="Reason" multiline minRows={2} />
+      <FormText name="fundingNote" label="Who funds a shortfall" hint="Needed when one asks for more than was collected." multiline minRows={2} />
     </FormDialog>
   );
 }

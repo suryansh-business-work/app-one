@@ -21,7 +21,8 @@ export type CategoryId =
   | 'login'
   | 'speech'
   | 'stock'
-  | 'kyc';
+  | 'kyc'
+  | 'payments';
 export type AuthKind = 'key' | 'oauth' | 'none';
 
 /** A tab: related slots, like Communications (team chat, email, SMS, WhatsApp, calls). */
@@ -151,7 +152,7 @@ export type WebhookEntry = {
   /** How often the provider posted the same thing. */
   times: number;
   replays: number;
-  items: { what: 'message' | 'report'; reference: string; state: string; who: string }[];
+  items: { what: 'message' | 'report' | 'payment'; reference: string; state: string; who: string }[];
   replayable: boolean;
 };
 

@@ -1,12 +1,13 @@
 /** What the calculated offerings come to as charts, a PDF for anyone and an email to a colleague. */
-import { Card, downloadBlob, errorMessage, formatMoney, FormDialog, notifyError, notifySuccess, orgCurrency, PartsChart, StaffPicker, TrendChart, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import { Card, downloadBlob, errorMessage, formatMoney, FormDialog, FormStaff, FormText, notifyError, notifySuccess, orgCurrency, PartsChart, rules, TrendChart, usePortal, useSchemaForm, y, type PortalRecord } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
 import { useState } from 'react';
 import { str, type ProfitEntry, type ProfitResult, type ProfitTotals } from './api.ts';
 import { mailScenario, profitPdf } from './desk.ts';
-import { Field } from './Field.tsx';
+
+const MAIL = y.object({ to: y.string().required('Choose who gets it.'), note: rules.text(1000) });
 
 /** Where the collected money ends up; what nobody keeps is tax and the channel's cut. */
 export function partsOf(t: ProfitTotals): Array<{ label: string; value: number }> {
@@ -54,21 +55,18 @@ export function ProfitReport({ name, entries, notes, answer, saved }: Readonly<{
 
 function MailDialog({ scenario, onClose }: Readonly<{ scenario: PortalRecord; onClose: () => void }>) {
   const { org } = usePortal();
-  const [draft, setDraft] = useState({ to: '', note: '' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(MAIL, {
+    defaultValues: { to: '', note: '' },
+    onSubmit: async (values) => {
+      await mailScenario(org.slug, scenario.id, values);
+      notifySuccess('The report is on its way.');
+      onClose();
+    },
+  });
   return (
-    <FormDialog
-      title={`Email ${str(scenario.values.name)}`} description="It sends the scenario as it was saved last. It holds your margins, so it goes to people of your organization only." submitLabel="Send" onClose={onClose} onFieldErrors={setErrors}
-      onSubmit={async () => {
-        if (!draft.to) return { fields: { to: 'Choose who gets it.' } };
-        setErrors({});
-        await mailScenario(org.slug, scenario.id, draft);
-        notifySuccess('The report is on its way.');
-        onClose();
-      }}
-    >
-      <StaffPicker label="To" value={draft.to || null} onChange={(m) => setDraft((d) => ({ ...d, to: m?.email ?? '' }))} error={Boolean(errors.to)} helperText={errors.to} />
-      <Field label="Your words" rows={3} value={draft.note} onChange={(note) => setDraft((d) => ({ ...d, note }))} error={errors.note} />
+    <FormDialog form={form} title={`Email ${str(scenario.values.name)}`} description="It sends the scenario as it was saved last. It holds your margins, so it goes to people of your organization only." submitLabel="Send" onClose={onClose}>
+      <FormStaff name="to" label="To" />
+      <FormText name="note" label="Your words" multiline minRows={3} />
     </FormDialog>
   );
 }

@@ -2,7 +2,7 @@
  * One payment: the steps it went through, its amounts and ids, the invoices it pays, its refunds and everything that
  * happened to it, with its receipt and refund. One nobody heard of again is settled here by what the bank says.
  */
-import { DetailDrawer, errorMessage, formatDate, formatDateTime, formatMoney, FormDialog, KeyValues, notifyError, PanelSection, StatusChip, useApi, usePortal, type Tone } from '@dashapp/platform-ui';
+import { DetailDrawer, errorMessage, formatDate, formatDateTime, formatMoney, FormDialog, FormSelect, FormText, KeyValues, notifyError, PanelSection, StatusChip, useApi, usePortal, useSchemaForm, type Tone } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -11,12 +11,14 @@ import { useState } from 'react';
 import { num, str } from './api.ts';
 import { downloadPdf, paymentPath, sendReceipt, type PaymentDetailData } from './billing.ts';
 import { attempt, Empty, Loaded, Status, useManager } from './common.tsx';
-import { settlePayment, type PaymentStep } from './desk.ts';
-import { Field } from './Field.tsx';
+import { askGateway, settlePayment, type PaymentStep } from './desk.ts';
 import { Row } from './Invoices.tsx';
 import { leftToRefund, RefundDialog } from './RefundDialog.tsx';
+import { settlePaymentSchema } from './schemas.ts';
 import { Trail } from './Trail.tsx';
 
+/** Who asked when nobody did: the daily question about failed payments. */
+const ITSELF = 'finance@events';
 const TAKEN = ['success', 'partially-refunded', 'refunded'];
 
 export function PaymentDrawer({ id, onClose, onChange }: Readonly<{ id: string; onClose: () => void; onChange: () => void }>) {
@@ -30,14 +32,19 @@ export function PaymentDrawer({ id, onClose, onChange }: Readonly<{ id: string; 
   const taken = TAKEN.includes(str(v.status));
   const changed = () => { loaded.reload(); onChange(); };
   const waits = manager && str(v.status) === 'pending';
+  const askIt = manager && str(v.gatewayPaymentId) && (
+    <Button size="small" color="inherit" onClick={() => void attempt(() => askGateway(org.slug, 'payments', id), 'The gateway is asked. Its answer shows here by itself.', changed)}>Ask the gateway</Button>
+  );
   return (
     <DetailDrawer
       open onClose={onClose} title={str(v.reference) || 'Payment'} subtitle={str(v.customer)} actions={d && <Status value={v.status} />}
-      footer={waits ? <Button size="small" variant="contained" color="inherit" onClick={() => setSettling(true)}>Record what happened</Button> : taken && (
+      footer={(waits || taken || askIt) && (
         <Stack direction="row" useFlexGap spacing={1} sx={{ flexWrap: 'wrap' }}>
-          {manager && leftToRefund(d!.record) > 0 && <Button size="small" variant="contained" color="inherit" onClick={() => setRefunding(true)}>Refund</Button>}
-          {manager && str(v.customerEmail) && <Button size="small" color="inherit" onClick={() => void attempt(() => sendReceipt(org.slug, id), 'The receipt is on its way.', changed)}>Email receipt</Button>}
-          <Button size="small" color="inherit" onClick={() => void downloadPdf(paymentPath(org.slug, id, '/receipt'), `receipt-${str(v.reference)}.pdf`).catch((e: unknown) => notifyError(errorMessage(e)))}>Receipt PDF</Button>
+          {waits && <Button size="small" variant="contained" color="inherit" onClick={() => setSettling(true)}>Record what happened</Button>}
+          {taken && manager && leftToRefund(d!.record) > 0 && <Button size="small" variant="contained" color="inherit" onClick={() => setRefunding(true)}>Refund</Button>}
+          {taken && manager && str(v.customerEmail) && <Button size="small" color="inherit" onClick={() => void attempt(() => sendReceipt(org.slug, id), 'The receipt is on its way.', changed)}>Email receipt</Button>}
+          {taken && <Button size="small" color="inherit" onClick={() => void downloadPdf(paymentPath(org.slug, id, '/receipt'), `receipt-${str(v.reference)}.pdf`).catch((e: unknown) => notifyError(errorMessage(e)))}>Receipt PDF</Button>}
+          {askIt}
         </Stack>
       )}
     >
@@ -48,7 +55,7 @@ export function PaymentDrawer({ id, onClose, onChange }: Readonly<{ id: string; 
   );
 }
 
-const STEPS: Record<string, string> = { made: 'Payment asked for', received: 'Money received', failed: 'Payment failed', refunded: 'Money given back', matched: 'Matched to an invoice', receipt: 'Receipt sent' };
+const STEPS: Record<string, string> = { made: 'Payment asked for', authorised: 'Held on the customer’s card', received: 'Money received', failed: 'Payment failed', refunded: 'Money given back', matched: 'Matched to an invoice', receipt: 'Receipt sent' };
 const STATES: Record<PaymentStep['state'], [string, Tone]> = { done: ['Done', 'good'], waiting: ['Waiting', 'warn'], stuck: ['Stuck', 'bad'], failed: ['Failed', 'bad'] };
 
 /** The steps a payment goes through, each with where it stands. */
@@ -70,21 +77,18 @@ const OUTCOMES = [{ value: 'received', label: 'The money is here' }, { value: 'f
 
 function SettleDialog({ id, reference, onClose, onDone }: Readonly<{ id: string; reference: string; onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
-  const [draft, setDraft] = useState({ outcome: 'received', reference: '', note: '' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const set = (key: keyof typeof draft) => (value: string) => setDraft((d) => ({ ...d, [key]: value }));
+  const form = useSchemaForm(settlePaymentSchema, {
+    defaultValues: { outcome: 'received', reference: '', note: '' },
+    onSubmit: async (values) => {
+      await settlePayment(org.slug, id, values);
+      onDone();
+    },
+  });
   return (
-    <FormDialog
-      title={`What happened to ${reference}`} description="Look the payment up at your bank or gateway first." submitLabel="Record" onClose={onClose} onFieldErrors={setErrors}
-      onSubmit={async () => {
-        setErrors({});
-        await settlePayment(org.slug, id, draft);
-        onDone();
-      }}
-    >
-      <Field label="Outcome" value={draft.outcome} options={OUTCOMES} onChange={set('outcome')} error={errors.outcome} />
-      <Field label="Bank reference" value={draft.reference} onChange={set('reference')} error={errors.reference} help="Needed when the money is here." />
-      <Field label="Where you looked" rows={2} value={draft.note} onChange={set('note')} error={errors.note} />
+    <FormDialog form={form} title={`What happened to ${reference}`} description="Look the payment up at your bank or gateway first." submitLabel="Record" onClose={onClose}>
+      <FormSelect name="outcome" label="Outcome" options={OUTCOMES} />
+      <FormText name="reference" label="Bank reference" hint="Needed when the money is here." />
+      <FormText name="note" label="Where you looked" multiline minRows={2} />
     </FormDialog>
   );
 }
@@ -100,7 +104,9 @@ export function PaymentBody({ detail: d }: Readonly<{ detail: PaymentDetailData 
       <KeyValues items={[
         ['Total', money('total')], ['Refunded', formatMoney(num(v.refundedAmount) ?? 0)], ['Subtotal', money('subtotal')], ['Tax', money('tax')], ['Platform fee', money('fee')],
         ['Not matched to an invoice', formatMoney(d.free)], ['Paid', str(v.paidAt) && formatDateTime(str(v.paidAt))], ['Method', str(v.method)], ['Gateway', str(v.gateway)], ['Gateway order ID', str(v.gatewayOrderId)],
-        ['Gateway payment ID', str(v.gatewayPaymentId)], ['Bank reference', str(v.bankReference)], ['Email', str(v.customerEmail)], ['For', str(v.description)], ['Error', str(v.error)],
+        ['Gateway payment ID', str(v.gatewayPaymentId)], ['Bank reference', str(v.bankReference)],
+        ['Kept by the gateway', num(v.gatewayFee) === null ? '' : money('gatewayFee')], ['Tax in that', num(v.gatewayTax) === null ? '' : money('gatewayTax')],
+        ['Settlement', [str(v.settlementId), str(v.settledAt) && formatDateTime(str(v.settledAt))].filter(Boolean).join(', ')], ['Email', str(v.customerEmail)], ['For', str(v.description)], ['Error', str(v.error)],
       ]} />
       <PanelSection title="Invoices">
         {d.invoices.length === 0 ? <Empty>It pays no invoice.</Empty> : d.invoices.map((i) => <Row key={i.id} title={i.number} note={formatMoney(i.amount)}><Status value={i.status} /></Row>)}
@@ -108,6 +114,9 @@ export function PaymentBody({ detail: d }: Readonly<{ detail: PaymentDetailData 
       <PanelSection title="Refunds">
         {d.refunds.length === 0 ? <Empty>No refund.</Empty> : d.refunds.map((r) => <Row key={r.id} title={`${str(r.values.reference)} · ${formatMoney(num(r.values.amount))}`} note={str(r.values.reason)}><Status value={r.values.status} /></Row>)}
       </PanelSection>
+      {d.asked.length > 0 && (
+        <PanelSection title="Asked the gateway">{d.asked.map((a) => <Row key={a.at} title={`It says: ${a.said}`} note={[formatDateTime(a.at), a.by !== ITSELF && a.by].filter(Boolean).join(' · ')} />)}</PanelSection>
+      )}
       <PanelSection title="What happened"><Trail steps={d.story} /></PanelSection>
     </>
   );

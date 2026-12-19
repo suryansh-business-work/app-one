@@ -25,7 +25,7 @@ describe('AskDialog', () => {
     const ask = `POST ${FIN}/releases`;
     const api = mockApi({
       [`GET ${M('payouts')}`]: byStatus({}), [`GET ${FIN}/settings`]: settingsAnswer(), [`GET ${FIN}/due`]: { today: { count: 0, total: 0 }, later: { count: 0, total: 0 }, rows: [] },
-      [ask]: { status: 422, body: { error: 'Check the highlighted fields.', fields: { title: 'Name the request.', 'rows.0.payee': 'Who is paid?' } } }, [path]: request(),
+      [ask]: { status: 422, body: { error: 'Check the highlighted fields.', fields: { 'rows.1.payee': 'Who is Om?' } } }, [path]: request(),
     });
     renderPage(<Payouts title="Payouts" />, { session: admin, definition });
     const start = async () => {
@@ -37,26 +37,28 @@ describe('AskDialog', () => {
     const dialog = await start();
     const send = () => userEvent.click(within(dialog).getByRole('button', { name: 'Ask for them' }));
     await send();
-    expect(await within(dialog).findByText('Name the request.')).toBeInTheDocument();
-    expect(within(dialog).getByText('Who is paid?')).toBeInTheDocument();
+    expect(await within(dialog).findByText(/^Name the request/)).toBeInTheDocument();
+    expect(within(dialog).getByText('Name the payee.')).toBeInTheDocument();
+    expect(within(dialog).getByText('Enter an amount greater than 0.')).toBeInTheDocument();
+    expect(api.to(ask)).toHaveLength(0);
     await userEvent.type(within(dialog).getByLabelText('Name of the request'), 'December');
     const first = within(dialog).getByRole('group', { name: 'Payee 1' });
     await userEvent.type(within(first).getByLabelText('Payee'), 'Asha');
-    await userEvent.type(within(first).getByLabelText('Collected (₹)'), '2000');
+    await userEvent.type(within(first).getByLabelText('Collected'), '2000');
     for (const [i, label, amount] of [[1, 'Teaching', '1000'], [2, 'Clay', '-100']] as const) {
       await userEvent.click(within(first).getByRole('button', { name: 'Add a part' }));
       const part = within(first).getByRole('group', { name: `Part ${i}` });
       await userEvent.type(within(part).getByLabelText('Part'), label);
-      await userEvent.type(within(part).getByLabelText('Part amount (₹)'), amount);
+      await userEvent.type(within(part).getByLabelText('Part amount'), amount);
     }
-    expect(within(first).getByLabelText('Amount (₹)')).toHaveValue('900');
-    expect(within(first).getByLabelText('Amount (₹)')).toBeDisabled();
-    await userEvent.click(within(first).getByRole('button', { name: 'Add a part' }));
+    expect(within(first).getByLabelText('Amount')).toHaveValue(formatMoney(900));
+    expect(within(first).getByLabelText('Amount')).toBeDisabled();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Add a payee' }));
     const second = within(dialog).getByRole('group', { name: 'Payee 2' });
     await userEvent.type(within(second).getByLabelText('Payee'), 'Om');
-    await userEvent.type(within(second).getByLabelText('Amount (₹)'), '500');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Add a payee' }));
+    await userEvent.type(within(second).getByLabelText('Amount'), '500');
+    await send();
+    expect(await within(dialog).findByText('Who is Om?')).toBeInTheDocument();
     api.set(ask, request());
     await send();
     expect(await screen.findByRole('dialog', { name: 'Workshops in December' })).toBeInTheDocument();
@@ -64,9 +66,8 @@ describe('AskDialog', () => {
     expect(sent.requestId).toBe((api.to(ask)[0]!.body as { requestId: string }).requestId);
     expect(sent.title).toBe('December');
     expect(sent.rows).toEqual([
-      { payee: 'Asha', payeeEmail: '', kind: 'partner', description: '', collected: 2000, amount: 900, breakdown: [{ label: 'Teaching', amount: 1000 }, { label: 'Clay', amount: -100 }, { label: '', amount: 0 }] },
+      { payee: 'Asha', payeeEmail: '', kind: 'partner', description: '', collected: 2000, amount: 900, breakdown: [{ label: 'Teaching', amount: 1000 }, { label: 'Clay', amount: -100 }] },
       { payee: 'Om', payeeEmail: '', kind: 'partner', description: '', collected: null, amount: 500, breakdown: [] },
-      { payee: '', payeeEmail: '', kind: 'partner', description: '', collected: null, amount: 0, breakdown: [] },
     ]);
   }, 60_000);
 

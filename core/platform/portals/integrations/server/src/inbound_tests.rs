@@ -217,6 +217,7 @@ pub async fn harness_with(ctx: crate::http::Ctx) -> (Harness, Arc<Integrations>)
         ctx,
         asking: Arc::new(tokio::sync::Semaphore::new(2)),
         pushing: Arc::new(tokio::sync::Semaphore::new(1)),
+        transit: portal_engine::seal::Sealer::from_base64(portal_engine::seal::DEV_KEY, "").ok(),
         origin: "https://integrations.example".into(),
     });
     let h = Harness::with_ext(crate::DEFINITION, false, true, Some(ext.clone())).await;

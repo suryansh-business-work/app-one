@@ -1,8 +1,8 @@
-import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
+import { checkForm, mockApi, renderPage } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { DocSettings, draftOf, settingsOf } from './DocSettings.tsx';
+import { DocSettings, draftOf, settingsOf, settingsSchema } from './DocSettings.tsx';
 import { admin, definition, docAnswer, FIN, member, paper, toast } from './fixtures.ts';
 
 const D = `${FIN}/doc-settings`;
@@ -13,10 +13,12 @@ const fill = (label: string, value: string) => put(screen.getByLabelText(label),
 
 describe('Invoice settings', () => {
   it('reads the lists written as text, and says what is mistyped', () => {
-    const d = draftOf(docAnswer.settings);
+    const d = draftOf(docAnswer.settings, ['invoice', 'receipt']);
     expect(d.taxRates[0]!.parts).toBe('CGST 9, SGST 9');
-    expect(settingsOf(d)).toEqual({ settings: docAnswer.settings, errors: null });
-    const wrong = settingsOf({ ...d, reminderDays: 'soon', taxRates: [{ id: '', name: 'X', pct: '5', parts: 'CGST' }] });
+    const good = settingsOf(checkForm(settingsSchema, d).value as Parameters<typeof settingsOf>[0]);
+    expect(good).toMatchObject({ ...docAnswer.settings, templates: { invoice: {}, receipt: {} } });
+    const wrong = checkForm(settingsSchema, { ...d, reminderDays: 'soon', taxRates: [{ id: '', name: 'X', pct: '5', parts: 'CGST' }] });
+    expect(checkForm(settingsSchema, { ...d, remindersOn: true, reminderDays: '' }).errors).toEqual({ reminderDays: 'Say on which days to remind.' });
     expect(wrong.errors).toEqual({ reminderDays: 'Write whole days with commas between, like -3, 1, 7.', 'taxRates.0.parts': 'Write each part with its percentage, like CGST 9, SGST 9.' });
   });
 
@@ -45,7 +47,7 @@ describe('Invoice settings', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
     expect(await screen.findByText('At most 60 characters.')).toBeInTheDocument();
     expect(screen.getByText(/Use 1 to 12 letters/)).toBeInTheDocument();
-    await toast('Check the highlighted fields.');
+    expect(screen.getByText('Check the highlighted fields.')).toBeInTheDocument();
     await waitFor(() => expect(api.to(`POST ${D}/preview`).at(-1)?.body).toMatchObject({ kind: 'receipt' }));
     api.set(`PUT ${D}`, { ...docAnswer, version: 4 });
     await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
@@ -69,7 +71,7 @@ describe('Invoice settings', () => {
     expect(api.to(`POST ${D}/preview`)).toHaveLength(asked);
     fill('Remind on these days', '3');
     await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
-    await toast('Failed to fetch');
+    expect(await screen.findByText('Failed to fetch')).toBeInTheDocument();
     api.set(`PUT ${D}`, { status: 409, body: { error: 'Someone else saved this first.', current: {} } });
     await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
     expect(await screen.findByText(/Someone else saved these settings/)).toBeInTheDocument();

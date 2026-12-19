@@ -10,7 +10,7 @@ use crate::providers::Category;
 use crate::providers::Provider;
 use crate::store::Conn;
 use crate::{
-    ai, analytics, chat, code, domains, email, lookups, maps, messaging, push, services,
+    ai, analytics, chat, code, domains, email, gateway, lookups, maps, messaging, push, services,
     shiprocket, slack, social, storage, stores,
 };
 use base64::Engine;
@@ -174,6 +174,7 @@ pub fn supported(p: &Provider) -> bool {
         || analytics::supported(&p.id)
         || lookups::supported(&p.id)
         || push::supported(&p.id)
+        || gateway::of(&p.id).is_some()
 }
 
 async fn get(ctx: &Ctx, url: &str, token: &str) -> Result<Value, String> {
@@ -262,6 +263,7 @@ pub async fn test(ctx: &Ctx, conn: &mut Conn) -> Result<String, String> {
         Category::Ai => return ai::test(ctx, conn).await,
         Category::Push => return push::test(ctx, conn).await,
         Category::Shipping => return shiprocket::test(ctx, conn).await,
+        Category::Payments => return gateway::test(ctx, conn).await,
         Category::Store => return stores::test(ctx, conn).await,
         Category::Code => return code::test(ctx, conn).await,
         Category::Domains => return domains::test(ctx, conn).await,
@@ -652,7 +654,8 @@ pub async fn send(ctx: &Ctx, conn: &mut Conn, out: &Outbound) -> Result<Sent, St
         | Category::Code
         | Category::Domains
         | Category::Analytics
-        | Category::Shipping => Err(format!(
+        | Category::Shipping
+        | Category::Payments => Err(format!(
             "{} connections are tested, not sent through.",
             conn.provider.name
         )),

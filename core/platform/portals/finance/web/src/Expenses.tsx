@@ -3,17 +3,16 @@
  * says why), then records the payment. The decision goes back to the employee's claim. Cards say what waits and what
  * was paid this month; a claim opens with everything on it.
  */
-import { check, dates, DetailDrawer, formatDate, formatDateTime, formatMoney, FormDialog, KeyValues, SectionHeader, Stat, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import { dates, DetailDrawer, formatDate, formatDateTime, formatMoney, FormDate, FormDialog, FormSelect, FormText, KeyValues, SectionHeader, Stat, useApi, usePortal, useSchemaForm, type PortalRecord } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import MenuItem from '@mui/material/MenuItem';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import { useState } from 'react';
 import { claimTotalsPath, num, payExpense, reviewExpense, str, type ClaimTotals } from './api.ts';
 import { Log, Problem, Queue, ReadOnlyNote, Status, useManager, type Column } from './common.tsx';
-import { requiredNote } from './schemas.ts';
+import { DECISIONS } from './Dialogs.tsx';
+import { claimPaySchema, claimReviewSchema } from './schemas.ts';
 
 const COLUMNS: Column[] = [
   { label: 'Date', value: (r) => formatDate(str(r.values.date)) },
@@ -89,48 +88,44 @@ function ClaimDrawer({ claim, onClose }: Readonly<{ claim: PortalRecord; onClose
   );
 }
 
-export function ClaimDialog({ claim, kind, onClose, onDone }: Readonly<{ claim: PortalRecord; kind: 'review' | 'pay'; onClose: () => void; onDone: () => void }>) {
+export function ClaimDialog({ kind, ...props }: StepProps & Readonly<{ kind: 'review' | 'pay' }>) {
+  return kind === 'review' ? <ReviewDialog {...props} /> : <PayDialog {...props} />;
+}
+
+type StepProps = Readonly<{ claim: PortalRecord; onClose: () => void; onDone: () => void }>;
+const about = (claim: PortalRecord) => `${str(claim.values.description)} · ${formatMoney(num(claim.values.amount))}`;
+
+function ReviewDialog({ claim, onClose, onDone }: StepProps) {
   const { org } = usePortal();
-  const [draft, setDraft] = useState({ decision: 'approved', note: '', paidOn: dates.todayKey(), reference: '' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const review = kind === 'review';
+  const form = useSchemaForm(claimReviewSchema, {
+    defaultValues: { decision: 'approved', note: '' },
+    onSubmit: async (values) => {
+      await reviewExpense(org.slug, claim.id, values);
+      onDone();
+    },
+  });
+  const approve = form.watch('decision') === 'approved';
   return (
-    <FormDialog
-      title={review ? 'Review expense claim' : 'Record payment'}
-      description={`${str(claim.values.description)} · ${formatMoney(num(claim.values.amount))}`}
-      submitLabel={review ? (draft.decision === 'approved' ? 'Approve' : 'Reject') : 'Mark paid'}
-      danger={review && draft.decision === 'rejected'}
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        if (review) {
-          if (draft.decision === 'rejected') {
-            const checked = check(requiredNote(1000, 'Say why: the employee reads this.'), draft);
-            if (!checked.ok) return { fields: checked.errors };
-          }
-          await reviewExpense(org.slug, claim.id, { decision: draft.decision, note: draft.note.trim() });
-        } else {
-          if (!dates.isDay(draft.paidOn)) return { fields: { paidOn: 'Pick the day it was paid.' } };
-          await payExpense(org.slug, claim.id, { paidOn: draft.paidOn, reference: draft.reference.trim() });
-        }
-        setErrors({});
-        onDone();
-      }}
-    >
-      {review ? (
-        <>
-          <TextField select label="Decision" value={draft.decision} onChange={(e) => setDraft((d) => ({ ...d, decision: e.target.value }))} size="small" fullWidth>
-            <MenuItem value="approved">Approve</MenuItem>
-            <MenuItem value="rejected">Reject</MenuItem>
-          </TextField>
-          <TextField label="Note to the employee" value={draft.note} onChange={(e) => setDraft((d) => ({ ...d, note: e.target.value }))} error={Boolean(errors.note)} helperText={errors.note} multiline minRows={2} size="small" fullWidth />
-        </>
-      ) : (
-        <>
-          <TextField label="Paid on" type="date" value={draft.paidOn} onChange={(e) => setDraft((d) => ({ ...d, paidOn: e.target.value }))} error={Boolean(errors.paidOn)} helperText={errors.paidOn} size="small" fullWidth slotProps={{ inputLabel: { shrink: true } }} />
-          <TextField label="Payment reference" value={draft.reference} onChange={(e) => setDraft((d) => ({ ...d, reference: e.target.value }))} size="small" fullWidth />
-        </>
-      )}
+    <FormDialog form={form} title="Review expense claim" description={about(claim)} submitLabel={approve ? 'Approve' : 'Reject'} danger={!approve} onClose={onClose}>
+      <FormSelect name="decision" label="Decision" options={DECISIONS} />
+      <FormText name="note" label="Note to the employee" multiline minRows={2} />
+    </FormDialog>
+  );
+}
+
+function PayDialog({ claim, onClose, onDone }: StepProps) {
+  const { org } = usePortal();
+  const form = useSchemaForm(claimPaySchema, {
+    defaultValues: { paidOn: dates.todayKey(), reference: '' },
+    onSubmit: async (values) => {
+      await payExpense(org.slug, claim.id, values);
+      onDone();
+    },
+  });
+  return (
+    <FormDialog form={form} title="Record payment" description={about(claim)} submitLabel="Mark paid" onClose={onClose}>
+      <FormDate name="paidOn" label="Paid on" />
+      <FormText name="reference" label="Payment reference" />
     </FormDialog>
   );
 }

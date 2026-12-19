@@ -2,7 +2,8 @@ import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
 import { cleanup, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { ConnectDialog, fieldProblem } from './ConnectDialog.tsx';
+import { ConnectDialog } from './ConnectDialog.tsx';
+import { fieldProblem } from './schemas.ts';
 import type { Connection, Provider, ProviderField, Slot } from './types.ts';
 
 const CREATE = 'POST /api/o/acme/connections';
@@ -130,8 +131,11 @@ describe('Kinds of field', () => {
     for (const bad of ['{"type":', '[1]', 'null', '3']) expect(fieldProblem(of('json'), bad)).toBe('Paste the whole JSON file.');
   });
 
-  it('leave numbers and addresses to the browser and the server', () => {
-    expect(fieldProblem(of('url'), 'https://acme.com')).toBeUndefined();
+  it('take a link and a number', () => {
+    expect(good('url', 'https://acme.com')).toEqual([]);
+    expect(fieldProblem(of('url'), 'acme.com')).toBe('Enter a full link starting with https://.');
+    expect(good('number', '587', '-1.5')).toEqual([]);
+    expect(fieldProblem(of('number'), '58x')).toBe('Enter a number.');
   });
 
   it('paste a key file into a box, and keep the saved one when it is left blank', async () => {
@@ -230,6 +234,23 @@ describe('Connect dialog', () => {
     expect(body.values).not.toHaveProperty('access_token');
     expect(body.values).toMatchObject({ phone_id: '555', region: 'us' });
     expect(body.version).toBe(4);
+  });
+
+  it('says which fields are missing, next to them', async () => {
+    const api = mockApi({ [CREATE]: { status: 422, body: { error: 'Check the highlighted fields.', fields: { access_token: 'Meta refused this token.' } } } });
+    open(whatsapp);
+    fireEvent.change(screen.getByLabelText(/Connection name/), { target: { value: ' ' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    expect(await screen.findByText('Name the connection.')).toBeInTheDocument();
+    expect(screen.getByText('Access token is required.')).toBeInTheDocument();
+    expect(screen.getByText('Phone number ID is required.')).toBeInTheDocument();
+    expect(api.to(CREATE)).toHaveLength(0);
+    fireEvent.change(screen.getByLabelText(/Connection name/), { target: { value: 'Main' } });
+    fireEvent.change(screen.getByLabelText(/Access token/), { target: { value: 'EAAB' } });
+    fireEvent.change(screen.getByLabelText(/Phone number ID/), { target: { value: '42' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    expect(await screen.findByText('Meta refused this token.')).toBeInTheDocument();
+    expect(screen.getByLabelText(/Access token/)).toHaveFocus();
   });
 
   it('tells the person when someone else saved the connection first', async () => {

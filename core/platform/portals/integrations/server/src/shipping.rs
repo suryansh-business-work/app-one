@@ -11,7 +11,7 @@ use crate::calls::logged;
 use crate::dispatch::{self, now_iso, pick, pick_named};
 use crate::oauth::value_str;
 use crate::providers::Category;
-use crate::routes::{Ext, find, manager};
+use crate::routes::{Ext, manager, opened};
 use crate::shiprocket::{Api, CURRENCY};
 use crate::store::{self, Conn, Status};
 use crate::webhooks::expiry;
@@ -892,15 +892,9 @@ pub async fn on_request(
     records: &Records,
     ev: &Envelope,
 ) -> Result<(), String> {
-    let values: Values = ev
-        .data
-        .get("values")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    if s(&values, "status") != "queued" {
+    let Some(values) = dispatch::queued(ev) else {
         return Ok(());
-    }
+    };
     let source = source_ref(ev).ok_or("the event has no record id")?;
     let org = ev.org_id.as_str();
     let _turn = ext.asking.clone().acquire_owned().await;
@@ -994,8 +988,7 @@ pub async fn on_request(
 
 /// An open connection to a courier.
 pub async fn courier(ext: &Integrations, state: &AppState, org: &str, id: &str) -> ApiResult<Conn> {
-    let d = find(state, org, id).await?;
-    let conn = store::open(&ext.vault, &d).map_err(ApiError::bad_request)?;
+    let (_, conn) = opened(ext, state, org, id).await?;
     if conn.provider.category != Category::Shipping {
         return Err(ApiError::bad_request("This is not a courier connection."));
     }

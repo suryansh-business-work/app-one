@@ -1,20 +1,15 @@
 /** The ledger's forms: an expense with its bill and how it was paid back, and the refunds received against it. */
-import { check, dates, FieldInput, formatDate, formatMoney, FormDialog, moneyLabel, usePortal, type FileValue, type PortalRecord } from '@dashapp/platform-ui';
+import { dates, FormAutocomplete, formatDate, FormCheckbox, FormDate, formatMoney, FormDialog, FormMoney, FormRecordInput, FormSelect, FormText, usePortal, useSchemaForm, type FileValue, type PortalRecord } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
-import Autocomplete from '@mui/material/Autocomplete';
 import Button from '@mui/material/Button';
-import Checkbox from '@mui/material/Checkbox';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
 import ListItemText from '@mui/material/ListItemText';
-import MenuItem from '@mui/material/MenuItem';
-import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { addLedgerRefund, createLedger, jsonList, num, removeLedgerRefund, str, updateLedger, type LedgerNames, type LedgerRefund, type Options } from './api.ts';
 import { Empty } from './common.tsx';
+import { Two } from './Dialogs.tsx';
 import { choices } from './LedgerFilters.tsx';
 import { ledgerRefundSchema, ledgerSchema } from './schemas.ts';
 
@@ -27,7 +22,7 @@ export const billOf = (r: PortalRecord | null): FileValue[] => {
 type Draft = {
   description: string; date: string; category: string; amount: string; vendor: string; paymentMethod: string; reference: string;
   relatedType: string; relatedTo: string; paidBy: string; compensationMethod: string; compensatedAmount: string; compensationDate: string;
-  compensationReference: string; compensationRejected: boolean;
+  compensationReference: string; compensationRejected: boolean; attachment: FileValue[];
 };
 
 const draftOf = (r: PortalRecord | null): Draft => ({
@@ -36,79 +31,50 @@ const draftOf = (r: PortalRecord | null): Draft => ({
   reference: str(r?.values.reference), relatedType: str(r?.values.relatedType), relatedTo: str(r?.values.relatedTo), paidBy: str(r?.values.paidBy),
   compensationMethod: str(r?.values.compensationMethod), compensatedAmount: r && num(r.values.compensatedAmount) ? String(num(r.values.compensatedAmount)) : '',
   compensationDate: str(r?.values.compensationDate), compensationReference: str(r?.values.compensationReference),
-  compensationRejected: r?.values.compensationStatus === 'rejected',
+  compensationRejected: r?.values.compensationStatus === 'rejected', attachment: billOf(r),
 });
 
 export function LedgerDialog({ entry, options, names, onClose, onDone }: Readonly<{ entry: PortalRecord | null; options: Options | null; names: LedgerNames | null; onClose: () => void; onDone: (saved: PortalRecord) => void }>) {
   const { org, definition } = usePortal();
-  const [draft, setDraft] = useState<Draft>(() => draftOf(entry));
-  const [bill, setBill] = useState<FileValue[]>(() => billOf(entry));
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const set = (key: keyof Draft) => (e: { target: { value: string } }) => setDraft((d) => ({ ...d, [key]: e.target.value }));
-  const text = (key: keyof Draft, label: string, extra: object = {}) => (
-    <TextField label={label} value={draft[key]} onChange={set(key)} error={Boolean(errors[key])} helperText={errors[key]} size="small" fullWidth {...extra} />
-  );
-  const pick = (key: keyof Draft, label: string, kind: string, optional = false) => (
-    <TextField select label={label} value={draft[key]} onChange={set(key)} error={Boolean(errors[key])} helperText={errors[key]} size="small" fullWidth>
-      {optional && <MenuItem value="">None</MenuItem>}
-      {choices(options, kind, String(draft[key])).map((o) => <MenuItem key={o.key} value={o.key}>{o.label}</MenuItem>)}
-    </TextField>
-  );
+  const form = useSchemaForm(ledgerSchema(num(entry?.values.refundTotal) ?? 0), {
+    defaultValues: draftOf(entry),
+    onSubmit: async (values) => {
+      const saved = entry ? await updateLedger(org.slug, entry.id, { ...values, version: entry.version }) : await createLedger(org.slug, values);
+      onDone(saved.record);
+    },
+  });
+  const now = form.watch();
+  const list = (kind: string, key: keyof Draft) => choices(options, kind, String(now[key])).map((o) => ({ value: o.key, label: o.label }));
   // A name the ledger already uses is offered, so one project does not end up under two spellings.
-  const named = (key: 'vendor' | 'relatedTo' | 'paidBy', label: string, offered: string[], help?: string) => (
-    <Autocomplete
-      freeSolo fullWidth size="small" options={[...new Set(offered)]} inputValue={draft[key]} onInputChange={(_, next) => setDraft((d) => ({ ...d, [key]: next }))}
-      renderInput={(params) => <TextField {...params} label={label} error={Boolean(errors[key])} helperText={errors[key] ?? help} />}
-    />
-  );
-  const related = (names?.related ?? []).filter((r) => !draft.relatedType || r.type === draft.relatedType);
-  const known = related.find((r) => r.name === draft.relatedTo.trim() && r.type === draft.relatedType);
-  const refunded = num(entry?.values.refundTotal) ?? 0;
+  const known = (offered: readonly string[] = []) => [...new Set(offered)].map((value) => ({ value, label: value }));
+  const related = (names?.related ?? []).filter((r) => !now.relatedType || r.type === now.relatedType);
+  const one = related.find((r) => r.name === now.relatedTo.trim() && r.type === now.relatedType);
   const billField = definition.modules.find((m) => m.id === 'ledger')!.fields.find((f) => f.key === 'attachment')!;
   return (
-    <FormDialog
-      title={entry ? 'Edit expense' : 'New expense'}
-      maxWidth="md"
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(ledgerSchema, { ...draft, refunded });
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        const body = { ...draft, amount: Number(draft.amount), compensatedAmount: Number(draft.compensatedAmount || 0), attachment: bill };
-        const saved = entry ? await updateLedger(org.slug, entry.id, { ...body, version: entry.version }) : await createLedger(org.slug, body);
-        onDone(saved.record);
-      }}
-    >
-      {text('description', 'What was it for')}
-      <Stack direction="row" spacing={1.5}>
-        {text('date', 'Spent on', { type: 'date', slotProps: { inputLabel: { shrink: true } } })}
-        {text('amount', moneyLabel('Amount ({currency})'))}
-      </Stack>
-      <Stack direction="row" spacing={1.5}>
-        {pick('category', 'Category', 'category')}
-        {pick('paymentMethod', 'Paid with', 'payment-method')}
-      </Stack>
-      <Stack direction="row" spacing={1.5}>
-        {named('vendor', 'Vendor', names?.vendors ?? [])}
-        {text('reference', 'Bill or reference')}
-      </Stack>
-      <FieldInput field={billField} value={bill} onChange={(next) => setBill(next as FileValue[])} error={errors.attachment} module="ledger" />
-      <Stack direction="row" spacing={1.5}>
-        {pick('relatedType', 'Spent on a', 'related-type', true)}
-        {named('relatedTo', 'Which one', related.map((r) => r.name), known && `${known.count} ${known.count === 1 ? 'expense' : 'expenses'} so far, ${formatMoney(known.net)}`)}
-      </Stack>
-      {named('paidBy', 'Paid by (if someone paid from their pocket)', names?.people ?? [])}
-      <Typography variant="subtitle2">Paying them back</Typography>
-      <Stack direction="row" spacing={1.5}>
-        {text('compensatedAmount', moneyLabel('Paid back so far ({currency})'))}
-        {pick('compensationMethod', 'How', 'compensation-method', true)}
-      </Stack>
-      <Stack direction="row" spacing={1.5}>
-        {text('compensationDate', 'Paid back on', { type: 'date', slotProps: { inputLabel: { shrink: true } } })}
-        {text('compensationReference', 'Reference')}
-      </Stack>
-      <FormControlLabel control={<Checkbox checked={draft.compensationRejected} onChange={(e) => setDraft((d) => ({ ...d, compensationRejected: e.target.checked }))} />} label="Will not be paid back" />
+    <FormDialog form={form} title={entry ? 'Edit expense' : 'New expense'} maxWidth="md" onClose={onClose}>
+      <FormText name="description" label="What was it for" />
+      <Two>
+        <FormDate name="date" label="Spent on" />
+        <FormMoney name="amount" label="Amount" />
+        <FormSelect name="category" label="Category" options={list('category', 'category')} />
+        <FormSelect name="paymentMethod" label="Paid with" options={list('payment-method', 'paymentMethod')} />
+        <FormAutocomplete name="vendor" label="Vendor" freeSolo options={known(names?.vendors)} />
+        <FormText name="reference" label="Bill or reference" />
+      </Two>
+      <FormRecordInput field={billField} module="ledger" />
+      <Two>
+        <FormSelect name="relatedType" label="Spent on a" none="None" options={list('related-type', 'relatedType')} />
+        <FormAutocomplete name="relatedTo" label="Which one" freeSolo options={known(related.map((r) => r.name))} hint={one && `${one.count} ${one.count === 1 ? 'expense' : 'expenses'} so far, ${formatMoney(one.net)}`} />
+      </Two>
+      <FormAutocomplete name="paidBy" label="Paid by (if someone paid from their pocket)" freeSolo options={known(names?.people)} />
+      <Typography variant="subtitle2" component="h3">Paying them back</Typography>
+      <Two>
+        <FormMoney name="compensatedAmount" label="Paid back so far" />
+        <FormSelect name="compensationMethod" label="How" none="None" options={list('compensation-method', 'compensationMethod')} />
+        <FormDate name="compensationDate" label="Paid back on" />
+        <FormText name="compensationReference" label="Reference" />
+      </Two>
+      <FormCheckbox name="compensationRejected" label="Will not be paid back" />
     </FormDialog>
   );
 }
@@ -117,9 +83,15 @@ export function RefundsDialog({ entry, onClose, onChanged }: Readonly<{ entry: P
   const { org } = usePortal();
   const refunds = jsonList<LedgerRefund>(entry.values.refunds);
   const left = Math.round(((num(entry.values.amount) ?? 0) - (num(entry.values.refundTotal) ?? 0)) * 100) / 100;
-  const [draft, setDraft] = useState({ date: dates.todayKey(), amount: '', note: '' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
   const [problem, setProblem] = useState('');
+  const form = useSchemaForm(ledgerRefundSchema(left), {
+    defaultValues: { date: dates.todayKey(), amount: '', note: '' },
+    onSubmit: async (values) => {
+      const saved = await addLedgerRefund(org.slug, entry.id, values);
+      form.reset();
+      onChanged(saved.record);
+    },
+  });
   const remove = async (id: string) => {
     setProblem('');
     try {
@@ -130,19 +102,7 @@ export function RefundsDialog({ entry, onClose, onChanged }: Readonly<{ entry: P
   };
   return (
     <FormDialog
-      title={`Refunds on “${str(entry.values.description)}”`}
-      description={`${formatMoney(left)} of ${formatMoney(num(entry.values.amount))} can still be refunded.`}
-      submitLabel="Add refund"
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(ledgerRefundSchema(left), draft);
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        const saved = await addLedgerRefund(org.slug, entry.id, { date: draft.date, amount: Number(draft.amount), note: draft.note.trim() });
-        setDraft({ date: dates.todayKey(), amount: '', note: '' });
-        onChanged(saved.record);
-      }}
+      form={form} title={`Refunds on “${str(entry.values.description)}”`} description={`${formatMoney(left)} of ${formatMoney(num(entry.values.amount))} can still be refunded.`} submitLabel="Add refund" onClose={onClose}
     >
       {problem && <Alert severity="error">{problem}</Alert>}
       {refunds.length === 0 ? <Empty>No refund received yet.</Empty> : (
@@ -154,11 +114,11 @@ export function RefundsDialog({ entry, onClose, onChanged }: Readonly<{ entry: P
           ))}
         </List>
       )}
-      <Stack direction="row" spacing={1.5}>
-        <TextField label="Refund date" type="date" value={draft.date} onChange={(e) => setDraft((d) => ({ ...d, date: e.target.value }))} error={Boolean(errors.date)} helperText={errors.date} size="small" fullWidth slotProps={{ inputLabel: { shrink: true } }} />
-        <TextField label={moneyLabel('Refund amount ({currency})')} value={draft.amount} onChange={(e) => setDraft((d) => ({ ...d, amount: e.target.value }))} error={Boolean(errors.amount)} helperText={errors.amount} size="small" fullWidth />
-      </Stack>
-      <TextField label="Note" value={draft.note} onChange={(e) => setDraft((d) => ({ ...d, note: e.target.value }))} error={Boolean(errors.note)} helperText={errors.note} size="small" fullWidth />
+      <Two>
+        <FormDate name="date" label="Refund date" />
+        <FormMoney name="amount" label="Refund amount" />
+      </Two>
+      <FormText name="note" label="Note" />
     </FormDialog>
   );
 }

@@ -1,3 +1,4 @@
+import { formatDateTime, formatMoney } from '@dashapp/platform-ui';
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -9,7 +10,7 @@ import { leftToRefund } from './RefundDialog.tsx';
 const paid = record({ reference: 'PAY-1', customer: 'Kiran', customerEmail: 'kiran@mail.in', total: 1180, refundedAmount: 180, status: 'partially-refunded', paidAt: '2026-12-02T10:00:00Z', method: 'upi' }, { id: 'p1' });
 const totals = { received: { count: 2, total: 2180 }, refunded: { count: 1, total: 180 }, net: 2000, pending: { count: 1, total: 50 }, failed: { count: 0, total: 0 } };
 const detail = (over: object = {}) => ({
-  record: paid, free: 400, invoices: [{ id: 'i1', number: 'INV/2627/0001', amount: 600, status: 'paid' }], cases: [],
+  record: paid, free: 400, invoices: [{ id: 'i1', number: 'INV/2627/0001', amount: 600, status: 'paid' }], cases: [], asked: [],
   refunds: [record({ reference: 'REF-1', amount: 180, reason: 'Late', status: 'refunded' }, { id: 'r1' })],
   story: [{ at: '2026-12-02T10:00:00Z', kind: 'paid', what: 'Paid by UPI', by: '', amount: 1180 }, { at: '2026-12-03T10:00:00Z', kind: 'email', what: 'Receipt sent', by: 'priya@acme.com', amount: null }], progress: noSteps, ...over,
 });
@@ -60,7 +61,7 @@ describe('Payments', () => {
     expect(within(drawer).getByText('Receipt sent')).toBeInTheDocument();
     await userEvent.click(within(drawer).getByRole('button', { name: 'Refund' }));
     const dialog = await screen.findByRole('dialog', { name: 'Refund PAY-1' });
-    const amount = within(dialog).getByLabelText('Amount (₹)');
+    const amount = within(dialog).getByLabelText('Amount');
     expect(amount).toHaveValue('1000');
     await userEvent.clear(amount);
     await userEvent.type(amount, '1200');
@@ -87,22 +88,40 @@ describe('Payments', () => {
     await userEvent.click(within(dialog).getByLabelText('For'));
     await userEvent.click(await screen.findByRole('option', { name: 'A cancellation' }));
     expect(await within(dialog).findByText('Kept by the rule (10%)')).toBeInTheDocument();
-    const worth = within(dialog).getByLabelText('Worth of what is cancelled (₹)');
+    const worth = within(dialog).getByLabelText('Worth of what is cancelled');
     await userEvent.clear(worth);
-    await waitFor(() => expect(within(dialog).getByLabelText('Amount (₹)')).toHaveValue('0'));
+    await waitFor(() => expect(within(dialog).getByLabelText('Amount')).toHaveValue('0'));
     await userEvent.type(worth, '500');
-    await waitFor(() => expect(within(dialog).getByLabelText('Amount (₹)')).toHaveValue('450'));
+    await waitFor(() => expect(within(dialog).getByLabelText('Amount')).toHaveValue('450'));
     await userEvent.type(within(dialog).getByLabelText('Reason'), 'Cancelled');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Refund' }));
     await waitFor(() => expect(api.to(`POST ${FIN}/payments/p1/refund`)[0]?.body).toMatchObject({ amount: 450, cancelled: 500, kind: 'cancellation' }));
   }, 20_000);
+
+  it('asks the gateway about a payment and shows what it said and kept', async () => {
+    const ask = `POST ${FIN}/gateway/ask`;
+    const values = { reference: 'PAY-1', total: 10, status: 'failed', gatewayPaymentId: 'pay_1', gatewayFee: 2.4, gatewayTax: 0.4, settlementId: 'setl_1', settledAt: '2026-12-04T10:00:00Z' };
+    const asked = [{ at: '2026-12-02T10:00:00Z', by: 'priya@acme.com', said: 'no answer yet' }, { at: '2026-12-01T10:00:00Z', by: 'finance@events', said: 'failed' }];
+    const api = mockApi(routes({ [`GET ${FIN}/payments/p1`]: detail({ record: record(values, { id: 'p1' }), asked }), [ask]: { asked: true } }));
+    page();
+    const drawer = await open();
+    expect(await within(drawer).findByText('It says: no answer yet')).toBeInTheDocument();
+    expect(within(drawer).getByText(`${formatDateTime('2026-12-02T10:00:00Z')} · priya@acme.com`)).toBeInTheDocument();
+    expect(within(drawer).getByText(formatDateTime('2026-12-01T10:00:00Z'))).toBeInTheDocument();
+    expect(within(drawer).getByText(`setl_1, ${formatDateTime('2026-12-04T10:00:00Z')}`)).toBeInTheDocument();
+    expect(within(drawer).getByText(formatMoney(2.4))).toBeInTheDocument();
+    expect(within(drawer).queryByRole('button', { name: 'Receipt PDF' })).not.toBeInTheDocument();
+    await userEvent.click(within(drawer).getByRole('button', { name: 'Ask the gateway' }));
+    await toast('The gateway is asked. Its answer shows here by itself.');
+    expect(api.to(ask)[0]?.body).toEqual({ module: 'payments', id: 'p1' });
+  });
 
   it('shows the steps of a stuck payment and records what happened to it', async () => {
     const settle = `POST ${FIN}/payments/p1/settle`;
     const steps = [{ step: 'made', state: 'done', at: '2026-12-01T10:00:00Z', by: 'shop', amount: 1180 }, { step: 'received', state: 'stuck', why: 'No answer' }, { step: 'checked', state: 'waiting' }];
     const waiting = record({ reference: 'PAY-1', total: 10, status: 'pending' }, { id: 'p1' });
     const api = mockApi(routes({
-      [`GET ${FIN}/payments/p1`]: detail({ record: waiting, progress: { steps, stuckSince: '2026-12-01T10:00:00Z' } }), [settle]: { status: 422, body: { error: 'Check the highlighted fields.', fields: { note: 'Say where you looked.' } } },
+      [`GET ${FIN}/payments/p1`]: detail({ record: waiting, progress: { steps, stuckSince: '2026-12-01T10:00:00Z' } }), [settle]: { status: 422, body: { error: 'Check the highlighted fields.', fields: { reference: 'This reference is on another payment.' } } },
     }));
     page();
     const drawer = await open();
@@ -121,9 +140,11 @@ describe('Payments', () => {
     const dialog = await start();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Record' }));
     expect(await within(dialog).findByText('Say where you looked.')).toBeInTheDocument();
-    api.set(settle, { record: waiting });
     await userEvent.type(within(dialog).getByLabelText('Bank reference'), 'BANK-1');
     await userEvent.type(within(dialog).getByLabelText('Where you looked'), 'The bank app');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Record' }));
+    expect(await within(dialog).findByText('This reference is on another payment.')).toBeInTheDocument();
+    api.set(settle, { record: waiting });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Record' }));
     await closed();
     expect(api.to(settle)[1]?.body).toEqual({ outcome: 'received', reference: 'BANK-1', note: 'The bank app' });

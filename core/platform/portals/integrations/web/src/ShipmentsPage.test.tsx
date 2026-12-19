@@ -97,10 +97,12 @@ describe('What a parcel costs', () => {
     const api = mockApi({ [RATES]: answer });
     renderPage(<RatesDialog org="acme" connection={{ id: 'c1', name: 'Main' } as Connection} onClose={() => undefined} />);
     const ask = screen.getByRole('button', { name: 'Ask carriers' });
-    expect(ask).toBeDisabled();
-    await userEvent.type(screen.getByLabelText('To postcode'), '411001');
     await userEvent.clear(screen.getByLabelText('Weight in kg'));
-    expect(ask).toBeDisabled();
+    await userEvent.click(ask);
+    expect(await screen.findByText('Enter the postcode it goes to.')).toBeInTheDocument();
+    expect(screen.getByText('Enter a weight above 0.')).toBeInTheDocument();
+    expect(api.to(RATES)).toHaveLength(0);
+    await userEvent.type(screen.getByLabelText('To postcode'), '411001');
     await userEvent.type(screen.getByLabelText('Weight in kg'), '2');
     await userEvent.type(screen.getByLabelText('To collect at the door'), '100');
     await userEvent.click(ask);
@@ -111,8 +113,10 @@ describe('What a parcel costs', () => {
     expect(screen.getAllByText('₹62.50')[0]).toBeInTheDocument();
     expect(api.to(RATES)[0]?.body).toEqual({ toPostcode: '411001', weightKg: '2', cod: '100' });
     api.set(RATES, { ...answer, rates: [] });
+    await userEvent.clear(screen.getByLabelText('To collect at the door'));
     await userEvent.click(ask);
     expect(await screen.findByText('No carrier goes from 400001 to 411001 with this parcel.')).toBeInTheDocument();
+    expect(api.to(RATES)[1]?.body).toEqual({ toPostcode: '411001', weightKg: '2', cod: '' });
     api.set(RATES, { status: 400, body: { error: 'Give the postcode it goes to.' } });
     await userEvent.click(ask);
     expect(await screen.findByText('Give the postcode it goes to.')).toBeInTheDocument();

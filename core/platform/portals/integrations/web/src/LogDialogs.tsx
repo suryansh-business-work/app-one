@@ -57,6 +57,8 @@ export const Rows = ({ children }: Readonly<{ children: ReactNode }>) => (
   </Stack>
 );
 
+const WHAT: Record<WebhookEntry['items'][number]['what'], string> = { report: 'Report', message: 'Message', payment: 'Payment news' };
+
 const STATE_ICON: Record<Check['state'], ReactNode> = {
   ok: <CheckCircleIcon color="success" fontSize="small" titleAccess="Good" />,
   warn: <WarningAmberIcon color="warning" fontSize="small" titleAccess="Look at this" />,
@@ -188,7 +190,7 @@ export function WebhookLogDialog({ org, connection, onClose }: Props) {
             )}
             {w.items.map((item) => (
               <Typography key={`${item.what}-${item.reference}-${item.state}`} variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
-                {item.what === 'report' ? 'Report' : 'Message'}: {item.state} · {item.who} · {item.reference}
+                {WHAT[item.what]}: {[item.state, item.who, item.reference].filter(Boolean).join(' · ')}
               </Typography>
             ))}
           </Box>

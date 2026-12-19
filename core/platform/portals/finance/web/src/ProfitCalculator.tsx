@@ -4,24 +4,24 @@
  * with, per batch and over all batches. It starts from the default deductions; a scenario can be saved, opened again
  * and changed, and reported as charts, a PDF or an email.
  */
-import { Card, formatDateTime, formatMoney, SectionHeader, useApi, useChoices, usePortal, moneyLabel, ScrollBox, type PortalRecord } from '@dashapp/platform-ui';
-import Alert from '@mui/material/Alert';
+import {
+  Card, Form, formatDateTime, formatMoney, FormMoney, FormNumber, FormRows, FormSelect, FormText, moneyLabel, notifySuccess, ScrollBox, SectionHeader, useApi, useChoices, usePortal, useSchemaForm,
+  type FormOption, type PortalRecord,
+} from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { useEffect, useState } from 'react';
+import { useRef, useState } from 'react';
 import { calculateProfit, jsonList, listPath, num, saveScenario, settingsPath, str, updateScenario, type ProfitEntry, type ProfitResult, type ProfitTotals, type RecordPage, type SettingsAnswer } from './api.ts';
-import { Empty, Loading, Log, Problem } from './common.tsx';
-import { Field } from './Field.tsx';
+import { Loaded, Log, Rows, type Cell } from './common.tsx';
 import { ProfitReport } from './ProfitReport.tsx';
+import { profitSchema } from './schemas.ts';
 
 type NumberKey = Exclude<keyof ProfitEntry, 'label' | 'expenses' | 'priceIncludes'>;
 const NUMBERS: Array<[NumberKey, string]> = [
@@ -42,116 +42,111 @@ export function newEntry(settings: Record<string, unknown> | null, n = 1): Profi
 /** A saved scenario's offerings; a part an older one lacks is filled from a new offering. */
 export const entriesOf = (r: PortalRecord): ProfitEntry[] => jsonList<Partial<ProfitEntry>>(r.values.entries).map((e, i) => ({ ...newEntry(null, i + 1), ...e }));
 
+const BEARERS: FormOption[] = [{ value: 'business', label: 'The business' }, { value: 'partner', label: 'The partner' }, { value: 'supplier', label: 'The supplier' }];
+const SAVED: Array<Cell<PortalRecord>> = [
+  { label: 'Name', value: (r) => str(r.values.name) },
+  { label: 'Saved', value: (r) => formatDateTime(r.updatedAt) },
+  { label: 'Offerings', value: (r) => entriesOf(r).length, align: 'right' },
+  { label: 'Business keeps', value: (r) => formatMoney(num(r.values.businessNet)), align: 'right' },
+];
+
+type Answer = { results: ProfitResult[]; totals: ProfitTotals; entries: ProfitEntry[]; of: string };
+/** An offering as the form holds it: figures as text. */
+const typedEntry = ({ expenses, ...e }: ProfitEntry) => ({
+  ...Object.fromEntries(Object.entries(e).map(([key, value]) => [key, String(value)])) as Record<Exclude<keyof ProfitEntry, 'expenses'>, string>,
+  expenses: expenses.map((x) => ({ label: x.label, amount: String(x.amount), borneBy: x.borneBy as string })),
+});
+
 export function ProfitCalculator({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
   const settings = useApi<SettingsAnswer>(settingsPath(org.slug));
-  const [entries, setEntries] = useState<ProfitEntry[] | null>(null);
-  const [answer, setAnswer] = useState<{ results: ProfitResult[]; totals: ProfitTotals } | null>(null);
+  if (!settings.data && !settings.error) return null;
+  return <Calculator title={title} defaults={settings.data?.settings ?? null} />;
+}
+
+type Wish = 'calculate' | 'new' | 'changes';
+
+function Calculator({ title, defaults }: Readonly<{ title: string; defaults: Record<string, unknown> | null }>) {
+  const { org } = usePortal();
   const includes = useChoices('settings', 'priceIncludes');
-  const [name, setName] = useState('');
-  const [opened, setOpened] = useState<PortalRecord | null>(null);
   const saved = useApi<RecordPage>(listPath(org.slug, 'profit-scenarios', {}, 'updatedAt'));
-  const [message, setMessage] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
-
-  useEffect(() => {
-    if (!entries && (settings.data || settings.error)) setEntries([newEntry(settings.data?.settings ?? null)]);
-  }, [settings.data, settings.error, entries]);
-
-  if (!entries) return null;
-  const change = (i: number, patch: Partial<ProfitEntry>) => {
-    setEntries((list) => list!.map((e, j) => (j === i ? { ...e, ...patch } : e)));
-    setAnswer(null);
+  const [opened, setOpened] = useState<PortalRecord | null>(null);
+  const [answer, setAnswer] = useState<Answer | null>(null);
+  const wish = useRef<Wish>('calculate');
+  const form = useSchemaForm(profitSchema, {
+    defaultValues: { name: '', entries: [typedEntry(newEntry(defaults))] },
+    onSubmit: async (values) => {
+      const entries = values.entries.map((e) => ({ ...e, expenses: e.expenses.map((x) => ({ ...x, key: x.label })) })) as ProfitEntry[];
+      if (wish.current !== 'calculate') {
+        if (!values.name) {
+          form.setError('name', { message: 'Name the scenario to save it.' });
+          return;
+        }
+        const body = { name: values.name, entries, notes: str(opened?.values.notes) };
+        const { record } = wish.current === 'changes' ? await updateScenario(org.slug, opened!, body) : await saveScenario(org.slug, body);
+        setOpened(record);
+        saved.reload();
+        notifySuccess('Scenario saved.');
+      }
+      setAnswer({ ...(await calculateProfit(org.slug, entries)), entries, of: JSON.stringify(form.getValues('entries')) });
+    },
+  });
+  const now = form.watch();
+  const send = (what: Wish) => {
+    wish.current = what;
+    void form.submit();
   };
   const open = (r: PortalRecord) => {
     setOpened(r);
-    setName(str(r.values.name));
-    setEntries(entriesOf(r));
-    setAnswer(null);
-    setMessage(null);
+    form.reset({ name: str(r.values.name), entries: entriesOf(r).map(typedEntry) });
   };
-  const run = async (save: 'new' | 'changes' | null) => {
-    setMessage(null);
-    try {
-      if (save) {
-        if (!name.trim()) {
-          setMessage({ tone: 'error', text: 'Name the scenario to save it.' });
-          return;
-        }
-        const body = { name: name.trim(), entries, notes: str(opened?.values.notes) };
-        const { record } = save === 'changes' ? await updateScenario(org.slug, opened!, body) : await saveScenario(org.slug, body);
-        setOpened(record);
-        saved.reload();
-        setMessage({ tone: 'success', text: 'Scenario saved.' });
-      }
-      setAnswer(await calculateProfit(org.slug, entries));
-    } catch (error) {
-      setMessage({ tone: 'error', text: (error as Error).message });
-    }
-  };
+  // What was worked out counts only for the figures it was worked out from.
+  const shown = answer?.of === JSON.stringify(now.entries) ? answer : null;
 
   return (
     <Stack spacing={2}>
       <SectionHeader title={title} description="Who keeps what from a sale, per batch and in total." />
-      {entries.map((e, i) => (
-        <Card key={i} title={e.label} action={entries.length > 1 && <Button size="small" onClick={() => { setEntries(entries.filter((_, j) => j !== i)); setAnswer(null); }}>Remove</Button>}>
-          <Stack spacing={1.5}>
-            <TextField label="Name" value={e.label} onChange={(ev) => change(i, { label: ev.target.value })} size="small" fullWidth />
-            <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(5, 1fr)' } }}>
-              {NUMBERS.map(([key, text]) => [key, moneyLabel(text)] as const).map(([key, label]) => (
-                <TextField key={key} label={label} type="number" value={e[key]} onChange={(ev) => change(i, { [key]: Number(ev.target.value) || 0 })} size="small" />
-              ))}
-              <Field label="The price includes" value={e.priceIncludes} options={includes.offered(e.priceIncludes)} onChange={(v) => change(i, { priceIncludes: v as ProfitEntry['priceIncludes'] })} />
-            </Box>
-            <Typography variant="subtitle2">Expenses per batch</Typography>
-            {e.expenses.map((x, k) => (
-              <Stack key={k} direction="row" spacing={1}>
-                <TextField label="What" value={x.label} size="small" onChange={(ev) => change(i, { expenses: e.expenses.map((y, m) => (m === k ? { ...y, label: ev.target.value, key: ev.target.value } : y)) })} />
-                <TextField label={moneyLabel('Amount ({currency})')} type="number" value={x.amount} size="small" onChange={(ev) => change(i, { expenses: e.expenses.map((y, m) => (m === k ? { ...y, amount: Number(ev.target.value) || 0 } : y)) })} />
-                <TextField select label="Paid by" value={x.borneBy} size="small" sx={{ minWidth: 140 }} onChange={(ev) => change(i, { expenses: e.expenses.map((y, m) => (m === k ? { ...y, borneBy: ev.target.value as typeof y.borneBy } : y)) })}>
-                  <MenuItem value="business">The business</MenuItem>
-                  <MenuItem value="partner">The partner</MenuItem>
-                  <MenuItem value="supplier">The supplier</MenuItem>
-                </TextField>
-                <Button size="small" onClick={() => change(i, { expenses: e.expenses.filter((_, m) => m !== k) })}>Remove</Button>
-              </Stack>
-            ))}
-            <Box><Button size="small" onClick={() => change(i, { expenses: [...e.expenses, { key: '', label: '', amount: 0, borneBy: 'business' }] })}>Add expense</Button></Box>
-          </Stack>
-        </Card>
-      ))}
-      <Stack direction="row" useFlexGap spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
-        <Button onClick={() => { setEntries([...entries, newEntry(settings.data?.settings ?? null, entries.length + 1)]); setAnswer(null); }}>Add offering</Button>
-        <Button variant="contained" color="inherit" onClick={() => void run(null)}>Calculate</Button>
-        <TextField label="Scenario name" value={name} onChange={(e) => setName(e.target.value)} size="small" />
-        {opened && <Button onClick={() => void run('changes')}>Save changes</Button>}
-        <Button onClick={() => void run('new')}>{opened ? 'Save as new' : 'Save scenario'}</Button>
-      </Stack>
-      {message && <Alert severity={message.tone}>{message.text}</Alert>}
-      {answer && <Results entries={entries} answer={answer} />}
-      {answer && <ProfitReport name={name} entries={entries} notes={str(opened?.values.notes)} answer={answer} saved={opened} />}
+      <Form form={form} label="Offerings">
+        <FormRows
+          name="entries" label="Offerings" min={1} max={20} addLabel="Add offering" newRow={() => typedEntry(newEntry(defaults, now.entries.length + 1))} rowTitle={(e, i) => e.label || `Offering ${i + 1}`}
+        >
+          {(nameOf, i) => <Offering nameOf={nameOf} includes={includes.offered(now.entries[i]?.priceIncludes)} />}
+        </FormRows>
+        <Stack direction="row" useFlexGap spacing={1} sx={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
+          <Button type="submit" variant="contained" color="inherit" disabled={form.busy} onClick={() => { wish.current = 'calculate'; }}>Calculate</Button>
+          <FormText name="name" label="Scenario name" fullWidth={false} />
+          {opened && <Button disabled={form.busy} onClick={() => send('changes')}>Save changes</Button>}
+          <Button disabled={form.busy} onClick={() => send('new')}>{opened ? 'Save as new' : 'Save scenario'}</Button>
+        </Stack>
+      </Form>
+      {shown && <Results entries={shown.entries} answer={shown} />}
+      {shown && <ProfitReport name={now.name} entries={shown.entries} notes={str(opened?.values.notes)} answer={shown} saved={opened} />}
       <Card title="Open a scenario">
-        {saved.error ? <Problem error={saved.error} retry={saved.reload} /> : !saved.data ? <Loading /> : saved.data.items.length === 0 ? <Empty>No scenario saved yet.</Empty> : (
-          <ScrollBox label="Scenarios to open">
-            <Table size="small" aria-label="Scenarios to open">
-              <TableHead>
-                <TableRow><TableCell>Name</TableCell><TableCell>Saved</TableCell><TableCell align="right">Offerings</TableCell><TableCell align="right">Business keeps</TableCell><TableCell /></TableRow>
-              </TableHead>
-              <TableBody>
-                {saved.data.items.map((r) => (
-                  <TableRow key={r.id} selected={r.id === opened?.id}>
-                    <TableCell>{str(r.values.name)}</TableCell>
-                    <TableCell>{formatDateTime(r.updatedAt)}</TableCell>
-                    <TableCell align="right">{entriesOf(r).length}</TableCell>
-                    <TableCell align="right">{formatMoney(num(r.values.businessNet))}</TableCell>
-                    <TableCell align="right"><Button size="small" color="inherit" aria-label={`Open ${str(r.values.name)}`} onClick={() => open(r)}>Open</Button></TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </ScrollBox>
-        )}
+        <Loaded from={saved}>{(d) => <Rows label="Scenarios to open" rows={d.items} columns={SAVED} keyOf={(r) => r.id} empty="No scenario saved yet." action={(r) => <Button size="small" color="inherit" aria-label={`Open ${str(r.values.name)}`} onClick={() => open(r)}>Open</Button>} />}</Loaded>
       </Card>
       <Log module="profit-scenarios" title="Saved scenarios" />
+    </Stack>
+  );
+}
+
+/** One offering: its figures and the expenses each batch has. */
+function Offering({ nameOf, includes }: Readonly<{ nameOf: (field: string) => string; includes: FormOption[] }>) {
+  return (
+    <Stack spacing={2}>
+      <FormText name={nameOf('label')} label="Name" />
+      <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', md: 'repeat(4, minmax(0, 1fr))' } }}>
+        {NUMBERS.map(([key, label]) => <FormNumber key={key} name={nameOf(key)} label={moneyLabel(label)} />)}
+        <FormSelect name={nameOf('priceIncludes')} label="The price includes" options={includes} />
+      </Box>
+      <FormRows name={nameOf('expenses')} label="Expenses per batch" newRow={() => ({ label: '', amount: '', borneBy: 'business' })} addLabel="Add expense" rowTitle={(x, i) => x.label || `Expense ${i + 1}`}>
+        {(expense) => (
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+            <FormText name={expense('label')} label="What" />
+            <FormMoney name={expense('amount')} label="Amount" />
+            <FormSelect name={expense('borneBy')} label="Paid by" options={BEARERS} />
+          </Stack>
+        )}
+      </FormRows>
     </Stack>
   );
 }

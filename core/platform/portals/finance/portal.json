@@ -185,7 +185,11 @@
         { "key": "attempts", "label": "Attempts", "type": "number" },
         { "key": "error", "label": "Gateway error", "type": "text" },
         { "key": "notes", "label": "Notes", "type": "longtext" },
-        { "key": "statusAt", "label": "Status since", "type": "datetime", "help": "When the status last changed." }
+        { "key": "statusAt", "label": "Status since", "type": "datetime", "help": "When the status last changed." },
+        { "key": "gatewayFee", "label": "Gateway fee", "type": "currency", "currency": "INR", "help": "What the gateway keeps of this payment, its tax included." },
+        { "key": "gatewayTax", "label": "Tax on the gateway fee", "type": "currency", "currency": "INR" },
+        { "key": "settlementId", "label": "Settlement ID", "type": "text", "search": true, "help": "The gateway's transfer to the bank this payment came with." },
+        { "key": "settledAt", "label": "In the bank since", "type": "datetime" }
       ]
     },
     {
@@ -266,7 +270,7 @@
         { "key": "amountRequested", "label": "Requested", "type": "currency", "currency": "INR", "required": true, "list": true },
         { "key": "approvalType", "label": "Release", "type": "select", "options": [{ "value": "full", "label": "Full" }, { "value": "partial", "label": "Partial" }] },
         { "key": "approvedAmount", "label": "Approved", "type": "currency", "currency": "INR", "list": true },
-        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "pending", "list": true, "filter": true, "options": [{ "value": "pending", "label": "Waiting for review" }, { "value": "approved", "label": "Approved" }, { "value": "rejected", "label": "Rejected" }, { "value": "paid", "label": "Paid" }, { "value": "failed", "label": "Failed" }] },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "pending", "list": true, "filter": true, "options": [{ "value": "pending", "label": "Waiting for review" }, { "value": "approved", "label": "Approved" }, { "value": "rejected", "label": "Rejected" }, { "value": "processing", "label": "Processing" }, { "value": "paid", "label": "Paid" }, { "value": "failed", "label": "Failed" }] },
         { "key": "approvalReason", "label": "Reason", "type": "longtext" },
         { "key": "fundingShortfall", "label": "Shortfall", "type": "currency", "currency": "INR", "help": "What this pays beyond what was collected." },
         { "key": "fundingNote", "label": "Who funds the shortfall", "type": "longtext" },
@@ -569,6 +573,7 @@
     { "id": "expense-settings", "label": "Expense settings", "kind": "custom", "module": "expense-options", "group": "Expenses" },
     { "id": "profit-calculator", "label": "Profit calculator", "kind": "custom", "module": "profit-scenarios", "group": "Planning" },
     { "id": "documents", "label": "Invoice settings", "kind": "custom", "module": "invoices", "group": "Settings" },
+    { "id": "gateway", "label": "Payment gateway", "kind": "custom", "group": "Settings" },
     { "id": "deductions", "label": "Default deductions", "kind": "custom", "module": "settings", "group": "Settings" },
     { "id": "alerts", "label": "Alert settings", "kind": "custom", "module": "alert-rules", "group": "Settings" },
     { "id": "alert-messages", "label": "Messages sent", "kind": "module", "module": "alert-messages", "group": "Settings" },

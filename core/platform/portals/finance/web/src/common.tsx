@@ -29,6 +29,7 @@ const STATUS: Record<string, [string, Tone]> = {
   partial: ['Partly paid back', 'info'], full: ['Paid back', 'good'], draft: ['Draft', 'neutral'], sent: ['Sent', 'info'],
   'partially-paid': ['Part paid', 'info'], overdue: ['Overdue', 'bad'], dropped: ['Dropped', 'neutral'],
   waiting: ['To pay', 'warn'], held: ['Held', 'neutral'], completed: ['Paid', 'good'], verified: ['Verified', 'good'],
+  unsent: ['Not sent', 'warn'], 'by-hand': ['Settled by hand', 'neutral'],
 };
 
 export function Status({ value }: Readonly<{ value: unknown }>) {

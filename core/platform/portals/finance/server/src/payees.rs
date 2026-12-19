@@ -4,6 +4,7 @@
 
 use crate::accounts::name_match;
 use crate::billing::{major, minor};
+use crate::gateway;
 use crate::history;
 use crate::orders::word;
 use crate::routes::{
@@ -23,7 +24,7 @@ use std::collections::{BTreeMap, HashMap};
 const CYCLES: &str = "_payee_cycles";
 const CHECKS: &str = "_bank_checks";
 /// Below this the two names are too far apart to call an account verified without saying why.
-const CLOSE: u32 = 60;
+pub const CLOSE: u32 = 60;
 
 const DAYS: [&str; 7] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
@@ -363,7 +364,8 @@ pub async fn checks(records: &Records, org: &str) -> ApiResult<Value> {
             })
         })
         .collect();
-    Ok(json!({ "waiting": waiting, "checks": checks }))
+    let by_bank = gateway::rules_of(records, org).await?.payouts != "off";
+    Ok(json!({ "waiting": waiting, "checks": checks, "byBank": by_bank }))
 }
 
 #[cfg(test)]

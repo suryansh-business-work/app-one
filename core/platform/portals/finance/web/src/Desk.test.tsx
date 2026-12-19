@@ -59,10 +59,10 @@ describe('OrderRefunds', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     dialog = await start();
-    await userEvent.clear(within(dialog).getByLabelText('Amount (₹)'));
+    await userEvent.clear(within(dialog).getByLabelText('Amount'));
     await send(dialog);
     expect(await within(dialog).findByText('Enter an amount greater than 0.')).toBeInTheDocument();
-    await userEvent.type(within(dialog).getByLabelText('Amount (₹)'), '300');
+    await userEvent.type(within(dialog).getByLabelText('Amount'), '300');
     await userEvent.clear(within(dialog).getByLabelText('Reason'));
     await send(dialog);
     expect(await within(dialog).findByText('Say why this is refunded.')).toBeInTheDocument();
@@ -114,7 +114,7 @@ describe('Reconcile', () => {
 
   it('shows the differences, explains one and opens its payment', async () => {
     const explain = `POST ${FIN}/reconcile/explain`;
-    const payment = { record: record({ reference: 'PAY-1', status: 'success', total: 450 }, { id: 'p1' }), free: 0, invoices: [], refunds: [], cases: [], story: [], progress: noSteps };
+    const payment = { record: record({ reference: 'PAY-1', status: 'success', total: 450 }, { id: 'p1' }), free: 0, invoices: [], refunds: [], cases: [], asked: [], story: [], progress: noSteps };
     const api = mockApi({
       [path]: { open: [row(), row({ key: 'k2', kind: 'waiting', from: 'finance', number: 'PAY-9', reported: null, difference: null, payment: null })], explained: [row({ key: 'k3', kind: 'refund', from: 'client', number: 'C-3', note })], gap: 50, checked: 12 },
       [`GET ${FIN}/payments/p1`]: payment, [explain]: { open: [], explained: [], gap: 0, checked: 12 },
@@ -148,9 +148,14 @@ describe('Reconcile', () => {
     const first = renderPage(<Reconcile title="Reconcile" />, { session: member, definition });
     expect(await screen.findByText('Everything reported is recorded.')).toBeInTheDocument();
     first.unmount();
-    api.set(path, { open: [row({ kind: 'twice' })], explained: [], gap: 0, checked: 3 });
+    api.set(path, { open: [row({ kind: 'twice' }), row({ key: 'k5', kind: 'unsettled', from: 'gateway', number: 'pay_5', reported: null, difference: null })], explained: [], gap: 0, checked: 3 });
     renderPage(<Reconcile title="Reconcile" />, { session: member, definition });
     expect(await screen.findByText('Looks entered twice')).toBeInTheDocument();
+    expect(screen.getByText('pay_5, from the payment gateway')).toBeInTheDocument();
+    expect(api.to(path).at(-1)?.query.get('from')).toBeNull();
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-01-01' } });
+    await waitFor(() => expect(api.to(path).at(-1)?.query.get('from')).toBe('2026-01-01'));
+    expect(api.to(path).at(-1)?.query.get('to')).toBe(dates.todayKey());
     expect(screen.queryByRole('button', { name: /Explain/ })).not.toBeInTheDocument();
   });
 });

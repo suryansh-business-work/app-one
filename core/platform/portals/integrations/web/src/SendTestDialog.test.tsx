@@ -72,6 +72,16 @@ describe('Send a test', () => {
     expect(api.to(SEND)[0]?.body).toEqual({ to: '+91 98765 43210' });
   });
 
+  it('says what is missing before anything is sent', async () => {
+    const api = mockApi({});
+    open(provider('slack', 'chat'));
+    fireEvent.change(screen.getByLabelText(/^Link/), { target: { value: 'x.example' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Post' }));
+    expect(await screen.findAllByText('Fill this in')).toHaveLength(2);
+    expect(screen.getByText('Enter a full link starting with https://')).toBeInTheDocument();
+    expect(api.to(SEND)).toHaveLength(0);
+  });
+
   it("shows the provider's refusal and does not count it as sent", async () => {
     mockApi({ [SEND]: { ok: false, message: 'Slack: the bot is not in that channel; invite it with /invite first.' } });
     const onSent = open(provider('slack', 'chat'));
@@ -109,6 +119,9 @@ describe('A sign-in code', () => {
       { step: 'resend', reference: 'req-1', code: '1234', channel: 'voice' },
     ]);
     expect(api.to(SEND)).toHaveLength(1);
+    api.set(CODE, { status: 429, body: { error: 'Too many codes.' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Send again' }));
+    expect(await screen.findByText(/Too many codes\./)).toBeInTheDocument();
   });
 
   it('shows "Checking…" while it checks', async () => {

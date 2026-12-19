@@ -1,7 +1,10 @@
-import { DataTable, FormDialog, SectionHeader, StatusChip, errorMessage, formatDate, formatDateTime, notifySuccess, notifyWarning, useApi, usePortal, type DataColumn, type Tone } from '@dashapp/platform-ui';
-import { Alert, Autocomplete, Box, Button, Card, CircularProgress, Link, Stack, TextField, Typography } from '@mui/material';
+import {
+  DataTable, errorMessage, FormAutocomplete, formatDate, formatDateTime, FormDate, FormDialog, FormText, notifySuccess, notifyWarning, SectionHeader, StatusChip, useApi, usePortal, useSchemaForm, type DataColumn, type Tone,
+} from '@dashapp/platform-ui';
+import { Alert, Box, Button, Card, CircularProgress, Link, Stack, Typography } from '@mui/material';
 import { useState } from 'react';
 import { aiModelsPath, setAiDefault, setAiLimits, setAiPrice, syncAiModels } from './api.ts';
+import { limitsSchema, priceSchema, taskSchema } from './schemas.ts';
 import type { AiCatalogue, AiTask, CatalogueModel } from './types.ts';
 
 const KINDS: Record<CatalogueModel['kind'], string> = { text: 'Text', image: 'Pictures', audio: 'Speech and sound', video: 'Video', embedding: 'Embeddings', moderation: 'Content checks', other: 'Other' };
@@ -10,9 +13,6 @@ const SOURCE: Record<string, string> = { provider: 'the provider', list: 'the pu
 const PRICE_LIST = 'https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json';
 
 const dollars = (n: number | null) => (n === null ? '—' : `$${n}`);
-/** What was typed in a price field: nothing is no price. */
-const price = (text: string) => (text.trim() === '' ? null : Number(text));
-const wrong = (text: string) => !(Number(price(text)) >= 0);
 const shown = (n: number | null) => (n === null ? '' : String(n));
 
 const COLUMNS: DataColumn<CatalogueModel>[] = [
@@ -52,56 +52,41 @@ const COLUMNS: DataColumn<CatalogueModel>[] = [
 type Saved = (text: string, warning?: string | null) => void;
 type DialogProps<T> = Readonly<{ org: string; item: T; onClose: () => void; onSaved: Saved }>;
 
-function PriceField({ label, value, onChange, help }: Readonly<{ label: string; value: string; onChange: (v: string) => void; help: string }>) {
-  const bad = wrong(value);
-  return <TextField label={label} value={value} onChange={(e) => onChange(e.target.value)} error={bad} helperText={bad ? 'A number, 0 or more.' : help} slotProps={{ htmlInput: { inputMode: 'decimal' } }} />;
-}
+const Price = (props: Readonly<{ name: string; label: string; hint: string }>) => <FormText {...props} slotProps={{ htmlInput: { inputMode: 'decimal' } }} />;
 
 /** The organization's own price and end of a model. */
 function PriceDialog({ org, item: m, onClose, onSaved }: DialogProps<CatalogueModel>) {
-  const [input, setInput] = useState(shown(m.ownPriceIn));
-  const [output, setOutput] = useState(shown(m.ownPriceOut));
-  const [ends, setEnds] = useState(m.ownEnds ?? '');
   const read = m.priceSource ? `${dollars(m.priceIn)} in and ${dollars(m.priceOut)} out, from ${SOURCE[m.priceSource]}.` : 'no price is known.';
+  const form = useSchemaForm(priceSchema, {
+    defaultValues: { input: shown(m.ownPriceIn), output: shown(m.ownPriceOut), ends: m.ownEnds ?? '' },
+    onSubmit: async ({ input, output, ends }) => {
+      await setAiPrice(org, m.id, { input: input ?? null, output: output ?? null, ends });
+      onSaved(`The price of ${m.name} is saved.`);
+    },
+  });
   return (
-    <FormDialog
-      title={m.name}
-      description={`Now: ${read} What you write here counts instead, for every connection to ${m.provider}. Leave a field blank to take what was read.`}
-      disabled={wrong(input) || wrong(output)}
-      onSubmit={async () => {
-        await setAiPrice(org, m.id, { input: price(input), output: price(output), ends });
-        onSaved(`The price of ${m.name} is saved.`);
-      }}
-      onClose={onClose}
-    >
-      <PriceField label="Dollars for a million tokens in" value={input} onChange={setInput} help="What a question costs." />
-      <PriceField label="Dollars for a million tokens out" value={output} onChange={setOutput} help="What an answer costs." />
-      <TextField label="Switched off on" type="date" value={ends} onChange={(e) => setEnds(e.target.value)} slotProps={{ inputLabel: { shrink: true } }} />
+    <FormDialog form={form} title={m.name} description={`Now: ${read} What you write here counts instead, for every connection to ${m.provider}. Leave a field blank to take what was read.`} onClose={onClose}>
+      <Price name="input" label="Dollars for a million tokens in" hint="What a question costs." />
+      <Price name="output" label="Dollars for a million tokens out" hint="What an answer costs." />
+      <FormDate name="ends" label="Switched off on" />
     </FormDialog>
   );
 }
 
 /** From when on a model is dear, and how long before its end to warn. */
 function LimitsDialog({ org, item, onClose, onSaved }: DialogProps<AiCatalogue['limits']>) {
-  const [input, setInput] = useState(shown(item.dearInput));
-  const [output, setOutput] = useState(shown(item.dearOutput));
-  const [days, setDays] = useState(String(item.warnDays));
-  const n = Number(days);
-  const odd = !Number.isInteger(n) || n < 1 || n > 365;
+  const form = useSchemaForm(limitsSchema, {
+    defaultValues: { dearInput: shown(item.dearInput), dearOutput: shown(item.dearOutput), warnDays: String(item.warnDays) },
+    onSubmit: async ({ dearInput, dearOutput, warnDays }) => {
+      await setAiLimits(org, { dearInput: dearInput ?? null, dearOutput: dearOutput ?? null, warnDays });
+      onSaved('The warnings are saved.');
+    },
+  });
   return (
-    <FormDialog
-      title="Warnings"
-      description="Nothing is stopped by these: they mark models before somebody chooses them. How much AI people may use is set in the AI portal."
-      disabled={wrong(input) || wrong(output) || odd}
-      onSubmit={async () => {
-        await setAiLimits(org, { dearInput: price(input), dearOutput: price(output), warnDays: n });
-        onSaved('The warnings are saved.');
-      }}
-      onClose={onClose}
-    >
-      <PriceField label="Dear from, in dollars for a million tokens out" value={output} onChange={setOutput} help="Blank for no warning." />
-      <PriceField label="Dear from, in dollars for a million tokens in" value={input} onChange={setInput} help="Blank for no warning." />
-      <TextField label="Days before a model ends" value={days} onChange={(e) => setDays(e.target.value)} error={odd} helperText={odd ? 'A whole number from 1 to 365.' : 'People are warned from then on.'} slotProps={{ htmlInput: { inputMode: 'numeric' } }} />
+    <FormDialog form={form} title="Warnings" description="Nothing is stopped by these: they mark models before somebody chooses them. How much AI people may use is set in the AI portal." onClose={onClose}>
+      <Price name="dearOutput" label="Dear from, in dollars for a million tokens out" hint="Blank for no warning." />
+      <Price name="dearInput" label="Dear from, in dollars for a million tokens in" hint="Blank for no warning." />
+      <FormText name="warnDays" label="Days before a model ends" hint="People are warned from then on." slotProps={{ htmlInput: { inputMode: 'numeric' } }} />
     </FormDialog>
   );
 }
@@ -110,31 +95,22 @@ function LimitsDialog({ org, item, onClose, onSaved }: DialogProps<AiCatalogue['
 function TaskDialog({ org, item, models, onClose, onSaved }: DialogProps<AiTask> & Readonly<{ models: CatalogueModel[] }>) {
   const usable = models.filter((m) => m.kind === 'text');
   const chat = item.task === 'chat';
-  const [model, setModel] = useState(usable.find((m) => m.connection === item.connection && m.model === item.model) ?? null);
-  const [features, setFeatures] = useState(item.features.join('\n'));
+  const form = useSchemaForm(taskSchema, {
+    defaultValues: { model: usable.find((m) => m.connection === item.connection && m.model === item.model)?.id ?? '', features: item.features.join('\n') },
+    onSubmit: async ({ features }) => {
+      const choice = model ? { connection: model.connection, model: model.model } : { connection: '', model: '' };
+      await setAiDefault(org, { task: item.task, ...choice, ...(chat ? {} : { features: features.split(/[\n,]/) }) });
+      if (model) onSaved(`${model.name} answers now.`, model.warning);
+      else onSaved(`${item.name} has no model of its own now.`);
+    },
+  });
+  const chosen = form.watch('model');
+  const model = usable.find((m) => m.id === chosen);
   const blank = chat ? 'Blank: the model of the default AI connection answers.' : 'Blank: the model for chat and writing answers.';
   return (
-    <FormDialog
-      title={item.name}
-      description={item.help}
-      onSubmit={async () => {
-        const choice = model ? { connection: model.connection, model: model.model } : { connection: '', model: '' };
-        await setAiDefault(org, { task: item.task, ...choice, ...(chat ? {} : { features: features.split(/[\n,]/) }) });
-        if (model) onSaved(`${model.name} answers now.`, model.warning);
-        else onSaved(`${item.name} has no model of its own now.`);
-      }}
-      onClose={onClose}
-    >
-      <Autocomplete
-        options={usable}
-        value={model}
-        onChange={(_, m) => setModel(m)}
-        getOptionKey={(m) => m.id}
-        getOptionLabel={(m) => `${m.name} · ${m.connectionName}`}
-        noOptionsText="No such model"
-        renderInput={(p) => <TextField {...p} label="Model" error={!!model?.warning} helperText={model?.warning || blank} />}
-      />
-      {!chat && <TextField label="AI features of this kind" multiline minRows={2} value={features} onChange={(e) => setFeatures(e.target.value)} placeholder="crm.score.*" helperText="One per line, with the portal in front, as the AI portal names them. A * at the end means all that start so." />}
+    <FormDialog form={form} title={item.name} description={item.help} onClose={onClose}>
+      <FormAutocomplete name="model" label="Model" options={usable.map((m) => ({ value: m.id, label: `${m.name} · ${m.connectionName}` }))} hint={model?.warning || blank} />
+      {!chat && <FormText name="features" label="AI features of this kind" multiline minRows={2} placeholder="crm.score.*" hint="One per line, with the portal in front, as the AI portal names them. A * at the end means all that start so." />}
     </FormDialog>
   );
 }

@@ -26,6 +26,7 @@ mod domains;
 mod email;
 #[cfg(test)]
 mod email_tests;
+mod gateway;
 mod health;
 #[cfg(test)]
 mod health_tests;
@@ -49,6 +50,10 @@ mod models;
 mod oauth;
 #[cfg(test)]
 mod oauth_tests;
+mod payments;
+#[cfg(test)]
+mod payments_tests;
+mod payments_tools;
 mod portals_map;
 #[cfg(test)]
 mod probe_tests;
@@ -56,6 +61,7 @@ mod providers;
 mod push;
 #[cfg(test)]
 mod push_tests;
+mod razorpay;
 mod receipts;
 #[cfg(test)]
 mod receipts_tests;
@@ -84,6 +90,7 @@ mod social_tests;
 mod storage;
 mod store;
 mod stores;
+mod stripe;
 mod template_shape;
 mod templates;
 #[cfg(test)]
@@ -104,6 +111,7 @@ use portal_engine::extension::{BoxFuture, Extension};
 use portal_engine::mcp::McpTool;
 use portal_engine::records::Records;
 use portal_engine::schedule::Schedule;
+use portal_engine::seal::Sealer;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
@@ -116,6 +124,8 @@ pub struct Integrations {
     pub asking: Arc<tokio::sync::Semaphore>,
     /// How many customers' notifications go to their devices at once.
     pub pushing: Arc<tokio::sync::Semaphore>,
+    /// Opens the bank accounts Finance sends along with a payout; without it none can be paid or checked.
+    pub transit: Option<Sealer>,
     /// This portal's public address: where providers report what becomes of a message.
     pub origin: String,
 }
@@ -137,6 +147,7 @@ impl Extension for Integrations {
             ai_limits::init(db).await.map_err(|e| e.to_string())?;
             reconcile::init(db).await.map_err(|e| e.to_string())?;
             shipping::init(db).await.map_err(|e| e.to_string())?;
+            payments::init(db).await.map_err(|e| e.to_string())?;
             mailbox::init(db).await.map_err(|e| e.to_string())?;
             sends::init(db).await.map_err(|e| e.to_string())
         })
@@ -193,6 +204,16 @@ impl Extension for Integrations {
             if ev.kind == social::REMOVALS {
                 return social::on_removal(self, records, ev).await;
             }
+            if payments::is_request(ev) {
+                // A gateway may take a minute. What breaks off here is taken up again by the schedule.
+                let (ext, records, ev) = (self.clone(), records.clone(), ev.clone());
+                tokio::spawn(async move {
+                    if let Err(e) = payments::on_request(&ext, &records, &ev).await {
+                        tracing::error!(org = %ev.org_id, request = %ev.id, error = %e, "handling a payment request failed");
+                    }
+                });
+                return Ok(());
+            }
             if shipping::is_request(ev) {
                 // Booking takes the courier several calls.
                 let (ext, records, ev) = (self.clone(), records.clone(), ev.clone());
@@ -241,7 +262,9 @@ impl Extension for Integrations {
     }
 
     fn schedules(self: Arc<Self>) -> Vec<Schedule> {
-        let (sending, reading, asking, listing, following, opening, testing) = (
+        let (sending, reading, asking, listing, following, opening, paying, settling, testing) = (
+            self.clone(),
+            self.clone(),
             self.clone(),
             self.clone(),
             self.clone(),
@@ -283,6 +306,20 @@ impl Extension for Integrations {
                 move |records| {
                     let ext = following.clone();
                     async move { shipping::sweep(&ext, &records).await }
+                },
+            )
+            .lease(Duration::from_secs(1800)),
+            Schedule::every("payments.follow", Duration::from_secs(60), move |records| {
+                let ext = paying.clone();
+                async move { payments::sweep(&ext, &records).await }
+            })
+            .lease(Duration::from_secs(1800)),
+            Schedule::every(
+                "settlements.read",
+                Duration::from_secs(900),
+                move |records| {
+                    let ext = settling.clone();
+                    async move { payments::sweep_settlements(&ext, &records).await }
                 },
             )
             .lease(Duration::from_secs(1800)),
@@ -331,6 +368,15 @@ fn main() -> ExitCode {
             std::env::var("PORT").unwrap_or_else(|_| "9116".into())
         )
     });
+    // A key that is there must be a right one; without it Finance pays by hand.
+    let transit = match Sealer::from_env(payments::TRANSIT) {
+        Ok(s) => Some(s),
+        Err(e) if std::env::var(payments::TRANSIT).is_ok_and(|v| !v.is_empty()) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+        Err(_) => None,
+    };
     voice::init(&origin, key.as_bytes());
     portal_engine::run_with(
         DEFINITION,
@@ -343,6 +389,7 @@ fn main() -> ExitCode {
             },
             asking: Arc::new(tokio::sync::Semaphore::new(ASKING)),
             pushing: Arc::new(tokio::sync::Semaphore::new(PUSHING)),
+            transit,
             origin,
         })),
     )

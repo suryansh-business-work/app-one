@@ -2,7 +2,7 @@ import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { creditText, primaryAction } from './ConnectionRow.tsx';
+import { creditText, primaryAction, receives } from './ConnectionRow.tsx';
 import { Connections } from './Connections.tsx';
 import { custom } from './custom.tsx';
 import { Guide } from './Guide.tsx';
@@ -795,11 +795,18 @@ describe('Map preview', () => {
   });
 });
 
+describe('receives', () => {
+  it('says what a provider posts', () => {
+    expect(receives({ ...github, category: 'payments', can: ['reports'] })).toBe('Receive payment news');
+    expect(receives(github)).toBe('Receive reports');
+  });
+});
+
 describe('primaryAction', () => {
   it('uploads to storage, prompts AI, only tests the rest of the kinds without sends, and sends otherwise', () => {
     expect(primaryAction(bunny)).toEqual({ action: 'upload', label: 'Upload' });
     expect(primaryAction(anthropic)).toEqual({ action: 'send', label: 'Try a prompt' });
-    for (const category of ['maps', 'store', 'code', 'domains', 'analytics', 'search', 'verify'] as const) expect(primaryAction({ ...github, category })).toBeNull();
+    for (const category of ['maps', 'store', 'code', 'domains', 'analytics', 'search', 'verify', 'payments'] as const) expect(primaryAction({ ...github, category })).toBeNull();
     expect(primaryAction(resend)).toEqual({ action: 'send', label: 'Send test' });
   });
 });

@@ -62,16 +62,16 @@ describe('SendMoney', () => {
     await userEvent.type(within(dialog).getByLabelText('Account number'), '123456789012');
     await userEvent.type(within(dialog).getByLabelText('Account number again'), '123456789013');
     await userEvent.type(within(dialog).getByLabelText('IFSC'), 'hdfc0001234');
-    await userEvent.type(within(dialog).getByLabelText('Amount (₹)'), '10.555');
+    await userEvent.type(within(dialog).getByLabelText('Amount'), '10.555');
     await userEvent.type(within(dialog).getByLabelText('Reason'), 'Cab to client');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Queue transfer' }));
     expect(await within(dialog).findByText('The two numbers do not match.')).toBeInTheDocument();
     expect(within(dialog).getByText('Confirm you checked this account with the recipient.')).toBeInTheDocument();
-    expect(within(dialog).getByText('Use at most two decimal places.')).toBeInTheDocument();
+    expect(within(dialog).getByText('Use at most 2 decimals')).toBeInTheDocument();
     const again = within(dialog).getByLabelText('Account number again');
     await userEvent.clear(again);
     await userEvent.type(again, '123456789012');
-    const amount = within(dialog).getByLabelText('Amount (₹)');
+    const amount = within(dialog).getByLabelText('Amount');
     await userEvent.clear(amount);
     await userEvent.type(amount, '450');
     await userEvent.click(within(dialog).getByLabelText('I checked this account with the recipient'));
@@ -99,7 +99,7 @@ describe('SendMoney', () => {
     await userEvent.click(await screen.findByRole('option', { name: 'Studio Nine · ••••7766' }));
     expect(within(dialog).queryByLabelText('Account number')).not.toBeInTheDocument();
     expect(within(dialog).getByLabelText('Recipient')).toHaveValue('Studio Nine');
-    await userEvent.type(within(dialog).getByLabelText('Amount (₹)'), '2500');
+    await userEvent.type(within(dialog).getByLabelText('Amount'), '2500');
     await userEvent.type(within(dialog).getByLabelText('Reason'), 'Overcharged in November');
     await queue(dialog);
     expect(await screen.findByText('This transfer was already queued.')).toBeInTheDocument();
@@ -113,7 +113,7 @@ describe('SendMoney', () => {
     const dialog = screen.getByRole('dialog');
     await userEvent.click(within(dialog).getByLabelText('Pay to'));
     await userEvent.click(await screen.findByRole('option', { name: 'Studio Nine · ••••7766' }));
-    await userEvent.type(within(dialog).getByLabelText('Amount (₹)'), '2500');
+    await userEvent.type(within(dialog).getByLabelText('Amount'), '2500');
     await userEvent.type(within(dialog).getByLabelText('Reason'), 'Overcharged');
     await queue(dialog);
     expect(await within(dialog).findByText('Check the highlighted fields.')).toBeInTheDocument();
@@ -138,7 +138,7 @@ describe('SendMoney', () => {
     expect(within(dialog).queryByLabelText('Account number')).not.toBeInTheDocument();
     await userEvent.type(within(dialog).getByLabelText('UPI ID'), 'meera@okaxis');
     await userEvent.click(within(dialog).getByLabelText('I checked this account with the recipient'));
-    await userEvent.type(within(dialog).getByLabelText('Amount (₹)'), '300');
+    await userEvent.type(within(dialog).getByLabelText('Amount'), '300');
     await userEvent.type(within(dialog).getByLabelText('Reason'), 'Team lunch');
     await queue(dialog);
     const notice = await screen.findByText('Transfer queued.');

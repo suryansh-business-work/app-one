@@ -12,8 +12,8 @@
 | This month | What came in, went back and went out from the 1st to today, next to the same days of the month before | `ThisMonth.tsx`, `GET /finance/month?today=`, `month.rs` |
 | Startup dashboard | Revenue, MRR/ARR, growth, gross and net profit, burn, runway, customers and payment health for a period, each compared with the period before. Cash in the bank, fixed costs and ad spend are entered by hand. A drawer says what each figure means and how it is worked out, and holds the organization's own figures (name, unit, group, one value a month). | `Startup.tsx`, `Metrics.tsx`, `GET /finance/startup`, `GET\|PUT /finance/metrics`, `DELETE /finance/metrics/{key}`, `startup.rs`, `metrics.rs` |
 | Expense dashboard | Ledger totals by repayment status, what is still owed to the people who paid, this month against last, and breakdowns by category, related type, project or client, who paid and repayment method, for what the ledger's filters choose | `ExpenseDashboard.tsx`, `LedgerFilters.tsx`, `GET /finance/ledger/dashboard`, `dashboard.rs` |
-| Payment logs | Totals for a period (received, refunded, kept, pending, failed) that follow the search and filters, the list as a PDF, and every payment with its ids, the invoices it pays, its refunds and all that happened to it. Each payment shows its steps (asked for, received, failed, refunded, matched, receipt) and whether it is stuck; a pending one is settled by what the bank says. Receipt as a PDF or by email; refund in full or in part, and for a cancellation the organization's rule says what is kept. The list follows new payments each minute. | `Payments.tsx`, `PaymentDetail.tsx`, `RefundDialog.tsx`, `GET /finance/payments/{summary,pdf,:id}`, `GET /finance/payments/{id}/cancellation-plan`, `POST /finance/payments/{id}/settle`, `payments.rs`, `steps.rs` |
-| Reconcile | What the shop and the Client portal reported against what is recorded here: missing payments and refunds, payments without an answer, money that looks entered twice. A person settles each one or writes down why it is right. | `Reconcile.tsx`, `GET /finance/reconcile`, `POST /finance/reconcile/explain`, `reconcile.rs` |
+| Payment logs | Totals for a period (received, refunded, kept, pending, failed) that follow the search and filters, the list as a PDF, and every payment with its ids, the invoices it pays, its refunds and all that happened to it. Each payment shows its steps (asked for, received, failed, refunded, matched, receipt) and whether it is stuck; a pending one is settled by what the bank says, and one from the gateway can be asked about there. Receipt as a PDF or by email; refund in full or in part, and for a cancellation the organization's rule says what is kept. The list follows new payments each minute. | `Payments.tsx`, `PaymentDetail.tsx`, `RefundDialog.tsx`, `GET /finance/payments/{summary,pdf,:id}`, `GET /finance/payments/{id}/cancellation-plan`, `POST /finance/payments/{id}/settle`, `payments.rs`, `steps.rs` |
+| Reconcile | What the shop, the Client portal and the payment gateway reported in a period (12 months unless chosen) against what is recorded here: missing payments and refunds, payments without an answer, money that looks entered twice, payments in another currency or never paid out, settlements that do not add up. A person settles each one or writes down why it is right. | `Reconcile.tsx`, `GET /finance/reconcile?from=&to=`, `POST /finance/reconcile/explain`, `reconcile.rs` |
 | Failed payments | A case opens with the customer, the payment, the customer's proof and what happened. Review (approve or reject, with a note the customer reads and is emailed), then refund. An approval asks for the refund, so it also stands on the Refunds page; finishing either finishes both. An open case is compared with the books (its own payment, and others of the same customer and amount), and a person records what the bank says. | `FailedPayments.tsx`, `POST /finance/failed-payments/{id}/{review,refund,verify}`, `GET /finance/failed-payments/{id}/evidence` |
 | Refunds | Full or partial, every step with who and when. A refund is marked sent, paid back or failed, sent again, or dropped (its amount goes back to the payment). A paid-back refund tells the customer. An open refund shows how it is made up, its order, the other refunds of the payment and whether it is stuck. | `Refunds.tsx`, `RefundParts.tsx`, `GET /finance/refunds/{id}`, `POST /finance/refunds/{id}/step` |
 | Order refunds | Cancelled orders and returned goods whose money is not all back yet, with the stuck ones (3 days) marked; ask for the refund from here | `OrderRefunds.tsx`, `GET /finance/order-refunds?today=`, `POST /finance/order-refunds/{key}/refund`, `orders.rs` |
@@ -23,7 +23,7 @@
 | Find a payment | Any id, reference, email or bank number across payments, invoices, refunds and money paid out | `Trace.tsx`, `GET /finance/trace` |
 | Payouts | Payment-release requests: approve in full or in part, or reject. A shortfall over what was collected needs a funding note. Approved releases get the day the payout schedule gives them (`dueOn`), and are then marked paid; a failed one can be paid again (`outcome: "retry"`). What is due today, late and later stands on top. The payout schedule is set here too. Several payees can be asked for in one request with a title, terms, a period and the parts of each amount; all of it is approved at once (one that may not be approved stays and says why), and each payee keeps their bills. | `Payouts.tsx`, `ReleaseRequest.tsx`, `DueCard.tsx`, `FailedList.tsx`, `GET /finance/due`, `POST /finance/releases`, `GET /finance/releases/{id}`, `POST /finance/releases/{id}/approve`, `POST /finance/payouts/{id}/evidence`, `releases.rs` |
 | Payees and cycles | Everyone money goes out to: what they asked for, what is to be paid, what they got and the balance, all their requests, and a payout cycle of their own (at once, weekly on a day, at month end) | `Payees.tsx`, `GET /finance/payees?today=`, `PUT /finance/payees/cycle`, `payees.rs` |
-| Bank account checks | A person looks an account up at the bank and records the registered name; the match with the typed name is worked out. A record of a check holds the last four characters only. | `BankChecks.tsx`, `GET /finance/bank-checks`, `POST /finance/withdrawals/{id}/check`, `payees.rs` |
+| Bank account checks | A person looks an account up at the bank and records the registered name; the match with the typed name is worked out. A record of a check holds the last four characters only. Where payouts go through the gateway, the bank can be asked there. | `BankChecks.tsx`, `GET /finance/bank-checks`, `POST /finance/withdrawals/{id}/{check,check-with-bank}`, `payees.rs` |
 | Withdrawals | Decide (approve, approve part, reject, with an acknowledgement for unverified accounts and the minimum per payee type), then settle. A failed one can be sent again (`processing`), and the number of tries is kept. Every step is logged. | `Withdrawals.tsx`, `DueCard.tsx`, `FailedList.tsx` |
 | Send money | Pay a verified account, or one typed in twice and acknowledged. A form sent twice makes one transfer (`requestId`). A failed one can be sent again. | `SendMoney.tsx`, `FailedList.tsx` |
 | Payroll | Runs HR approved: release them for a date (today to 60 days ahead), or send them back with a note. A run opens with every salary: mark many at once as sent, paid, failed or held, or pay a held one. The run is paid (`completed`) when only held ones are left. | `Payroll.tsx`, `PayrollRun.tsx`, `GET /finance/payroll/{id}`, `POST /finance/payroll/{id}/{release,return,salaries,paid}`, `salaries.rs` |
@@ -35,6 +35,7 @@
 | Expense settings | Ledger option lists (categories, payment methods, repayment methods, related types): built-in defaults with the organization's own on top, and how many expenses use each. An added option in use is switched off, not deleted. | `ExpenseSettings.tsx`, `GET /finance/expense-options` |
 | Profit calculator | For one or more offerings: what customers pay, the tax inside it, the business fee, the channel's cut, the supplier's and the partner's shares, and expenses by who bears them, per batch and over all batches. The price can include the tax and the business fee, only one of them, or neither. Charts show where the money goes; the report is a PDF, and a saved scenario can be emailed to a colleague. Scenarios can be saved, opened again and changed. | `ProfitCalculator.tsx`, `ProfitReport.tsx`, `PUT /finance/profit-scenarios/{id}`, `POST /finance/profit/pdf`, `POST /finance/profit-scenarios/{id}/email`, `money::calculate_profit`, `report.rs` |
 | Invoice settings | Business details, numbering, tax rates with parts, terms, rounding, reminders, and the heading, terms, footer and email text of each document, with a live sample | `DocSettings.tsx`, `/finance/doc-settings`, `documents.rs` |
+| Payment gateway | What goes through the connected gateway (off at first), the limits, what is ready to send, what was sent and where it stands, and what the gateway paid into the bank | `Gateway.tsx`, `GET\|PUT /finance/gateway`, `GET /finance/gateway/ready`, `POST /finance/gateway/{send,ask}`, `GET /finance/settlements`, `gateway.rs`, `gateway_news.rs` |
 | Default deductions | Tax registration (the kind of number, its name, the number and the rate), the platform fee, commissions and what the price includes. Changing a registration asks first. | `Deductions.tsx`, `tax.rs` |
 | Alert settings | Which finance events alert whom, on which channel, with a test of each rule (once a minute) | `Alerts.tsx`, `POST /finance/alert-rules/{id}/test` |
 | Read-only people | Members who may read all of Finance and change nothing, in pages, routes and MCP tools alike. Owners and admins always keep their rights. | `Access.tsx`, `GET\|PUT /finance/access`, `access.rs` |
@@ -113,9 +114,42 @@ and rentals (`tools.rs`). For payroll and spend there are also `payroll_run_deta
 `payments_due`, `expense_claim_totals`, `ledger_expenses`, `expense_dashboard`, `add_expense`, `delete_expense` and
 `save_profit_scenario`. The money desk adds, to read: `order_refunds`,
 `cancellations`, `cancellation_plan`, `refund_detail`, `reconcile_payments`, `failed_payment_evidence`, `release_request`, `payees`,
-`bank_account_checks`, `month_comparison`, `finance_metrics` and `finance_access`; and to change: `refund_order`, `settle_payment`,
-`verify_failed_payment`, `explain_difference`, `request_releases`, `approve_releases`, `set_payout_cycle`, `check_bank_account`,
+`bank_account_checks`, `gateway_settings`, `ready_for_gateway`, `settlements`, `month_comparison`, `finance_metrics` and `finance_access`; and to change: `refund_order`, `settle_payment`,
+`verify_failed_payment`, `explain_difference`, `request_releases`, `approve_releases`, `set_payout_cycle`, `check_bank_account`, `set_gateway_settings`, `send_to_gateway`, `check_account_with_bank`, `ask_gateway`,
 `save_finance_metric`, `email_profit_report`, `test_alert` and `set_finance_access`. They run the same code as the routes; those that move or end money ask for a confirmation.
+
+## Payment gateway
+
+The gateway is connected in Integrations, which keeps its keys. Finance decides what moves and only exchanges events with it.
+
+**Coming in.** `integrations.payments.updated` writes or moves on a payment, found by the gateway's payment id, its order id with the
+same amount, or the reference. It goes forward only: authorised, then captured; an older event never takes it back. A payment another
+portal tells of as well stays one payment. A refund made on the gateway's own page becomes a refund here. A payment in another currency
+than the organization's is not added up; it shows in Reconcile. `integrations.settlements.created` writes what the gateway kept on each
+payment (`gatewayFee`, `gatewayTax`, `settlementId`, `settledAt`) and, when switched on, one ledger expense per settlement.
+
+**Going out.** `PUT /finance/gateway` says for refunds and for payouts (releases, withdrawals, transfers, salaries): `off` (by hand, the
+start), `ask` (a person sends each) or `auto` (what is approved goes out on its day). Payouts need a limit for one and for a day. Rules:
+
+- Only owners and admins send, nobody to themselves; what goes by itself is never sent to the person who approved it.
+- Amount and payee are read from the record at the moment of sending, under one lock with the day's total.
+- One record has one open request (`_gateway_sends`, a unique index); its id is the provider's idempotency key. Without an answer the same
+  request is asked about again, never a new one. While it is open nobody can settle the record by hand; after 7 days a person may.
+- `processing` stays until the gateway says how it ended. News that comes after a person settled it changes nothing and shows as a warning.
+- A request that never left (no gateway connected, refused before sending) puts the record back, and sending by itself rests for 6 hours.
+- By itself only accounts that were checked are paid. A release or a salary goes to the checked account of the same person's latest
+  withdrawal; without one it stays by hand.
+- The full account number travels sealed with `PAYOUT_TRANSIT_KEY` (32 random bytes, base64, the same in Finance and Integrations) for one
+  request only. Without the key payouts and account checks stay by hand; refunds work. The events are marked `secret`.
+
+Jobs: `finance.gateway` (each minute: asks about requests without an answer) and `finance.payouts` (every 15 minutes: sends what is due
+where that is on, and once a day asks about open failed-payment cases). Collections: `_gateway_settings`, `_gateway_sends`,
+`_gateway_payments`, `_settlements`.
+
+| Event | Fields |
+| --- | --- |
+| `finance.payment-requests.created` | `kind` (refund, payout, account-check, status), `requestId`, `reference`, `paymentId`, `amount` in the smallest unit, `currency`, `purpose`, `last4`, `account` (sealed) |
+| answers: `integrations.{refunds,payouts,account-checks}.updated`, `integrations.payment-answers.created` | `source` is `finance.payment-requests:<requestId>`; `sent: false` when it never left |
 
 ## Payroll from HR
 
@@ -168,11 +202,17 @@ alert rule for that event whose minimum it reaches, once per record and rule. A 
 here on `communications.messages.updated` and `communications.slack-messages.updated` copy the result back.
 `order-failed` comes from a shop order that was cancelled after it was paid, once per cancellation.
 
+## Web (`web/src`)
+
+One file per page with a `*.test.tsx` next to it. Forms use React Hook Form with Yup schemas (`schemas.ts`, on the shared kit in
+`ui/src/forms`): what is wrong shows under its field, and a refusal of the server lands there too. `Field.tsx` is only for
+filters. Run the tests with `npx vitest run --root portals/finance/web` from `core/platform`.
+
 ## Not here yet
 
 - Credit notes, quotes, recurring invoices, vendor bills and a signature image on invoices. The logo is on the link page,
   not in the PDF.
-- Refunds are not sent to a payment gateway, and no gateway reports a payment by itself: Integrations publishes no payment events
-  yet. The steps are written down by hand.
+- Rental refunds and deposits are settled by hand; only their transfer can go through the gateway.
+- A salary goes through the gateway only when Finance knows a checked account of the person: HR keeps the accounts and does not share them.
 - The read-only role is kept by the server. The pages still show their buttons, and a click is refused with a message.
-- No payout provider is connected. Transfers, withdrawals, releases and salaries are recorded by hand with the bank reference.
+- Payouts and account checks need RazorpayX; with Stripe, payments, refunds and settlements work and payouts stay by hand.

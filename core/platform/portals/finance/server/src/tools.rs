@@ -3,6 +3,7 @@
 //! the user's yes (`confirm`). Full account numbers are never given or taken here.
 
 use crate::access::{self, Access};
+use crate::gateway::{self, Keys, Question, Rules, ToSend};
 use crate::history::{self, HistoryQuery};
 use crate::invoices::{self, InvoiceInput, PaidInput};
 use crate::ledger::{self, LedgerQuery};
@@ -17,7 +18,7 @@ use crate::routes::{self, Close, Decision, Paid, Release, Scenario, Settle, one,
 use crate::rules::{LedgerInput, ReleaseReview, TransferInput, WithdrawalDecision, today};
 use crate::salaries::{self, RunPaid, SalaryStep};
 use crate::steps::{self, Outcome, Verified};
-use crate::{alerts, month};
+use crate::{alerts, gateway_news, month};
 use portal_engine::error::ApiResult;
 use portal_engine::mcp::{McpTool, ToolCall};
 use portal_engine::seal::Sealer;
@@ -167,13 +168,14 @@ struct DeleteExpense {
     version: i64,
 }
 
-pub fn all(sealer: &Sealer) -> Vec<McpTool> {
+pub fn all(keys: &Keys) -> Vec<McpTool> {
     let mut out = reads();
     out.extend(desk_reads());
     out.extend(desk_writes());
     out.extend(spend_tools());
     out.extend(invoice_tools());
-    out.extend(money_tools(sealer));
+    out.extend(money_tools(&keys.sealer));
+    out.extend(gateway_tools(keys));
     out
 }
 
@@ -314,10 +316,22 @@ fn desk_reads() -> Vec<McpTool> {
             payments::refund_detail,
             id
         ),
-        look!(
+        McpTool::read(
             "reconcile_payments",
-            "Where Finance's books differ from what the shop and the client portal reported, payments that wait too long, and money that came in twice.",
-            reconcile::list
+            "Where Finance's books differ from what the shop, the client portal and the payment gateway reported, payments that wait too long, and money that came in twice. The last 12 months when you give no days.",
+            |c: ToolCall, d: Days| async move { reconcile::list(&c.state.records, &c.org, &d).await },
+        ),
+        McpTool::read(
+            "ready_for_gateway",
+            "What could be sent through the payment gateway now, with the ids for send_to_gateway, and why some cannot be.",
+            |c: ToolCall, _: Nothing| async move {
+                gateway::waiting(&c.state.records, &c.org, &c.actor.email).await
+            },
+        ),
+        look!(
+            "settlements",
+            "What the payment gateway sent to the bank: payments in it, fees, tax, refunds and the total.",
+            gateway_news::settlements
         ),
         look!(
             "failed_payment_evidence",
@@ -543,6 +557,67 @@ async fn refund_step(
     s: &RefundStep,
 ) -> ApiResult<Value> {
     Ok(view(&payments::refund_step(records, org, by, id, s).await?))
+}
+
+/// A tool that needs the keys accounts travel under: `$run` gets them with the call and what was asked.
+macro_rules! keyed {
+    ($tool:ident, $keys:ident, $name:literal, $about:literal, $input:ty, $run:expr) => {{
+        let keys = $keys.clone();
+        McpTool::$tool($name, $about, move |c: ToolCall, i: $input| {
+            let keys = keys.clone();
+            async move { $run(c, keys, i).await }
+        })
+    }};
+}
+
+fn gateway_tools(keys: &Keys) -> Vec<McpTool> {
+    vec![
+        keyed!(
+            read,
+            keys,
+            "gateway_settings",
+            "What goes through the payment gateway (refunds, payouts: off, ask or auto), the limits, what was sent today and lately, and what stands in the way.",
+            Nothing,
+            |c: ToolCall, keys: Keys, _| async move {
+                gateway::page(&c.state.records, &c.org, keys.transit.is_some(), true).await
+            }
+        ),
+        keyed!(
+            write,
+            keys,
+            "set_gateway_settings",
+            "Switches refunds and payouts through the payment gateway to off, ask or auto and sets the limits of one payout and of a day. Give every setting: one left out goes back to its first value.",
+            Rules,
+            |c: ToolCall, keys: Keys, r: Rules| async move {
+                gateway::set(&c.state.records, &keys, &c.org, &c.actor.email, &r).await
+            }
+        )
+        .confirmed(),
+        keyed!(
+            write,
+            keys,
+            "send_to_gateway",
+            "Sends the money of refunds, payouts (releases), withdrawals, transfers or salaries through the payment gateway. Amount and payee come from each record. This moves real money.",
+            ToSend,
+            |c: ToolCall, keys: Keys, s: ToSend| async move {
+                gateway::send_all(&c.state.records, &keys, &c.org, &c.actor.email, &s).await
+            }
+        )
+        .confirmed(),
+        keyed!(
+            write,
+            keys,
+            "check_account_with_bank",
+            "Asks the bank, through the gateway, whose account a withdrawal goes to (`id` is the withdrawal's). The gateway takes a small fee; the answer comes to bank_account_checks.",
+            Id,
+            |c: ToolCall, keys: Keys, a: Id| async move {
+                let by = &c.actor.email;
+                gateway::check_account(&c.state.records, &keys, &c.org, by, &a.id).await
+            }
+        )
+        .confirmed(),
+        change!("ask_gateway", Question, gateway::ask, "Asks the payment gateway what a payment (or the payment of a failed-payment case) is now. The answer moves it on and shows in payment_detail."),
+    ]
 }
 
 fn money_tools(sealer: &Sealer) -> Vec<McpTool> {

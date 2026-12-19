@@ -12,6 +12,8 @@ mod bank;
 mod billing;
 mod dashboard;
 mod documents;
+mod gateway;
+mod gateway_news;
 mod history;
 mod intake;
 mod invoices;
@@ -42,9 +44,12 @@ mod tests_billing;
 #[cfg(test)]
 mod tests_desk;
 #[cfg(test)]
+mod tests_gateway;
+#[cfg(test)]
 mod tests_money;
 mod tools;
 
+use gateway::Keys;
 use portal_engine::error::ApiResult;
 use portal_engine::events::Envelope;
 use portal_engine::extension::{BoxFuture, Draft, Extension, Via, WriteKind};
@@ -57,9 +62,20 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// The Finance extension; `sealer` (`FINANCE_SEAL_KEY`) seals the account numbers money goes to (`bank.rs`).
+/// The Finance extension; `sealer` (`FINANCE_SEAL_KEY`) seals the account numbers money goes to (`bank.rs`), and
+/// `transit` (`PAYOUT_TRANSIT_KEY`) those that travel to Integrations for a payout (`gateway.rs`).
 pub struct Finance {
     pub sealer: Sealer,
+    pub transit: Option<Sealer>,
+}
+
+impl Finance {
+    pub fn keys(&self) -> Keys {
+        Keys {
+            sealer: self.sealer.clone(),
+            transit: self.transit.clone(),
+        }
+    }
 }
 
 impl Extension for Finance {
@@ -72,6 +88,12 @@ impl Extension for Finance {
                 tracing::info!(moved, "sealed stored bank account numbers");
             }
             history::ensure_indexes(records)
+                .await
+                .map_err(|e| e.message)?;
+            orders::ensure_indexes(records)
+                .await
+                .map_err(|e| e.message)?;
+            gateway::ensure_indexes(records)
                 .await
                 .map_err(|e| e.message)?;
             let old = invoices::migrate(records).await.map_err(|e| e.message)?;
@@ -87,10 +109,16 @@ impl Extension for Finance {
     }
 
     /// Finance's own record events: each is kept in the change history, and some raise an alert (`alerts::EVENTS`).
-    /// Also the money customers pay in other portals (`intake.rs`) and HR's salary lines (`salaries.rs`).
+    /// Also the money customers pay in other portals (`intake.rs`), what the payment gateway says (`gateway.rs`) and
+    /// HR's salary lines (`salaries.rs`).
     fn bindings(&self) -> Vec<String> {
         history::bindings()
-            .chain(intake::EVENTS.iter().map(|e| (*e).to_owned()))
+            .chain(
+                intake::EVENTS
+                    .iter()
+                    .chain(&gateway::EVENTS)
+                    .map(|e| (*e).to_owned()),
+            )
             .chain([salaries::EVENTS.to_owned()])
             .collect()
     }
@@ -128,7 +156,26 @@ impl Extension for Finance {
     }
 
     fn schedules(self: Arc<Self>) -> Vec<Schedule> {
-        vec![Schedule::every(
+        let keys = self.keys();
+        let asking = Schedule::every(
+            "finance.gateway",
+            Duration::from_secs(60),
+            |records| async move { gateway::sweep(&records).await.map_err(|e| e.message) },
+        );
+        let paying = Schedule::every(
+            "finance.payouts",
+            Duration::from_secs(900),
+            move |records| {
+                let keys = keys.clone();
+                async move {
+                    let sent = gateway::round(&records, &keys).await;
+                    // Trouble with the one does not hold up the other.
+                    gateway::reverify(&records).await.map_err(|e| e.message)?;
+                    sent.map_err(|e| e.message)
+                }
+            },
+        );
+        let invoices = Schedule::every(
             "finance.invoices",
             Duration::from_secs(3600),
             |records| async move {
@@ -146,7 +193,8 @@ impl Extension for Finance {
                 }
                 Ok(())
             },
-        )]
+        );
+        vec![asking, paying, invoices]
     }
 
     fn public_pages(self: Arc<Self>) -> Vec<PublicPage> {
@@ -154,7 +202,7 @@ impl Extension for Finance {
     }
 
     fn mcp_tools(self: Arc<Self>) -> Vec<McpTool> {
-        tools::all(&self.sealer)
+        tools::all(&self.keys())
     }
 
     fn on_event<'a>(
@@ -165,6 +213,9 @@ impl Extension for Finance {
         Box::pin(async move {
             if ev.source == "hr" {
                 return salaries::take(records, ev).await.map_err(|e| e.message);
+            }
+            if ev.source == "integrations" {
+                return gateway::take(records, ev).await.map_err(|e| e.message);
             }
             if ev.source != records.def.id {
                 return intake::take(records, ev).await.map_err(|e| e.message);
@@ -180,9 +231,10 @@ impl Extension for Finance {
     }
 
     fn routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
+        let keys = self.keys();
         routes::router(self)
             .merge(api::router())
-            .merge(money_api::router())
+            .merge(money_api::router(keys))
     }
 }
 
@@ -199,5 +251,14 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    portal_engine::run_with(DEFINITION, Some(Arc::new(Finance { sealer })))
+    // A key that is there must be a right one; without it payouts go by hand.
+    let transit = match Sealer::from_env(gateway::KEY_VAR) {
+        Ok(s) => Some(s),
+        Err(e) if std::env::var(gateway::KEY_VAR).is_ok_and(|v| !v.is_empty()) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+        Err(_) => None,
+    };
+    portal_engine::run_with(DEFINITION, Some(Arc::new(Finance { sealer, transit })))
 }

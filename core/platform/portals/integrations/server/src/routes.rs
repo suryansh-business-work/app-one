@@ -107,6 +107,18 @@ pub async fn find(state: &AppState, org: &str, id: &str) -> ApiResult<Document> 
         .ok_or_else(|| ApiError::not_found("No such connection."))
 }
 
+/// The same, with its settings and keys.
+pub async fn opened(
+    ext: &Integrations,
+    state: &AppState,
+    org: &str,
+    id: &str,
+) -> ApiResult<(Document, Conn)> {
+    let d = find(state, org, id).await?;
+    let conn = store::open(&ext.vault, &d).map_err(ApiError::bad_request)?;
+    Ok((d, conn))
+}
+
 fn slot_of(d: &Document) -> String {
     d.get_str("slot").map_or_else(
         |_| {
@@ -122,7 +134,10 @@ fn can(id: &str) -> Vec<&'static str> {
     let whatsapp = providers::provider(id).is_some_and(|p| p.category == Category::Whatsapp);
     [
         ("messages", whatsapp),
-        ("reports", crate::receipts::supported(id)),
+        (
+            "reports",
+            crate::receipts::supported(id) || crate::gateway::of(id).is_some(),
+        ),
         ("templates", whatsapp),
         ("balance", crate::carrier::has_balance(id)),
         ("records", crate::carrier::has_records(id)),
@@ -611,7 +626,8 @@ pub fn test_outbound(
         | Category::Login
         | Category::Speech
         | Category::Stock
-        | Category::Kyc => {
+        | Category::Kyc
+        | Category::Payments => {
             return Err(ApiError::bad_request(
                 "This connection does not send anything: use Test.",
             ));
@@ -745,8 +761,7 @@ pub async fn store_file(
     file: &str,
     folder: &str,
 ) -> ApiResult<Value> {
-    let d = find(state, org, id).await?;
-    let mut conn = store::open(&ext.vault, &d).map_err(ApiError::bad_request)?;
+    let (_, mut conn) = opened(ext, state, org, id).await?;
     if conn.provider.category != Category::Storage {
         return Err(ApiError::bad_request(
             "Only storage connections take uploads.",
@@ -802,8 +817,7 @@ async fn authorize(
     Path((org, id)): Path<(String, String)>,
 ) -> ApiResult<Json<Value>> {
     let (user, _) = manager(&state, &headers, &org).await?;
-    let d = find(&state, &org, &id).await?;
-    let conn = store::open(&ext.vault, &d).map_err(ApiError::bad_request)?;
+    let (_, conn) = opened(&ext, &state, &org, &id).await?;
     let spec = oauth::spec(&conn).map_err(ApiError::bad_request)?;
     let st = vault::token(32);
     let verifier = spec.pkce.then(|| vault::token(48));

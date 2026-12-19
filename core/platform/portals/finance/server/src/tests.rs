@@ -19,6 +19,7 @@ pub(crate) const ORG: &str = "acme";
 fn test_finance() -> Finance {
     Finance {
         sealer: Sealer::from_base64(DEV_KEY, crate::bank::KEY_VAR).unwrap(),
+        transit: Some(Sealer::from_base64(DEV_KEY, crate::gateway::KEY_VAR).unwrap()),
     }
 }
 

@@ -69,6 +69,26 @@ pub async fn keep(records: &Records, ev: &Envelope) -> ApiResult<()> {
     }
 }
 
+/// Keeps that the customer's bank holds the money of a payment: it is here only once the gateway takes it.
+pub async fn authorised(
+    records: &Records,
+    org: &str,
+    payment: &str,
+    key: &str,
+    at: &str,
+    amount: f64,
+) -> ApiResult<()> {
+    let coll: Collection<Document> = records.db.collection(STEPS);
+    let step = doc! {
+        "_id": key, "orgId": org, "payment": payment, "step": "authorised", "at": at, "by": crate::intake::BY,
+        "amount": amount, "why": null,
+    };
+    match coll.insert_one(step).await {
+        Err(e) if !is_duplicate(&e) => Err(e.into()),
+        _ => Ok(()),
+    }
+}
+
 /// Since when a payment waits, when that is too long.
 pub fn stuck_since(p: &RecordView) -> Option<String> {
     let since = text(&p.values, "statusAt").unwrap_or_else(|| p.created_at.clone());

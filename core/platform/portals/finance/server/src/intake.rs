@@ -4,6 +4,7 @@
 //! to an invoice is never moved back.
 
 use crate::billing::{major, minor};
+use crate::gateway_news;
 use crate::invoices::{MONEY_LOCK, matches_of};
 use crate::locks::hold;
 use crate::orders;
@@ -113,7 +114,7 @@ fn linked(v: &Map<String, Value>, key: &str) -> String {
 }
 
 /// A short, unique payment number for money that came from another portal.
-fn numbered(prefix: &str, id: &str) -> String {
+pub fn numbered(prefix: &str, id: &str) -> String {
     let tail: String = id.chars().filter(char::is_ascii_alphanumeric).collect();
     let from = tail.len().saturating_sub(12);
     format!("{prefix}-{}", tail[from..].to_uppercase())
@@ -128,6 +129,9 @@ async fn put(
 ) -> ApiResult<()> {
     hold(records, org, MONEY_LOCK, async {
         let Some(now) = records.find_by_source(org, "payments", source).await? else {
+            if gateway_news::adopt(records, org, source, &values).await? {
+                return Ok(());
+            }
             records
                 .create(
                     org,
@@ -208,7 +212,7 @@ async fn client(
 }
 
 /// A payment method of another portal as one of Finance's own.
-fn known_method(given: &str) -> &'static str {
+pub fn known_method(given: &str) -> &'static str {
     match given {
         "upi" => "upi",
         "card" => "card",
@@ -244,7 +248,7 @@ async fn shop_payment(
 }
 
 /// Finishes the refunds Finance asked for on the order, as far as the shop's refund pays them, and answers what is
-/// left of it. Their amounts are off the payments already.
+/// left of it. One the gateway finished already is only tied to the shop's. Their amounts are off the payments already.
 async fn finish_asked(
     records: &Records,
     ev: &Envelope,
@@ -253,12 +257,27 @@ async fn finish_asked(
     order: &str,
 ) -> ApiResult<i64> {
     let org = &ev.org_id;
-    for r in orders::open_refunds(records, org, order).await? {
+    let reference = text(v, "reference");
+    let mut mine = orders::refunds_of(records, org, order).await?;
+    mine.retain(|r| {
+        let done = status_of(r) == "refunded"
+            && text(&r.values, "shopRefund").is_none()
+            && text(&r.values, "gatewayRefundId").is_some();
+        done || orders::is_open(r)
+    });
+    // The one the shop names goes first.
+    mine.sort_by_key(|r| reference.is_none() || text(&r.values, "gatewayRefundId") != reference);
+    for r in mine {
         let amount = minor(number(&r.values, "amount"));
         if amount > left {
             continue;
         }
         left -= amount;
+        if status_of(&r) == "refunded" {
+            let set = obj(json!({ "shopRefund": id }));
+            save(records, org, "refunds", &r, set, BY).await?;
+            continue;
+        }
         let set = obj(json!({
             "status": "refunded", "refundedAt": ev.occurred_at, "error": null, "shopRefund": id,
             "gatewayRefundId": text(v, "reference").or_else(|| text(&r.values, "gatewayRefundId")),

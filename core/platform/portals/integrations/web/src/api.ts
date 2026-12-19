@@ -74,6 +74,8 @@ export type InboundAddress = {
   lastAt: string | null;
   messages: boolean;
   reports: boolean;
+  /** It tells of payments, refunds and payouts instead. */
+  payments?: boolean;
   automatic: boolean;
 };
 export const inboundAddress = (org: string, id: string, renew: boolean) => request<InboundAddress>(`${one(org, id)}/inbound`, { method: 'POST', body: { renew } });

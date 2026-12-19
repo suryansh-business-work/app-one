@@ -71,17 +71,18 @@ describe('Download', () => {
     expect(screen.getByRole('heading', { name: 'Download Sales Files!' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('switch', { name: 'Include keys and tokens' }));
     const download = screen.getByRole('button', { name: 'Download' });
-    expect(download).toBeDisabled();
 
     // Too short, then the second differs.
     await userEvent.type(screen.getByLabelText(/^Passphrase(?! again)/), 'short');
+    await userEvent.click(download);
+    expect(await screen.findByText('Use at least 10 characters.')).toBeInTheDocument();
     expect(screen.getByLabelText(/^Passphrase(?! again)/)).toHaveAttribute('aria-invalid', 'true');
-    fireEvent.submit(download.closest('form')!);
     expect(api.to('POST /api/o/acme/connections/export')).toHaveLength(0);
     await userEvent.type(screen.getByLabelText(/^Passphrase(?! again)/), ' but long now');
     await userEvent.type(screen.getByLabelText(/Passphrase again/), 'different');
-    expect(screen.getByText('The two passphrases differ.')).toBeInTheDocument();
-    expect(download).toBeDisabled();
+    expect(await screen.findByText('The two passphrases differ.')).toBeInTheDocument();
+    await userEvent.click(download);
+    expect(api.to('POST /api/o/acme/connections/export')).toHaveLength(0);
 
     await userEvent.clear(screen.getByLabelText(/Passphrase again/));
     await userEvent.type(screen.getByLabelText(/Passphrase again/), 'short but long now');
@@ -117,10 +118,11 @@ describe('Upload connections', () => {
     renderPage(<ImportDialog org="acme" onClose={() => undefined} onDone={() => undefined} />);
     pick(new File(['not json'], 'notes.txt'));
     expect(await screen.findByText('notes.txt is not a downloaded integrations file.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Upload' })).toBeDisabled();
     pick();
     await vi.waitFor(() => expect(screen.queryByText(/is not a downloaded integrations file/)).not.toBeInTheDocument());
-    expect(screen.getByRole('button', { name: 'Choose a file' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Upload' }));
+    expect(await screen.findByText('Choose a file.')).toBeInTheDocument();
+    expect(input()).toHaveAttribute('aria-invalid', 'true');
   });
 
   it('uploads a file with its passphrase and says what it restored', async () => {
@@ -193,7 +195,7 @@ describe('Upload connections', () => {
     renderPage(<ImportDialog org="acme" onClose={() => undefined} onDone={() => undefined} />);
     pick(new File(['{}'], 'a.json'));
     expect(await screen.findByText('This is not a connections file downloaded from Integrations.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Upload' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Choose a file' })).toBeInTheDocument();
   });
 });
 
@@ -269,7 +271,9 @@ describe('Upload through storage', () => {
     const api = mockApi({ [UPLOAD]: { ok: true, message: 'Uploaded to Bunny.', url: 'https://cdn.acme.com/dashapp-test/logo.png', path: 'dashapp-test/logo.png' } });
     const onDone = vi.fn();
     renderPage(<UploadDialog org="acme" connection={connection} onClose={() => undefined} onDone={onDone} />);
-    expect(screen.getByRole('button', { name: 'Upload' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Upload' }));
+    expect(await screen.findByText('Choose a file.')).toBeInTheDocument();
+    expect(api.to(UPLOAD)).toHaveLength(0);
     choose();
     expect(screen.getByRole('button', { name: 'logo.png' })).toBeInTheDocument();
     expect(screen.getByLabelText('Folder')).toHaveValue('dashapp-test');
@@ -349,12 +353,14 @@ describe('Request an integration', () => {
   });
 
   it("shows the server's field problems", async () => {
-    mockApi({ [REQUESTS]: { status: 422, body: { error: 'Check the highlighted fields.', fields: { title: 'Name the integration.', website: 'Use an https:// address.' } } } });
+    mockApi({ [REQUESTS]: { status: 422, body: { error: 'Check the highlighted fields.', fields: { title: 'We are adding that one.', website: 'Use an https:// address.' } } } });
     renderPage(<RequestDialog org="acme" groups={groups} initialGroup="maps" onClose={() => undefined} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Send request' }));
+    expect(await screen.findByText('Name the integration.')).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText(/^Integration/), 'x');
     await userEvent.click(screen.getByRole('button', { name: 'Send request' }));
     expect(await screen.findByText('Check the highlighted fields.')).toBeInTheDocument();
-    expect(screen.getByText('Name the integration.')).toBeInTheDocument();
+    expect(screen.getByText('We are adding that one.')).toBeInTheDocument();
     expect(screen.getByText('Use an https:// address.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
   });

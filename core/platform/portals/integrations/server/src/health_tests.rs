@@ -340,6 +340,7 @@ pub async fn company(ctx: crate::http::Ctx) -> Harness {
         ctx,
         asking: Arc::new(tokio::sync::Semaphore::new(1)),
         pushing: Arc::new(tokio::sync::Semaphore::new(1)),
+        transit: portal_engine::seal::Sealer::from_base64(portal_engine::seal::DEV_KEY, "").ok(),
         origin: "https://integrations.example".into(),
     };
     let h = Harness::with_ext(crate::DEFINITION, true, true, Some(Arc::new(ext))).await;
@@ -422,7 +423,7 @@ async fn only_managers_of_the_organization_see_the_logs() {
     h.drop().await;
 }
 
-const TOOLS: [&str; 40] = [
+const TOOLS: [&str; 42] = [
     "list_providers",
     "list_connections",
     "list_connections_needing_attention",
@@ -463,6 +464,8 @@ const TOOLS: [&str; 40] = [
     "transcribe_recording",
     "check_tax_number",
     "upload_file_to_storage",
+    "get_gateway_payment",
+    "read_gateway_settlements",
 ];
 
 #[tokio::test]

@@ -19,6 +19,9 @@ const STEPS: Record<string, string[]> = {
   brevo: ['In Brevo open Transactional → Settings → Webhook and add one.', 'Paste the address and choose delivered, opened, hard bounce, blocked and invalid email.'],
   postal: ['In Postal open the mail server → Webhooks and add one.', 'Paste the address and choose every event.'],
   msg91: ['In MSG91 open SMS → Webhook and add one.', 'Paste the address and choose the delivery report events.'],
+  razorpay: ['In Razorpay open Account & settings → Webhooks and add one.', 'Paste the address and enter the same webhook secret there and in this connection (Edit).', 'Choose the payment events authorized, captured and failed, the refund events created, processed and failed, and settlement.processed.'],
+  razorpayx: ['In RazorpayX open Settings → Developer controls → Webhooks and add one.', 'Paste the address and enter the same webhook secret there and in this connection (Edit).', 'Choose every payout event, and fund_account.validation.completed and failed.'],
+  stripe: ['In Stripe open Developers → Webhooks and add an endpoint with this address.', 'Choose payment_intent.succeeded, amount_capturable_updated, payment_failed and canceled, the refund events and payout.paid.', 'Copy the signing secret shown there into this connection (Edit → Webhook secret).'],
 };
 STEPS['msg91-otp'] = STEPS.msg91!;
 STEPS.wapi = STEPS['meta-whatsapp']!;
@@ -34,7 +37,7 @@ const KEY: Record<string, string> = {
 };
 
 /** "messages and delivery reports", or the one of them the provider posts. */
-const posted = (a: InboundAddress) => [a.messages && 'messages', a.reports && 'delivery reports'].filter(Boolean).join(' and ');
+const posted = (a: InboundAddress) => (a.payments ? 'payment news' : [a.messages && 'messages', a.reports && 'delivery reports'].filter(Boolean).join(' and '));
 
 function CopyField({ label, value }: Readonly<{ label: string; value: string }>) {
   const [copied, setCopied] = useState(false);
@@ -107,6 +110,7 @@ export function ReceiveDialog({ org, connection, onClose }: Readonly<{ org: stri
                 ? 'Nothing to set up: the provider is told this address with every message or call, and reports back whether it arrived.'
                 : 'Give your provider this address once.'}
               {address.messages && ' What people write then reaches your portals, such as the WhatsApp agents.'}
+              {address.payments && ' Finance then hears of every payment, refund and payout as it happens.'}
               {address.reports && !address.automatic && ' Messages then show whether they were delivered, read or failed, and why.'}
             </Typography>
             <CopyField label="Address" value={address.url} />
@@ -119,7 +123,11 @@ export function ReceiveDialog({ org, connection, onClose }: Readonly<{ org: stri
               </Box>
             )}
             {address.signed === false && (
-              <Alert severity="info">Add the {KEY[connection.provider] ?? 'webhook secret'} to this connection (Edit), and every post is checked to really come from your provider.</Alert>
+              <Alert severity={address.payments ? 'warning' : 'info'}>
+                {address.payments
+                  ? 'Add the webhook secret to this connection (Edit). Until then every post is refused, because nothing proves that it comes from your gateway.'
+                  : `Add the ${KEY[connection.provider] ?? 'webhook secret'} to this connection (Edit), and every post is checked to really come from your provider.`}
+              </Alert>
             )}
             <Typography variant="body2">{address.lastAt ? `Last post: ${formatDateTime(address.lastAt)}.` : 'Nothing has arrived yet.'}</Typography>
             {asking ? (

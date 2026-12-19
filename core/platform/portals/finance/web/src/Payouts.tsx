@@ -4,16 +4,15 @@
  * marked paid with the bank reference; one the bank sent back can be paid again. The payout schedule sits alongside
  * and gives each approved release the day it is due. Several payees can be asked for in one request, which has its own page.
  */
-import { check, formatDate, formatMoney, FormDialog, SectionHeader, usePortal, moneyLabel, type PortalRecord } from '@dashapp/platform-ui';
+import { formatDate, formatMoney, FormDialog, FormMoney, FormSelect, FormText, SectionHeader, usePortal, useSchemaForm, type PortalRecord } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
-import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { num, payRelease, reviewRelease, str } from './api.ts';
 import { Log, Queue, ReadOnlyNote, useManager, type Column } from './common.tsx';
+import { OutcomeDialog } from './Dialogs.tsx';
 import { DueCard } from './DueCard.tsx';
 import { FailedList } from './FailedList.tsx';
 import { PaidList } from './PaidList.tsx';
@@ -95,52 +94,30 @@ export function ReviewDialog({ release, onClose, onDone }: Readonly<{ release: P
   const { org } = usePortal();
   const requested = num(release.values.amountRequested) ?? 0;
   const collected = num(release.values.collected);
-  const [draft, setDraft] = useState({ status: 'approved', approvalType: 'full', approvedAmount: '', approvalReason: '', fundingNote: '' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const set = (key: keyof typeof draft) => (e: { target: { value: string } }) => setDraft((d) => ({ ...d, [key]: e.target.value }));
-  const amount = draft.status === 'approved' && draft.approvalType === 'partial' ? Number(draft.approvedAmount) || 0 : requested;
-  const shortfall = draft.status === 'approved' && collected !== null ? Math.max(0, amount - collected) : 0;
-
+  const form = useSchemaForm(releaseSchema(requested, collected), {
+    defaultValues: { status: 'approved', approvalType: 'full', approvedAmount: '', approvalReason: '', fundingNote: '' },
+    onSubmit: async (values) => {
+      await reviewRelease(org.slug, release.id, { ...values, approvedAmount: values.approvedAmount ?? null });
+      onDone();
+    },
+  });
+  const [status, type, part] = form.watch(['status', 'approvalType', 'approvedAmount']);
+  const approved = status === 'approved';
+  const partial = approved && type === 'partial';
+  const shortfall = approved && collected !== null ? (partial ? Number(part) || 0 : requested) - collected : 0;
   return (
     <FormDialog
-      title={`Review release for ${str(release.values.payee)}`}
-      description={`Asked for ${formatMoney(requested)}${collected === null ? '' : `, collected ${formatMoney(collected)}`}.`}
-      submitLabel={draft.status === 'approved' ? 'Approve' : 'Reject'}
-      danger={draft.status === 'rejected'}
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(releaseSchema, { ...draft, requested, collected });
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        await reviewRelease(org.slug, release.id, {
-          status: draft.status,
-          approvalType: draft.approvalType,
-          approvedAmount: draft.approvalType === 'partial' ? Number(draft.approvedAmount) : null,
-          approvalReason: draft.approvalReason.trim(),
-          fundingNote: draft.fundingNote.trim(),
-        });
-        onDone();
-      }}
+      form={form} title={`Review release for ${str(release.values.payee)}`} description={`Asked for ${formatMoney(requested)}${collected === null ? '' : `, collected ${formatMoney(collected)}`}.`}
+      submitLabel={approved ? 'Approve' : 'Reject'} danger={!approved} onClose={onClose}
     >
-      <TextField select label="Decision" value={draft.status} onChange={set('status')} size="small" fullWidth>
-        <MenuItem value="approved">Approve</MenuItem>
-        <MenuItem value="rejected">Reject</MenuItem>
-      </TextField>
-      {draft.status === 'approved' && (
-        <TextField select label="Release" value={draft.approvalType} onChange={set('approvalType')} size="small" fullWidth>
-          <MenuItem value="full">In full</MenuItem>
-          <MenuItem value="partial">In part</MenuItem>
-        </TextField>
-      )}
-      {draft.status === 'approved' && draft.approvalType === 'partial' && (
-        <TextField label={moneyLabel('Amount to release ({currency})')} type="number" value={draft.approvedAmount} onChange={set('approvedAmount')} error={Boolean(errors.approvedAmount)} helperText={errors.approvedAmount} size="small" fullWidth />
-      )}
-      <TextField label="Reason" value={draft.approvalReason} onChange={set('approvalReason')} error={Boolean(errors.approvalReason)} helperText={errors.approvalReason ?? 'Required to reject or release in part.'} multiline minRows={2} size="small" fullWidth />
+      <FormSelect name="status" label="Decision" options={[{ value: 'approved', label: 'Approve' }, { value: 'rejected', label: 'Reject' }]} />
+      {approved && <FormSelect name="approvalType" label="Release" options={[{ value: 'full', label: 'In full' }, { value: 'partial', label: 'In part' }]} />}
+      {partial && <FormMoney name="approvedAmount" label="Amount to release" />}
+      <FormText name="approvalReason" label="Reason" hint="Required to reject or release in part." multiline minRows={2} />
       {shortfall > 0 && (
         <>
           <Alert severity="warning">This pays {formatMoney(shortfall)} more than was collected.</Alert>
-          <TextField label="Who funds the shortfall" value={draft.fundingNote} onChange={set('fundingNote')} error={Boolean(errors.fundingNote)} helperText={errors.fundingNote} multiline minRows={2} size="small" fullWidth />
+          <FormText name="fundingNote" label="Who funds the shortfall" multiline minRows={2} />
         </>
       )}
     </FormDialog>
@@ -149,28 +126,13 @@ export function ReviewDialog({ release, onClose, onDone }: Readonly<{ release: P
 
 function PaidDialog({ release, onClose, onDone }: Readonly<{ release: PortalRecord; onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
-  const [draft, setDraft] = useState({ outcome: 'paid', reference: '', note: '' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
   return (
-    <FormDialog
-      title={`Payout to ${str(release.values.payee)}`}
-      description={`Approved: ${formatMoney(num(release.values.approvedAmount))}.`}
-      submitLabel="Record"
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        if (draft.outcome === 'paid' && !draft.reference.trim()) return { fields: { reference: 'Enter the bank reference.' } };
-        await payRelease(org.slug, release.id, draft);
+    <OutcomeDialog
+      title={`Payout to ${str(release.values.payee)}`} description={`Approved: ${formatMoney(num(release.values.approvedAmount))}.`} why="What went wrong" onClose={onClose}
+      save={async (outcome) => {
+        await payRelease(org.slug, release.id, outcome);
         onDone();
       }}
-    >
-      <TextField select label="Outcome" value={draft.outcome} onChange={(e) => setDraft((d) => ({ ...d, outcome: e.target.value }))} size="small" fullWidth>
-        <MenuItem value="paid">Paid</MenuItem>
-        <MenuItem value="failed">Failed</MenuItem>
-      </TextField>
-      {draft.outcome === 'paid'
-        ? <TextField label="Bank reference" value={draft.reference} onChange={(e) => setDraft((d) => ({ ...d, reference: e.target.value }))} error={Boolean(errors.reference)} helperText={errors.reference} size="small" fullWidth />
-        : <TextField label="What went wrong" value={draft.note} onChange={(e) => setDraft((d) => ({ ...d, note: e.target.value }))} multiline minRows={2} size="small" fullWidth />}
-    </FormDialog>
+    />
   );
 }

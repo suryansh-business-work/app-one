@@ -10,7 +10,7 @@ use crate::http::{Ctx, json_or_error, truncate};
 use crate::messaging::exotel_host;
 use crate::oauth::value_str;
 use crate::receipts::{self, Report};
-use crate::routes::{Ext, find, manager};
+use crate::routes::{Ext, manager, opened};
 use crate::store::{self, Conn};
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
@@ -278,8 +278,7 @@ pub async fn by_hand(
     org: &str,
     id: &str,
 ) -> ApiResult<Value> {
-    let d = find(state, org, id).await?;
-    let conn = store::open(&ext.vault, &d).map_err(ApiError::bad_request)?;
+    let (_, conn) = opened(ext, state, org, id).await?;
     if !supported(&conn.provider.id) {
         return Err(ApiError::bad_request(format!(
             "{} cannot be asked: it only reports by itself.",

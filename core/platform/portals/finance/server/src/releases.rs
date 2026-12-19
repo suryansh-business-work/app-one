@@ -199,7 +199,7 @@ pub async fn page(records: &Records, org: &str, id: &str) -> ApiResult<Value> {
         "totals": {
             "asked": asked, "approved": total(&approved),
             "paid": total(&|r| if is(r, "paid") { approved(r) } else { 0 }),
-            "toPay": total(&|r| if is(r, "approved") || is(r, "failed") { approved(r) } else { 0 }),
+            "toPay": total(&|r| if ["approved", "processing", "failed"].iter().any(|s| is(r, s)) { approved(r) } else { 0 }),
         },
         "rows": rows.iter().map(|r| json!({
             "record": view(r),

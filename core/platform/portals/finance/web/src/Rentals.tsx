@@ -3,15 +3,13 @@
  * the deposit) or never went out (released). Closing works out the refund, the owner's share and the commission
  * with the rental settings below.
  */
-import { formatDate, formatMoney, FormDialog, SectionHeader, usePortal, moneyLabel, type PortalRecord } from '@dashapp/platform-ui';
+import { formatDate, formatMoney, FormDialog, FormMoney, FormSelect, FormText, SectionHeader, usePortal, useSchemaForm, type PortalRecord } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
-import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import { useState } from 'react';
 import { closeRental, num, str } from './api.ts';
 import { Log, Queue, ReadOnlyNote, useManager, type Column } from './common.tsx';
-import { rentalSettingsSchema } from './schemas.ts';
+import { rentalCloseSchema, rentalSettingsSchema } from './schemas.ts';
 import { SettingsForm, type SettingField } from './SettingsForm.tsx';
 
 const SETTINGS: SettingField[] = [
@@ -50,36 +48,23 @@ export function Rentals({ title }: Readonly<{ title: string }>) {
   );
 }
 
+const OUTCOMES = [{ value: 'returned', label: 'Returned in good shape' }, { value: 'damaged', label: 'Returned damaged' }, { value: 'released', label: 'Never went out (cancelled)' }];
+
 export function CloseDialog({ rental, onClose, onDone }: Readonly<{ rental: PortalRecord; onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
   const deposit = num(rental.values.depositAmount) ?? 0;
-  const [draft, setDraft] = useState({ outcome: 'returned', damageClaim: '', notes: '' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(rentalCloseSchema, {
+    defaultValues: { outcome: 'returned', damageClaim: '', notes: '' },
+    onSubmit: async (values) => {
+      await closeRental(org.slug, rental.id, { ...values, damageClaim: values.damageClaim ?? 0 });
+      onDone();
+    },
+  });
   return (
-    <FormDialog
-      title={`Close the rental of ${str(rental.values.item)}`}
-      description={`Rent ${formatMoney(num(rental.values.rentAmount))}, deposit ${formatMoney(deposit)}.`}
-      submitLabel="Close rental"
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const claim = Number(draft.damageClaim);
-        if (draft.outcome === 'damaged' && !(claim > 0)) return { fields: { damageClaim: 'Enter what the damage costs.' } };
-        setErrors({});
-        await closeRental(org.slug, rental.id, { outcome: draft.outcome, damageClaim: draft.outcome === 'damaged' ? claim : 0, notes: draft.notes.trim() });
-        onDone();
-      }}
-    >
-      <TextField select label="What happened" value={draft.outcome} onChange={(e) => setDraft((d) => ({ ...d, outcome: e.target.value }))} size="small" fullWidth>
-        <MenuItem value="returned">Returned in good shape</MenuItem>
-        <MenuItem value="damaged">Returned damaged</MenuItem>
-        <MenuItem value="released">Never went out (cancelled)</MenuItem>
-      </TextField>
-      {draft.outcome === 'damaged' && (
-        <TextField label={moneyLabel('Damage claim ({currency})')} type="number" value={draft.damageClaim} onChange={(e) => setDraft((d) => ({ ...d, damageClaim: e.target.value }))} error={Boolean(errors.damageClaim)}
-          helperText={errors.damageClaim ?? `Comes out of the deposit (at most ${formatMoney(deposit)}).`} size="small" fullWidth />
-      )}
-      <TextField label="Notes" value={draft.notes} onChange={(e) => setDraft((d) => ({ ...d, notes: e.target.value }))} multiline minRows={2} size="small" fullWidth />
+    <FormDialog form={form} title={`Close the rental of ${str(rental.values.item)}`} description={`Rent ${formatMoney(num(rental.values.rentAmount))}, deposit ${formatMoney(deposit)}.`} submitLabel="Close rental" onClose={onClose}>
+      <FormSelect name="outcome" label="What happened" options={OUTCOMES} />
+      {form.watch('outcome') === 'damaged' && <FormMoney name="damageClaim" label="Damage claim" hint={`Comes out of the deposit (at most ${formatMoney(deposit)}).`} />}
+      <FormText name="notes" label="Notes" multiline minRows={2} />
     </FormDialog>
   );
 }

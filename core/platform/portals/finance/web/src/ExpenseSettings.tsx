@@ -3,18 +3,15 @@
  * spend relates to). Built-in options can be renamed or switched off; new ones can be added. Keys are stored as
  * FOOD_AND_BEVERAGE whatever is typed. An added option no expense uses can be deleted.
  */
-import { Card, check, errorMessage, FormDialog, notifyError, recordApi, request, ScrollBox, SectionHeader, StatusChip, useApi, useConfirm, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import { Card, errorMessage, FormDialog, FormNumber, FormSwitch, FormText, notifyError, recordApi, request, ScrollBox, SectionHeader, StatusChip, useApi, useConfirm, usePortal, useSchemaForm, type PortalRecord } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
 import { useState } from 'react';
 import { createRecord, deleteRecord, optionsPath, updateRecord, type Option, type Options } from './api.ts';
 import { Loading, Problem, ReadOnlyNote, useManager } from './common.tsx';
@@ -89,32 +86,25 @@ export function ExpenseSettings({ title }: Readonly<{ title: string }>) {
 
 export function OptionDialog({ kind, option, onClose, onDone }: Readonly<{ kind: string; option: Option | null; onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
-  const [draft, setDraft] = useState({ key: option?.key ?? '', label: option?.label ?? '', sortOrder: String(option?.sortOrder ?? 100), active: option?.active ?? true });
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(optionSchema, {
+    defaultValues: { key: option?.key ?? '', label: option?.label ?? '', sortOrder: String(option?.sortOrder ?? 100), active: option?.active ?? true },
+    onSubmit: async (typed) => {
+      const values = { kind, ...typed };
+      if (option?.id) {
+        const current = await request<PortalRecord>(recordApi(org.slug, 'expense-options', option.id));
+        await updateRecord(org.slug, 'expense-options', current, values);
+      } else {
+        await createRecord(org.slug, 'expense-options', values);
+      }
+      onDone();
+    },
+  });
   return (
-    <FormDialog
-      title={option ? `Edit ${option.label}` : 'New option'}
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(optionSchema, draft);
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        const values = { kind, key: checked.value.key, label: checked.value.label, sortOrder: checked.value.sortOrder, active: draft.active };
-        if (option?.id) {
-          const current = await request<PortalRecord>(recordApi(org.slug, 'expense-options', option.id));
-          await updateRecord(org.slug, 'expense-options', current, values);
-        } else {
-          await createRecord(org.slug, 'expense-options', values);
-        }
-        onDone();
-      }}
-    >
-      <TextField label="Label" value={draft.label} onChange={(e) => setDraft((d) => ({ ...d, label: e.target.value }))} error={Boolean(errors.label)} helperText={errors.label} size="small" fullWidth />
-      <TextField label="Key" value={draft.key} disabled={Boolean(option)} onChange={(e) => setDraft((d) => ({ ...d, key: e.target.value }))} error={Boolean(errors.key)}
-        helperText={errors.key ?? 'Stored in capitals with underscores.'} size="small" fullWidth />
-      <TextField label="Order" type="number" value={draft.sortOrder} onChange={(e) => setDraft((d) => ({ ...d, sortOrder: e.target.value }))} error={Boolean(errors.sortOrder)} helperText={errors.sortOrder} size="small" fullWidth />
-      <FormControlLabel control={<Switch checked={draft.active} onChange={(e) => setDraft((d) => ({ ...d, active: e.target.checked }))} />} label="Offered in the ledger" />
+    <FormDialog form={form} title={option ? `Edit ${option.label}` : 'New option'} onClose={onClose}>
+      <FormText name="label" label="Label" />
+      <FormText name="key" label="Key" disabled={Boolean(option)} hint="Stored in capitals with underscores." />
+      <FormNumber name="sortOrder" label="Order" />
+      <FormSwitch name="active" label="Offered in the ledger" />
     </FormDialog>
   );
 }

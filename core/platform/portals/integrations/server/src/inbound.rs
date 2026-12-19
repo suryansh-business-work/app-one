@@ -6,9 +6,9 @@
 
 use crate::oauth::value_str;
 use crate::providers::{self, Category};
-use crate::routes::{Ext, find, manager};
+use crate::routes::{Ext, manager, opened};
 use crate::store::{self, Conn, Status};
-use crate::{Integrations, receipts, signatures, vault};
+use crate::{Integrations, gateway, receipts, signatures, vault};
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::routing::post;
@@ -92,11 +92,11 @@ async fn address(
     Json(body): Json<AddressBody>,
 ) -> ApiResult<Json<Value>> {
     manager(&state, &headers, &org).await?;
-    let d = find(&state, &org, &id).await?;
-    let conn = store::open(&ext.vault, &d).map_err(ApiError::bad_request)?;
+    let (d, conn) = opened(&ext, &state, &org, &id).await?;
     let messages = conn.provider.category == Category::Whatsapp;
     let reports = receipts::supported(&conn.provider.id);
-    if !messages && !reports {
+    let payments = gateway::of(&conn.provider.id).is_some();
+    if !messages && !reports && !payments {
         return Err(ApiError::bad_request(
             "This provider posts neither messages nor delivery reports.",
         ));
@@ -112,6 +112,7 @@ async fn address(
         "url": url(&state.cfg.public_origin, &id, &token),
         "messages": messages,
         "reports": reports,
+        "payments": payments,
         // Twilio and its like are told with each message where to report it.
         "automatic": receipts::told_per_message(&conn.provider.id),
         // Meta asks for a verify token of its own; it is the same secret.

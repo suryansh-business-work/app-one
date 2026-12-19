@@ -3,20 +3,18 @@
  * (a rejection, or a case with nothing to refund, needs a note the customer reads), then refunds the approved ones.
  * A case opens with the customer, the payment it is about, the proof the customer sent and what was decided.
  */
-import { check, DetailDrawer, formatDate, formatMoney, FormDialog, KeyValues, notifySuccess, PanelSection, SectionHeader, StatusChip, useApi, usePortal, type FileValue, type PortalRecord } from '@dashapp/platform-ui';
+import { DetailDrawer, formatDate, formatMoney, FormDialog, FormSelect, FormText, KeyValues, notifySuccess, PanelSection, SectionHeader, StatusChip, useApi, usePortal, useSchemaForm, y, type FileValue, type PortalRecord } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import { useState } from 'react';
 import { num, refundFailed, reviewFailed, str } from './api.ts';
 import type { Step } from './billing.ts';
-import { Empty, FileLinks, Loaded, Log, Queue, ReadOnlyNote, Rows, Status, useManager, type Column } from './common.tsx';
-import { evidencePath, verifyFailed, type Evidence } from './desk.ts';
-import { Field } from './Field.tsx';
+import { attempt, Empty, FileLinks, Loaded, Log, Queue, ReadOnlyNote, Rows, Status, useManager, type Column } from './common.tsx';
+import { askGateway, evidencePath, verifyFailed, type Evidence } from './desk.ts';
+import { DECISIONS } from './Dialogs.tsx';
 import { PaymentDrawer } from './PaymentDetail.tsx';
-import { failedReviewSchema, refundNoteSchema } from './schemas.ts';
+import { failedRefundSchema, failedReviewSchema, words } from './schemas.ts';
 import { Trail } from './Trail.tsx';
 
 const COLUMNS: Column[] = [
@@ -94,6 +92,7 @@ function CaseDrawer({ record: r, manager, onClose, onAct, onChange, onVerified }
         <Stack direction="row" useFlexGap spacing={1} sx={{ flexWrap: 'wrap' }}>
           {manager && <Button size="small" variant="contained" color="inherit" onClick={() => onAct(next)}>{next === 'review' ? 'Review' : 'Refund'}</Button>}
           {manager && open && <Button size="small" color="inherit" onClick={() => setVerifying(true)}>Record what the bank says</Button>}
+          {manager && open && str(v.payment) && <Button size="small" color="inherit" onClick={() => void attempt(() => askGateway(org.slug, 'failed-payments', r.id), 'The gateway is asked. Its answer shows here by itself.', onChange)}>Ask the gateway</Button>}
           {str(v.payment) && <Button size="small" color="inherit" onClick={() => setPayment(true)}>Open the payment</Button>}
         </Stack>
       )}
@@ -130,58 +129,63 @@ function Books({ evidence: e }: Readonly<{ evidence: Evidence }>) {
 }
 
 const FOUND = ['captured', 'not-captured', 'reversed-by-bank'].map((value) => ({ value, label: CHECKS[value]! }));
+const VERIFY = y.object({ verification: y.string().required(), note: words('Say where you looked.') });
 
 function VerifyDialog({ record, suggested, onClose, onDone }: Readonly<{ record: PortalRecord; suggested: string; onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
-  const [draft, setDraft] = useState({ verification: suggested, note: '' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(VERIFY, {
+    defaultValues: { verification: suggested, note: '' },
+    onSubmit: async (values) => {
+      await verifyFailed(org.slug, record.id, values);
+      onDone();
+    },
+  });
   return (
-    <FormDialog
-      title={`What the bank says about ${str(record.values.customer)}`} description="Look the payment up at your bank or gateway, then write down what you found." submitLabel="Record" onClose={onClose} onFieldErrors={setErrors}
-      onSubmit={async () => {
-        if (!draft.note.trim()) return { fields: { note: 'Say where you looked.' } };
-        await verifyFailed(org.slug, record.id, { verification: draft.verification, note: draft.note.trim() });
-        onDone();
-      }}
-    >
-      <Field label="Found" value={draft.verification} options={FOUND} onChange={(verification) => setDraft((d) => ({ ...d, verification }))} error={errors.verification} />
-      <Field label="Where you looked" rows={2} value={draft.note} onChange={(note) => setDraft((d) => ({ ...d, note }))} error={errors.note} />
+    <FormDialog form={form} title={`What the bank says about ${str(record.values.customer)}`} description="Look the payment up at your bank or gateway, then write down what you found." submitLabel="Record" onClose={onClose}>
+      <FormSelect name="verification" label="Found" options={FOUND} />
+      <FormText name="note" label="Where you looked" multiline minRows={2} />
     </FormDialog>
   );
 }
 
-export function FailedDialog({ record, kind, onClose, onDone }: Readonly<{ record: PortalRecord; kind: 'review' | 'refund'; onClose: () => void; onDone: () => void }>) {
+export function FailedDialog({ kind, ...props }: StepProps & Readonly<{ kind: 'review' | 'refund' }>) {
+  return kind === 'review' ? <ReviewDialog {...props} /> : <RefundDialog {...props} />;
+}
+
+type StepProps = Readonly<{ record: PortalRecord; onClose: () => void; onDone: () => void }>;
+
+function ReviewDialog({ record, onClose, onDone }: StepProps) {
   const { org } = usePortal();
   const refundable = str(record.values.mode) !== 'not-refundable';
-  const [draft, setDraft] = useState({ decision: 'approved' as 'approved' | 'rejected', note: '', reference: '' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const review = kind === 'review';
+  const form = useSchemaForm(failedReviewSchema(refundable), {
+    defaultValues: { decision: 'approved', note: '' },
+    onSubmit: async (values) => {
+      await reviewFailed(org.slug, record.id, values);
+      onDone();
+    },
+  });
+  const approve = form.watch('decision') === 'approved';
   return (
-    <FormDialog
-      title={review ? `Review the claim of ${str(record.values.customer)}` : `Refund ${str(record.values.customer)}`}
-      description={formatMoney(num(record.values.amount))}
-      submitLabel={review ? (draft.decision === 'approved' ? 'Approve' : 'Reject') : 'Mark refunded'}
-      danger={review && draft.decision === 'rejected'}
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = review ? check(failedReviewSchema(refundable), draft) : check(refundNoteSchema, draft);
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        if (review) await reviewFailed(org.slug, record.id, { decision: draft.decision, note: draft.note.trim() });
-        else await refundFailed(org.slug, record.id, { reference: draft.reference.trim(), note: draft.note.trim() });
-        onDone();
-      }}
-    >
-      {review && (
-        <TextField select label="Decision" value={draft.decision} onChange={(e) => setDraft((d) => ({ ...d, decision: e.target.value as 'approved' | 'rejected' }))} size="small" fullWidth
-          helperText={refundable ? undefined : 'Not refundable: approving closes the case.'}>
-          <MenuItem value="approved">Approve</MenuItem>
-          <MenuItem value="rejected">Reject</MenuItem>
-        </TextField>
-      )}
-      {!review && <TextField label="Refund reference" value={draft.reference} onChange={(e) => setDraft((d) => ({ ...d, reference: e.target.value }))} size="small" fullWidth />}
-      <TextField label={review ? 'Note to the customer' : 'Reason'} value={draft.note} onChange={(e) => setDraft((d) => ({ ...d, note: e.target.value }))} error={Boolean(errors.note)} helperText={errors.note} multiline minRows={2} size="small" fullWidth />
+    <FormDialog form={form} title={`Review the claim of ${str(record.values.customer)}`} description={formatMoney(num(record.values.amount))} submitLabel={approve ? 'Approve' : 'Reject'} danger={!approve} onClose={onClose}>
+      <FormSelect name="decision" label="Decision" options={DECISIONS} hint={refundable ? undefined : 'Not refundable: approving closes the case.'} />
+      <FormText name="note" label="Note to the customer" multiline minRows={2} />
+    </FormDialog>
+  );
+}
+
+function RefundDialog({ record, onClose, onDone }: StepProps) {
+  const { org } = usePortal();
+  const form = useSchemaForm(failedRefundSchema, {
+    defaultValues: { reference: '', note: '' },
+    onSubmit: async (values) => {
+      await refundFailed(org.slug, record.id, values);
+      onDone();
+    },
+  });
+  return (
+    <FormDialog form={form} title={`Refund ${str(record.values.customer)}`} description={formatMoney(num(record.values.amount))} submitLabel="Mark refunded" onClose={onClose}>
+      <FormText name="reference" label="Refund reference" />
+      <FormText name="note" label="Reason" multiline minRows={2} />
     </FormDialog>
   );
 }

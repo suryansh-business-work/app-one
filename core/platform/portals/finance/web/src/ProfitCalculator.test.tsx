@@ -60,7 +60,7 @@ describe('ProfitCalculator', () => {
   });
 
   it('opens a saved scenario, saves over it and saves it as a new one', async () => {
-    const kept = record({ name: 'Expo', businessNet: 500, notes: 'For the fair', entries: JSON.stringify([{ label: 'Stall', unitPrice: 250 }, {}]) }, { id: 's7', version: 5 });
+    const kept = record({ name: 'Expo', businessNet: 500, notes: 'For the fair', entries: JSON.stringify([{ label: 'Stall', unitPrice: 250, expenses: [{ key: 'Tent', label: 'Tent', amount: 90, borneBy: 'business' }] }, {}]) }, { id: 's7', version: 5 });
     const newer = { ...kept, version: 6 };
     const api = mockApi(routes({
       [`GET ${M('profit-scenarios')}`]: { items: [kept], total: 1, page: 1, pageSize: 100 },
@@ -72,7 +72,7 @@ describe('ProfitCalculator', () => {
     expect(screen.getByLabelText('Scenario name')).toHaveValue('Expo');
     await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     expect(await screen.findByText('Scenario saved.')).toBeInTheDocument();
-    expect(api.to(`PUT ${FIN}/profit-scenarios/s7`)[0]?.body).toMatchObject({ name: 'Expo', notes: 'For the fair', version: 5, entries: [{ label: 'Stall', unitPrice: 250, units: 30 }, { label: 'Offering 2' }] });
+    expect(api.to(`PUT ${FIN}/profit-scenarios/s7`)[0]?.body).toMatchObject({ name: 'Expo', notes: 'For the fair', version: 5, entries: [{ label: 'Stall', unitPrice: 250, units: 30, expenses: [{ key: 'Tent', label: 'Tent', amount: 90, borneBy: 'business' }] }, { label: 'Offering 2' }] });
     await userEvent.click(screen.getByRole('button', { name: 'Save as new' }));
     await waitFor(() => expect(api.to(`POST ${FIN}/profit-scenarios`)).toHaveLength(1));
   }, 20_000);
@@ -169,23 +169,26 @@ describe('ProfitCalculator', () => {
     await userEvent.click(within(first).getByRole('button', { name: 'Add expense' }));
     await userEvent.click(within(first).getByRole('button', { name: 'Add expense' }));
     await userEvent.type(within(first).getAllByLabelText('What')[0]!, 'Clay');
-    await userEvent.type(within(first).getAllByLabelText('Amount (₹)')[1]!, '250');
-    await userEvent.type(within(first).getAllByLabelText('Amount (₹)')[0]!, '5');
-    await userEvent.clear(within(first).getAllByLabelText('Amount (₹)')[0]!);
+    await userEvent.type(within(first).getAllByLabelText('Amount')[1]!, '250');
+    await userEvent.type(within(first).getAllByLabelText('Amount')[0]!, '5');
+    await userEvent.clear(within(first).getAllByLabelText('Amount')[0]!);
     await userEvent.click(within(first).getAllByLabelText('Paid by')[1]!);
     await userEvent.click(await screen.findByRole('option', { name: 'The partner' }));
-    await userEvent.click(within(first).getAllByRole('button', { name: 'Remove' })[1]!);
+    await userEvent.click(within(first).getByRole('button', { name: 'Remove Clay' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Calculate' }));
+    expect(await screen.findByText('Name the expense.')).toBeInTheDocument();
+    await userEvent.type(within(first).getByLabelText('What'), 'Snacks');
     await userEvent.click(screen.getByRole('button', { name: 'Calculate' }));
     expect(await screen.findByText(/^All offerings, 2 batches: collected /)).toBeInTheDocument();
     const body = api.to(`POST ${FIN}/profit/calculate`)[0]?.body as { entries: Array<Record<string, unknown>> };
     expect(body.entries).toHaveLength(2);
-    expect(body.entries[0]).toMatchObject({ label: 'Pottery', expenses: [{ key: '', label: '', amount: 250, borneBy: 'partner' }] });
+    expect(body.entries[0]).toMatchObject({ label: 'Pottery', expenses: [{ key: 'Snacks', label: 'Snacks', amount: 250, borneBy: 'partner' }] });
     expect(body.entries[1]).toMatchObject({ label: 'Offering 2', expenses: [] });
 
     const second = screen.getByText('Offering 2', { selector: '.MuiTypography-root' }).closest('.MuiPaper-root') as HTMLElement;
-    await userEvent.click(within(second).getByRole('button', { name: 'Remove' }));
+    await userEvent.click(within(second).getByRole('button', { name: 'Remove Offering 2' }));
     expect(screen.getAllByLabelText('Name')).toHaveLength(1);
     expect(screen.queryByRole('table', { name: 'Results' })).not.toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: 'Remove' })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: /^Remove/ })).toHaveLength(1);
   }, 30_000);
 });

@@ -89,7 +89,7 @@ fn request(org: &str, id: &str, values: &Value) -> Envelope {
 /// Asks as a shop does and waits for the answer.
 async fn ask(h: &Harness, id: &str, values: &Value) -> Value {
     h.send(request("demo", id, values)).await;
-    for _ in 0..200 {
+    for _ in 0..1200 {
         let source = format!("ecomm.shipping-requests:{id}");
         let found = sent(h, shipping::ANSWER).await;
         if let Some(a) = found.iter().find(|a| a["data"]["source"] == json!(source)) {

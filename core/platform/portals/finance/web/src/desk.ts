@@ -1,4 +1,4 @@
-/** The money desk's API: refunds owed on orders, cancellations, reconciling, release requests, payees, account checks, figures and who may only read. */
+/** The money desk's API: refunds owed on orders, cancellations, reconciling, the payment gateway, release requests, payees, account checks, figures and who may only read. */
 import { dates, request, withQuery, type FileValue, type PortalRecord } from '@dashapp/platform-ui';
 import { financeApi, type Point, type ProfitEntry } from './api.ts';
 
@@ -48,13 +48,40 @@ export const settlePayment = (org: string, id: string, body: { outcome: string; 
 // ---- Reconciling ----
 
 export type Difference = {
-  key: string; kind: 'payment' | 'refund' | 'waiting' | 'twice'; from: 'shop' | 'client' | 'finance'; number: string; reported: number | null; recorded: number;
+  key: string; kind: 'payment' | 'refund' | 'waiting' | 'twice' | 'currency' | 'unsettled' | 'settlement'; from: 'shop' | 'client' | 'finance' | 'gateway'; number: string; reported: number | null; recorded: number;
   difference: number | null; payment: string | null; since: string; note: { text: string; by: string; at: string } | null;
 };
 export type Explained = Difference & { note: NonNullable<Difference['note']> };
 export type Reconciled = { open: Difference[]; explained: Explained[]; gap: number; checked: number };
-export const reconcilePath = (org: string) => to(org, 'reconcile');
+/** The last 12 months, unless `days` says which ones. */
+export const reconcilePath = (org: string, days: { from: string; to: string } | null) => withQuery(to(org, 'reconcile'), days ? `from=${days.from}&to=${days.to}` : '');
 export const explainDifference = (org: string, key: string, note: string) => post<Reconciled>(to(org, 'reconcile', 'explain'), { key, note });
+
+// ---- The payment gateway ----
+
+export type Sending = 'off' | 'ask' | 'auto';
+export type GatewayRules = { refunds: Sending; payouts: Sending; payoutLimit: number; dayLimit: number; bookFees: boolean };
+export type Sent = {
+  id: string; kind: 'refund' | 'payout' | 'account-check'; module: string; record: string; who: string; amount: number; at: string; by: string; status: string; error: string | null; reference: string | null;
+};
+/** `keyed`: bank accounts can travel sealed. `heard`: the gateway told of a payment before. `today` is empty for who may not see money. */
+export type GatewayPage = {
+  settings: GatewayRules; keyed: boolean; heard: boolean; problem: string | null; problemAt: string | null; today: { count: number; total: number } | null; recent: Sent[];
+};
+export const gatewayPath = (org: string) => to(org, 'gateway');
+export const saveGateway = (org: string, body: Partial<GatewayRules>) => put<GatewayPage>(gatewayPath(org), body);
+
+/** Approved money that could go out now; `why` says what keeps it. */
+export type ReadyRow = { module: string; id: string; who: string | null; amount: number | null; status: string; dueOn: string | null; why: string | null };
+export const readyPath = (org: string) => to(org, 'gateway', 'ready');
+export const sendToGateway = (org: string, module: string, ids: string[]) => post<{ sent: number; skipped: Array<{ id: string; why: string }> }>(to(org, 'gateway', 'send'), { module, ids });
+export const askGateway = (org: string, module: 'payments' | 'failed-payments', id: string) => post<{ asked: boolean }>(to(org, 'gateway', 'ask'), { module, id });
+export const askBank = (org: string, withdrawal: string) => post<{ asked: boolean }>(to(org, 'withdrawals', withdrawal, 'check-with-bank'));
+
+export type Settlement = {
+  id: string; provider: string; at: string; currency: string; bankReference: string | null; payments: number; paid: number; fee: number; tax: number; refunds: number; total: number;
+};
+export const settlementsPath = (org: string) => to(org, 'settlements');
 
 // ---- Failed payments ----
 
@@ -97,7 +124,8 @@ export type BankCheck = {
   match: number; reference: string | null; note: string | null; by: string; at: string;
 };
 export type WaitingAccount = PayeeAccount & { payee: string; amount: number; day: string };
-export type BankChecks = { waiting: WaitingAccount[]; checks: BankCheck[] };
+/** `byBank`: payouts go through the gateway here, so it can also ask the bank whose account it is. */
+export type BankChecks = { waiting: WaitingAccount[]; checks: BankCheck[]; byBank: boolean };
 export const bankChecksPath = (org: string) => to(org, 'bank-checks');
 export const checkAccount = (org: string, withdrawal: string, body: { outcome: string; registeredName: string; reference: string; note: string }) =>
   post<Saved & { match: number }>(to(org, 'withdrawals', withdrawal, 'check'), body);

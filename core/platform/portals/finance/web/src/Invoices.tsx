@@ -3,14 +3,12 @@
  * its links. Anyone prepares drafts; owners and admins issue, send, remind, take payments and cancel.
  */
 import {
-  DetailDrawer, errorMessage, formatDateTime, formatMoney, FormDialog, ModuleDataTable, moneyLabel, notifyError, notifySuccess, PanelSection, recordApi, request,
-  SectionHeader, useApi, useConfirm, usePortal, withQuery, dates, type PortalRecord,
+  DetailDrawer, errorMessage, formatDateTime, FormDate, formatMoney, FormDialog, FormMoney, FormSelect, FormSwitch, FormText, ModuleDataTable, notifyError, notifySuccess, PanelSection, recordApi, request,
+  SectionHeader, useApi, useConfirm, usePortal, useSchemaForm, withQuery, dates, type PortalRecord,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
 import Typography from '@mui/material/Typography';
 import { useRef, useState, type ReactNode } from 'react';
 import { num, str } from './api.ts';
@@ -18,10 +16,11 @@ import {
   cancelInvoice, closeLink, copyInvoice, downloadPdf, invoicePath, issueInvoice, linkInvoice, matchPayment, newRequestId, remindInvoice, sendInvoice, takePayment, unmatchPayment,
   type DocSettingsAnswer, type InvoiceDetail, type OpenPayment,
 } from './billing.ts';
-import { Empty, Loading, Problem, Status, useManager } from './common.tsx';
-import { Field } from './Field.tsx';
+import { Empty, Loaded, Loading, Problem, Status, useManager } from './common.tsx';
+import { NoteDialog } from './Dialogs.tsx';
 import { InvoiceEditor, useDocSettings } from './InvoiceEditor.tsx';
 import { PaperView } from './Paper.tsx';
+import { issueSchema, matchSchema, sendInvoiceSchema, takePaymentSchema } from './schemas.ts';
 
 type Dialog = 'edit' | 'issue' | 'send' | 'pay' | 'match' | 'cancel' | null;
 
@@ -168,25 +167,36 @@ type DialogProps = Readonly<{ record: PortalRecord; onClose: () => void; onDone:
 function IssueDialog({ record, onClose, onDone }: DialogProps) {
   const { org } = usePortal();
   const email = str(record.values.customerEmail);
-  const [draft, setDraft] = useState({ issueDate: str(record.values.issueDate) || dates.todayKey(), send: email !== '', message: '' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(issueSchema, {
+    defaultValues: { issueDate: str(record.values.issueDate) || dates.todayKey(), send: email !== '', message: '' },
+    onSubmit: async (values) => {
+      await issueInvoice(org.slug, record.id, values);
+      onDone();
+    },
+  });
   return (
-    <FormDialog title="Issue this invoice" description="It gets the next number and is not changed after this." submitLabel="Issue" onClose={onClose} onFieldErrors={setErrors} onSubmit={async () => { await issueInvoice(org.slug, record.id, draft); onDone(); }}>
-      <Field label="Invoice date" type="date" value={draft.issueDate} onChange={(issueDate) => setDraft((d) => ({ ...d, issueDate }))} error={errors.issueDate ?? errors.dueDate} />
-      <FormControlLabel control={<Switch checked={draft.send} disabled={!email} onChange={(e) => setDraft((d) => ({ ...d, send: e.target.checked }))} />} label={email ? `Email it to ${email}` : 'Add a customer email to send it'} />
-      {draft.send && <Field label="Message" rows={3} value={draft.message} onChange={(message) => setDraft((d) => ({ ...d, message }))} error={errors.message} help="Empty: the note from the invoice settings." />}
+    <FormDialog form={form} title="Issue this invoice" description="It gets the next number and is not changed after this." submitLabel="Issue" onClose={onClose}>
+      <FormDate name="issueDate" label="Invoice date" />
+      <FormSwitch name="send" disabled={!email} label={email ? `Email it to ${email}` : 'Add a customer email to send it'} />
+      {form.watch('send') && <FormText name="message" label="Message" hint="Empty: the note from the invoice settings." multiline minRows={3} />}
     </FormDialog>
   );
 }
 
 function SendDialog({ record, onClose, onDone }: DialogProps) {
   const { org } = usePortal();
-  const [draft, setDraft] = useState({ to: str(record.values.customerEmail), message: '' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(sendInvoiceSchema, {
+    defaultValues: { to: str(record.values.customerEmail), message: '' },
+    onSubmit: async (values) => {
+      await sendInvoice(org.slug, record.id, values);
+      notifySuccess('The invoice is on its way.');
+      onDone();
+    },
+  });
   return (
-    <FormDialog title="Send this invoice" submitLabel="Send" onClose={onClose} onFieldErrors={setErrors} onSubmit={async () => { await sendInvoice(org.slug, record.id, draft); notifySuccess('The invoice is on its way.'); onDone(); }}>
-      <Field label="To" type="email" value={draft.to} onChange={(to) => setDraft((d) => ({ ...d, to }))} error={errors.to} />
-      <Field label="Message" rows={3} value={draft.message} onChange={(message) => setDraft((d) => ({ ...d, message }))} error={errors.message} help="Empty: the note from the invoice settings." />
+    <FormDialog form={form} title="Send this invoice" submitLabel="Send" onClose={onClose}>
+      <FormText name="to" label="To" type="email" />
+      <FormText name="message" label="Message" hint="Empty: the note from the invoice settings." multiline minRows={3} />
     </FormDialog>
   );
 }
@@ -198,16 +208,20 @@ function PayDialog({ record, onClose, onDone }: DialogProps) {
   const due = num(record.values.balanceDue) ?? 0;
   const email = str(record.values.customerEmail);
   const [requestId] = useState(newRequestId);
-  const [draft, setDraft] = useState({ amount: String(due), method: 'bank-transfer', paidOn: dates.todayKey(), reference: '', receipt: email !== '' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const set = (key: 'amount' | 'method' | 'paidOn' | 'reference') => (value: string) => setDraft((d) => ({ ...d, [key]: value }));
+  const form = useSchemaForm(takePaymentSchema, {
+    defaultValues: { amount: String(due), method: 'bank-transfer', paidOn: dates.todayKey(), reference: '', receipt: email !== '' },
+    onSubmit: async (values) => {
+      await takePayment(org.slug, record.id, { ...values, requestId });
+      onDone();
+    },
+  });
   return (
-    <FormDialog title="Record a payment" description={`${formatMoney(due)} is still due.`} submitLabel="Record payment" onClose={onClose} onFieldErrors={setErrors} onSubmit={async () => { await takePayment(org.slug, record.id, { ...draft, amount: Number(draft.amount), requestId }); onDone(); }}>
-      <Field label={moneyLabel('Amount ({currency})')} type="number" value={draft.amount} onChange={set('amount')} error={errors.amount} />
-      <Field label="Method" value={draft.method} onChange={set('method')} error={errors.method} options={METHODS} />
-      <Field label="Paid on" type="date" value={draft.paidOn} onChange={set('paidOn')} error={errors.paidOn} />
-      <Field label="Bank reference" value={draft.reference} onChange={set('reference')} error={errors.reference} help="The transfer, cheque or receipt number." />
-      <FormControlLabel control={<Switch checked={draft.receipt} disabled={!email} onChange={(e) => setDraft((d) => ({ ...d, receipt: e.target.checked }))} />} label="Email a receipt to the customer" />
+    <FormDialog form={form} title="Record a payment" description={`${formatMoney(due)} is still due.`} submitLabel="Record payment" onClose={onClose}>
+      <FormMoney name="amount" label="Amount" />
+      <FormSelect name="method" label="Method" options={METHODS} />
+      <FormDate name="paidOn" label="Paid on" />
+      <FormText name="reference" label="Bank reference" hint="The transfer, cheque or receipt number." />
+      <FormSwitch name="receipt" label="Email a receipt to the customer" disabled={!email} />
     </FormDialog>
   );
 }
@@ -216,29 +230,38 @@ function MatchDialog({ record, onClose, onDone }: DialogProps) {
   const { org } = usePortal();
   const due = num(record.values.balanceDue) ?? 0;
   const list = useApi<{ payments: OpenPayment[] }>(invoicePath(org.slug, record.id, '/payments'));
-  const [draft, setDraft] = useState({ payment: '', amount: '' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
   const payments = list.data?.payments ?? [];
-  const pick = (id: string) => setDraft({ payment: id, amount: String(Math.min(due, payments.find((p) => p.id === id)!.free)) });
+  const form = useSchemaForm(matchSchema, {
+    defaultValues: { payment: '', amount: '' },
+    onSubmit: async (values) => {
+      await matchPayment(org.slug, record.id, values.payment, values.amount);
+      onDone();
+    },
+  });
+  const pick = (id: string) => form.setValue('amount', String(Math.min(due, payments.find((p) => p.id === id)!.free)));
   return (
-    <FormDialog title="Match a payment" description={`Money already received, put against this invoice. ${formatMoney(due)} is still due.`} submitLabel="Match" disabled={!draft.payment} onClose={onClose} onFieldErrors={setErrors} onSubmit={async () => { await matchPayment(org.slug, record.id, draft.payment, Number(draft.amount)); onDone(); }}>
-      {list.error ? <Problem error={list.error} retry={list.reload} /> : !list.data ? <Loading /> : payments.length === 0 ? <Empty>No received payment has money left to match.</Empty> : (
-        <>
-          <Field label="Payment" value={draft.payment} onChange={pick} error={errors.payment} options={payments.map((p) => ({ value: p.id, label: `${p.reference} · ${p.customer ?? 'no name'} · ${formatMoney(p.free)} free${p.sameCustomer ? ' · same customer' : ''}` }))} />
-          <Field label={moneyLabel('Amount ({currency})')} type="number" value={draft.amount} onChange={(amount) => setDraft((d) => ({ ...d, amount }))} error={errors.amount} />
-        </>
-      )}
+    <FormDialog form={form} title="Match a payment" description={`Money already received, put against this invoice. ${formatMoney(due)} is still due.`} submitLabel="Match" disabled={!form.watch('payment')} onClose={onClose}>
+      <Loaded from={list}>
+        {() => (payments.length === 0 ? <Empty>No received payment has money left to match.</Empty> : (
+          <>
+            <FormSelect name="payment" label="Payment" onChange={pick} options={payments.map((p) => ({ value: p.id, label: `${p.reference} · ${p.customer ?? 'no name'} · ${formatMoney(p.free)} free${p.sameCustomer ? ' · same customer' : ''}` }))} />
+            <FormMoney name="amount" label="Amount" />
+          </>
+        ))}
+      </Loaded>
     </FormDialog>
   );
 }
 
 function CancelDialog({ record, onClose, onDone }: DialogProps) {
   const { org } = usePortal();
-  const [reason, setReason] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
   return (
-    <FormDialog title="Cancel this invoice" description="It keeps its number and stays in the list as cancelled." submitLabel="Cancel invoice" danger onClose={onClose} onFieldErrors={setErrors} onSubmit={async () => { await cancelInvoice(org.slug, record.id, reason); onDone(); }}>
-      <Field label="Reason" rows={2} value={reason} onChange={setReason} error={errors.note} />
-    </FormDialog>
+    <NoteDialog
+      title="Cancel this invoice" description="It keeps its number and stays in the list as cancelled." submitLabel="Cancel invoice" danger onClose={onClose} label="Reason" missing="Say why the invoice is cancelled." rows={2}
+      save={async (reason) => {
+        await cancelInvoice(org.slug, record.id, reason);
+        onDone();
+      }}
+    />
   );
 }
