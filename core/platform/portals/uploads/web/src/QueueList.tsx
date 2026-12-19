@@ -55,7 +55,7 @@ export function QueueList<T>({ items, onRetry, onRemove, done }: ListProps<T>) {
             {i.status !== 'done' && <Button size="small" color="inherit" onClick={() => onRemove(i.key)}>{i.status === 'sending' ? 'Stop' : 'Remove'}</Button>}
           </Stack>
           {i.status === 'sending' && <LinearProgress variant="determinate" value={i.progress * 100} aria-label={`Sending ${i.file.name}`} sx={{ mt: 1 }} />}
-          {i.status === 'failed' && <Typography variant="body2" color="error" role="alert">{i.problem}</Typography>}
+          {i.status === 'failed' && <Typography variant="body2" color="error" role="alert">{i.problem}{i.kept.started && ' “Try again” goes on where it stopped.'}</Typography>}
           {i.status === 'done' && done(i.result!)}
         </Box>
       ))}

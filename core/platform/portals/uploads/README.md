@@ -15,14 +15,20 @@ Two kinds of files are listed together:
 
 | Page | What it does |
 | --- | --- |
-| Storage | Files and space per portal, type and person, growth, largest files, the space limit, and "Sync files" (asks the portals for their files again). |
-| Files | Folders, a table and a picture view, search and filters (type, portal, size, who can see it, person, dates), bulk move, share and delete. A file opens with its preview, where it is used, copies, older versions and history; it can be renamed, moved, shared, replaced, edited or deleted. |
-| Upload | Many files at once with progress, retry, folder and visibility; pictures are made smaller first as the rules say. Import from a public https link. |
-| Upload links | Links for people outside: what may be sent, how many files, how large, how long. The link is shown once. |
+| Storage | Files and space per portal, type, person and how they came, growth, largest files, the space limit, and "Sync files" (asks the portals for their files again). |
+| Files | Folders, the other portals with their lists ("CRM / Sales orders"), a table and a picture view, search and filters (type, portal, size, who can see it, how it came, person, dates), bulk move, share and delete. A file opens with its preview, where it is used, copies, older versions and history; it can be renamed, moved, shared, replaced, edited or deleted. |
+| Upload | Many files at once with progress, folder and visibility; one that failed goes on from where it stopped. Pictures are made smaller first as the rules say, and can be cropped right after. Import from a public https link. |
+| Upload links | Links for people outside: what may be sent, how many files, how large, how long, when the last file came and which files they are. The link is shown once. |
 | Trash | Restore, or (admins) delete for good. |
 | Upload rules, Crop presets | Settings (admins change them, everyone reads them). |
 
 The picture tools (turn, crop, resize, convert, compress) run in the browser and save a new version or a copy.
+
+## Public files
+
+A public file has an unguessable address (`/api/f/<key>`) that ends: after 30 days, or 1 to 365 as asked (`publicDays`, again at any time to renew it). When it ends the file goes back to the team. `newAddress` replaces the address and the old one stops at once, as it does when the file is no longer public. The file says how often the address was opened. Files that were public before addresses ended got 365 days.
+
+Whatever people upload is never run: every answer with a file's bytes has its own strict content policy (sandboxed, except a PDF, which browsers only show outside a sandbox) and `nosniff`.
 
 ## Who sees what
 
@@ -30,7 +36,7 @@ Owners and admins see everything. A member sees the library's team and public fi
 
 ## How files are stored
 
-The bytes are in this portal's own collection (`file_chunks`, parts of 240 KB), not in the engine's file store. That store gives any member any file by its id, removes files no record holds, keeps at most 25 MB a file and cannot count downloads or keep versions. The most an organization may allow is 50 MB for a picture or document, 100 MB for audio and 200 MB for a video or archive. An upload nobody finishes is forgotten after a day.
+The bytes are in this portal's own collection (`file_chunks`, parts of 240 KB), not in the engine's file store. That store gives any member any file by its id, removes files no record holds, keeps at most 25 MB a file and cannot count downloads or keep versions. The most an organization may allow is 50 MB for a picture or document, 100 MB for audio and 200 MB for a video or archive. An upload nobody finishes is forgotten after a day; until then it counts against the space limit, so many uploads at once cannot go past it.
 
 The type of a file is read from its bytes, not from its name. The rules of `portals` hold for signed-in uploads and imports, those of `website` for upload links.
 
@@ -38,14 +44,14 @@ The type of a file is read from its bytes, not from its name. The rules of `port
 
 | Route | What it does |
 | --- | --- |
-| `GET files` | One page: `view` (live, trash), `q`, `folder` (id or `top`), `kind`, `portal`, `person`, `visibility`, `minSize`, `maxSize`, `from`, `to`, `sort`, `dir`, `page`, `pageSize`. |
-| `GET`, `PUT files/:id` | A file with its versions, copies and history; change its name, folder, visibility or note. |
-| `GET files/:id/content?v=&download=1` | Its bytes (ranges work). A download is counted and kept in the history. |
+| `GET files` | One page: `view` (live, trash), `q`, `folder` (id or `top`), `kind`, `portal`, `module` (a list of another portal, or `none`), `source` (`upload`, `import`, `link`, `edit`, `portal`), `link` (an upload link's id), `person`, `visibility`, `minSize`, `maxSize`, `from`, `to`, `sort`, `dir`, `page`, `pageSize`. |
+| `GET`, `PUT files/:id` | A file with its versions, copies and history; change its name, folder, visibility, note, or public address (`publicDays`, `newAddress`). |
+| `GET files/:id/content?v=&download=1&open=1` | Its bytes (ranges work). A download is counted and kept in the history; `open=1` notes there who looked, once a day. |
 | `POST files/:id/delete`, `restore`, `purge`, `versions/:n/restore` | The trash and older versions. `delete` and `purge` need a `reason`; `purge` is for admins. |
-| `POST bulk` | `move`, `share`, `delete`, `restore` or `purge` for up to 200 files. |
-| `GET`, `POST folders`, `PUT`, `DELETE folders/:id` | Folders. Deleting one moves what is in it one level up. |
-| `POST uploads`, `PUT uploads/:id/parts/:n`, `POST uploads/:id/finish`, `DELETE uploads/:id` | An upload in parts; a part may be sent again. `replace` gives a file new bytes. |
-| `POST import` | Fetches a public https link. Private addresses are refused, also after a redirect. |
+| `POST bulk` | `move`, `share`, `delete`, `restore` or `purge` for up to 200 files (`share` takes `days` for a public address). |
+| `GET`, `POST folders`, `PUT`, `DELETE folders/:id` | Folders, and the other portals with their lists (`portals`). Deleting a folder moves what is in it one level up. |
+| `POST uploads`, `GET uploads/:id`, `PUT uploads/:id/parts/:n`, `POST uploads/:id/finish`, `DELETE uploads/:id` | An upload in parts; a part may be sent again, and `GET` says which are `missing`. `replace` gives a file new bytes. |
+| `POST import` | Fetches a public https link. Only public addresses, no redirects. |
 | `GET`, `POST links`, `POST links/:id/revoke` | Upload links. |
 | `GET storage?days=` | The storage figures (7, 30, 90 or 365 days). |
 | `GET rules`, `PUT rules/:surface`, `POST presets`, `PUT`, `DELETE presets/:id` | Rules and crop presets (changes: admins). |
@@ -74,5 +80,5 @@ In:
 
 ## Tests
 
-- Rust (`server/src/tests.rs` and beside the code): uploads in parts, the rules, versions, trash, folders, access, links, the import guard, the list from events, figures and tools.
-- Web (`web/src/*.test.tsx`): every page and state, sending in parts with retries, and the picture tools' geometry.
+- Rust (`server/src/tests.rs` and beside the code): uploads in parts, the rules, versions, trash, folders, access, links, the import guard, public addresses that end, the space limit, the list from events, figures and tools.
+- Web (`web/src/*.test.tsx`): every page and state, sending in parts with retries and going on after a failure, and the picture tools' geometry.

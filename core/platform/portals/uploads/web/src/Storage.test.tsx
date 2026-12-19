@@ -23,6 +23,8 @@ test('counts files per portal and person, and opens the largest', async () => {
   expect(await screen.findByText(/12 files counted\. Files in fields a portal keeps private/)).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'CRM' })).toHaveAttribute('href', '/o/acme/files?portal=crm');
   expect(screen.getByRole('link', { name: 'Asha Rao' })).toHaveAttribute('href', '/o/acme/files?person=asha%40acme.com');
+  expect(screen.getByRole('link', { name: 'Through an upload link' })).toHaveAttribute('href', '/o/acme/files?source=link');
+  expect(screen.getByRole('link', { name: 'fax' })).toBeInTheDocument();
   expect(screen.queryByText('Space for the library')).toBeNull();
   expect(screen.queryByText(/Admins see all/)).toBeNull();
   await pick('Growth over', 'Last year');

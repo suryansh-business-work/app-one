@@ -136,6 +136,8 @@ async fn apply(
         folder: None,
         visibility: "team".into(),
         public_key: None,
+        public_until: None,
+        public_opens: 0,
         note: None,
         owner,
         sender: None,

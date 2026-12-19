@@ -74,7 +74,10 @@ pub async fn ensure_indexes(db: &Database) -> Result<(), mongodb::error::Error> 
         )
         .await?;
     coll(db, crate::upload::SESSIONS)
-        .create_index(index(doc! { "createdAt": 1 }))
+        .create_indexes([
+            index(doc! { "createdAt": 1 }),
+            index(doc! { "org": 1, "status": 1 }),
+        ])
         .await?;
     coll(db, crate::share::LINKS)
         .create_index(index(doc! { "org": 1, "createdAt": -1 }))
@@ -107,6 +110,17 @@ pub async fn parts_stored(db: &Database, blob: &str) -> ApiResult<u64> {
     Ok(coll(db, CHUNKS)
         .count_documents(doc! { "blob": blob })
         .await?)
+}
+
+/// Which parts of a blob are here.
+pub async fn part_numbers(db: &Database, blob: &str) -> ApiResult<Vec<i64>> {
+    let rows: Vec<Document> = coll(db, CHUNKS)
+        .find(doc! { "blob": blob })
+        .projection(doc! { "n": 1 })
+        .await?
+        .try_collect()
+        .await?;
+    Ok(rows.iter().filter_map(|d| d.get_i64("n").ok()).collect())
 }
 
 pub async fn drop_blobs(db: &Database, blobs: &[String]) -> ApiResult<()> {
@@ -213,6 +227,16 @@ pub async fn note(db: &Database, org: &str, file: &str, e: Entry<'_>) -> ApiResu
             "at": e.at.unwrap_or_else(DateTime::now), "detail": e.detail, "reason": e.reason,
         })
         .await?;
+    Ok(())
+}
+
+/// [`note`], unless the same person did the same to this file in the last day.
+pub async fn note_daily(db: &Database, org: &str, file: &str, e: Entry<'_>) -> ApiResult<()> {
+    let day_ago = DateTime::from_millis(DateTime::now().timestamp_millis() - 86_400_000);
+    let same = doc! { "org": org, "file": file, "action": e.action, "by": e.by, "at": { "$gte": day_ago } };
+    if coll(db, HISTORY).find_one(same).await?.is_none() {
+        note(db, org, file, e).await?;
+    }
     Ok(())
 }
 

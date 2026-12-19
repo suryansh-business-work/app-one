@@ -1,12 +1,14 @@
-/** Small parts the pages share: choosing a folder or who sees a file, why something is deleted, and file pictures. */
-import { FormDialog } from '@dashapp/platform-ui';
+/** Small parts the pages share: choosing a folder or who sees a file, an address to copy, why something is deleted, and file pictures. */
+import { check, FormDialog, notifyError, notifySuccess, z } from '@dashapp/platform-ui';
 import AudioFile from '@mui/icons-material/AudioFile';
 import FolderZip from '@mui/icons-material/FolderZip';
 import ImageIcon from '@mui/icons-material/Image';
 import InsertDriveFile from '@mui/icons-material/InsertDriveFile';
 import Movie from '@mui/icons-material/Movie';
 import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
+import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import { useState } from 'react';
 import { contentUrl, useLibrary, VISIBILITIES, type FileRow, type Folder, type Kind, type Visibility } from './api.ts';
@@ -49,6 +51,38 @@ export function VisibilitySelect({ value, onChange, without }: Readonly<{ value:
       choices={VISIBILITIES.filter((v) => v.value !== without)}
       helperText={VISIBILITIES.find((v) => v.value === value)!.hint}
     />
+  );
+}
+
+export const whole = (low: number, high: number) => {
+  const say = `Enter a whole number from ${low} to ${high}.`;
+  return z.coerce.number().int(say).min(low, say).max(high, say);
+};
+const DAYS = z.object({ days: whole(1, 365) });
+/** The days a public link works as a person typed them: the number, or what is wrong with it. */
+export const readDays = (days: string): { days: number; problem: string } => {
+  const checked = check(DAYS, { days });
+  return checked.ok ? { days: checked.value.days, problem: '' } : { days: 0, problem: checked.errors.days! };
+};
+export function DaysField({ value, onChange, problem, hint }: Readonly<{ value: string; onChange: (v: string) => void; problem: string; hint: string }>) {
+  return <TextField type="number" label="Days the public link works" value={value} onChange={(e) => onChange(e.target.value)} error={Boolean(problem)} helperText={problem || hint} />;
+}
+
+/** An address to copy: by its button, or by hand (a click selects all of it). */
+export function CopyLine({ label, value, helperText }: Readonly<{ label: string; value: string; helperText?: string }>) {
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      notifySuccess('Link copied.');
+    } catch {
+      notifyError('The link could not be copied. Select it and copy it yourself.');
+    }
+  };
+  return (
+    <Stack direction="row" spacing={1} sx={{ mt: 1, alignItems: 'flex-start' }}>
+      <TextField size="small" label={label} value={value} helperText={helperText} fullWidth slotProps={{ input: { readOnly: true }, htmlInput: { onFocus: (e: { target: HTMLInputElement }) => e.target.select() } }} />
+      <Button variant="outlined" color="inherit" onClick={() => void copy()}>Copy</Button>
+    </Stack>
   );
 }
 

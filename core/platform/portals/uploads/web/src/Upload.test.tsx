@@ -1,6 +1,6 @@
 import { mockApi } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { click, detail, drawing, file, folders, LIB, photo, pick, rules, saved, show, type, upload } from './test/fixtures.ts';
+import { click, closed, detail, drawing, file, folders, LIB, photo, pick, rules, saved, show, type, upload } from './test/fixtures.ts';
 import { rulesText, Upload } from './Upload.tsx';
 
 const UP = `${LIB}/uploads`;
@@ -74,6 +74,38 @@ test('a refused file says why, can be tried again or removed', async () => {
   fireEvent.click(within(await entry('a.pdf')).getByRole('button', { name: 'Try again' }));
   expect(await screen.findByText('1 of 1 sent')).toBeInTheDocument();
 });
+
+test('a picture can be cropped as soon as it is here', async () => {
+  drawing();
+  const api = setup({ [`POST ${UP}/u1/finish`]: saved(photo()), [`GET ${LIB}/files/p1/content`]: () => new Response(new Blob(['x'])) });
+  await ready();
+  const png = () => new File(['x'], 'shop.png', { type: 'image/png' });
+  upload('Files', [png()]);
+  fireEvent.click(await screen.findByRole('button', { name: 'Crop shop.png' }));
+  // The tools take the place of "Opening the picture…" once it is read.
+  await screen.findByRole('button', { name: 'Save new version' });
+  click('Cancel');
+  await closed();
+  click('Crop shop.png');
+  const save = await screen.findByRole('button', { name: 'Save new version' });
+  await waitFor(() => expect(save).toBeEnabled());
+  fireEvent.click(save);
+  await closed();
+  expect(api.to(`POST ${UP}`)[1]!.body).toMatchObject({ replace: 'p1', edit: true });
+});
+
+test('what a failed file left on the server goes when it is removed', async () => {
+  const api = setup({ [`POST ${UP}/u1/finish`]: { status: 502, body: { error: 'Away.' } }, [`DELETE ${UP}/u1`]: { status: 204 } });
+  await ready();
+  vi.useFakeTimers({ shouldAdvanceTime: true, advanceTimeDelta: 500 });
+  upload('Files', [pdf('a.pdf')]);
+  expect(await screen.findByText(/^Away\. “Try again” goes on/, {}, { timeout: 10_000 })).toBeInTheDocument();
+  vi.useRealTimers();
+  expect(api.to(`DELETE ${UP}/u1`)).toHaveLength(0);
+  click('Remove');
+  expect(api.to(`DELETE ${UP}/u1`)).toHaveLength(1);
+  expect(screen.queryByRole('listitem', { name: 'a.pdf' })).toBeNull();
+}, 30_000);
 
 test('a file on its way can be stopped, and the next one goes on', async () => {
   const real = setup();

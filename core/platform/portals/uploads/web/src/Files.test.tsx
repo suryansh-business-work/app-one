@@ -26,15 +26,56 @@ test('lists files and narrows them by filters and folder', async () => {
   expect(asked(api)).toEqual({ sort: 'createdAt', dir: 'desc', page: '1', pageSize: '25' });
   expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull();
   await pick('Type', 'Image');
+  await pick('How it came', 'Through an upload link');
   await pick('Portal', 'CRM');
   await pick('Size', 'Over 50 MB');
   await pick('Who can see it', 'Only me');
   type('From', '2026-12-01');
   type('To', '2026-12-31');
-  fireEvent.click(screen.getByRole('button', { name: 'Marketing (2)' }));
-  await waitFor(() => expect(asked(api)).toMatchObject({ kind: 'image', portal: 'crm', minSize: '52428800', visibility: 'private', from: '2026-12-01', to: '2026-12-31', folder: 'd1' }));
+  await waitFor(() => expect(asked(api)).toMatchObject({ kind: 'image', portal: 'crm', source: 'link', minSize: '52428800', visibility: 'private', from: '2026-12-01', to: '2026-12-31' }));
+  click('Marketing (2)');
+  await waitFor(() => expect(asked(api)).toMatchObject({ kind: 'image', folder: 'd1' }));
+  expect(asked(api).portal).toBeUndefined();
   click('Clear filters');
   await waitFor(() => expect(asked(api)).toEqual({ folder: 'd1', sort: 'createdAt', dir: 'desc', page: '1', pageSize: '25' }));
+});
+
+test('the other portals open like folders, and the library’s own are left', async () => {
+  const api = setup({}, '/o/acme/files?folder=d1');
+  await waitFor(() => expect(asked(api).folder).toBe('d1'));
+  fireEvent.click(await screen.findByRole('button', { name: 'Sales orders (4)' }));
+  await waitFor(() => expect(asked(api)).toMatchObject({ portal: 'crm', module: 'sales-orders' }));
+  expect(asked(api).folder).toBeUndefined();
+  await pick('Portal', 'Library');
+  await waitFor(() => expect(asked(api).portal).toBe('uploads'));
+  expect(asked(api).module).toBeUndefined();
+  click('All files');
+  await waitFor(() => expect(asked(api)).toEqual({ sort: 'createdAt', dir: 'desc', page: '1', pageSize: '25' }));
+});
+
+test('shows what came through one upload link, until that is taken off', async () => {
+  const api = setup({}, '/o/acme/files?link=l1');
+  await waitFor(() => expect(asked(api).link).toBe('l1'));
+  const chip = screen.getByText('Sent through one upload link').closest('.MuiChip-root')!;
+  fireEvent.click(chip.querySelector('.MuiChip-deleteIcon')!);
+  await waitFor(() => expect(asked(api).link).toBeUndefined());
+});
+
+test('many files become public for as many days as asked', async () => {
+  const BULK = `POST ${LIB}/bulk`;
+  const api = setup({ [BULK]: { done: 1, failed: [] } });
+  await screen.findByText('shop.png');
+  tick('shop.png');
+  click('Who can see');
+  const share = await screen.findByRole('dialog', { name: 'Who can see 1 file' });
+  await pick('Who can see it', 'Public link', share);
+  type('Days the public link works', '400');
+  fireEvent.click(within(share).getByRole('button', { name: 'Save' }));
+  expect(await within(share).findByText('Enter a whole number from 1 to 365.')).toBeInTheDocument();
+  expect(api.to(BULK)).toHaveLength(0);
+  type('Days the public link works', '14');
+  fireEvent.click(within(share).getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(api.to(BULK)[0]!.body).toEqual({ ids: ['p1'], action: 'share', visibility: 'public', days: 14 }));
 });
 
 test('narrows by the person who uploaded', async () => {
@@ -76,9 +117,10 @@ test('more columns on demand', async () => {
   setup();
   await screen.findByText('shop.png');
   click('Columns');
-  for (const name of ['Width and height', 'Who can see it']) fireEvent.click(await screen.findByRole('menuitemcheckbox', { name }));
+  for (const name of ['Width and height', 'How it came', 'Who can see it']) fireEvent.click(await screen.findByRole('menuitemcheckbox', { name }));
   expect(screen.getByText('400 × 200')).toBeInTheDocument();
   expect(screen.getAllByText('Team')).toHaveLength(3);
+  expect(screen.getAllByText('Uploaded here')).toHaveLength(3);
   localStorage.clear();
 });
 

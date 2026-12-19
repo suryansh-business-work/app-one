@@ -7,7 +7,7 @@ use crate::store::{self, Entry};
 use axum::body::Body;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use mongodb::bson::{Bson, doc};
+use mongodb::bson::{Bson, DateTime, doc};
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::files::content_disposition;
 use portal_engine::records::Records;
@@ -32,6 +32,15 @@ fn range(header: Option<&str>, size: i64) -> Result<Option<(i64, i64)>, ()> {
         return Err(());
     }
     Ok(Some((from, to)))
+}
+
+/// A file somebody uploaded never runs anything here. Browsers show a PDF only outside a sandbox.
+fn csp(mime: &str) -> &'static str {
+    if mime == "application/pdf" {
+        "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; object-src 'self'"
+    } else {
+        "default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; sandbox"
+    }
 }
 
 struct Content<'a> {
@@ -81,6 +90,7 @@ async fn send(
     put(header::ACCEPT_RANGES, "bytes");
     put(header::CACHE_CONTROL, cache);
     put(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+    put(header::CONTENT_SECURITY_POLICY, csp(c.mime));
     if part.is_some() {
         put(
             header::CONTENT_RANGE,
@@ -105,6 +115,8 @@ pub struct Open<'a> {
     pub version: Option<i64>,
     pub range: Option<&'a str>,
     pub save: bool,
+    /// A person asked to see it (not a small picture in a list): its history says so, once a day.
+    pub look: bool,
 }
 
 /// The bytes of a file of the library, for someone who may see it.
@@ -150,6 +162,8 @@ pub async fn open(
             e = e.detail(format!("Version {n}"));
         }
         store::note(&records.db, org, id, e).await?;
+    } else if how.look && f.owner != who.email {
+        store::note_daily(&records.db, org, id, Entry::new("opened", &who.email)).await?;
     }
     Ok(res)
 }
@@ -175,15 +189,30 @@ pub async fn whole(
     Ok((f, bytes))
 }
 
-/// A public file, by the key in its address.
+/// A public file, by the key in its address, until the day that address ends.
 pub async fn public(records: &Records, key: &str, asked: Option<&str>) -> ApiResult<Response> {
     let f = store::files(&records.db)
-        .find_one(doc! { "publicKey": key, "visibility": "public", "deletedAt": Bson::Null })
+        .find_one(doc! {
+            "publicKey": key, "visibility": "public", "publicUntil": { "$gt": DateTime::now() }, "deletedAt": Bson::Null,
+        })
         .await?
         .ok_or_else(missing)?;
     let blob = f.blob.as_deref().ok_or_else(missing)?;
     let c = latest(&f, blob);
-    send(records, &c, asked, false, "public, max-age=300").await
+    // Kept in no cache: an address somebody took back is gone at once.
+    let mut res = send(records, &c, asked, false, "no-store").await?;
+    res.headers_mut()
+        .insert("x-robots-tag", HeaderValue::from_static("noindex"));
+    // A player asks for one part after another: only the first counts.
+    if asked.is_none_or(|r| r.starts_with("bytes=0-")) {
+        store::files(&records.db)
+            .update_one(
+                doc! { "_id": &f.id },
+                doc! { "$inc": { "publicOpens": 1_i64 } },
+            )
+            .await?;
+    }
+    Ok(res)
 }
 
 #[cfg(test)]

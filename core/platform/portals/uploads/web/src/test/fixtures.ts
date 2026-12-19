@@ -12,19 +12,21 @@ export const definition = portal as PortalDefinition;
 
 export const file = (extra: Partial<FileRow> = {}): FileRow => ({
   id: 'f1', portal: 'uploads', name: 'plan.pdf', mime: 'application/pdf', kind: 'document', size: 2048, width: null, height: null, version: 1, folder: null, folderPath: null,
-  visibility: 'team', note: null, owner: 'asha@acme.com', sender: null, source: 'upload', module: null, field: null, record: null, url: null, previews: true,
+  visibility: 'team', publicUntil: null, note: null, owner: 'asha@acme.com', sender: null, source: 'upload', module: null, field: null, record: null, url: null, previews: true,
   createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:00:00Z', deletedAt: null, deletedBy: null, deleteReason: null, downloads: 3, canChange: true, ...extra,
 });
 export const photo = (extra: Partial<FileRow> = {}) => file({ id: 'p1', name: 'shop.png', mime: 'image/png', kind: 'image', size: 4 * 1024 * 1024, width: 400, height: 200, folder: 'd1', folderPath: 'Marketing', ...extra });
 export const crmFile = (extra: Partial<FileRow> = {}) => file({ id: 'c1', portal: 'crm', name: 'quote.pdf', url: 'https://crm.dashapp.cloud/api/o/acme/files/c1', module: 'deals', field: 'quote', record: 'r9', canChange: false, ...extra });
 export const people = { 'asha@acme.com': 'Asha Rao' };
 export const detail = (f: FileRow, extra: Partial<FileDetail> = {}): FileDetail => ({
-  ...f, publicUrl: null, versions: [], copies: [], people, history: [{ action: 'uploaded', by: 'asha@acme.com', detail: null, reason: null, at: '2026-12-01T10:00:00Z' }], ...extra,
+  ...f, publicUrl: null, publicOpens: 0, versions: [], copies: [], people, history: [{ action: 'uploaded', by: 'asha@acme.com', detail: null, reason: null, at: '2026-12-01T10:00:00Z' }], ...extra,
 });
 export const saved = (f: FileRow, sameAs: SavedFile['sameAs'] = null): SavedFile => ({ ...f, sameAs });
 
 const folder = (id: string, name: string, parent: string | null, files: number, canChange = true) => ({ id, name, parent, createdBy: 'asha@acme.com', createdAt: '2026-12-01T10:00:00Z', files, canChange });
-export const folders: Folders = { items: [folder('d2', 'Banners', 'd1', 1), folder('d1', 'Marketing', null, 2), folder('d3', 'Legal', null, 0, false)], top: 4 };
+export const folders: Folders = { items: [folder('d2', 'Banners', 'd1', 1), folder('d1', 'Marketing', null, 2), folder('d3', 'Legal', null, 0, false)], top: 4, portals: [
+  { portal: 'crm', files: 5, bytes: 9, modules: [{ module: null, files: 1, bytes: 1 }, { module: 'sales-orders', files: 4, bytes: 8 }] },
+] };
 
 const defaults = Object.fromEntries(definition.modules[0]!.fields.map((f) => [f.key, f.defaultValue]));
 export const rules = (): RulesView => ({
@@ -43,11 +45,11 @@ export const rules = (): RulesView => ({
 export const storage = (extra: Partial<Storage> = {}): Storage => ({
   days: 30, everyone: true, files: 12, bytes: 12 * 1024 * 1024, library: { files: 8, bytes: 8 * 1024 * 1024 }, trash: { files: 1, bytes: 1024 }, used: 9 * 1024 * 1024, limit: 0,
   portals: [{ key: 'uploads', files: 8, bytes: 8 * 1024 * 1024 }, { key: 'crm', files: 4, bytes: 4 * 1024 * 1024 }], kinds: [{ key: 'image', files: 12, bytes: 12 * 1024 * 1024 }],
-  people: [{ key: 'asha@acme.com', files: 1, bytes: 1024 }], names: people, growth: [{ day: '2026-12-01', files: 2, bytes: 1048576 }, { day: '2026-12-02', files: 0, bytes: 0 }], largest: [photo(), crmFile()], ...extra,
+  people: [{ key: 'asha@acme.com', files: 1, bytes: 1024 }], sources: [{ key: 'link', files: 2, bytes: 2048 }, { key: 'fax', files: 1, bytes: 1 }], names: people, growth: [{ day: '2026-12-01', files: 2, bytes: 1048576 }, { day: '2026-12-02', files: 0, bytes: 0 }], largest: [photo(), crmFile()], ...extra,
 });
 export const link = (extra: Partial<UploadLink> = {}): UploadLink => ({
   id: 'l1', title: 'Event photos', message: '', folder: 'd1', folderPath: 'Marketing', visibility: 'team', kinds: ['image', 'video'], maxFiles: 10, maxMb: 25, askName: true,
-  expiresAt: '2026-12-31T10:00:00Z', files: 2, bytes: 2048, createdBy: 'asha@acme.com', createdAt: '2026-12-01T10:00:00Z', status: 'active', ...extra,
+  expiresAt: '2026-12-31T10:00:00Z', files: 2, bytes: 2048, createdBy: 'asha@acme.com', createdAt: '2026-12-01T10:00:00Z', lastAt: '2026-12-02T10:00:00Z', status: 'active', ...extra,
 });
 
 export const as = (role: 'admin' | 'member'): Session => sessionAs('uploads', role);

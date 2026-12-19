@@ -45,6 +45,12 @@ struct ListArgs {
     kind: Option<String>,
     /// Portal ids separated by commas; `uploads` is the library itself.
     portal: Option<String>,
+    /// A list of another portal (list_folders), or `none` for its files no record holds.
+    module: Option<String>,
+    /// How it came: upload, import, link (an upload link), edit (a copy of the picture tools) or portal.
+    source: Option<String>,
+    /// An upload link's id: what came through it.
+    link: Option<String>,
     /// The uploader's email.
     person: Option<String>,
     /// private, team or public (library files).
@@ -109,7 +115,7 @@ struct ImportArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ChangeArgs {
     /// The file's id (list_files).
     id: String,
@@ -117,8 +123,12 @@ struct ChangeArgs {
     name: Option<String>,
     /// A folder's id, or `top` for no folder.
     folder: Option<String>,
-    /// private, team or public (public makes an address anyone can open).
+    /// private, team or public (public makes an address anyone can open until it ends).
     visibility: Option<String>,
+    /// How many days from now the public address works, 1 to 365 (30 when it becomes public).
+    public_days: Option<i64>,
+    /// true gives a public file a new address; the old one stops at once.
+    new_address: Option<bool>,
     /// A note on the file; an empty text removes it.
     note: Option<String>,
 }
@@ -241,6 +251,8 @@ async fn change_file(call: ToolCall, a: ChangeArgs) -> ApiResult<Value> {
         name: a.name,
         folder: a.folder.map(|f| place(Some(f))),
         visibility: a.visibility,
+        public_days: a.public_days,
+        new_address: a.new_address.unwrap_or(false),
         note: a.note.map(Some),
         reason: call.reason.clone(),
     };
@@ -266,6 +278,9 @@ fn reads() -> Vec<McpTool> {
                     folder: a.folder,
                     kind: a.kind,
                     portal: a.portal,
+                    module: a.module,
+                    source: a.source,
+                    link: a.link,
                     person: a.person,
                     visibility: a.visibility,
                     min_size: a.min_size,
@@ -301,19 +316,23 @@ fn reads() -> Vec<McpTool> {
         ),
         McpTool::read(
             "list_folders",
-            "The library's folders as a flat list; `parent` is the folder each sits in.",
+            "The library's folders as a flat list (`parent` is the folder each sits in), and the other portals with the lists their files hang on.",
             |call, _: None| async move {
-                let tree = Tree::load(&call.state.records, &call.org).await?;
-                Ok(json!({ "items": tree.all().iter().map(|f| {
+                let (r, who) = (&call.state.records, who(&call));
+                let tree = Tree::load(r, &call.org).await?;
+                let portals = library::places(r, &call.org, &who).await?;
+                Ok(
+                    json!({ "portals": portals, "items": tree.all().iter().map(|f| {
                     let mut v = f.view();
                     v["path"] = json!(tree.path_text(Some(&f.id)));
                     v
-                }).collect::<Vec<_>>() }))
+                }).collect::<Vec<_>>() }),
+                )
             },
         ),
         McpTool::read(
             "storage_report",
-            "How many files there are and the space they take: per portal, kind and person, growth per day, the largest files, the trash and the limit.",
+            "How many files there are and the space they take: per portal, kind, person and how they came, growth per day, the largest files, the trash and the limit.",
             |call, a: Days| async move {
                 let days = a.days.unwrap_or(30);
                 dashboard::summary(&call.state.records, &call.org, days, &who(&call)).await
@@ -359,7 +378,7 @@ fn file_writes(importer: Importer) -> Vec<McpTool> {
         ),
         McpTool::write(
             "change_file",
-            "Renames a file of the library, moves it to another folder, changes who sees it or its note.",
+            "Renames a file of the library, moves it to another folder, changes who sees it, how long its public address works (or gives it a new one) or its note.",
             change_file,
         ),
         McpTool::write(

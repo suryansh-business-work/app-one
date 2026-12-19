@@ -1,4 +1,4 @@
-//! The storage dashboard: how many files there are and how much space they take, per portal, kind and person, how that
+//! The storage dashboard: how many files there are and how much space they take, per portal, kind, person and how they came, how that
 //! grew, and the largest files. Admins see the organization; everyone else what they may see themselves.
 
 use crate::folders::Tree;
@@ -64,6 +64,7 @@ pub async fn summary(records: &Records, org: &str, days: i64, who: &Viewer) -> A
                 "portals": after(live.clone(), group_by("$portal", 100)),
                 "kinds": after(live.clone(), group_by("$kind", 10)),
                 "people": after(live.clone(), group_by("$owner", 10)),
+                "sources": after(live.clone(), group_by("$source", 10)),
                 "trash": after(gone, group_by(Bson::Null, 1)),
                 "days": after(recent, group_by(by_day, 400)),
             } },
@@ -127,6 +128,7 @@ pub async fn summary(records: &Records, org: &str, days: i64, who: &Viewer) -> A
         "trash": { "files": trash.0, "bytes": trash.1 },
         "used": rules::used(records, org).await?, "limit": limit,
         "portals": rows(&portals), "kinds": rows(&part("kinds")), "people": rows(&people), "names": names,
+        "sources": rows(&part("sources")),
         "growth": growth,
         "largest": largest.iter().map(|f| library::shown(f, &tree, who)).collect::<Vec<_>>(),
     }))

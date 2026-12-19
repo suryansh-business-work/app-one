@@ -1,5 +1,5 @@
 import { drawing } from './test/fixtures.ts';
-import { canEdit, cutOf, draw, nameFor, render, resultSize, shrink, turned, WHOLE, type Edit } from './images.ts';
+import { canEdit, cutOf, draw, nameFor, render, resultSize, shrink, shrinkOnce, turned, WHOLE, type Edit } from './images.ts';
 
 const edit = (change: Partial<Edit> = {}): Edit => ({ turns: 0, cut: WHOLE, width: 200, type: 'image/png', quality: 80, ...change });
 const png = (size = 100, type = 'image/png') => new File(['y'.repeat(size)], 'shop.front.png', { type });
@@ -46,6 +46,15 @@ test('pictures shrink as the rules say', async () => {
   expect(toBlob).toHaveBeenCalledWith(expect.any(Function), 'image/png', 0.7);
   expect(source.close).toHaveBeenCalled();
   expect((await shrink(png(), { ...rules, convertTo: 'webp' })).file.name).toBe('shop.front.webp');
+});
+
+test('the same picture and rules give the very same file', async () => {
+  const { toBlob } = drawing();
+  const picture = png();
+  const first = await shrinkOnce(picture, rules);
+  expect((await shrinkOnce(picture, rules)).file).toBe(first.file);
+  expect(toBlob).toHaveBeenCalledTimes(1);
+  expect((await shrinkOnce(picture, { ...rules, compressImages: false })).file).toBe(picture);
 });
 
 test('a file that would not get smaller, is no picture or cannot be read is sent as it is', async () => {

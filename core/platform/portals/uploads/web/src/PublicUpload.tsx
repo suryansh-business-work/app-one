@@ -14,11 +14,12 @@ import { useEffect, useState } from 'react';
 import { KINDS, type Kind, type UploadLink } from './api.ts';
 import { DropZone, QueueList } from './QueueList.tsx';
 import { useQueue } from './queue.ts';
+import { shrinkOnce, type ShrinkRules } from './images.ts';
 import { send, throughLink } from './sender.ts';
 
 type Page = {
   org: { name: string; logo: string | null };
-  page: { title: string; message: string | null; askName: boolean; status: UploadLink['status']; maxFiles: number; left: number; maxMb: number; kinds: Kind[]; formats: string[]; expiresAt: string };
+  page: { title: string; message: string | null; askName: boolean; status: UploadLink['status']; maxFiles: number; left: number; maxMb: number; kinds: Kind[]; formats: string[]; shrink: ShrinkRules; expiresAt: string };
 };
 
 /** The token of a `/s/<token>` path, or null. */
@@ -33,8 +34,12 @@ const CLOSED: Record<string, string> = {
 function Sender({ token, data }: Readonly<{ token: string; data: Page['page'] }>) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
-  const queue = useQueue((file, options) => send<{ name: string }>(file, throughLink({ token, name: file.name, size: file.size, senderName: name, senderEmail: email }), options));
-  const taken = queue.items.filter((i) => i.status !== 'failed').length;
+  const queue = useQueue(async (chosen, options) => {
+    const { file } = await shrinkOnce(chosen, data.shrink);
+    return send<{ name: string }>(file, throughLink({ token, name: file.name, size: file.size, senderName: name, senderEmail: email }), options);
+  });
+  // A file that can go on later keeps its place.
+  const taken = queue.items.filter((i) => i.status !== 'failed' || i.kept.started).length;
   const left = data.left - taken;
   const known = !data.askName || (name.trim().length > 1 && /^\S+@\S+\.\S+$/.test(email.trim()));
   const [tooMany, setTooMany] = useState(false);

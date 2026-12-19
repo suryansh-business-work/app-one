@@ -1,7 +1,8 @@
+import { formatDateTime } from '@dashapp/platform-ui';
 import { mockApi } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { FileDrawer } from './FileDrawer.tsx';
-import { click, closed, crmFile, detail, drawing, file, folders, LIB, photo, pick, rules, show, type, upload } from './test/fixtures.ts';
+import { click, closed, crmFile, detail, drawing, file, folders, LIB, photo, pick, rules, said, show, type, upload } from './test/fixtures.ts';
 import type { FileDetail } from './api.ts';
 
 const open = (f: FileDetail, routes = {}, role: 'admin' | 'member' = 'admin') => {
@@ -11,13 +12,15 @@ const open = (f: FileDetail, routes = {}, role: 'admin' | 'member' = 'admin') =>
   return { api, ...on };
 };
 const PDF = `${LIB}/files/f1`;
+const END = '2027-01-20T10:00:00Z';
 
 test('shows the facts, where it is kept and its history', async () => {
-  const { onOpen } = open(detail(file({ folder: 'd1', folderPath: 'Marketing', sender: 'Ben <ben@example.com>', note: 'Final' }), {
-    publicUrl: 'https://uploads.dashapp.cloud/api/f/k', copies: [crmFile()],
+  const { onOpen } = open(detail(file({ folder: 'd1', folderPath: 'Marketing', sender: 'Ben <ben@example.com>', note: 'Final', visibility: 'public', publicUntil: END }), {
+    publicUrl: 'https://uploads.dashapp.cloud/api/f/k', publicOpens: 1, copies: [crmFile()],
     history: [
       { action: 'renamed', by: 'asha@acme.com', detail: 'a.pdf → plan.pdf', reason: null, at: '2026-12-02T10:00:00Z' },
       { action: 'archived', by: 'old@acme.com', detail: null, reason: 'Not needed', at: '2026-12-01T10:00:00Z' },
+      { action: 'public-ended', by: 'system@uploads', detail: null, reason: null, at: '2026-11-01T10:00:00Z' },
     ],
   }));
   expect(await screen.findByText('Ben <ben@example.com>, through a link of Asha Rao')).toBeInTheDocument();
@@ -26,7 +29,9 @@ test('shows the facts, where it is kept and its history', async () => {
   expect(screen.getByText('Renamed: a.pdf → plan.pdf')).toBeInTheDocument();
   expect(screen.getByText('archived')).toBeInTheDocument();
   expect(screen.getByText(/old@acme.com.*Reason: Not needed/)).toBeInTheDocument();
-  expect(screen.getByRole('link', { name: 'Open' })).toHaveAttribute('href', `${PDF}/content`);
+  expect(screen.getByText(/^Uploads, by itself/)).toBeInTheDocument();
+  expect(screen.getByText(`Anyone with this link can open the file until ${formatDateTime(END)}. Opened 1 time.`)).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Open' })).toHaveAttribute('href', `${PDF}/content?open=1`);
   expect(screen.getByRole('link', { name: 'Download' })).toHaveAttribute('href', `${PDF}/content?download=1`);
   const address = screen.getByLabelText<HTMLInputElement>('Public link');
   fireEvent.focus(address);
@@ -37,7 +42,7 @@ test('shows the facts, where it is kept and its history', async () => {
 
 test('a file of another portal is read only and says where it is used', async () => {
   open(detail(crmFile({ kind: 'image', mime: 'image/png' })));
-  expect(await screen.findByText('deals')).toBeInTheDocument();
+  expect(await screen.findByText('Deals')).toBeInTheDocument();
   expect(screen.getByText('r9')).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Open CRM' })).toHaveAttribute('href', 'https://crm.dashapp.cloud');
   expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
@@ -78,7 +83,43 @@ test('rename, move, share and note', async () => {
   api.set(`PUT ${PDF}`, detail(file()));
   click('Save');
   await waitFor(() => expect(onChanged).toHaveBeenCalled());
-  expect(api.to(`PUT ${PDF}`).at(-1)!.body).toEqual({ name: 'offer.pdf', folder: 'd2', visibility: 'public', note: 'Signed' });
+  expect(api.to(`PUT ${PDF}`).at(-1)!.body).toEqual({ name: 'offer.pdf', folder: 'd2', visibility: 'public', note: 'Signed', publicDays: 30 });
+});
+
+test('a public link keeps its day, or works for other days from today', async () => {
+  const { api } = open(detail(file({ visibility: 'public', publicUntil: END })), { [`PUT ${PDF}`]: {} });
+  fireEvent.click(await screen.findByRole('button', { name: 'Rename, move, share' }));
+  expect(screen.getByText(`It works until ${formatDateTime(END)}. Enter days from today to change that.`)).toBeInTheDocument();
+  type('Days the public link works', '0');
+  click('Save');
+  expect(await screen.findByText('Enter a whole number from 1 to 365.')).toBeInTheDocument();
+  expect(api.to(`PUT ${PDF}`)).toHaveLength(0);
+  type('Days the public link works', '90');
+  click('Save');
+  await waitFor(() => expect(api.to(`PUT ${PDF}`)[0]!.body).toMatchObject({ visibility: 'public', publicDays: 90 }));
+  await closed();
+  fireEvent.click(await screen.findByRole('button', { name: 'Rename, move, share' }));
+  click('Save');
+  await waitFor(() => expect(api.to(`PUT ${PDF}`)).toHaveLength(2));
+  expect(api.to(`PUT ${PDF}`)[1]!.body).not.toHaveProperty('publicDays');
+});
+
+test('a public link gets a new address after a question', async () => {
+  const { api, onChanged } = open(detail(file({ visibility: 'public', publicUntil: END }), { publicUrl: 'https://uploads.dashapp.cloud/api/f/k', publicOpens: 4 }), { [`PUT ${PDF}`]: { status: 409, body: { error: 'Somebody changed it.' } } });
+  expect(await screen.findByText(/Opened 4 times\.$/)).toBeInTheDocument();
+  click('New address');
+  fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+  await closed();
+  click('New address');
+  fireEvent.click(within(await screen.findByRole('dialog', { name: 'Give the public link a new address?' })).getByRole('button', { name: 'New address' }));
+  await said('Somebody changed it.');
+  expect(onChanged).not.toHaveBeenCalled();
+  api.set(`PUT ${PDF}`, {});
+  await closed();
+  click('New address');
+  fireEvent.click(within(await screen.findByRole('dialog', { name: 'Give the public link a new address?' })).getByRole('button', { name: 'New address' }));
+  await waitFor(() => expect(onChanged).toHaveBeenCalled());
+  expect(api.to(`PUT ${PDF}`).at(-1)!.body).toEqual({ newAddress: true });
 });
 
 test('an empty note and folder are sent as none', async () => {
@@ -124,7 +165,7 @@ test('replace sends the new bytes; a refusal is told', async () => {
 
 test('older versions can be opened and brought back', async () => {
   const { api, onChanged } = open(detail(file(), { versions: [{ n: 1, mime: 'application/pdf', size: 1024, width: null, height: null, at: '2026-11-01T10:00:00Z', by: 'asha@acme.com' }] }), { [`POST ${PDF}/versions/1/restore`]: { status: 404, body: { error: 'This version is not kept any more.' } } });
-  expect(await screen.findByRole('link', { name: 'Open version 1' })).toHaveAttribute('href', `${PDF}/content?v=1`);
+  expect(await screen.findByRole('link', { name: 'Open version 1' })).toHaveAttribute('href', `${PDF}/content?v=1&open=1`);
   click('Bring back version 1');
   fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
   await closed();

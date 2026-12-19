@@ -9,9 +9,10 @@ use crate::model::{self, FileRow, LIBRARY, Viewer, kind_of};
 use crate::rules;
 use crate::share;
 use crate::store::{self, Entry, PART};
+use axum::http::StatusCode;
 use futures::TryStreamExt;
 use mongodb::Collection;
-use mongodb::bson::{Bson, DateTime, doc};
+use mongodb::bson::{Bson, DateTime, Document, doc};
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::files::{clean_name, dimensions};
 use portal_engine::records::Records;
@@ -110,7 +111,25 @@ pub fn sessions(records: &Records) -> Collection<Session> {
     records.db.collection(SESSIONS)
 }
 
-/// Saves a session that was checked by its maker.
+/// The bytes of every upload that is not finished yet.
+async fn on_the_way(records: &Records, org: &str) -> ApiResult<i64> {
+    let rows: Vec<Document> = sessions(records)
+        .aggregate([
+            doc! { "$match": { "org": org, "status": { "$ne": "done" } } },
+            doc! { "$group": { "_id": null, "bytes": { "$sum": "$size" } } },
+        ])
+        .with_type::<Document>()
+        .await?
+        .try_collect()
+        .await?;
+    Ok(rows
+        .first()
+        .and_then(|d| d.get_i64("bytes").ok())
+        .unwrap_or(0))
+}
+
+/// Saves a session that was checked by its maker. Everything on its way counts as if it had arrived, this one too, so
+/// many uploads at once cannot fill more than there is.
 pub async fn open(records: &Records, s: &Session) -> ApiResult<()> {
     let mine = doc! { "org": &s.org, "by": &s.by, "link": &s.link, "status": { "$ne": "done" } };
     if sessions(records).count_documents(mine).await? >= MAX_OPEN {
@@ -119,7 +138,11 @@ pub async fn open(records: &Records, s: &Session) -> ApiResult<()> {
         ));
     }
     sessions(records).insert_one(s).await?;
-    Ok(())
+    let room = rules::room(records, &s.org, on_the_way(records, &s.org).await?).await;
+    if room.is_err() {
+        sessions(records).delete_one(doc! { "_id": &s.id }).await?;
+    }
+    room
 }
 
 /// Starts an upload of a signed-in person.
@@ -144,7 +167,6 @@ pub async fn start(
         .await?
         .check_promise(&s.name, s.size)
         .map_err(ApiError::bad_request)?;
-    rules::room(records, org, s.size).await?;
     open(records, &s).await?;
     Ok(s)
 }
@@ -187,10 +209,28 @@ pub async fn part(records: &Records, s: &Session, n: i64, bytes: &[u8]) -> ApiRe
     store::put_part(&records.db, &s.id, n, bytes).await
 }
 
-/// Forgets an upload and its bytes; an upload link gets its place back.
+/// How far an upload is: the parts that are still missing. One that stopped halfway goes on from there.
+pub async fn progress(records: &Records, s: &Session) -> ApiResult<Value> {
+    let mut v = s.view();
+    let missing: Vec<i64> = if s.status == "open" {
+        let here = store::part_numbers(&records.db, &s.id).await?;
+        (0..s.parts()).filter(|n| !here.contains(n)).collect()
+    } else {
+        Vec::new()
+    };
+    v["missing"] = json!(missing);
+    Ok(v)
+}
+
+/// Stops an upload. One that is being finished right now is left to finish.
 pub async fn cancel(records: &Records, s: &Session) -> ApiResult<()> {
+    forget(records, s, doc! { "$in": ["open"] }).await
+}
+
+/// Forgets an upload in this state and its bytes; an upload link gets its place back.
+async fn forget(records: &Records, s: &Session, status: Document) -> ApiResult<()> {
     let res = sessions(records)
-        .delete_one(doc! { "_id": &s.id, "status": { "$ne": "done" } })
+        .delete_one(doc! { "_id": &s.id, "status": status })
         .await?;
     if res.deleted_count > 0 {
         store::drop_blobs(&records.db, std::slice::from_ref(&s.id)).await?;
@@ -309,6 +349,10 @@ fn row(s: &Session, b: Stored) -> FileRow {
         rev: 1,
         folder: s.folder.clone(),
         public_key: (s.visibility == "public").then(|| seal::token(24)),
+        public_until: (s.visibility == "public")
+            .then(|| library::public_until(None))
+            .and_then(Result::ok),
+        public_opens: 0,
         visibility: s.visibility.clone(),
         note: None,
         owner: s.by.clone(),
@@ -342,7 +386,8 @@ pub async fn finish(records: &Records, s: &Session, who: &Viewer) -> ApiResult<F
         let now = sessions(records).find_one(doc! { "_id": &s.id }).await?;
         return match now.and_then(|n| n.file) {
             Some(id) => library::find(records, &s.org, &id, who).await,
-            None => Err(ApiError::bad_request(
+            None => Err(ApiError::new(
+                StatusCode::CONFLICT,
                 "This upload is being finished. Wait a moment.",
             )),
         };
@@ -363,7 +408,7 @@ pub async fn finish(records: &Records, s: &Session, who: &Viewer) -> ApiResult<F
             if e.status.is_client_error()
                 && i64::try_from(arrived).is_ok_and(|n| n == s.parts()) =>
         {
-            cancel(records, s).await?;
+            forget(records, s, doc! { "$ne": "done" }).await?;
             Err(e)
         }
         // Parts are missing, or something failed here: it can be finished again.
@@ -421,7 +466,7 @@ pub async fn sweep(records: &Records) -> ApiResult<u64> {
             .await?
             .is_some();
         if s.status != "done" && !kept {
-            cancel(records, s).await?;
+            forget(records, s, doc! { "$ne": "done" }).await?;
         }
         sessions(records).delete_one(doc! { "_id": &s.id }).await?;
     }

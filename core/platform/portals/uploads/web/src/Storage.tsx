@@ -1,4 +1,4 @@
-/** How much is stored: per portal, type and person, how it grew, and the largest files. */
+/** How much is stored: per portal, type, person and how files came, how it grew, and the largest files. */
 import {
   Card, errorMessage, fileSize, KeyValues, Loading, notifyError, notifySuccess, PartsChart, Problem, request, ScrollBox, SectionHeader, sectionPath, Stat, TrendChart, useApi,
 } from '@dashapp/platform-ui';
@@ -16,7 +16,7 @@ import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
-import { kindLabel, libraryApi, nameOf, portalName, PRIVATE_FIELDS, useLibrary, type Part, type Storage as Figures } from './api.ts';
+import { kindLabel, libraryApi, nameOf, portalName, PRIVATE_FIELDS, sourceLabel, useLibrary, type Part, type Storage as Figures } from './api.ts';
 import { FileDrawer } from './FileDrawer.tsx';
 import { Select } from './FormBits.tsx';
 
@@ -24,7 +24,7 @@ const RANGES = [{ value: '7', label: 'Last 7 days' }, { value: '30', label: 'Las
 const MB = 1024 * 1024;
 const files = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'file' : 'files'}`;
 
-/** One row per portal or person; its name opens the files it counts. */
+/** One row per portal, person or way files came; its name opens the files it counts. */
 function Breakdown({ title, head, rows, label, filter }: Readonly<{ title: string; head: string; rows: Part[]; label: (key: string) => string; filter: string }>) {
   const { org } = useLibrary();
   return (
@@ -108,6 +108,7 @@ export function Storage({ title }: Readonly<{ title: string }>) {
             <PartsChart title="Space per type" parts={data.kinds.map((k) => ({ label: kindLabel(k.key), value: k.bytes }))} format={fileSize} />
             <Breakdown title="Portals" head="Portal" rows={data.portals} label={portal} filter="portal" />
             <Breakdown title="Top uploaders" head="Person" rows={data.people} label={(email) => nameOf(data.names, email)} filter="person" />
+            <Breakdown title="How files came" head="Way" rows={data.sources} label={sourceLabel} filter="source" />
           </Box>
           <Card title="Largest files">
             {data.largest.length === 0

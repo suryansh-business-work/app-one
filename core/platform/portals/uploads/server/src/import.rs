@@ -1,7 +1,7 @@
 //! Importing a file from a public `https` link. The server opens an address a person typed, so it only ever talks to
-//! public machines: every host is looked up first, every address it has must be public, and the connection goes to
-//! the address that was checked (a name cannot answer differently the second time). Redirects are followed by hand and
-//! checked the same way. What arrives is held to the same rules as any upload.
+//! public machines: every address of the host must be public (`portal_engine::net`) and the connection goes to exactly
+//! those (a name cannot answer differently the second time). Redirects are not followed: the person is told where the
+//! link leads. What arrives is held to the same rules as any upload.
 
 use crate::model::{FileRow, KINDS, Viewer};
 use crate::rules::{self, size_text};
@@ -9,15 +9,14 @@ use crate::store::{self, PART};
 use crate::upload::{self, NewUpload, Session};
 use mongodb::bson::doc;
 use portal_engine::error::{ApiError, ApiResult};
-use portal_engine::net::public_ip;
+use portal_engine::net::public_addresses;
 use portal_engine::records::Records;
 use reqwest::{Client, Response, redirect};
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::time::Duration;
 use url::{Host, Url};
 
 const TIMEOUT: Duration = Duration::from_secs(90);
-const MAX_REDIRECTS: usize = 3;
 const UA: &str = "DashApp-Uploads/1.0";
 
 /// How links are opened. `local` lets this crate's tests read a server on 127.0.0.1; a portal never sets it.
@@ -26,10 +25,18 @@ pub struct Importer {
     pub local: bool,
 }
 
-fn refused() -> ApiError {
-    ApiError::bad_request(
-        "This link points to a private network. Only public links can be imported.",
-    )
+/// Where a redirect leads, in words.
+fn moved(from: &Url, res: &Response) -> ApiError {
+    let to = res
+        .headers()
+        .get("location")
+        .and_then(|l| l.to_str().ok())
+        .and_then(|l| from.join(l).ok())
+        .filter(|u| u.as_str().len() <= 500);
+    ApiError::bad_request(match to {
+        Some(u) => format!("This link leads on to {u}. Import that one if you trust it."),
+        None => "This link leads somewhere else. Use the file's own link.".into(),
+    })
 }
 
 fn unreachable(e: &reqwest::Error) -> ApiError {
@@ -66,60 +73,51 @@ impl Importer {
         Ok(u)
     }
 
-    /// Where the link's host really is; an error when any of its addresses is not public.
-    async fn resolve(self, u: &Url) -> ApiResult<(String, Vec<SocketAddr>)> {
-        let port = u.port_or_known_default().unwrap_or(443);
-        let (name, ips): (String, Vec<IpAddr>) = match u.host().ok_or_else(refused)? {
-            Host::Ipv4(ip) => (ip.to_string(), vec![ip.into()]),
-            Host::Ipv6(ip) => (format!("[{ip}]"), vec![ip.into()]),
-            Host::Domain(d) => {
-                let found = tokio::net::lookup_host((d, port))
-                    .await
-                    .map_err(|_| ApiError::bad_request(format!("There is no site called {d}.")))?;
-                (d.to_owned(), found.map(|a| a.ip()).collect())
-            }
+    /// The link's host and the addresses to connect to; an error when any of them is not public.
+    async fn addresses(self, u: &Url) -> ApiResult<(String, Vec<SocketAddr>)> {
+        let host = match u.host() {
+            Some(Host::Ipv6(ip)) => ip.to_string(),
+            Some(h) => h.to_string(),
+            None => return Err(ApiError::bad_request("The link names no site.")),
         };
-        if ips.is_empty() || (!self.local && !ips.iter().all(|ip| public_ip(*ip))) {
-            return Err(refused());
+        let found = if self.local {
+            let port = u.port_or_known_default().unwrap_or(80);
+            tokio::net::lookup_host((host.as_str(), port))
+                .await
+                .map(Iterator::collect)
+                .map_err(|e| e.to_string())
+        } else {
+            public_addresses(&host).await
+        };
+        match found {
+            Ok(at) => Ok((host, at)),
+            Err(why) => Err(ApiError::bad_request(format!(
+                "{why} Only public links can be imported."
+            ))),
         }
-        Ok((
-            name,
-            ips.into_iter()
-                .map(|ip| SocketAddr::new(ip, port))
-                .collect(),
-        ))
     }
 
-    /// Opens the link, following at most [`MAX_REDIRECTS`] redirects, each checked like the first.
+    /// Opens the link, at exactly the addresses that were checked.
     async fn open(self, raw: &str) -> ApiResult<Response> {
-        let mut u = self.parse(raw)?;
-        for _ in 0..=MAX_REDIRECTS {
-            let (host, at) = self.resolve(&u).await?;
-            let http = Client::builder()
-                .resolve_to_addrs(&host, &at)
-                .redirect(redirect::Policy::none())
-                .no_proxy()
-                .timeout(TIMEOUT)
-                .user_agent(UA)
-                .build()
-                .map_err(|e| ApiError::internal(&e))?;
-            let res = http
-                .get(u.clone())
-                .send()
-                .await
-                .map_err(|e| unreachable(&e))?;
-            if !res.status().is_redirection() {
-                return Ok(res);
-            }
-            let to = res
-                .headers()
-                .get("location")
-                .and_then(|l| l.to_str().ok())
-                .and_then(|l| u.join(l).ok())
-                .ok_or_else(|| ApiError::bad_request("The link leads nowhere."))?;
-            u = self.parse(to.as_str())?;
+        let u = self.parse(raw)?;
+        let (host, at) = self.addresses(&u).await?;
+        let http = Client::builder()
+            .resolve_to_addrs(&host, &at)
+            .redirect(redirect::Policy::none())
+            .no_proxy()
+            .timeout(TIMEOUT)
+            .user_agent(UA)
+            .build()
+            .map_err(|e| ApiError::internal(&e))?;
+        let res = http
+            .get(u.clone())
+            .send()
+            .await
+            .map_err(|e| unreachable(&e))?;
+        if res.status().is_redirection() {
+            return Err(moved(&u, &res));
         }
-        Err(ApiError::bad_request("The link redirects too many times."))
+        Ok(res)
     }
 
     /// Reads the link into the library.
@@ -252,45 +250,6 @@ fn percent_decoded(text: &str) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn only_public_addresses_are_open() {
-        let open = |ip: &str| public_ip(ip.parse().unwrap());
-        for ip in [
-            "10.0.0.1",
-            "127.0.0.1",
-            "172.16.9.9",
-            "192.168.1.1",
-            "169.254.169.254",
-            "0.0.0.0",
-            "100.64.0.1",
-            "192.0.0.8",
-            "198.18.0.1",
-            "203.0.113.9",
-            "224.0.0.1",
-            "255.255.255.255",
-            "::1",
-            "::",
-            "::ffff:10.0.0.1",
-            "64:ff9b::a00:1",
-            "2002:a00:1::",
-            "2001:db8::1",
-            "2001::1",
-            "fc00::1",
-            "fe80::1",
-            "ff02::1",
-        ] {
-            assert!(!open(ip), "{ip}");
-        }
-        for ip in [
-            "8.8.8.8",
-            "93.184.216.34",
-            "2606:4700:4700::1111",
-            "::ffff:8.8.8.8",
-        ] {
-            assert!(open(ip), "{ip}");
-        }
-    }
-
     #[tokio::test]
     async fn links_to_private_places_are_refused() {
         let i = Importer::default();
@@ -300,10 +259,11 @@ mod tests {
             ("ftp://example.com/a.png", "https://"),
             ("https://me:pw@example.com/a.png", "user name or password"),
             ("https://example.com:8443/a.png", "port number"),
-            ("https://127.0.0.1/a.png", "private network"),
-            ("https://[::1]/a.png", "private network"),
-            ("https://2130706433/a.png", "private network"),
-            ("https://localhost/a.png", "private network"),
+            ("https://127.0.0.1/a.png", "127.0.0.1 is not a public"),
+            ("https://[::1]/a.png", "::1 is not a public"),
+            ("https://2130706433/a.png", "127.0.0.1 is not a public"),
+            ("https://localhost/a.png", "localhost is not a public"),
+            ("https://nothing-here.invalid/a.png", "was not found"),
         ] {
             let e = i.open(link).await.unwrap_err();
             assert!(e.message.contains(why), "{link}: {}", e.message);

@@ -372,6 +372,97 @@ async fn missing_and_wrong_parts_are_refused_and_a_finished_upload_answers_again
 }
 
 #[tokio::test]
+async fn an_upload_that_stopped_halfway_goes_on_from_there() {
+    let w = world().await;
+    let bytes = png(10, 10, PART * 2 + 10);
+    let new = json!({ "name": "a.png", "size": bytes.len() });
+    let (_, s) = w.post(&w.max, "/uploads", new).await;
+    let path = format!("/uploads/{}", s["id"].as_str().unwrap());
+    let id = s["id"].as_str().unwrap();
+    w.part(&w.max, id, 1, &bytes[PART..PART * 2]).await;
+    let v = w.get(&w.max, &path).await;
+    assert_eq!((&v["parts"], &v["missing"]), (&json!(3), &json!([0, 2])));
+    let (st, _) = w.call(&w.mia, Method::GET, &path, None).await;
+    assert_eq!(st, StatusCode::NOT_FOUND, "not hers");
+    w.part(&w.max, id, 0, &bytes[..PART]).await;
+    w.part(&w.max, id, 2, &bytes[PART * 2..]).await;
+    assert_eq!(w.get(&w.max, &path).await["missing"], json!([]));
+
+    // While it is being finished it can be neither finished again nor stopped.
+    let sessions = w.h.records.db.collection::<Document>("upload_sessions");
+    let state = async |word: &str| {
+        sessions
+            .update_one(doc! { "_id": id }, doc! { "$set": { "status": word } })
+            .await
+            .unwrap();
+    };
+    state("busy").await;
+    let finish = format!("{path}/finish");
+    let (st, v) = w.post(&w.max, &finish, json!({})).await;
+    assert_eq!(st, StatusCode::CONFLICT, "{v}");
+    let (st, _) = w.call(&w.max, Method::DELETE, &path, None).await;
+    assert_eq!(st, StatusCode::NO_CONTENT);
+    state("open").await;
+    let (st, f) = w.post(&w.max, &finish, json!({})).await;
+    assert_eq!(st, StatusCode::OK, "{f}");
+    assert_eq!(f["size"], bytes.len());
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn unfinished_uploads_count_against_the_space() {
+    let w = world().await;
+    w.rules("portals", json!({ "storageLimitMb": 3 })).await;
+    let mib = 1024 * 1024;
+    let start = async |who: &str, size: usize| {
+        w.post(
+            who,
+            "/uploads",
+            json!({ "name": "a.zip", "size": size * mib }),
+        )
+        .await
+    };
+    let (s, first) = start(&w.max, 2).await;
+    assert_eq!(s, StatusCode::CREATED, "{first}");
+    let (s, v) = start(&w.mia, 2).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(
+        problem(&v).starts_with("The library is full: it may hold 3 MB."),
+        "{v}"
+    );
+    let made = w
+        .ok(
+            &w.max,
+            Method::POST,
+            "/links",
+            link(json!({ "askName": false, "maxMb": 3, "kinds": ["archive"] })),
+        )
+        .await;
+    let body = json!({ "token": token_of(&made), "name": "a.zip", "size": 2 * mib });
+    let (s, _) = w
+        .outside(Method::POST, "/start", Some(body.clone()), "")
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    // The first one gives up: there is room again, and the link kept its place.
+    let id = first["id"].as_str().unwrap();
+    w.call(&w.max, Method::DELETE, &format!("/uploads/{id}"), None)
+        .await;
+    let (s, v) = w.outside(Method::POST, "/start", Some(body), "").await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let (id, key) = (v["id"].as_str().unwrap(), v["key"].as_str().unwrap());
+    let (s, v) = w.outside(Method::GET, &format!("/{id}"), None, key).await;
+    assert_eq!(
+        (s, v["missing"].as_array().unwrap().len()),
+        (StatusCode::OK, (2 * mib).div_ceil(PART))
+    );
+    let (s, _) = w
+        .outside(Method::GET, &format!("/{id}"), None, "wrong")
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    w.h.drop().await;
+}
+
+#[tokio::test]
 async fn the_rules_hold_for_what_really_arrives() {
     let w = world().await;
     w.rules(
@@ -694,6 +785,7 @@ async fn files_are_found_by_words_kind_size_person_folder_and_day() {
         "view=old",
         "kind=hat",
         "visibility=x",
+        "source=x",
         "from=soon",
         "sort=color",
         "pageSize=0",
@@ -1027,6 +1119,185 @@ async fn a_public_file_opens_for_anyone_until_it_is_taken_back() {
     w.h.drop().await;
 }
 
+/// The path of a file's public address on this server.
+fn public_path(f: &Value) -> String {
+    let url = f["publicUrl"].as_str().unwrap();
+    url.strip_prefix(&portal_url("uploads")).unwrap().to_owned()
+}
+
+/// How many days from now a time in an answer is, rounded.
+fn days_away(v: &Value) -> i64 {
+    let at = DateTime::parse_rfc3339_str(v.as_str().unwrap()).unwrap();
+    let ms = at.timestamp_millis() - DateTime::now().timestamp_millis();
+    (ms + 43_200_000) / 86_400_000
+}
+
+#[tokio::test]
+async fn a_public_address_ends_is_renewed_and_changes_when_asked() {
+    let w = world().await;
+    let id = w
+        .text(
+            &w.max,
+            "menu.txt",
+            "Soup",
+            json!({ "visibility": "public" }),
+        )
+        .await;
+    let path = format!("/files/{id}");
+    let put = async |body: Value| w.ok(&w.max, Method::PUT, &path, body).await;
+    let f = w.get(&w.max, &path).await;
+    assert_eq!(days_away(&f["publicUntil"]), 30);
+    let local = public_path(&f);
+
+    for (body, why) in [
+        (json!({ "publicDays": 0 }), "from 1 to 365"),
+        (json!({ "publicDays": 366 }), "from 1 to 365"),
+        (
+            json!({ "visibility": "team", "publicDays": 5 }),
+            "Make it public first",
+        ),
+        (
+            json!({ "visibility": "private", "newAddress": true }),
+            "Make it public first",
+        ),
+    ] {
+        let (s, v) = w.call(&w.max, Method::PUT, &path, Some(body)).await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(problem(&v).contains(why), "{v}");
+    }
+    let (s, _) = w
+        .call(&w.mia, Method::PUT, &path, Some(json!({ "publicDays": 9 })))
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+
+    // Opened twice; a player's later parts do not count.
+    for range in [None, Some("bytes=0-1"), Some("bytes=2-3")] {
+        let mut req = Request::builder().uri(&local);
+        if let Some(r) = range {
+            req = req.header("range", r);
+        }
+        let res =
+            w.h.app
+                .clone()
+                .oneshot(req.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+        assert!(res.status().is_success());
+        assert_eq!(res.headers()["x-robots-tag"], "noindex");
+        assert_eq!(res.headers()[header::CACHE_CONTROL], "no-store");
+    }
+    let f = put(json!({ "publicDays": 90 })).await;
+    assert_eq!(public_path(&f), local, "renewed, the same address");
+    assert_eq!(days_away(&f["publicUntil"]), 90);
+    assert_eq!(f["publicOpens"], 2);
+    let f = put(json!({ "newAddress": true })).await;
+    assert_ne!(public_path(&f), local);
+    assert_eq!(f["publicOpens"], 0);
+    assert_eq!(w.bytes(None, &local).await.0, StatusCode::NOT_FOUND);
+    let local = public_path(&f);
+    assert_eq!(w.bytes(None, &local).await.0, StatusCode::OK);
+    assert_eq!(
+        actions(&f)[..2],
+        ["public-address", "public-until"],
+        "each is in the history"
+    );
+
+    // Its day comes: closed at once, and the next clean-up says so.
+    w.h.records
+        .db
+        .collection::<Document>("files")
+        .update_one(
+            doc! { "_id": &id },
+            doc! { "$set": { "publicUntil": DateTime::now() } },
+        )
+        .await
+        .unwrap();
+    assert_eq!(w.bytes(None, &local).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(w.get(&w.max, &path).await["publicUrl"], Value::Null);
+    w.h.run_schedules().await;
+    let f = w.get(&w.max, &path).await;
+    assert_eq!(
+        (&f["visibility"], &f["publicUntil"]),
+        (&json!("team"), &Value::Null)
+    );
+    assert_eq!(f["history"][0]["action"], "public-ended");
+    let told = w.told("files").await;
+    let changed: Vec<&Value> = told.iter().map(|(_, d)| &d["changed"]).collect();
+    assert_eq!(
+        changed[1..],
+        [
+            &json!(["publicLink"]),
+            &json!(["publicLink"]),
+            &json!(["visibility"])
+        ]
+    );
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn public_files_from_before_addresses_ended_get_an_end() {
+    let w = world().await;
+    let id = w
+        .text(&w.max, "a.txt", "a", json!({ "visibility": "public" }))
+        .await;
+    let db = &w.h.records.db;
+    db.collection::<Document>("files")
+        .update_one(
+            doc! { "_id": &id },
+            doc! { "$unset": { "publicUntil": "" } },
+        )
+        .await
+        .unwrap();
+    crate::library::date_public(&w.h.records).await.unwrap();
+    let f = w.get(&w.max, &format!("/files/{id}")).await;
+    assert_eq!(days_away(&f["publicUntil"]), 365);
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn an_uploaded_file_never_runs_here_and_its_readers_are_known() {
+    let w = world().await;
+    let id = w.text(&w.max, "a.txt", "a", json!({})).await;
+    let pdf = w.text(&w.max, "a.pdf", "%PDF-1.4 x", json!({})).await;
+    for (id, sandboxed) in [(&id, true), (&pdf, false)] {
+        let res =
+            w.h.raw(
+                Method::GET,
+                &format!("/api/o/{ORG}/library/files/{id}/content"),
+                Body::empty(),
+                None,
+                Some(&w.mia),
+            )
+            .await;
+        let rules = res.headers()[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap();
+        assert!(rules.starts_with("default-src 'none'"), "{rules}");
+        assert_eq!(rules.contains("sandbox"), sandboxed);
+        assert_eq!(res.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    }
+    // A small picture in a list is no reading, nor is the owner's own look; another person counts once a day.
+    for (who, more) in [
+        (&w.mia, ""),
+        (&w.max, "?open=1"),
+        (&w.mia, "?open=1"),
+        (&w.mia, "?open=1"),
+        (&w.owner, "?open=1"),
+    ] {
+        assert_eq!(w.content(who, &id, more).await.0, StatusCode::OK);
+    }
+    let f = w.get(&w.max, &format!("/files/{id}")).await;
+    let who: Vec<&Value> = f["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|h| h["action"] == "opened")
+        .map(|h| &h["by"])
+        .collect();
+    assert_eq!(who, [&json!("olga@acme.com"), &json!("mia@acme.com")]);
+    w.h.drop().await;
+}
+
 #[tokio::test]
 async fn many_files_change_at_once_and_each_failure_says_why() {
     let w = world().await;
@@ -1058,9 +1329,11 @@ async fn many_files_change_at_once_and_each_failure_says_why() {
         w.ok(&w.owner, Method::POST, "/bulk", body).await["done"].clone()
     };
     assert_eq!(
-        all(json!({ "action": "share", "visibility": "public" })).await,
+        all(json!({ "action": "share", "visibility": "public", "days": 7 })).await,
         2
     );
+    let f = w.get(&w.max, &format!("/files/{a}")).await;
+    assert_eq!(days_away(&f["publicUntil"]), 7);
     assert_eq!(
         all(json!({ "action": "delete", "reason": "spring cleaning" })).await,
         2
@@ -1126,6 +1399,10 @@ async fn someone_outside_sends_a_file_through_a_link_once() {
     let text = p.to_string();
     assert!(
         text.contains("Event photos") && text.contains("\"left\":1") && text.contains("pdf"),
+        "{text}"
+    );
+    assert!(
+        text.contains("\"compressImages\":") && text.contains("\"shrinkTo\":"),
         "{text}"
     );
 
@@ -1202,6 +1479,17 @@ async fn someone_outside_sends_a_file_through_a_link_once() {
     let links = w.get(&w.owner, "/links").await;
     assert_eq!(links["items"][0]["status"], "full");
     assert_eq!(links["items"][0]["files"], 1);
+    assert!(links["items"][0]["lastAt"].is_string());
+    let through = links["items"][0]["id"].as_str().unwrap();
+    for (query, found) in [
+        (format!("link={through}"), 1),
+        ("link=other".into(), 0),
+        ("source=link".into(), 1),
+        ("source=import".into(), 0),
+    ] {
+        let v = w.get(&w.max, &format!("/files?{query}")).await;
+        assert_eq!(v["total"], found, "{query}");
+    }
     assert_eq!(w.get(&w.mia, "/links").await["items"], json!([]));
     let (_, v) = post(start(json!({}))).await;
     assert_eq!(problem(&v), "This link has taken all the files it can.");
@@ -1292,7 +1580,10 @@ async fn site() -> String {
             "/go",
             get(|| async { Redirect::temporary("/pic%20one.png") }),
         )
-        .route("/loop", get(|| async { Redirect::temporary("/loop") }))
+        .route(
+            "/far",
+            get(|| async { Redirect::temporary(&format!("/{}", "x".repeat(600))) }),
+        )
         .route("/page.html", get(|| async { "<html>" }))
         .route("/empty.png", get(|| async { "" }))
         .route(
@@ -1317,7 +1608,8 @@ async fn a_public_link_is_copied_into_the_library() {
     let w = world().await;
     let at = site().await;
     let import = async |body: Value| w.post(&w.max, "/import", body).await;
-    let (s, f) = import(json!({ "url": format!("{at}/go"), "visibility": "private" })).await;
+    let (s, f) =
+        import(json!({ "url": format!("{at}/pic%20one.png"), "visibility": "private" })).await;
     assert_eq!(s, StatusCode::CREATED, "{f}");
     assert_eq!(f["name"], "pic one.png");
     assert_eq!((&f["width"], &f["source"]), (&json!(30), &json!("import")));
@@ -1325,7 +1617,7 @@ async fn a_public_link_is_copied_into_the_library() {
     let id = f["id"].as_str().unwrap();
     assert_eq!(w.content(&w.max, id, "").await.1, png(30, 20, PART + 7));
     let d = w.get(&w.max, &format!("/files/{id}")).await;
-    assert_eq!(d["history"][0]["detail"], format!("{at}/go"));
+    assert_eq!(d["history"][0]["detail"], format!("{at}/pic%20one.png"));
     let (_, f) = import(json!({ "url": format!("{at}/download") })).await;
     assert_eq!(f["name"], "download.png", "the type brings the extension");
     let (_, f) = import(json!({ "url": format!("{at}/download"), "name": "Cover.png" })).await;
@@ -1336,7 +1628,8 @@ async fn a_public_link_is_copied_into_the_library() {
         .collect();
     w.rules("portals", json!(small)).await;
     for (path, why) in [
-        ("/loop", "redirects too many times"),
+        ("/go", "leads on to http://127.0.0.1"),
+        ("/far", "leads somewhere else"),
         ("/missing.png", "answered 404"),
         ("/page.html", "does not take this type"),
         ("/empty.png", "empty file"),
@@ -1481,6 +1774,54 @@ async fn other_portals_files_follow_their_events_in_any_order() {
     )
     .await;
     assert_eq!(w.get(&w.owner, "/files").await["total"], 1);
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn the_other_portals_are_folders_of_their_own() {
+    let w = world().await;
+    for (portal, id, module, size, by) in [
+        ("crm", "f1", json!("leads"), 40, "max"),
+        ("crm", "f2", json!("leads"), 2, "mia"),
+        ("crm", "f3", json!(null), 5, "max"),
+        ("hr", "f4", json!("people"), 7, "mia"),
+    ] {
+        let values = json!({ "name": format!("{id}.png"), "mime": "image/png", "size": size, "module": module,
+            "field": "logo", "record": null, "uploadedBy": format!("{by}@acme.com") });
+        w.tell(portal, "created", "2026-01-01T10:00:00Z", id, values)
+            .await;
+    }
+    w.text(&w.max, "own.txt", "own", json!({})).await;
+    let v = w.get(&w.owner, "/folders").await;
+    assert_eq!(
+        v["portals"],
+        json!([
+            { "portal": "crm", "files": 3, "bytes": 47, "modules": [
+                { "module": null, "files": 1, "bytes": 5 }, { "module": "leads", "files": 2, "bytes": 42 }] },
+            { "portal": "hr", "files": 1, "bytes": 7, "modules": [{ "module": "people", "files": 1, "bytes": 7 }] },
+        ])
+    );
+    let find = async |q: &str| {
+        let v = w
+            .get(&w.owner, &format!("/files?sort=name&dir=asc&{q}"))
+            .await;
+        names(&v).join(" ")
+    };
+    assert_eq!(find("portal=crm&module=leads").await, "f1.png f2.png");
+    assert_eq!(find("portal=crm&module=none").await, "f3.png");
+    assert_eq!(find("module=none").await, "f3.png", "not the library's own");
+    assert_eq!(find("source=portal&portal=hr").await, "f4.png");
+    // Everyone gets only the folders of files they may see.
+    let seen = w.get(&w.mia, "/folders").await;
+    let files = w.get(&w.mia, "/files?portal=crm,hr").await;
+    let counted: i64 = seen["portals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["files"].as_i64().unwrap())
+        .sum();
+    assert_eq!(files["total"], counted);
+    assert!(counted < 4);
     w.h.drop().await;
 }
 
@@ -1656,6 +1997,10 @@ async fn the_storage_page_adds_up_what_a_person_may_see() {
         json!({ "key": "crm", "files": 1, "bytes": 1000 })
     );
     assert_eq!(v["kinds"][0]["key"], "image");
+    assert_eq!(
+        v["sources"],
+        json!([{ "key": "portal", "files": 1, "bytes": 1000 }, { "key": "upload", "files": 2, "bytes": 18 }])
+    );
     assert_eq!(v["people"][0]["key"], "zoe@acme.com");
     assert_eq!(v["people"][1]["key"], "max@acme.com");
     assert_eq!(v["largest"][0]["name"], "lead.png");
@@ -1773,6 +2118,21 @@ async fn the_tools_do_what_the_pages_do() {
         (&json!("Press kit.txt"), &Value::Null)
     );
     assert_eq!(f["history"][0]["reason"], why);
+    let first = f["publicUrl"].clone();
+    let f = call(
+        "change_file",
+        json!({ "id": id, "publicDays": 3, "newAddress": true, "reason": why }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(days_away(&f["publicUntil"]), 3);
+    assert_ne!(f["publicUrl"], first);
+    let from = call(
+        "list_files",
+        json!({ "source": "upload", "module": "none" }),
+    )
+    .await;
+    assert_eq!(from.unwrap()["total"], 0, "none of another portal");
     call(
         "upload_file",
         json!({ "name": "kit.txt", "base64": STANDARD.encode("hello 2"), "replace": id, "reason": why }),
@@ -1839,10 +2199,9 @@ async fn the_tools_do_what_the_pages_do() {
     call("delete_folder", sure(json!({ "id": sub["id"] })))
         .await
         .unwrap();
-    assert_eq!(
-        call("list_folders", json!({})).await.unwrap()["items"][0]["path"],
-        "Press"
-    );
+    let folders = call("list_folders", json!({})).await.unwrap();
+    assert_eq!(folders["items"][0]["path"], "Press");
+    assert_eq!(folders["portals"], json!([]));
 
     let mut input = link(json!({}));
     input["reason"] = json!(why);

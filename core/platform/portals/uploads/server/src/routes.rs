@@ -14,7 +14,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::Response;
-use axum::routing::{delete, get, post, put};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::http::{AppState, limited};
@@ -49,7 +49,10 @@ pub fn router(importer: Importer) -> Router<AppState> {
             put(change_folder).delete(remove_folder),
         )
         .route("/o/{org}/library/uploads", post(start))
-        .route("/o/{org}/library/uploads/{id}", delete(cancel))
+        .route(
+            "/o/{org}/library/uploads/{id}",
+            get(progress).delete(cancel),
+        )
         .route("/o/{org}/library/uploads/{id}/parts/{n}", put(part))
         .route("/o/{org}/library/uploads/{id}/finish", post(finish))
         .route("/o/{org}/library/import", post(import))
@@ -65,7 +68,7 @@ pub fn router(importer: Importer) -> Router<AppState> {
         )
         .route("/o/{org}/library/sync", post(sync))
         .route("/u/start", post(outside_start))
-        .route("/u/{id}", delete(outside_cancel))
+        .route("/u/{id}", get(outside_progress).delete(outside_cancel))
         .route("/u/{id}/parts/{n}", put(outside_part))
         .route("/u/{id}/finish", post(outside_finish))
         .route("/f/{key}", get(public_file))
@@ -115,12 +118,15 @@ async fn read(
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct FileBody {
     name: Option<String>,
     #[serde(default, deserialize_with = "given")]
     folder: Option<Option<String>>,
     visibility: Option<String>,
+    public_days: Option<i64>,
+    #[serde(default)]
+    new_address: bool,
     #[serde(default, deserialize_with = "given")]
     note: Option<Option<String>>,
 }
@@ -136,6 +142,8 @@ async fn change(
         name: b.name,
         folder: b.folder,
         visibility: b.visibility,
+        public_days: b.public_days,
+        new_address: b.new_address,
         note: b.note,
         reason: None,
     };
@@ -149,6 +157,8 @@ struct OpenQuery {
     v: Option<i64>,
     /// `1` downloads the file (and remembers it).
     download: Option<String>,
+    /// `1` when a person looks at the file itself: its history says who did.
+    open: Option<String>,
 }
 
 fn asked(headers: &HeaderMap) -> Option<&str> {
@@ -166,6 +176,7 @@ async fn open(
         version: q.v,
         range: asked(&headers),
         save: q.download.as_deref() == Some("1"),
+        look: q.open.as_deref() == Some("1"),
     };
     content::open(&s.records, &org, &id, &how, &who).await
 }
@@ -258,7 +269,10 @@ async fn tree(
         })
         .collect();
     let top = counts.get("top").copied().unwrap_or(0);
-    Ok(Json(json!({ "items": items, "top": top })))
+    let portals = library::places(&s.records, &org, &who).await?;
+    Ok(Json(
+        json!({ "items": items, "top": top, "portals": portals }),
+    ))
 }
 
 #[derive(Debug, Deserialize)]
@@ -350,6 +364,16 @@ async fn part(
     let session = upload::mine(&s.records, &org, &id, &who).await?;
     upload::part(&s.records, &session, n, &bytes).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn progress(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    let who = viewer(&s, &headers, &org).await?;
+    let session = upload::mine(&s.records, &org, &id, &who).await?;
+    Ok(Json(upload::progress(&s.records, &session).await?))
 }
 
 async fn finish(
@@ -575,6 +599,15 @@ async fn outside_part(
     let session = outside_session(&s, &headers, &id).await?;
     upload::part(&s.records, &session, n, &bytes).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn outside_progress(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let session = outside_session(&s, &headers, &id).await?;
+    Ok(Json(upload::progress(&s.records, &session).await?))
 }
 
 async fn outside_finish(

@@ -288,7 +288,7 @@ pub async fn save(
     load(records, org, surface).await
 }
 
-/// Is there room for `more` bytes in the organization's library?
+/// Is there room for `more` bytes next to what the organization's library holds?
 pub async fn room(records: &Records, org: &str, more: i64) -> ApiResult<()> {
     let limit = load(records, org, "portals")
         .await?

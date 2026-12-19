@@ -4,7 +4,7 @@ import { click, closed, folders, LIB, link, people, pick, said, show, type } fro
 import { UploadLinks } from './UploadLinks.tsx';
 
 const LIST = `GET ${LIB}/links`;
-const items = [link(), link({ id: 'l2', title: 'Invoices', folderPath: null, status: 'expired', createdBy: 'x@acme.com' })];
+const items = [link(), link({ id: 'l2', title: 'Invoices', folderPath: null, status: 'expired', createdBy: 'x@acme.com', files: 0, lastAt: null })];
 const setup = (routes = {}) => {
   const api = mockApi({ [LIST]: { items, people }, [`GET ${LIB}/folders`]: folders, ...routes });
   show(<UploadLinks title="Upload links" />);
@@ -15,7 +15,9 @@ test('lists links and stops one', async () => {
   const api = setup({ [`POST ${LIB}/links/l1/revoke`]: { status: 404, body: { error: 'It is gone.' } } });
   await screen.findByText('Event photos');
   const table = screen.getByRole('table', { name: 'Upload links' });
-  expect(table).toHaveTextContent('2 of 10 (2 KB)');
+  expect(screen.getByRole('link', { name: '2 of 10 (2 KB)' })).toHaveAttribute('href', '/o/acme/files?link=l1');
+  expect(table).toHaveTextContent('0 of 10');
+  expect(table).toHaveTextContent('None yet');
   expect(table).toHaveTextContent('Images, Videos, up to 25 MB');
   expect(table).toHaveTextContent('Top level');
   expect(table).toHaveTextContent('Expired');

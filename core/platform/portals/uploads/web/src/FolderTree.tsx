@@ -1,4 +1,7 @@
-/** The library's folders: pick one to see its files, and create, rename, move or delete folders. */
+/**
+ * The library's folders: pick one to see its files, and create, rename, move or delete folders. Under them, the other
+ * portals with the lists their files hang on.
+ */
 import { errorMessage, FormDialog, notifyError, notifySuccess, request, useConfirm } from '@dashapp/platform-ui';
 import CreateNewFolder from '@mui/icons-material/CreateNewFolder';
 import FolderIcon from '@mui/icons-material/Folder';
@@ -16,11 +19,13 @@ import TextField from '@mui/material/TextField';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
-import { libraryApi, useLibrary, type Folder, type Folders } from './api.ts';
+import { libraryApi, listName, portalName, useLibrary, type Folder, type Folders } from './api.ts';
 import { FolderSelect, treeRows } from './FormBits.tsx';
 
 type Asked = { folder: Folder | null; name: string; parent: string };
-type Props = Readonly<{ folders: Folders; value: string; onPick: (id: string) => void; onChanged: () => void }>;
+/** A place in another portal: all of its files, or those of one list (`none`: no record holds them). */
+export type Spot = { portal: string; module: string };
+type Props = Readonly<{ folders: Folders; value: string; onPick: (id: string) => void; spot: Spot; onSpot: (spot: Spot) => void; onChanged: () => void }>;
 
 function FolderDialog({ asked, folders, onClose, onDone }: Readonly<{ asked: Asked; folders: Folder[]; onClose: () => void; onDone: () => void }>) {
   const { org } = useLibrary();
@@ -49,8 +54,8 @@ function FolderDialog({ asked, folders, onClose, onDone }: Readonly<{ asked: Ask
   );
 }
 
-export function FolderTree({ folders, value, onPick, onChanged }: Props) {
-  const { org } = useLibrary();
+export function FolderTree({ folders, value, onPick, spot, onSpot, onChanged }: Props) {
+  const { org, session } = useLibrary();
   const confirm = useConfirm();
   const [asked, setAsked] = useState<Asked | null>(null);
   const [menu, setMenu] = useState<{ folder: Folder; at: HTMLElement } | null>(null);
@@ -72,10 +77,11 @@ export function FolderTree({ folders, value, onPick, onChanged }: Props) {
       notifyError(errorMessage(e));
     }
   };
-  const entry = (id: string, label: string) => (
-    <ListItem disablePadding key={id}>
-      <ListItemButton dense selected={value === id} onClick={() => onPick(id)}>
-        <ListItemText primary={label} />
+  const away = spot.portal !== '';
+  const row = (key: string, label: string, selected: boolean, onClick: () => void, deep = false) => (
+    <ListItem disablePadding key={key}>
+      <ListItemButton dense selected={selected} onClick={onClick} sx={{ pl: deep ? 4 : 2 }}>
+        <ListItemText primary={label} slotProps={{ primary: { noWrap: true } }} />
       </ListItemButton>
     </ListItem>
   );
@@ -89,21 +95,36 @@ export function FolderTree({ folders, value, onPick, onChanged }: Props) {
         </Tooltip>
       </Stack>
       <List dense disablePadding>
-        {entry('', 'All files')}
-        {entry('top', `Not in a folder (${folders.top})`)}
+        {row('', 'All files', !away && value === '', () => onPick(''))}
+        {row('top', `Not in a folder (${folders.top})`, !away && value === 'top', () => onPick('top'))}
         {treeRows(folders.items).map(({ folder, depth }) => (
           <ListItem
             key={folder.id}
             disablePadding
             secondaryAction={folder.canChange && <IconButton size="small" edge="end" aria-label={`Actions for ${folder.name}`} onClick={(e) => setMenu({ folder, at: e.currentTarget })}><MoreVert fontSize="small" /></IconButton>}
           >
-            <ListItemButton dense selected={value === folder.id} onClick={() => onPick(folder.id)} sx={{ pl: 2 + depth * 1.5 }}>
+            <ListItemButton dense selected={!away && value === folder.id} onClick={() => onPick(folder.id)} sx={{ pl: 2 + depth * 1.5 }}>
               <FolderIcon fontSize="small" color="disabled" sx={{ mr: 1 }} />
               <ListItemText primary={`${folder.name} (${folder.files})`} slotProps={{ primary: { noWrap: true } }} />
             </ListItemButton>
           </ListItem>
         ))}
       </List>
+      {folders.portals.length > 0 && (
+        <>
+          <Typography variant="h2" id="uploads-places" sx={{ px: 1, mt: 2 }}>Other portals</Typography>
+          <List dense disablePadding aria-labelledby="uploads-places">
+            {folders.portals.flatMap((p) => [
+              row(p.portal, `${portalName(session, p.portal)} (${p.files})`, spot.portal === p.portal && !spot.module, () => onSpot({ portal: p.portal, module: '' })),
+              ...p.modules.map((m) => {
+                const module = m.module ?? 'none';
+                const label = m.module ? listName(m.module) : 'Not linked to a record';
+                return row(`${p.portal}/${module}`, `${label} (${m.files})`, spot.portal === p.portal && spot.module === module, () => onSpot({ portal: p.portal, module }), true);
+              }),
+            ])}
+          </List>
+        </>
+      )}
       {menu && (
         <Menu open anchorEl={menu.at} onClose={() => setMenu(null)}>
           <MenuItem onClick={() => ask({ folder: null, name: '', parent: menu.folder.id })}>New folder inside</MenuItem>

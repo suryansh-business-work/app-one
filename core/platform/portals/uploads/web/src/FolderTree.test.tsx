@@ -1,12 +1,12 @@
 import { mockApi } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { FolderTree } from './FolderTree.tsx';
+import { FolderTree, type Spot } from './FolderTree.tsx';
 import { click, closed, folders, LIB, pick, show, type } from './test/fixtures.ts';
 
-const setup = (routes = {}, value = '') => {
+const setup = (routes = {}, value = '', spot: Spot = { portal: '', module: '' }) => {
   const api = mockApi(routes);
-  const on = { onPick: vi.fn(), onChanged: vi.fn() };
-  show(<FolderTree folders={folders} value={value} {...on} />);
+  const on = { onPick: vi.fn(), onSpot: vi.fn(), onChanged: vi.fn() };
+  show(<FolderTree folders={folders} value={value} spot={spot} {...on} />);
   return { api, ...on };
 };
 const act = async (folder: string, what: string) => {
@@ -15,12 +15,27 @@ const act = async (folder: string, what: string) => {
 };
 
 test('shows the tree and picks a folder', () => {
-  const { onPick } = setup();
-  expect(screen.getAllByRole('listitem').map((i) => i.textContent)).toEqual(['All files', 'Not in a folder (4)', 'Legal (0)', 'Marketing (2)', 'Banners (1)']);
+  const { onPick, onSpot } = setup();
+  expect(screen.getAllByRole('listitem').map((i) => i.textContent)).toEqual(['All files', 'Not in a folder (4)', 'Legal (0)', 'Marketing (2)', 'Banners (1)',
+    'CRM (5)', 'Not linked to a record (1)', 'Sales orders (4)']);
   expect(screen.queryByRole('button', { name: 'Actions for Legal' })).toBeNull();
   click('Banners (1)');
   click('Not in a folder (4)');
   expect(onPick.mock.calls).toEqual([['d2'], ['top']]);
+  for (const place of ['CRM (5)', 'Not linked to a record (1)', 'Sales orders (4)']) click(place);
+  expect(onSpot.mock.calls).toEqual([[{ portal: 'crm', module: '' }], [{ portal: 'crm', module: 'none' }], [{ portal: 'crm', module: 'sales-orders' }]]);
+});
+
+test('the open place is marked, and no folder with it', () => {
+  setup({}, 'd1', { portal: 'crm', module: 'sales-orders' });
+  expect(document.querySelectorAll('.Mui-selected')).toHaveLength(1);
+  expect(screen.getByRole('button', { name: 'Sales orders (4)' })).toHaveClass('Mui-selected');
+});
+
+test('without files of other portals there is no such list', () => {
+  mockApi({});
+  show(<FolderTree folders={{ ...folders, portals: [] }} value="" spot={{ portal: '', module: '' }} onPick={vi.fn()} onSpot={vi.fn()} onChanged={vi.fn()} />);
+  expect(screen.queryByText('Other portals')).toBeNull();
 });
 
 test('creates a folder in the open one', async () => {

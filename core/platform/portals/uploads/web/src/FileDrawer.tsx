@@ -12,9 +12,9 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useRef, useState } from 'react';
 import {
-  contentUrl, fileApi, kindLabel, LIBRARY, libraryApi, nameOf, portalName, sidesOf, useLibrary, visibilityLabel, type FileDetail, type Folders, type Visibility,
+  contentUrl, fileApi, kindLabel, LIBRARY, libraryApi, listName, nameOf, openUrl, portalName, sidesOf, useLibrary, visibilityLabel, type FileDetail, type Folders, type Visibility,
 } from './api.ts';
-import { FolderSelect, ReasonDialog, VisibilitySelect } from './FormBits.tsx';
+import { CopyLine, DaysField, FolderSelect, readDays, ReasonDialog, VisibilitySelect } from './FormBits.tsx';
 import { ImageEditor } from './ImageEditor.tsx';
 import { canEdit } from './images.ts';
 import { send, toLibrary } from './sender.ts';
@@ -23,7 +23,8 @@ const ACTIONS: Record<string, string> = {
   uploaded: 'Uploaded', imported: 'Imported from a link', received: 'Received through an upload link', renamed: 'Renamed', moved: 'Moved',
   visibility: 'Who can see it changed', noted: 'Note changed', replaced: 'Replaced', edited: 'Edited with the picture tools',
   'version-restored': 'Older version brought back', downloaded: 'Downloaded', deleted: 'Deleted', restored: 'Restored', linked: 'Linked to a record',
-  unlinked: 'Taken off a record',
+  unlinked: 'Taken off a record', opened: 'Opened', 'public-until': 'The public link works until', 'public-address': 'The public link got a new address',
+  'public-ended': 'The public link ended; the team still sees the file',
 };
 
 function Preview({ file }: Readonly<{ file: FileDetail }>) {
@@ -33,7 +34,7 @@ function Preview({ file }: Readonly<{ file: FileDetail }>) {
   const fail = () => setBroken(true);
   const fits = { maxWidth: '100%', maxHeight: 360, borderRadius: 1 };
   if (broken) return <Alert severity="info">{file.portal === LIBRARY ? 'It cannot be shown here. Download it to open it.' : `It cannot be shown here. Open it in ${portalName(session, file.portal)}.`}</Alert>;
-  if (file.kind === 'image') return <Box component="img" src={url} alt={file.name} onError={fail} sx={fits} />;
+  if (file.kind === 'image') return <Box component="img" src={openUrl(org, file)} alt={file.name} onError={fail} sx={fits} />;
   if (file.kind === 'video') return <Box component="video" controls preload="metadata" src={url} aria-label={file.name} onError={fail} sx={fits} />;
   if (file.kind === 'audio') return <Box component="audio" controls preload="metadata" src={url} aria-label={file.name} onError={fail} sx={{ width: '100%' }} />;
   return <Typography variant="body2" color="text.secondary">{file.previews ? 'Open it to read it.' : 'This type of file has no preview. Download it to open it.'}</Typography>;
@@ -45,14 +46,24 @@ function ChangeDialog({ file, folders, onClose, onDone }: Readonly<{ file: FileD
   const [folder, setFolder] = useState(file.folder ?? '');
   const [visibility, setVisibility] = useState<Visibility>(file.visibility);
   const [note, setNote] = useState(file.note ?? '');
+  const [days, setDays] = useState(file.visibility === 'public' ? '' : '30');
   const [problem, setProblem] = useState('');
+  const [daysProblem, setDaysProblem] = useState('');
+  // An open link keeps its day unless another one is typed.
+  const until = file.visibility === 'public' && file.publicUntil;
+  const asksDays = visibility === 'public' && !(until && days === '');
   return (
     <FormDialog
       title="Change this file"
       onClose={onClose}
       onFieldErrors={(f) => setProblem(f.name ?? '')}
       onSubmit={async () => {
-        await request(fileApi(org, file.id), { method: 'PUT', body: { name, folder: folder || null, visibility, note: note.trim() || null } });
+        const asked = readDays(days);
+        const wrong = asksDays ? asked.problem : '';
+        setDaysProblem(wrong);
+        if (wrong) return;
+        const body = { name, folder: folder || null, visibility, note: note.trim() || null, ...(asksDays && { publicDays: asked.days }) };
+        await request(fileApi(org, file.id), { method: 'PUT', body });
         notifySuccess('File saved.');
         onDone();
       }}
@@ -60,6 +71,7 @@ function ChangeDialog({ file, folders, onClose, onDone }: Readonly<{ file: FileD
       <TextField label="Name" value={name} onChange={(e) => setName(e.target.value)} error={Boolean(problem)} helperText={problem || 'The ending (.pdf, .jpg) always stays.'} required autoFocus />
       <FolderSelect folders={folders.items} value={folder} onChange={setFolder} />
       <VisibilitySelect value={visibility} onChange={setVisibility} />
+      {visibility === 'public' && <DaysField value={days} onChange={setDays} problem={daysProblem} hint={until ? `It works until ${formatDateTime(until)}. Enter days from today to change that.` : 'From today. After that only the team sees the file.'} />}
       <TextField label="Note" value={note} onChange={(e) => setNote(e.target.value)} multiline minRows={2} slotProps={{ htmlInput: { maxLength: 500 } }} />
     </FormDialog>
   );
@@ -116,7 +128,7 @@ function Actions({ file, folders, onChanged, onGone }: BodyProps) {
   }
   return (
     <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 1 }}>
-      {file.previews && <Button variant="outlined" color="inherit" href={url} target="_blank" rel="noopener">Open</Button>}
+      {file.previews && <Button variant="outlined" color="inherit" href={openUrl(org, file)} target="_blank" rel="noopener">Open</Button>}
       {file.portal === LIBRARY
         ? <Button variant="outlined" color="inherit" href={`${url}?download=1`}>Download</Button>
         : <Button variant="outlined" color="inherit" href={session.apps.find((a) => a.id === file.portal)?.url ?? url} target="_blank" rel="noopener">Open {portalName(session, file.portal)}</Button>}
@@ -152,9 +164,19 @@ function Body(props: BodyProps) {
       notifyError(errorMessage(e));
     }
   };
+  const newAddress = async () => {
+    if (!(await confirm({ title: 'Give the public link a new address?', message: 'The address people have now stops at once.', confirmLabel: 'New address', destructive: true }))) return;
+    try {
+      await request(fileApi(org, file.id), { method: 'PUT', body: { newAddress: true } });
+      notifySuccess('The public link has a new address.');
+      onChanged();
+    } catch (e) {
+      notifyError(errorMessage(e));
+    }
+  };
   const used: [string, string][] = own
     ? [['Kept in', file.folderPath ?? 'Library, not in a folder'], ['Who can see it', visibilityLabel(file.visibility)]]
-    : [['Portal', portalName(session, file.portal)], ['List', file.module ?? 'Not linked to a record yet'], ['Field', file.field ?? ''], ['Record', file.record ?? '']];
+    : [['Portal', portalName(session, file.portal)], ['List', file.module ? listName(file.module) : 'Not linked to a record yet'], ['Field', file.field ?? ''], ['Record', file.record ?? '']];
   return (
     <Stack spacing={2}>
       <Preview key={file.version} file={file} />
@@ -172,7 +194,12 @@ function Body(props: BodyProps) {
       </PanelSection>
       <PanelSection title="Where it is used">
         <KeyValues items={used} />
-        {file.publicUrl && <TextField label="Public link" value={file.publicUrl} size="small" fullWidth sx={{ mt: 1 }} slotProps={{ input: { readOnly: true }, htmlInput: { onFocus: (e: { target: HTMLInputElement }) => e.target.select() } }} helperText="Anyone with this link can open the file." />}
+        {file.publicUrl && (
+          <>
+            <CopyLine label="Public link" value={file.publicUrl} helperText={`Anyone with this link can open the file until ${formatDateTime(file.publicUntil!)}. Opened ${file.publicOpens} ${file.publicOpens === 1 ? 'time' : 'times'}.`} />
+            {file.canChange && <Button size="small" onClick={() => void newAddress()}>New address</Button>}
+          </>
+        )}
         {file.copies.length > 0 && (
           <Box sx={{ mt: 1 }}>
             <Typography variant="body2">The same file is also here:</Typography>
@@ -185,7 +212,7 @@ function Body(props: BodyProps) {
           {file.versions.map((v) => (
             <Stack key={v.n} direction="row" spacing={1} sx={{ alignItems: 'center', py: 0.5 }}>
               <Typography variant="body2" sx={{ flexGrow: 1 }}>Version {v.n}: {fileSize(v.size)}, {who(v.by)}, {formatDateTime(v.at)}</Typography>
-              <Button size="small" color="inherit" href={fileApi(org, file.id, `/content?v=${v.n}`)} target="_blank" rel="noopener">Open version {v.n}</Button>
+              <Button size="small" color="inherit" href={fileApi(org, file.id, `/content?v=${v.n}&open=1`)} target="_blank" rel="noopener">Open version {v.n}</Button>
               {file.canChange && !file.deletedAt && <Button size="small" onClick={() => void bringBack(v.n)}>Bring back version {v.n}</Button>}
             </Stack>
           ))}

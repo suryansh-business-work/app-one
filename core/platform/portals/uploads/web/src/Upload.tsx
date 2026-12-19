@@ -12,7 +12,8 @@ import { useState, type FormEvent } from 'react';
 import { KINDS, libraryApi, useLibrary, type Folders, type RulesView, type RuleValues, type SavedFile, type Visibility } from './api.ts';
 import { FileDrawer } from './FileDrawer.tsx';
 import { FolderSelect, VisibilitySelect } from './FormBits.tsx';
-import { shrink } from './images.ts';
+import { ImageEditor } from './ImageEditor.tsx';
+import { canEdit, shrinkOnce } from './images.ts';
 import { DropZone, QueueList } from './QueueList.tsx';
 import { useQueue } from './queue.ts';
 import { send, toLibrary } from './sender.ts';
@@ -28,11 +29,12 @@ export function rulesText(rules: RuleValues): string {
     .join('; ');
 }
 
-function SentNote({ sent, onOpen }: Readonly<{ sent: Sent; onOpen: (id: string) => void }>) {
+function SentNote({ sent, onOpen, onCrop }: Readonly<{ sent: Sent; onOpen: (id: string) => void; onCrop?: (file: SavedFile) => void }>) {
   const { file, saved } = sent;
   return (
     <Typography variant="body2" color="text.secondary">
       <Link component="button" type="button" onClick={() => onOpen(file.id)}>Open {file.name}</Link>
+      {onCrop && canEdit(file.mime) && <> · <Link component="button" type="button" onClick={() => onCrop(file)}>Crop {file.name}</Link></>}
       {saved > 0 && ` · made ${fileSize(saved)} smaller`}
       {file.sameAs && ` · the same file is already here as “${file.sameAs.name}”`}
     </Typography>
@@ -86,12 +88,13 @@ export function Upload({ title }: Readonly<{ title: string }>) {
   const [visibility, setVisibility] = useState<Visibility>('team');
   const [smaller, setSmaller] = useState<boolean | null>(null);
   const [open, setOpen] = useState<string | null>(null);
+  const [cropping, setCropping] = useState<SavedFile | null>(null);
   const values = rules.data?.surfaces[0]!.values;
   const byRules = Boolean(values?.compressImages);
   const compress = smaller ?? byRules;
 
   const queue = useQueue<Sent>(async (chosen, options) => {
-    const { file, saved } = await shrink(chosen, { ...values, compressImages: compress });
+    const { file, saved } = await shrinkOnce(chosen, { ...values, compressImages: compress });
     return { file: await send<SavedFile>(file, toLibrary(org, { name: file.name, size: file.size, folder: folder || null, visibility }), options), saved };
   });
   const count = (status: string) => queue.items.filter((i) => i.status === status).length;
@@ -112,11 +115,12 @@ export function Upload({ title }: Readonly<{ title: string }>) {
       {queue.items.length > 0 && (
         <Card title={`${count('done')} of ${queue.items.length} sent`} action={count('done') > 0 && <Button size="small" onClick={queue.clear}>Clear finished</Button>}>
           {count('waiting') + count('sending') > 0 && <Alert severity="info" sx={{ mb: 1 }}>Keep this page open until every file is sent.</Alert>}
-          <QueueList items={queue.items} onRetry={queue.retry} onRemove={queue.remove} done={(sent) => <SentNote sent={sent} onOpen={setOpen} />} />
+          <QueueList items={queue.items} onRetry={queue.retry} onRemove={queue.remove} done={(sent) => <SentNote sent={sent} onOpen={setOpen} onCrop={setCropping} />} />
         </Card>
       )}
       <ImportCard folder={folder} visibility={visibility} onOpen={setOpen} />
       {open && <FileDrawer id={open} onClose={() => setOpen(null)} onOpen={setOpen} onChanged={folders.reload} />}
+      {cropping && <ImageEditor file={cropping} onClose={() => setCropping(null)} onSaved={() => setCropping(null)} />}
     </Stack>
   );
 }

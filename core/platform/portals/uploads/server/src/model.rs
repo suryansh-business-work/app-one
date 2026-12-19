@@ -9,6 +9,11 @@ use serde_json::{Value, json};
 pub const LIBRARY: &str = "uploads";
 
 pub const KINDS: &[&str] = &["image", "video", "audio", "document", "archive"];
+/// How a file came: sent by a person, fetched from a link, through an upload link, saved by the picture tools, or told
+/// by another portal.
+pub const SOURCES: &[&str] = &["upload", "import", "link", "edit", "portal"];
+/// Who did what nobody did by hand.
+pub const SYSTEM: &str = "system@uploads";
 
 const DOCX: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const XLSX: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -167,6 +172,12 @@ pub struct FileRow {
     /// `private` (the person who uploaded it and the admins), `team` or `public` (anyone with its address).
     pub visibility: String,
     pub public_key: Option<String>,
+    /// When its public address stops working. It always does: a person says for how long.
+    #[serde(default)]
+    pub public_until: Option<DateTime>,
+    /// How often someone opened that address.
+    #[serde(default)]
+    pub public_opens: i64,
     pub note: Option<String>,
     /// Who uploaded it; for an upload link, who made the link.
     pub owner: String,
@@ -204,7 +215,7 @@ impl FileRow {
             "id": self.id, "portal": self.portal, "name": self.name, "mime": self.mime, "kind": self.kind,
             "size": self.size, "width": self.width, "height": self.height, "version": self.version,
             "folder": self.folder, "visibility": self.visibility, "note": self.note, "owner": self.owner,
-            "sender": self.sender, "source": self.source, "module": self.module, "field": self.field,
+            "sender": self.sender, "source": self.source, "publicUntil": self.public_until.and_then(iso), "module": self.module, "field": self.field,
             "record": self.record, "url": self.url, "previews": previews(&self.mime),
             "createdAt": iso(self.created_at), "updatedAt": iso(self.updated_at),
             "deletedAt": self.deleted_at.and_then(iso), "deletedBy": self.deleted_by,

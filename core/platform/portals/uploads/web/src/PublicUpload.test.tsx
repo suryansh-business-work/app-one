@@ -1,12 +1,12 @@
 import { mockApi } from '@dashapp/platform-ui/testing';
 import { render, screen, waitFor } from '@testing-library/react';
 import { linkToken, PublicUpload } from './PublicUpload.tsx';
-import { click, type, upload } from './test/fixtures.ts';
+import { click, drawing, type, upload } from './test/fixtures.ts';
 
 const PAGE = 'GET /api/t/tok';
 const page = (extra = {}, org = {}) => ({
   kind: 'upload', org: { name: 'acme Corp', logo: null, ...org },
-  page: { title: 'Event photos', message: 'JPG please', askName: true, status: 'active', maxFiles: 5, left: 2, maxMb: 25, kinds: ['image'], formats: ['jpg', 'png'], expiresAt: '2026-12-31T10:00:00Z', ...extra },
+  page: { title: 'Event photos', message: 'JPG please', askName: true, status: 'active', maxFiles: 5, left: 2, maxMb: 25, kinds: ['image'], formats: ['jpg', 'png'], shrink: { compressImages: true, shrinkTo: 100, imageQuality: 80, convertTo: 'same' }, expiresAt: '2026-12-31T10:00:00Z', ...extra },
 });
 const sendable = { 'POST /api/u/start': { id: 'u1', partSize: 99, parts: 1, key: 'k' }, 'PUT /api/u/u1/parts/0': { status: 204 }, 'POST /api/u/u1/finish': { name: 'a.jpg', size: 1 } };
 const setup = (routes = {}) => {
@@ -48,6 +48,23 @@ test('a refused file can be tried again', async () => {
   click('Try again');
   expect(await screen.findByText('Thank you! Your file was sent. You may close this page.')).toBeInTheDocument();
 });
+
+test('pictures are made smaller first, and one that can go on keeps its place', async () => {
+  drawing({ bytes: 3 });
+  const api = setup({ [PAGE]: page({ askName: false, left: 1 }), 'POST /api/u/u1/finish': { status: 502, body: { error: 'Away.' } } });
+  await screen.findByRole('heading', { name: 'Event photos' });
+  vi.useFakeTimers({ shouldAdvanceTime: true, advanceTimeDelta: 500 });
+  upload('Files', [new File(['x'.repeat(50)], 'a.jpg', { type: 'image/jpeg' })]);
+  expect(await screen.findByText('Away. “Try again” goes on where it stopped.', {}, { timeout: 10_000 })).toBeInTheDocument();
+  vi.useRealTimers();
+  expect(api.to('POST /api/u/start')[0]!.body).toMatchObject({ size: 3 });
+  expect(screen.getByRole('button', { name: 'Choose files' })).toBeDisabled();
+  api.set('GET /api/u/u1', { id: 'u1', partSize: 99, parts: 1, missing: [] });
+  api.set('POST /api/u/u1/finish', { name: 'a.jpg', size: 3 });
+  click('Try again');
+  expect(await screen.findByText(/^Thank you! Your file was sent/)).toBeInTheDocument();
+  expect(api.to('POST /api/u/start')).toHaveLength(1);
+}, 30_000);
 
 test('a closed link says why, and an unknown one too', async () => {
   const api = setup({ [PAGE]: page({ status: 'expired' }) });

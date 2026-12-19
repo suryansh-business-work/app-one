@@ -2,8 +2,6 @@
  * Picture tools that run in the browser: turn, crop, resize, convert and compress. A picture is decoded once; every
  * change is drawn again from it, so trying things out never loses quality.
  */
-import type { RuleValues } from './api.ts';
-
 /** A part of a picture, as fractions (0–1) of its width and height. */
 export type Cut = { x: number; y: number; w: number; h: number };
 export type Edit = {
@@ -19,6 +17,7 @@ export type Edit = {
 };
 export type Size = { width: number; height: number };
 export type Shrunk = { file: File; saved: number };
+export type ShrinkRules = { compressImages?: unknown; imageQuality?: unknown; shrinkTo?: unknown; convertTo?: unknown };
 
 export const WHOLE: Cut = { x: 0, y: 0, w: 1, h: 1 };
 export const TYPES = [
@@ -86,7 +85,7 @@ export async function render(source: ImageBitmap, edit: Edit): Promise<Blob> {
  * A picture made smaller as the organization's rules say, before it is sent: at most `shrinkTo` pixels, in the type
  * and quality they ask for. Anything else, or a picture that would not get smaller, is sent as it is.
  */
-export async function shrink(file: File, rules: RuleValues): Promise<Shrunk> {
+export async function shrink(file: File, rules: ShrinkRules): Promise<Shrunk> {
   const same = { file, saved: 0 };
   if (!rules.compressImages || !canEdit(file.type)) return same;
   const convert = rules.convertTo === 'same' ? undefined : TYPES.find((t) => t.ext === rules.convertTo);
@@ -102,4 +101,15 @@ export async function shrink(file: File, rules: RuleValues): Promise<Shrunk> {
     // Not a picture this browser can open: the server looks at it.
     return same;
   }
+}
+
+const made = new WeakMap<File, { how: string; result: Promise<Shrunk> }>();
+/** `shrink`, once per picture and rules: an upload that goes on after a failure must send the very same bytes. */
+export function shrinkOnce(file: File, rules: ShrinkRules): Promise<Shrunk> {
+  const how = JSON.stringify([rules.compressImages, rules.imageQuality, rules.shrinkTo, rules.convertTo]);
+  const before = made.get(file);
+  if (before?.how === how) return before.result;
+  const result = shrink(file, rules);
+  made.set(file, { how, result });
+  return result;
 }

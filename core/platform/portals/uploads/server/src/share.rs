@@ -17,7 +17,7 @@ use portal_engine::records::Records;
 use portal_engine::seal;
 use portal_engine::values::{FieldErrors, is_email};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::time::Duration;
 
 pub const LINKS: &str = "upload_links";
@@ -49,6 +49,9 @@ struct LinkRow {
     created_by: String,
     created_at: DateTime,
     revoked_at: Option<DateTime>,
+    /// When the last file came.
+    #[serde(default)]
+    last_at: Option<DateTime>,
 }
 
 impl LinkRow {
@@ -70,6 +73,7 @@ impl LinkRow {
             "visibility": self.visibility, "kinds": self.kinds, "maxFiles": self.max_files, "maxMb": self.max_mb,
             "askName": self.ask_name, "expiresAt": iso(self.expires_at), "files": self.files, "bytes": self.bytes,
             "createdBy": self.created_by, "createdAt": iso(self.created_at), "status": self.status(),
+            "lastAt": self.last_at.and_then(iso),
         })
     }
 }
@@ -185,6 +189,7 @@ pub async fn create(records: &Records, org: &str, input: &LinkInput, by: &str) -
         created_by: by.into(),
         created_at: now,
         revoked_at: None,
+        last_at: None,
     };
     rows(records).insert_one(&row).await?;
     let mut v = row.view();
@@ -261,7 +266,14 @@ pub fn page() -> PublicPage {
             .ok_or_else(|| ApiError::not_found("This link does not exist."))?;
         let (rules, kinds) = offered(&ctx.records, &row).await?;
         let formats: Vec<&str> = kinds.iter().flat_map(|k| rules.formats(k)).collect();
+        // The sender's browser makes pictures smaller with these before it sends them.
+        let shrink: Map<String, Value> =
+            ["compressImages", "imageQuality", "shrinkTo", "convertTo"]
+                .iter()
+                .filter_map(|k| Some(((*k).to_owned(), rules.values.get(*k)?.clone())))
+                .collect();
         Ok(json!({
+            "shrink": shrink,
             "title": row.title, "message": row.message, "askName": row.ask_name, "status": row.status(),
             "maxFiles": row.max_files, "left": (row.max_files - row.taken).max(0), "maxMb": row.max_mb,
             "kinds": kinds, "formats": formats, "expiresAt": iso(row.expires_at),
@@ -330,7 +342,6 @@ pub async fn start(records: &Records, b: &OutsideStart) -> ApiResult<Value> {
     if let Some(mime) = crate::model::promised(&b.name) {
         fits(&row, crate::model::kind_of(mime), b.size)?;
     }
-    rules::room(records, &row.org, b.size).await?;
     let taken = rows(records)
         .update_one(
             doc! { "_id": &row.id, "$expr": { "$lt": ["$taken", "$maxFiles"] } },
@@ -411,7 +422,7 @@ pub async fn received(records: &Records, link: &str, bytes: i64) -> ApiResult<()
     rows(records)
         .update_one(
             doc! { "_id": link },
-            doc! { "$inc": { "files": 1_i64, "bytes": bytes } },
+            doc! { "$inc": { "files": 1_i64, "bytes": bytes }, "$set": { "lastAt": DateTime::now() } },
         )
         .await?;
     Ok(())

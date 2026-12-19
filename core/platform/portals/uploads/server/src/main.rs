@@ -47,7 +47,7 @@ pub struct Uploads {
 async fn welcome(records: &Records, org: &str) {
     let first = async {
         if rules::seed(records, org).await? {
-            index::ask(records, org, None, "system@uploads").await?;
+            index::ask(records, org, None, model::SYSTEM).await?;
         }
         Ok::<(), ApiError>(())
     };
@@ -59,9 +59,12 @@ async fn welcome(records: &Records, org: &str) {
 async fn clean(records: Records) -> Result<(), String> {
     upload::sweep(&records).await.map_err(|e| e.message)?;
     for org in schedule::orgs(&records).await? {
-        library::sweep(&records, &org)
-            .await
-            .map_err(|e| e.message)?;
+        for done in [
+            library::end_public(&records, &org).await,
+            library::sweep(&records, &org).await,
+        ] {
+            done.map_err(|e| e.message)?;
+        }
     }
     Ok(())
 }
@@ -72,6 +75,7 @@ impl Extension for Uploads {
             store::ensure_indexes(&records.db)
                 .await
                 .map_err(|e| e.to_string())?;
+            library::date_public(records).await.map_err(|e| e.message)?;
             for org in schedule::orgs(records).await? {
                 welcome(records, &org).await;
             }

@@ -2,7 +2,7 @@
 //! written in the file's history and told to the other portals. Reading the bytes is `content`.
 
 use crate::folders::{Tree, field};
-use crate::model::{self, FileRow, KINDS, LIBRARY, Version, Viewer, iso};
+use crate::model::{self, FileRow, KINDS, LIBRARY, SOURCES, SYSTEM, Version, Viewer, iso};
 use crate::rules;
 use crate::store::{self, Entry};
 use axum::http::StatusCode;
@@ -19,6 +19,9 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const VISIBILITIES: &[&str] = &["private", "team", "public"];
+/// How many days a public address works when nobody says, and at most.
+const PUBLIC_DAYS: i64 = 30;
+const PUBLIC_DAYS_MAX: i64 = 365;
 /// At most this many files in one bulk action.
 pub const BULK_MAX: usize = 200;
 
@@ -97,6 +100,12 @@ pub struct Query {
     pub kind: Option<String>,
     /// One or more portals, separated by commas (`uploads` is the library itself).
     pub portal: Option<String>,
+    /// A list of another portal (`leads`), or `none` for its files no record holds.
+    pub module: Option<String>,
+    /// How it came: `upload`, `import`, `link`, `edit` or `portal`.
+    pub source: Option<String>,
+    /// The upload link it came through.
+    pub link: Option<String>,
     pub person: Option<String>,
     pub visibility: Option<String>,
     pub min_size: Option<i64>,
@@ -180,6 +189,20 @@ fn filter(org: &str, q: &Query, who: &Viewer) -> ApiResult<Document> {
     let portal = words(&q.portal);
     if !portal.is_empty() {
         and.push(doc! { "portal": { "$in": portal.split(',').collect::<Vec<_>>() } });
+    }
+    match words(&q.module) {
+        "" => {}
+        "none" => and.push(doc! { "portal": { "$ne": LIBRARY }, "module": Bson::Null }),
+        module => and.push(doc! { "module": module }),
+    }
+    let source = words(&q.source);
+    if !source.is_empty() {
+        one_of(source, SOURCES, "source")?;
+        and.push(doc! { "source": source });
+    }
+    let link = words(&q.link);
+    if !link.is_empty() {
+        and.push(doc! { "portal": LIBRARY, "link": link });
     }
     let person = words(&q.person).to_lowercase();
     if !person.is_empty() {
@@ -266,7 +289,8 @@ pub async fn list(records: &Records, org: &str, q: &Query, who: &Viewer) -> ApiR
 /// The address anyone can open a public file at.
 pub fn public_url(f: &FileRow) -> Option<String> {
     let key = f.public_key.as_ref()?;
-    (f.visibility == "public" && f.deleted_at.is_none())
+    let open = f.public_until.is_some_and(|end| end > DateTime::now());
+    (open && f.visibility == "public" && f.deleted_at.is_none())
         .then(|| format!("{}/api/f/{key}", portal_url(LIBRARY)))
 }
 
@@ -309,6 +333,7 @@ pub async fn detail(records: &Records, org: &str, id: &str, who: &Viewer) -> Api
     let copies: Vec<Value> = copies.iter().map(|c| shown(c, &tree, who)).collect();
     let mut v = shown(&f, &tree, who);
     v["publicUrl"] = json!(public_url(&f));
+    v["publicOpens"] = json!(f.public_opens);
     v["versions"] = json!(versions);
     v["copies"] = json!(copies);
     v["history"] = json!(history);
@@ -324,8 +349,66 @@ pub struct Change {
     pub name: Option<String>,
     pub folder: Option<Option<String>>,
     pub visibility: Option<String>,
+    /// How many days from now the public address works.
+    pub public_days: Option<i64>,
+    /// A new public address; the old one stops at once.
+    pub new_address: bool,
     pub note: Option<Option<String>>,
     pub reason: Option<String>,
+}
+
+/// When a public address made or renewed now ends.
+pub fn public_until(days: Option<i64>) -> ApiResult<DateTime> {
+    let days = days.unwrap_or(PUBLIC_DAYS);
+    if (1..=PUBLIC_DAYS_MAX).contains(&days) {
+        return Ok(in_days(days));
+    }
+    Err(field(
+        "publicDays",
+        format!("Enter a whole number from 1 to {PUBLIC_DAYS_MAX}."),
+    ))
+}
+
+fn in_days(days: i64) -> DateTime {
+    DateTime::from_millis(DateTime::now().timestamp_millis() + days * 86_400_000)
+}
+
+/// Who sees a file from now on, and the address of a public one: until when it works, or a new one.
+fn sharing(f: &FileRow, c: &Change) -> ApiResult<(Document, Vec<(&'static str, String)>)> {
+    let (mut set, mut notes) = (Document::new(), Vec::new());
+    let to = c.visibility.as_deref().unwrap_or(&f.visibility);
+    visible_as(to)?;
+    let fresh = to != f.visibility;
+    if fresh {
+        notes.push(("visibility", format!("{} → {to}", f.visibility)));
+        set.insert("visibility", to);
+    }
+    if to != "public" {
+        if c.public_days.is_some() || c.new_address {
+            return Err(field(
+                "visibility",
+                "Only a public file has an address for everyone. Make it public first.",
+            ));
+        }
+        if fresh {
+            set.extend(doc! { "publicKey": Bson::Null, "publicUntil": Bson::Null });
+        }
+        return Ok((set, notes));
+    }
+    if fresh || c.public_days.is_some() {
+        let until = public_until(c.public_days)?;
+        set.insert("publicUntil", until);
+        let day: String = iso(until).unwrap_or_default().chars().take(10).collect();
+        notes.push(("public-until", day));
+    }
+    // A new address every time it becomes public: the old one stays dead.
+    if fresh || c.new_address {
+        set.extend(doc! { "publicKey": seal::token(24), "publicOpens": 0_i64 });
+        if !fresh {
+            notes.push(("public-address", String::new()));
+        }
+    }
+    Ok((set, notes))
 }
 
 /// A new name keeps the file's extension: without it nobody could open the file.
@@ -381,13 +464,9 @@ pub async fn change(
             set.insert("folder", target);
         }
     }
-    if let Some(v) = c.visibility.as_deref().filter(|v| *v != f.visibility) {
-        visible_as(v)?;
-        notes.push(("visibility", format!("{} → {v}", f.visibility)));
-        set.insert("visibility", v);
-        // A new address every time it becomes public: the old one stays dead.
-        set.insert("publicKey", (v == "public").then(|| seal::token(24)));
-    }
+    let (shared, said) = sharing(&f, c)?;
+    set.extend(shared);
+    notes.extend(said);
     if let Some(text) = &c.note {
         let text = text
             .as_deref()
@@ -413,13 +492,13 @@ pub async fn change(
             "renamed" => "name",
             "moved" => "folder",
             "noted" => "note",
+            "public-until" | "public-address" => "publicLink",
             other => other,
         })
         .collect();
     for (action, detail) in &notes {
-        let e = Entry::new(action, &who.email)
-            .detail(detail.as_str())
-            .reason(why);
+        let mut e = Entry::new(action, &who.email).reason(why);
+        e.detail = Some(detail.clone()).filter(|d| !d.is_empty());
         store::note(&records.db, org, id, e).await?;
     }
     // Whoever heard its name before it became private forgets it.
@@ -543,6 +622,43 @@ pub async fn sweep(records: &Records, org: &str) -> ApiResult<u64> {
     }
 }
 
+/// Ends the public addresses whose day has come: the file stays with the team.
+pub async fn end_public(records: &Records, org: &str) -> ApiResult<u64> {
+    let over: Vec<FileRow> = store::files(&records.db)
+        .find(doc! {
+            "org": org, "visibility": "public", "deletedAt": Bson::Null, "publicUntil": { "$lte": DateTime::now() },
+        })
+        .limit(1000)
+        .await?
+        .try_collect()
+        .await?;
+    let mut ended = 0;
+    for f in &over {
+        let set = doc! { "visibility": "team", "publicKey": Bson::Null, "publicUntil": Bson::Null };
+        let after = match write(records, f, set).await {
+            Ok(after) => after,
+            // Somebody is changing it right now: the next round looks again.
+            Err(e) if e.status == StatusCode::CONFLICT => continue,
+            Err(e) => return Err(e),
+        };
+        store::note(&records.db, org, &f.id, Entry::new("public-ended", SYSTEM)).await?;
+        store::tell(records, "updated", &after, SYSTEM, &["visibility"], None).await;
+        ended += 1;
+    }
+    Ok(ended)
+}
+
+/// Public files from before addresses had an end get one, as late as it goes.
+pub async fn date_public(records: &Records) -> ApiResult<()> {
+    store::files(&records.db)
+        .update_many(
+            doc! { "visibility": "public", "publicUntil": { "$not": { "$type": "date" } } },
+            doc! { "$set": { "publicUntil": in_days(PUBLIC_DAYS_MAX) } },
+        )
+        .await?;
+    Ok(())
+}
+
 // Versions
 
 /// The bytes a file gets: a new upload, or an older version coming back.
@@ -654,8 +770,12 @@ pub async fn restore_version(
 pub enum Bulk {
     /// Into a folder (its id), or null for the library's top.
     Move { folder: Option<String> },
-    /// `private`, `team` or `public`.
-    Share { visibility: String },
+    /// `private`, `team` or `public`; a public one for so many days (30 when left out).
+    Share {
+        visibility: String,
+        #[serde(default)]
+        days: Option<i64>,
+    },
     /// Into the trash.
     Delete { reason: String },
     /// Out of the trash.
@@ -668,7 +788,10 @@ async fn act(records: &Records, org: &str, id: &str, what: &Bulk, who: &Viewer) 
     let mut c = Change::default();
     match what {
         Bulk::Move { folder } => c.folder = Some(folder.clone()),
-        Bulk::Share { visibility } => c.visibility = Some(visibility.clone()),
+        Bulk::Share { visibility, days } => {
+            c.visibility = Some(visibility.clone());
+            c.public_days = *days;
+        }
         Bulk::Delete { reason } => return delete(records, org, id, reason, who).await.map(|_| ()),
         Bulk::Restore {} => return restore(records, org, id, who).await.map(|_| ()),
         Bulk::Purge { reason } => return purge(records, org, id, reason, who).await,
@@ -734,6 +857,43 @@ pub async fn folder_counts(
         .map(|d| {
             let id = d.get_str("_id").unwrap_or("top").to_owned();
             (id, d.get_i64("n").unwrap_or(0))
+        })
+        .collect())
+}
+
+/// Where the other portals keep their files, as far as the viewer sees them: each portal with its lists (None: no
+/// record holds them yet), how many files and how much space.
+pub async fn places(records: &Records, org: &str, who: &Viewer) -> ApiResult<Vec<Value>> {
+    let rows: Vec<Document> = store::files(&records.db)
+        .aggregate([
+            doc! { "$match": { "org": org, "portal": { "$ne": LIBRARY }, "deletedAt": Bson::Null, "$and": [who.filter()] } },
+            doc! { "$group": {
+                "_id": { "portal": "$portal", "module": "$module" }, "files": { "$sum": 1_i64 }, "bytes": { "$sum": "$size" },
+            } },
+            doc! { "$sort": { "_id.portal": 1, "_id.module": 1 } },
+        ])
+        .with_type::<Document>()
+        .await?
+        .try_collect()
+        .await?;
+    let mut portals: BTreeMap<String, (i64, i64, Vec<Value>)> = BTreeMap::new();
+    for d in &rows {
+        let Ok(at) = d.get_document("_id") else {
+            continue;
+        };
+        let number = |key: &str| d.get_i64(key).unwrap_or(0);
+        let (files, bytes) = (number("files"), number("bytes"));
+        let p = portals
+            .entry(at.get_str("portal").unwrap_or_default().to_owned())
+            .or_default();
+        p.0 += files;
+        p.1 += bytes;
+        p.2.push(json!({ "module": at.get_str("module").ok(), "files": files, "bytes": bytes }));
+    }
+    Ok(portals
+        .into_iter()
+        .map(|(portal, (files, bytes, modules))| {
+            json!({ "portal": portal, "files": files, "bytes": bytes, "modules": modules })
         })
         .collect())
 }
