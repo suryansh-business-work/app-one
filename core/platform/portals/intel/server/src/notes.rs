@@ -3,7 +3,7 @@
 //! back from the trash for 30 days.
 
 use crate::audit;
-use crate::index::{self, Entry};
+use crate::index::{self, Entry, now, text};
 use crate::known::{INTEL, NOTE_POLICY, NOTES};
 use crate::reach::{Reach, viewer};
 use crate::rules;
@@ -12,7 +12,7 @@ use axum::http::HeaderMap;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures::TryStreamExt;
-use mongodb::bson::{Bson, DateTime, Document, doc};
+use mongodb::bson::{Bson, Document, doc};
 use mongodb::{Collection, Database, IndexModel};
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::http::AppState;
@@ -29,14 +29,6 @@ pub const ME: &str = "me";
 
 fn store(db: &Database) -> Collection<Document> {
     db.collection(STORE)
-}
-
-fn text<'a>(d: &'a Document, key: &str) -> &'a str {
-    d.get_str(key).unwrap_or_default()
-}
-
-fn now() -> i64 {
-    DateTime::now().timestamp_millis()
 }
 
 pub async fn ensure_indexes(db: &Database) -> Result<(), mongodb::error::Error> {

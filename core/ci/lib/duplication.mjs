@@ -68,11 +68,12 @@ export function measure(root) {
       '--format', 'typescript,tsx,javascript,jsx,rust', '--reporters', 'json', '--output', `"${out}"`, '--silent', '--noSymlinks'],
     { cwd: dir, stdio: ['ignore', 'ignore', 'inherit'], shell: true, maxBuffer: 1 << 28 });
     const report = JSON.parse(readFileSync(join(out, 'jscpd-report.json'), 'utf8'));
+    const at = (side) => `${side.name.replaceAll('\\', '/')}:${side.start}`;
     const { lines = 0, duplicatedLines = 0, percentage = 0, sources = 0 } = report.statistics.total;
     return {
       areas: linesByArea(report.duplicates),
       total: { lines, duplicatedLines, sources, percent: Number(percentage.toFixed(2)) },
-      clones: report.duplicates.map((c) => ({ lines: c.lines, a: `${c.firstFile.name}:${c.firstFile.start}`, b: `${c.secondFile.name}:${c.secondFile.start}` }))
+      clones: report.duplicates.map((c) => ({ lines: c.lines, a: at(c.firstFile), b: at(c.secondFile) }))
         .sort((x, y) => y.lines - x.lines),
     };
   } finally {

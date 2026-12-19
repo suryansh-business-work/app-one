@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ActionRunner, conditionSignals, errorText, evaluate, resolve, signalsIn, startFeed, type ActionHost } from './runtime.ts';
-import { parseScreen, type Json } from './schema.ts';
+import { parseScreen, type Action, type Json, type SignalBatch } from './schema.ts';
 import { matches, SignalBus, SignalStore, truthy } from './signals.ts';
 
 function host(over: Partial<ActionHost> = {}): ActionHost {
@@ -43,6 +43,18 @@ describe('templates and conditions', () => {
     expect(truthy(0)).toBe(false);
   });
 
+  it('keeps an odd condition harmless', () => {
+    const s = new SignalStore({ tab: 'a', on: true });
+    expect(evaluate({ signal: 'tab', op: 'in', value: 'a' }, s)).toBe(false);
+    expect(evaluate({ signal: 'missing', op: 'eq' }, s)).toBe(true);
+    expect(evaluate({ any: [{ signal: 'missing' }] }, s)).toBe(false);
+    expect(evaluate({ all: [{ signal: 'on' }], not: { signal: 'missing' } }, s)).toBe(true);
+    expect(conditionSignals({ any: [{ signal: 'a' }, { signal: 'b' }], not: { signal: 'c' } })).toEqual(['a', 'b', 'c']);
+    expect(resolve(undefined, s)).toBeNull();
+    expect(resolve('$event.a', s, { a: 0 })).toBe(0);
+    expect(resolve('$event.b', s, { a: 0 })).toBeNull();
+  });
+
   it('matches event families', () => {
     expect(matches('ticket.*', 'ticket.message')).toBe(true);
     expect(matches('ticket.*', 'tickets.x')).toBe(false);
@@ -83,7 +95,39 @@ describe('the action runner', () => {
     await new ActionRunner(store, new SignalBus(), h2).run([{ type: 'request', method: 'GET', url: '/api/x' }]);
     expect(h2.toast).toHaveBeenCalledWith('You seem to be offline. Try again.', 'error');
     expect(errorText(409, null)).toMatch(/Someone else/);
+    expect(errorText(403, { error: '' })).toBe('You cannot do this.');
+    expect(errorText(404, { error: 1 })).toMatch(/not found/);
+    expect(errorText(500, null)).toBe('Something went wrong. Try again.');
     expect(errorText(500, { error: 'Nope' })).toBe('Nope');
+  });
+
+  it('lets onError answer for a failure instead of the toast, and stops there', async () => {
+    const store = new SignalStore();
+    const h = host({ fetch: vi.fn(async () => ({ ok: false, status: 409, data: { error: 'Taken' } as Json })) });
+    await new ActionRunner(store, new SignalBus(), h).run([
+      { type: 'request', method: 'POST', url: '/api/x', errors: 'f.errors', onError: [{ type: 'set', signal: 'why', value: '$event.error' }] },
+      { type: 'reload' },
+    ]);
+    expect(store.get('why')).toBe('Taken');
+    expect(store.get('f.errors')).toEqual({});
+    expect(h.toast).not.toHaveBeenCalled();
+    expect(h.reload).not.toHaveBeenCalled();
+  });
+
+  it('skips a route that came to nothing and an action it does not know, and goes on', async () => {
+    const h = host();
+    const r = new ActionRunner(new SignalStore(), new SignalBus(), h);
+    await r.run([{ type: 'navigate', route: '$event.route' }, { type: 'vibrate' } as unknown as Action, { type: 'back' }]);
+    expect(h.navigate).not.toHaveBeenCalled();
+    expect(h.back).toHaveBeenCalledTimes(1);
+    await expect(r.run(undefined)).resolves.toBeUndefined();
+  });
+
+  it('gives the confirm question its text and runs what follows only after a yes', async () => {
+    const h = host();
+    await new ActionRunner(new SignalStore(), new SignalBus(), h).run([{ type: 'confirm', title: 'Close?', text: 'You can reopen it.', confirmLabel: 'Close', then: [{ type: 'back' }] }]);
+    expect(h.confirm).toHaveBeenCalledWith('Close?', 'You can reopen it.', 'Close');
+    expect(h.back).toHaveBeenCalledTimes(1);
   });
 
   it('ignores a second click while the same request runs', async () => {
@@ -147,5 +191,46 @@ describe('the signal feed', () => {
     expect(urls[0]).toBe('/api/o/acme/client/signals');
     expect(urls[1]).toBe('/api/o/acme/client/signals?after=5&wait=25');
     expect(heard).toEqual(['ticket.message']);
+  });
+
+  it('waits longer after each failure, up to half a minute, and starts over once it works', async () => {
+    const waits: number[] = [];
+    const get = vi.fn(async (): Promise<SignalBatch> => {
+      if (get.mock.calls.length === 8) return { cursor: '1', items: [] };
+      throw new Error('down');
+    });
+    await new Promise<void>((done) => {
+      const feed = startFeed('/s', new SignalBus(), get, async (ms) => {
+        waits.push(ms);
+        if (waits.length === 8) { feed.stop(); done(); }
+      });
+    });
+    expect(waits).toEqual([2000, 4000, 8000, 16_000, 30_000, 30_000, 30_000, 2000]);
+  });
+
+  it('waits on the clock by default and delivers nothing after it stopped', async () => {
+    vi.useFakeTimers();
+    try {
+      const bus = new SignalBus();
+      const heard = vi.fn();
+      bus.on(['*'], heard);
+      let answer: (b: SignalBatch) => void = () => {};
+      const get = vi.fn<(url: string) => Promise<SignalBatch>>()
+        .mockRejectedValueOnce(new Error('down'))
+        .mockResolvedValueOnce({ cursor: '1', items: [] })
+        .mockImplementation(() => new Promise((done) => { answer = done; }));
+      const feed = startFeed('/s', bus, get);
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(get).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(get).toHaveBeenCalledTimes(3);
+      feed.stop();
+      answer({ cursor: '2', items: [{ name: 'late' }] });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(heard).not.toHaveBeenCalled();
+      expect(get).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

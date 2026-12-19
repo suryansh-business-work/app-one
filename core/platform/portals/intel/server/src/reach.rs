@@ -11,7 +11,9 @@
 use crate::index::docs;
 use crate::known::{FILE_POLICY, INTEL, Known, NOTE_POLICY, known};
 use crate::settings::{Settings, load};
+use axum::extract::{FromRequestParts, RawPathParams};
 use axum::http::HeaderMap;
+use axum::http::request::Parts;
 use futures::TryStreamExt;
 use mongodb::Database;
 use mongodb::bson::{Bson, Document, doc};
@@ -128,6 +130,19 @@ pub async fn viewer(s: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<R
     let (user, access) = s.org(headers, org).await?;
     let settings = load(&s.records.db, org).await?;
     Ok(Reach::new(known(&s.records), &user, &access, settings))
+}
+
+/// The signed-in person's reach in the `{org}` of the address, for a route that needs nothing else from it.
+impl FromRequestParts<AppState> for Reach {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, s: &AppState) -> ApiResult<Self> {
+        let path = RawPathParams::from_request_parts(parts, s)
+            .await
+            .map_err(|_| ApiError::bad_request("The address is not valid."))?;
+        let org = path.iter().find(|(k, _)| *k == "org").map(|(_, v)| v);
+        viewer(s, &parts.headers, org.unwrap_or_default()).await
+    }
 }
 
 /// The reach of a member an MCP call works for. Being in the platform team does not count here: only what the person

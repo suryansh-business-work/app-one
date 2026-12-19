@@ -2,6 +2,7 @@
 //! owner or admin who did not suggest it decides; what nobody decides ends after 14 days.
 
 use crate::audit;
+use crate::index::{now, text};
 use crate::notes::{self, NoteInput};
 use crate::reach::{Reach, managers_only, viewer};
 use axum::extract::{Path, Query, State};
@@ -9,7 +10,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures::TryStreamExt;
-use mongodb::bson::{DateTime, Document, doc};
+use mongodb::bson::{Document, doc};
 use mongodb::options::ReturnDocument;
 use mongodb::{Collection, Database, IndexModel};
 use portal_engine::error::{ApiError, ApiResult};
@@ -26,14 +27,6 @@ const STATUSES: [&str; 5] = [WAITING, "approved", "declined", "withdrawn", "expi
 
 fn store(db: &Database) -> Collection<Document> {
     db.collection(STORE)
-}
-
-fn text<'a>(d: &'a Document, key: &str) -> &'a str {
-    d.get_str(key).unwrap_or_default()
-}
-
-fn now() -> i64 {
-    DateTime::now().timestamp_millis()
 }
 
 pub async fn ensure_indexes(db: &Database) -> Result<(), mongodb::error::Error> {

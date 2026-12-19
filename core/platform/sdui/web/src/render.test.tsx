@@ -4,34 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { SduiScreen, type Fetcher } from './render.tsx';
 import type { Json } from './schema.ts';
-
-type Answer = { ok?: boolean; status?: number; data: unknown };
-type Routes = Record<string, unknown>;
-
-function fetcherOf(routes: Routes) {
-  return vi.fn<Fetcher>(async (method, url, body) => {
-    const path = url.split('?')[0]!;
-    const r = routes[`${method} ${path}`] ?? routes[path];
-    if (r === undefined) return { ok: false, status: 404, data: { error: `No ${method} ${url}` } };
-    if (typeof r === 'function') {
-      const a = (r as (m: string, b: Json | undefined) => Answer)(method, body);
-      return { ok: a.ok ?? true, status: a.status ?? 200, data: a.data as Json };
-    }
-    return { ok: true, status: 200, data: r as Json };
-  });
-}
-
-function show(route: string, routes: Routes, navigate = vi.fn()) {
-  const fetcher = fetcherOf(routes);
-  const view = render(
-    <ColorModeProvider initial="dark">
-      <SduiScreen screensUrl="/api/o/acme/client/screens" route={route} fetcher={fetcher} navigate={navigate} />
-    </ColorModeProvider>,
-  );
-  return { fetcher, navigate, view };
-}
-
-const screenOf = (root: unknown, state: Record<string, unknown> = {}, on: Record<string, unknown> = {}): Json => ({ schema: 1, id: 's', title: 'S', state, root, on }) as unknown as Json;
+import { screenOf, show } from './test/show.tsx';
 
 describe('SduiScreen', () => {
   it('renders layout, display nodes and tabs that switch panels', async () => {

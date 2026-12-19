@@ -436,8 +436,14 @@ pub async fn forget_org(db: &Database, org: &str) -> Db<()> {
     Ok(())
 }
 
-fn text<'a>(d: &'a Document, key: &str) -> &'a str {
+/// A text of a stored document; empty without one.
+pub fn text<'a>(d: &'a Document, key: &str) -> &'a str {
     d.get_str(key).unwrap_or_default()
+}
+
+/// Now, in milliseconds.
+pub fn now() -> i64 {
+    DateTime::now().timestamp_millis()
 }
 
 /// A stored document written again by today's rules: fields that became private go, text is checked again. `None`:

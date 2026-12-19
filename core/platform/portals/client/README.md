@@ -71,4 +71,4 @@ checks `state` and sends the token as `Authorization: Bearer` (the engine accept
 ## Tests
 
 `cargo test -p portal-client` (the integration tests in `server/src/tests.rs` need MongoDB: `TEST_MONGODB_URI`);
-`npx vitest run --root portals/client/web` from `core/platform`; the app: `app/README.md`.
+`npm test -w @dashapp/web-client -w @dashapp/sdui` from `core/platform` (both fail below 100% coverage); the app: `app/README.md`.

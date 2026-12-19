@@ -10,25 +10,19 @@ type Listener = () => void;
 export class SignalStore {
   private values = new Map<string, Json>();
   private listeners = new Map<string, Set<Listener>>();
-  private any = new Set<Listener>();
 
   constructor(initial: Record<string, Json> = {}) {
     for (const [k, v] of Object.entries(initial)) this.values.set(k, v);
   }
 
   get(name: string): Json {
-    return this.values.has(name) ? (this.values.get(name) as Json) : null;
-  }
-
-  has(name: string): boolean {
-    return this.values.has(name);
+    return this.values.get(name) ?? null;
   }
 
   set(name: string, value: Json): void {
     if (Object.is(this.values.get(name), value) && this.values.has(name)) return;
     this.values.set(name, value);
     this.listeners.get(name)?.forEach((l) => l());
-    this.any.forEach((l) => l());
   }
 
   /** Seeds names that are not set yet (keeps what the person already typed when a screen reloads). */
@@ -38,25 +32,13 @@ export class SignalStore {
     }
   }
 
-  names(): string[] {
-    return [...this.values.keys()];
-  }
-
-  snapshot(): Record<string, Json> {
-    return Object.fromEntries(this.values);
-  }
-
-  watch(names: string[] | '*', listener: Listener): () => void {
-    if (names === '*') {
-      this.any.add(listener);
-      return () => this.any.delete(listener);
-    }
+  watch(names: string[], listener: Listener): () => void {
     for (const n of names) {
       let set = this.listeners.get(n);
       if (!set) this.listeners.set(n, (set = new Set()));
       set.add(listener);
     }
-    return () => names.forEach((n) => this.listeners.get(n)?.delete(listener));
+    return () => names.forEach((n) => this.listeners.get(n)!.delete(listener));
   }
 }
 
@@ -80,10 +62,10 @@ export const truthy = (v: Json | undefined): boolean => {
 };
 
 export const isBlank = (v: Json | undefined): boolean =>
-  v === null || v === undefined || (typeof v === 'string' && v.trim() === '') || (Array.isArray(v) && v.length === 0) ||
-  (typeof v === 'object' && !Array.isArray(v) && v !== null && Object.keys(v).length === 0);
+  v === null || v === undefined || (typeof v === 'string' && v.trim() === '') ||
+  (typeof v === 'object' && Object.keys(v).length === 0);
 
-export const asText = (v: Json | undefined): string => (v === null || v === undefined ? '' : typeof v === 'string' ? v : typeof v === 'object' ? JSON.stringify(v) : String(v));
+export const asText = (v: Json | undefined): string => (v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v));
 
 /** Does the event signal `name` match a handler key: exact, a family (`ticket.*`) or everything (`*`). */
 export function matches(key: string, name: string): boolean {

@@ -1,14 +1,14 @@
 //! What people did with Intel, for owners and admins: an append-only list whose lines are chained by their hashes, so a
 //! line that was changed or taken out in the database shows. It never holds the words of a question or a private note.
 
-use crate::reach::{Reach, managers_only, viewer};
+use crate::index::{now, text};
+use crate::reach::{Reach, managers_only};
 use crate::settings::STATE;
-use axum::extract::{Path, Query, State};
-use axum::http::HeaderMap;
+use axum::extract::{Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
 use futures::TryStreamExt;
-use mongodb::bson::{DateTime, Document, doc};
+use mongodb::bson::{Document, doc};
 use mongodb::{Collection, Database, IndexModel};
 use portal_engine::error::ApiResult;
 use portal_engine::http::AppState;
@@ -34,10 +34,6 @@ pub async fn ensure_indexes(db: &Database) -> Result<(), mongodb::error::Error> 
         ])
         .await
         .map(|_| ())
-}
-
-fn text<'a>(d: &'a Document, key: &str) -> &'a str {
-    d.get_str(key).unwrap_or_default()
 }
 
 fn number(d: &Document, key: &str) -> i64 {
@@ -74,7 +70,7 @@ async fn append(
             .unwrap_or_default();
         let seq = number(&before, "seq") + 1;
         let mut line = doc! {
-            "_id": format!("{org}|{seq}"), "org": org, "seq": seq, "at": DateTime::now().timestamp_millis(),
+            "_id": format!("{org}|{seq}"), "org": org, "seq": seq, "at": now(),
             "by": by, "action": action, "detail": detail, "prev": text(&before, "hash"),
         };
         line.insert("hash", hash_of(&line));
@@ -175,19 +171,12 @@ pub fn router() -> Router<AppState> {
 
 async fn list_route(
     State(s): State<AppState>,
-    headers: HeaderMap,
-    Path(org): Path<String>,
+    reach: Reach,
     Query(f): Query<Filter>,
 ) -> ApiResult<Json<Value>> {
-    let reach = viewer(&s, &headers, &org).await?;
     Ok(Json(list(&s.records.db, &reach, &f).await?))
 }
 
-async fn check_route(
-    State(s): State<AppState>,
-    headers: HeaderMap,
-    Path(org): Path<String>,
-) -> ApiResult<Json<Value>> {
-    let reach = viewer(&s, &headers, &org).await?;
+async fn check_route(State(s): State<AppState>, reach: Reach) -> ApiResult<Json<Value>> {
     Ok(Json(check(&s.records.db, &reach).await?))
 }

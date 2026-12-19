@@ -5,6 +5,7 @@
 use crate::answer::{self, Given, Outcome, Turn};
 use crate::audit;
 use crate::files::{self, FileInput};
+use crate::index::{now, text};
 use crate::known::{FILES, INTEL, Known, portal_name};
 use crate::reach::{Reach, check, viewer};
 use crate::rules;
@@ -45,14 +46,6 @@ fn messages(db: &Database) -> Collection<Document> {
 
 fn new_id() -> String {
     uuid::Uuid::new_v4().simple().to_string()
-}
-
-fn now() -> i64 {
-    DateTime::now().timestamp_millis()
-}
-
-fn text<'a>(d: &'a Document, key: &str) -> &'a str {
-    d.get_str(key).unwrap_or_default()
 }
 
 pub async fn ensure_indexes(db: &Database) -> Result<(), mongodb::error::Error> {

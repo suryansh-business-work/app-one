@@ -2,7 +2,7 @@
  * The React (MUI) renderer of SDUI screens, in the website theme of @dashapp/platform-ui (light and dark). One
  * component per node type, in a registry a portal can extend; unknown types render nothing.
  */
-import { errorMessage, formatValue, Loading, Problem, TrendChart, tokens } from '@dashapp/platform-ui';
+import { formatValue, Loading, Problem, TrendChart, tokens } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -30,8 +30,8 @@ import SendIcon from '@mui/icons-material/Send';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import RadioButtonUncheckedIcon from '@mui/icons-material/RadioButtonUnchecked';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react';
-import { ActionRunner, conditionSignals, evaluate, resolve, signalsIn, startFeed, type ActionHost } from './runtime.ts';
-import { isObject, parseScreen, type Action, type ChatThread, type Condition, type Json, type ListItem, type ListPage, type Node, type Screen, type SignalBatch, type Tone } from './schema.ts';
+import { ActionRunner, conditionSignals, errorText, evaluate, resolve, signalsIn, startFeed, type ActionHost } from './runtime.ts';
+import { isObject, parseScreen, SIGNAL_REF, type Action, type ChatThread, type Condition, type Json, type JsonObject, type ListItem, type ListPage, type Node, type Screen, type SignalBatch, type Tone } from './schema.ts';
 import { asText, SignalBus, SignalStore, useSignal, useSignals } from './signals.ts';
 
 // ---------- context ----------
@@ -57,8 +57,14 @@ export type Registry = Record<string, ComponentType<NodeProps>>;
 
 const str = (v: unknown, fallback = ''): string => (typeof v === 'string' ? v : fallback);
 const num = (v: unknown, fallback = 0): number => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
-const actions = (v: unknown): Action[] => (Array.isArray(v) ? (v as Action[]) : []);
-const nodes = (v: unknown): Node[] => (Array.isArray(v) ? (v as Node[]).filter((n) => isObject(n) && typeof n.type === 'string') : []);
+const list = <T,>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
+/** A share from 0 to 1 as a whole percentage; the server may round a little past the end. */
+const percent = (v: number): number => Math.round(Math.min(1, Math.max(0, v)) * 100);
+const nodes = (v: unknown): Node[] => list<Node>(v).filter((n) => isObject(n) && typeof n.type === 'string');
+/** Phones, and tablets that are used with a finger: what people tap is 44px high there. */
+const TOUCH = '@media (max-width: 599.95px), (pointer: coarse)';
+
+type Option = { value: string; label: string };
 
 export const toneColor = (tone: unknown): string => {
   switch (tone) {
@@ -71,11 +77,12 @@ export const toneColor = (tone: unknown): string => {
   }
 };
 
+// Mixed into the card's colour, not into what lies behind: green and amber text on the grey page would be too faint.
 const toneBg = (tone: unknown): string => {
   switch (tone) {
-    case 'success': return 'color-mix(in srgb, var(--dash-success) 12%, transparent)';
-    case 'warning': return 'color-mix(in srgb, var(--dash-warning) 14%, transparent)';
-    case 'error': return 'color-mix(in srgb, var(--dash-error) 12%, transparent)';
+    case 'success': return 'color-mix(in srgb, var(--dash-success) 12%, var(--dash-card))';
+    case 'warning': return 'color-mix(in srgb, var(--dash-warning) 14%, var(--dash-card))';
+    case 'error': return 'color-mix(in srgb, var(--dash-error) 12%, var(--dash-card))';
     case 'info': return tokens.violetSoft;
     case 'accent': return tokens.accentSoft;
     default: return tokens.raised;
@@ -98,8 +105,8 @@ export function SduiNode({ node }: NodeProps) {
   return <C node={node} />;
 }
 
-function Children({ list }: Readonly<{ list: unknown }>) {
-  return <>{nodes(list).map((n, i) => <SduiNode key={n.id ?? i} node={n} />)}</>;
+function Children({ of }: Readonly<{ of: unknown }>) {
+  return <>{nodes(of).map((n, i) => <SduiNode key={n.id ?? i} node={n} />)}</>;
 }
 
 function useEnabled(c: Condition | undefined): boolean {
@@ -111,15 +118,29 @@ function useEnabled(c: Condition | undefined): boolean {
 
 // ---------- layout ----------
 
+/** The server's gaps are those of a phone; like every space of the theme they grow with the screen. */
+const gapOf = (node: Node, fallback: number): number => num(node.gap, fallback) / 8;
+
 function Column({ node }: NodeProps) {
-  return <Stack sx={{ gap: `${num(node.gap, 16)}px`, minWidth: 0 }}><Children list={node.children} /></Stack>;
+  return <Stack sx={{ gap: gapOf(node, 16), minWidth: 0 }}><Children of={node.children} /></Stack>;
 }
 
+const isField = (n: Node): boolean => n.type === 'textField' || n.type === 'select';
+
+/** How a child shares its row: fields of a wrapping row fill it side by side, badges and buttons keep their width. */
+function shareOf(row: Node, n: Node): string {
+  const grow = n.grow ? 1 : 0;
+  if (row.wrap && isField(n)) return `${grow + 1} 1 200px`;
+  return `${grow} ${n.type === 'badge' || n.type === 'button' ? 0 : 1} auto`;
+}
+
+/** Side by side; on a phone every row wraps, so nothing is wider than the screen. A hidden child leaves no gap. */
 function Row({ node }: NodeProps) {
+  const children = nodes(node.children);
   return (
-    <Stack direction="row" sx={{ gap: `${num(node.gap, 8)}px`, alignItems: 'center', flexWrap: node.wrap ? 'wrap' : 'nowrap', minWidth: 0, '& > *': node.wrap ? { flex: '1 1 200px' } : {} }}>
-      {nodes(node.children).map((n, i) => (
-        <Box key={n.id ?? i} sx={{ minWidth: 0, flexGrow: n.grow ? 1 : 0 }}><SduiNode node={n} /></Box>
+    <Stack direction="row" sx={{ gap: gapOf(node, 8), alignItems: children.some(isField) ? 'flex-start' : 'center', flexWrap: node.wrap ? 'wrap' : { xs: 'wrap', sm: 'nowrap' }, minWidth: 0, '& > :empty': { display: 'none' } }}>
+      {children.map((n, i) => (
+        <Box key={n.id ?? i} sx={{ minWidth: 0, maxWidth: '100%', flex: shareOf(node, n) }}><SduiNode node={n} /></Box>
       ))}
     </Stack>
   );
@@ -127,8 +148,8 @@ function Row({ node }: NodeProps) {
 
 function Grid({ node }: NodeProps) {
   return (
-    <Box sx={{ display: 'grid', gap: `${num(node.gap, 12)}px`, gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${num(node.min, 220)}px), 1fr))` }}>
-      <Children list={node.children} />
+    <Box sx={{ display: 'grid', gap: gapOf(node, 12), gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${num(node.min, 220)}px), 1fr))` }}>
+      <Children of={node.children} />
     </Box>
   );
 }
@@ -137,7 +158,7 @@ function CardNode({ node }: NodeProps) {
   return (
     <Paper variant="outlined" sx={{ p: 2, minWidth: 0 }}>
       {typeof node.title === 'string' && <Typography variant="h2" component="h2" sx={{ mb: 1.5 }}>{node.title}</Typography>}
-      <Stack sx={{ gap: 1.5 }}><Children list={node.children} /></Stack>
+      <Stack sx={{ gap: 2 }}><Children of={node.children} /></Stack>
     </Paper>
   );
 }
@@ -147,29 +168,32 @@ function Section({ node }: NodeProps) {
     <Box component="section" sx={{ minWidth: 0 }}>
       <Stack direction="row" sx={{ alignItems: 'center', gap: 1, mb: 1.5, flexWrap: 'wrap' }}>
         <Typography variant="h2" component="h2" sx={{ flexGrow: 1 }}>{str(node.title)}</Typography>
-        <Children list={node.actions} />
+        <Children of={node.actions} />
       </Stack>
-      <Stack sx={{ gap: 1.5 }}><Children list={node.children} /></Stack>
+      <Stack sx={{ gap: 2 }}><Children of={node.children} /></Stack>
     </Box>
   );
 }
 
 // ---------- display ----------
 
+/** A long word, link or reference breaks instead of pushing the page wider than the screen. */
+const WRAP = { overflowWrap: 'anywhere' } as const;
+
 function Text({ node }: NodeProps) {
   const text = str(node.text);
   switch (node.style) {
-    case 'title': return <Typography variant="h1" component="h1">{text}</Typography>;
-    case 'heading': return <Typography variant="h2" component="h2">{text}</Typography>;
-    case 'caption': return <Typography variant="body2" color="text.secondary">{text}</Typography>;
-    case 'label': return <Typography variant="caption" color="text.secondary" sx={{ textTransform: 'uppercase', letterSpacing: '0.04em' }}>{text}</Typography>;
-    case 'mono': return <Typography sx={{ fontFamily: tokens.mono, fontSize: '0.8125rem' }}>{text}</Typography>;
-    default: return <Typography variant="body1" sx={{ whiteSpace: 'pre-wrap' }}>{text}</Typography>;
+    case 'title': return <Typography variant="h1" component="h1" sx={WRAP}>{text}</Typography>;
+    case 'heading': return <Typography variant="h2" component="h2" sx={WRAP}>{text}</Typography>;
+    case 'caption': return <Typography variant="body2" color="text.secondary" sx={WRAP}>{text}</Typography>;
+    case 'label': return <Typography variant="caption" color="text.secondary" sx={{ ...WRAP, textTransform: 'uppercase', letterSpacing: '0.04em' }}>{text}</Typography>;
+    case 'mono': return <Typography sx={{ ...WRAP, fontFamily: tokens.mono, fontSize: '0.8125rem' }}>{text}</Typography>;
+    default: return <Typography variant="body1" sx={{ ...WRAP, whiteSpace: 'pre-wrap' }}>{text}</Typography>;
   }
 }
 
 export function ToneBadge({ text, tone }: Readonly<{ text: string; tone: unknown }>) {
-  return <Chip size="small" label={text} sx={{ bgcolor: toneBg(tone), color: toneColor(tone), fontWeight: 600, height: 22 }} />;
+  return <Chip size="small" label={text} sx={{ bgcolor: toneBg(tone), color: toneColor(tone), fontWeight: 600, maxWidth: '100%' }} />;
 }
 
 function BadgeNode({ node }: NodeProps) {
@@ -178,42 +202,40 @@ function BadgeNode({ node }: NodeProps) {
 
 function Kpi({ node }: NodeProps) {
   const { run } = useSdui();
-  const click = actions(node.onClick);
-  const body = (
-    <>
-      <Typography variant="caption" color="text.secondary">{str(node.label)}</Typography>
-      <Typography sx={{ fontSize: '1.5rem', fontWeight: 650, lineHeight: 1.3, color: node.tone && node.tone !== 'neutral' ? toneColor(node.tone) : 'text.primary' }}>{str(node.value)}</Typography>
-      {typeof node.hint === 'string' && <Typography variant="caption" color="text.secondary">{node.hint}</Typography>}
-    </>
-  );
+  const click = list<Action>(node.onClick);
+  const toned = !!node.tone && node.tone !== 'neutral';
+  // Only text in here: the tile is a button when it opens something.
   return (
     <Paper
       variant="outlined"
-      component={click.length ? 'button' : 'div'}
-      onClick={click.length ? () => void run(click) : undefined}
-      sx={{ p: 1.5, minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', textAlign: 'left', width: '100%', font: 'inherit', cursor: click.length ? 'pointer' : 'default', borderLeft: node.tone && node.tone !== 'neutral' ? `3px solid ${toneColor(node.tone)}` : undefined, '&:hover': click.length ? { bgcolor: tokens.hover } : {} }}
+      {...(click.length ? { component: 'button', type: 'button', onClick: () => void run(click) } : {})}
+      sx={{ p: 2, minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 0.25, textAlign: 'left', width: '100%', font: 'inherit', ...WRAP, borderLeft: toned ? `3px solid ${toneColor(node.tone)}` : undefined, ...(click.length && { cursor: 'pointer', '&:hover': { bgcolor: tokens.hover } }) }}
     >
-      {body}
+      <Typography component="span" variant="caption" color="text.secondary">{str(node.label)}</Typography>
+      <Typography component="span" sx={{ fontSize: '1.5rem', fontWeight: 650, lineHeight: 1.3, color: toned ? toneColor(node.tone) : 'text.primary' }}>{str(node.value)}</Typography>
+      {typeof node.hint === 'string' && <Typography component="span" variant="caption" color="text.secondary">{node.hint}</Typography>}
     </Paper>
   );
 }
 
+/** What is left of a progress bar is grey: in a tint of the accent, 0% looked like all done. */
+const TRACK = tokens.borderStrong;
+
 function ProgressNode({ node }: NodeProps) {
-  const value = Math.round(num(node.value) * 100);
+  const value = percent(num(node.value));
   return (
     <Box>
-      <LinearProgress variant="determinate" value={value} aria-label={str(node.label, `${value}%`)} sx={{ height: 8, borderRadius: 4 }} />
+      <LinearProgress variant="determinate" value={value} aria-label={str(node.label, `${value}%`)} sx={{ height: 8, borderRadius: 4, bgcolor: TRACK }} />
       {typeof node.label === 'string' && <Typography variant="caption" color="text.secondary">{node.label}</Typography>}
     </Box>
   );
 }
 
 function KeyValue({ node }: NodeProps) {
-  const items = Array.isArray(node.items) ? (node.items as Array<{ label: string; value: string }>) : [];
   return (
     <Box component="dl" sx={{ m: 0, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 180px), 1fr))', gap: 1.5 }}>
-      {items.map((i) => (
-        <Box key={i.label} sx={{ minWidth: 0 }}>
+      {list<{ label: string; value: string }>(node.items).map((i, n) => (
+        <Box key={n} sx={{ minWidth: 0 }}>
           <Typography component="dt" variant="caption" color="text.secondary">{i.label}</Typography>
           <Typography component="dd" variant="body2" sx={{ m: 0, overflowWrap: 'anywhere' }}>{i.value || '—'}</Typography>
         </Box>
@@ -223,17 +245,16 @@ function KeyValue({ node }: NodeProps) {
 }
 
 function Chart({ node }: NodeProps) {
-  const labels = Array.isArray(node.labels) ? (node.labels as string[]) : [];
-  const series = (Array.isArray(node.series) ? (node.series as Array<{ label: string; data: number[] }>) : []).map((s, i) => ({ key: `s${i}`, label: s.label, data: s.data }));
+  const series = list<{ label: string; data: number[] }>(node.series).map((s, i) => ({ key: `s${i}`, label: s.label, data: s.data }));
   const format = node.format === 'currency' || node.format === 'percent' ? node.format : 'number';
-  return <TrendChart title={str(node.title, series.map((s) => s.label).join(', '))} type={node.kind === 'line' ? 'line' : 'bar'} axis="category" labels={labels} series={series} format={format} currency={str(node.currency) || undefined} height={220} />;
+  return <TrendChart title={str(node.title, series.map((s) => s.label).join(', '))} type={node.kind === 'line' ? 'line' : 'bar'} axis="category" labels={list<string>(node.labels)} series={series} format={format} currency={str(node.currency) || undefined} height={220} />;
 }
 
 function Funnel({ node }: NodeProps) {
-  const steps = Array.isArray(node.steps) ? (node.steps as Array<{ label: string; value: number; note?: string | null }>) : [];
+  const steps = list<{ label: string; value: number; note?: string | null }>(node.steps);
   const top = Math.max(1, ...steps.map((s) => s.value));
   return (
-    <Stack sx={{ gap: 1 }} role="list">
+    <Stack sx={{ gap: 1.5 }} role="list">
       {steps.map((s) => (
         <Box key={s.label} role="listitem">
           <Stack direction="row" sx={{ justifyContent: 'space-between', gap: 1 }}>
@@ -251,25 +272,26 @@ function Funnel({ node }: NodeProps) {
 
 function Timeline({ node }: NodeProps) {
   const { run } = useSdui();
-  const items = Array.isArray(node.items) ? (node.items as Array<Record<string, unknown>>) : [];
+  const items = list<Record<string, unknown>>(node.items);
   return (
     <Stack component="ol" sx={{ m: 0, p: 0, listStyle: 'none', gap: 0 }}>
       {items.map((i, n) => (
-        <Stack key={n} component="li" direction="row" sx={{ gap: 1.5, alignItems: 'flex-start', py: 1, borderBottom: n < items.length - 1 ? `1px solid ${tokens.border}` : 'none' }}>
-          {i.done ? <CheckCircleIcon fontSize="small" sx={{ color: tokens.success, mt: 0.25 }} /> : <RadioButtonUncheckedIcon fontSize="small" sx={{ color: toneColor(i.tone), mt: 0.25 }} />}
-          <Box sx={{ flexGrow: 1, minWidth: 0 }}>
+        <Stack key={n} component="li" direction="row" sx={{ gap: 1.5, alignItems: 'flex-start', py: 1.5, borderBottom: n < items.length - 1 ? `1px solid ${tokens.border}` : 'none' }}>
+          {i.done ? <CheckCircleIcon titleAccess="Done" fontSize="small" sx={{ color: tokens.success, mt: 0.25 }} /> : <RadioButtonUncheckedIcon titleAccess="Not done" fontSize="small" sx={{ color: toneColor(i.tone), mt: 0.25 }} />}
+          <Box sx={{ flexGrow: 1, minWidth: 0, ...WRAP }}>
             <Typography variant="body2" sx={{ fontWeight: 600 }}>{str(i.title)}</Typography>
             {typeof i.subtitle === 'string' && <Typography variant="caption" color="text.secondary">{i.subtitle}</Typography>}
           </Box>
-          {typeof i.actionLabel === 'string' && <Button size="small" onClick={() => void run(actions(i.onClick))}>{i.actionLabel}</Button>}
+          {typeof i.actionLabel === 'string' && <Button size="small" aria-label={`${i.actionLabel}: ${str(i.title)}`} onClick={() => void run(list<Action>(i.onClick))} sx={{ flexShrink: 0 }}>{i.actionLabel}</Button>}
         </Stack>
       ))}
     </Stack>
   );
 }
 
+/** A standing note on the page: only an error interrupts what a screen reader is saying. */
 function BannerNode({ node }: NodeProps) {
-  return <Alert severity={severity(node.tone)} variant="outlined">{str(node.text)}</Alert>;
+  return <Alert severity={severity(node.tone)} role={node.tone === 'error' ? 'alert' : 'status'} variant="outlined" sx={WRAP}>{str(node.text)}</Alert>;
 }
 
 function EmptyNode({ node }: NodeProps) {
@@ -283,7 +305,7 @@ function EmptyNode({ node }: NodeProps) {
 
 function LinkNode({ node }: NodeProps) {
   const { run } = useSdui();
-  return <Link component="button" type="button" underline="hover" onClick={() => void run(actions(node.onClick))} sx={{ alignSelf: 'flex-start', fontSize: '0.875rem' }}>{str(node.text)}</Link>;
+  return <Link component="button" type="button" underline="hover" onClick={() => void run(list<Action>(node.onClick))} sx={{ alignSelf: 'flex-start', fontSize: '0.9375rem', textAlign: 'left', '&&': { display: 'inline-flex', alignItems: 'center', minHeight: 32, [TOUCH]: { minHeight: 44, minWidth: 44 } } }}>{str(node.text)}</Link>;
 }
 
 // ---------- input ----------
@@ -291,8 +313,12 @@ function LinkNode({ node }: NodeProps) {
 function useFieldError(node: Node): string {
   const { store } = useSdui();
   const errors = useSignal(store, typeof node.errors === 'string' ? node.errors : undefined);
-  return isObject(errors) && typeof node.field === 'string' ? asText((errors as Record<string, Json>)[node.field] ?? null) : '';
+  return isObject(errors) && typeof node.field === 'string' ? asText((errors as Record<string, Json>)[node.field]) : '';
 }
+
+/** A field's error under it, read out when it appears. */
+const errorProps = (error: string) => ({ error: !!error, helperText: error || undefined });
+const errorSlot = (error: string) => ({ formHelperText: error ? { role: 'alert' } : undefined });
 
 function TextFieldNode({ node }: NodeProps) {
   const { store } = useSdui();
@@ -305,14 +331,13 @@ function TextFieldNode({ node }: NodeProps) {
       label={str(node.label)}
       value={asText(value)}
       onChange={(e) => store.set(bind, e.target.value)}
-      error={!!error}
-      helperText={error || str(node.help) || undefined}
+      {...errorProps(error)}
       type={node.inputType === 'number' || node.inputType === 'date' || node.inputType === 'email' ? node.inputType : 'text'}
       multiline={!!node.multiline}
       minRows={node.multiline ? 3 : undefined}
       disabled={!enabled}
       fullWidth
-      slotProps={node.inputType === 'date' ? { inputLabel: { shrink: true } } : undefined}
+      slotProps={{ ...errorSlot(error), inputLabel: node.inputType === 'date' ? { shrink: true } : undefined }}
     />
   );
 }
@@ -322,10 +347,10 @@ function SelectNode({ node }: NodeProps) {
   const bind = str(node.bind);
   const value = useSignal(store, bind);
   const error = useFieldError(node);
-  const options = Array.isArray(node.options) ? (node.options as Array<{ value: string; label: string }>) : [];
+  const enabled = useEnabled(node.enabledWhen);
   return (
-    <TextField select label={str(node.label)} value={asText(value)} onChange={(e) => store.set(bind, e.target.value)} error={!!error} helperText={error || undefined} fullWidth>
-      {options.map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
+    <TextField select label={str(node.label)} value={asText(value)} onChange={(e) => store.set(bind, e.target.value)} {...errorProps(error)} slotProps={errorSlot(error)} disabled={!enabled} fullWidth>
+      {list<Option>(node.options).map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
     </TextField>
   );
 }
@@ -340,9 +365,10 @@ function ButtonNode({ node }: NodeProps) {
       variant={variant}
       color={node.variant === 'danger' ? 'error' : 'primary'}
       disabled={!enabled || busy}
-      onClick={() => void run(actions(node.onClick))}
-      startIcon={busy ? <CircularProgress size={14} color="inherit" /> : undefined}
-      sx={{ alignSelf: 'flex-start', whiteSpace: 'nowrap' }}
+      aria-busy={busy || undefined}
+      onClick={() => void run(list<Action>(node.onClick))}
+      startIcon={busy ? <CircularProgress size={14} color="inherit" aria-hidden /> : undefined}
+      sx={{ alignSelf: 'flex-start', maxWidth: '100%' }}
     >
       {str(node.label)}
     </Button>
@@ -353,9 +379,9 @@ function TabsNode({ node }: NodeProps) {
   const { store } = useSdui();
   const bind = str(node.bind);
   const value = asText(useSignal(store, bind));
-  const tabs = Array.isArray(node.tabs) ? (node.tabs as Array<{ id: string; label: string }>) : [];
+  const tabs = list<{ id: string; label: string }>(node.tabs);
   return (
-    <Tabs value={tabs.some((t) => t.id === value) ? value : false} onChange={(_, v: string) => store.set(bind, v)} variant="scrollable" allowScrollButtonsMobile sx={{ borderBottom: `1px solid ${tokens.border}` }}>
+    <Tabs aria-label="Views" value={tabs.some((t) => t.id === value) ? value : false} onChange={(_, v: string) => store.set(bind, v)} variant="scrollable" allowScrollButtonsMobile sx={{ borderBottom: `1px solid ${tokens.border}` }}>
       {tabs.map((t) => <Tab key={t.id} value={t.id} label={t.label} />)}
     </Tabs>
   );
@@ -366,115 +392,144 @@ function TabsNode({ node }: NodeProps) {
 /** Re-runs `load` when an event signal in `refreshOn` fires. */
 function useRefreshOn(node: Node, load: () => void) {
   const { bus } = useSdui();
-  const keys = Array.isArray(node.refreshOn) ? (node.refreshOn as string[]) : [];
-  const key = keys.join('|');
+  const key = list<string>(node.refreshOn).join('|');
   const ref = useRef(load);
   ref.current = load;
   useEffect(() => (key ? bus.on(key.split('|'), () => ref.current()) : undefined), [bus, key]);
 }
 
 function ListNode({ node }: NodeProps) {
-  const { store, get, run } = useSdui();
+  const { store, get } = useSdui();
   const source = isObject(node.source) ? node.source : {};
   const url = str(source.url);
-  const params = (source.params ?? {}) as Json;
+  const params = isObject(source.params) ? (source.params as JsonObject) : {};
   const search = isObject(node.search) ? (node.search as { bind: string; placeholder?: string }) : null;
-  const filters = Array.isArray(node.filters) ? (node.filters as Array<{ bind: string; label: string; options: Array<{ value: string; label: string }> }>) : [];
-  const watched = useMemo(() => signalsIn(params), [params]);
-  const key = useSignals(store, watched);
+  const filters = list<Filter>(node.filters);
+  useSignals(store, signalsIn(params));
+  const query = JSON.stringify(resolve(params, store));
   const pageSize = num(node.pageSize, 25);
   const [items, setItems] = useState<ListItem[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<Error | null>(null);
-  const [tick, setTick] = useState(0);
-  const [term, setTerm] = useState(() => (search ? asText(store.get(search.bind)) : ''));
+  const [failed, setFailed] = useState<{ error: Error; page: number } | null>(null);
+  const rows = useRef<HTMLUListElement>(null);
+  const firstNew = useRef<number | null>(null);
+  const latest = useRef(0);
 
-  // The search box writes its signal after a pause, so typing does not fetch on every key.
-  useEffect(() => {
-    if (!search) return;
-    const t = setTimeout(() => store.set(search.bind, term), 300);
-    return () => clearTimeout(t);
-  }, [term, search?.bind, store]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const load = useCallback(async (p: number, append: boolean) => {
+  const load = useCallback(async (p: number) => {
+    // Typing and filtering start a request before the last one has answered: only the newest answer counts.
+    const turn = ++latest.current;
     setLoading(true);
-    setError(null);
+    setFailed(null);
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries(JSON.parse(query) as JsonObject)) if (v !== null && v !== '') q.set(k, asText(v));
+    q.set('page', String(p));
+    q.set('pageSize', String(pageSize));
     try {
-      const resolved = resolve(params, store);
-      const q = new URLSearchParams();
-      if (isObject(resolved)) for (const [k, v] of Object.entries(resolved)) if (v !== null && v !== '') q.set(k, asText(v as Json));
-      q.set('page', String(p));
-      q.set('pageSize', String(pageSize));
       const answer = await get<ListPage>(`${url}?${q.toString()}`);
-      setItems((before) => (append ? [...before, ...answer.items] : answer.items));
+      if (turn !== latest.current) return;
+      setItems((before) => {
+        firstNew.current = p > 1 ? before.length : null;
+        return p > 1 ? [...before, ...answer.items] : answer.items;
+      });
       setTotal(answer.total);
       setPage(p);
     } catch (e) {
-      setError(e instanceof Error ? e : new Error(errorMessage(e)));
-    } finally {
-      setLoading(false);
+      if (turn !== latest.current) return;
+      setFailed({ error: e as Error, page: p });
     }
-  }, [url, key, pageSize, get, store]); // eslint-disable-line react-hooks/exhaustive-deps
+    setLoading(false);
+  }, [url, query, pageSize, get]);
 
-  useEffect(() => { void load(1, false); }, [load, tick]);
-  useRefreshOn(node, () => setTick((t) => t + 1));
+  useEffect(() => { void load(1); }, [load]);
+  useRefreshOn(node, () => void load(1));
+
+  // "Load more" goes away while it loads: whoever pressed it goes on at the first new row, not at the top of the page.
+  useEffect(() => {
+    const at = firstNew.current;
+    firstNew.current = null;
+    if (at !== null && document.activeElement === document.body) (rows.current?.children[at] as HTMLElement | undefined)?.focus();
+  }, [items]);
 
   return (
-    <Stack sx={{ gap: 1.5 }}>
+    <Stack sx={{ gap: 2 }} aria-busy={loading}>
       {(search || filters.length > 0) && (
-        <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap' }}>
-          {search && (
-            <TextField
-              value={term}
-              onChange={(e) => setTerm(e.target.value)}
-              placeholder={search.placeholder ?? 'Search'}
-              slotProps={{ input: { startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }, htmlInput: { 'aria-label': search.placeholder ?? 'Search' } }}
-              sx={{ flex: '1 1 220px' }}
-            />
-          )}
+        <Stack direction="row" sx={{ gap: 1.5, flexWrap: 'wrap' }}>
+          {search && <SearchBox bind={search.bind} label={search.placeholder ?? 'Search'} />}
           {filters.map((f) => <ListFilter key={f.bind} filter={f} />)}
         </Stack>
       )}
-      {error && <Problem error={error} retry={() => void load(1, false)} />}
-      {!error && !loading && items.length === 0 && <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>{str(node.empty, 'Nothing here yet.')}</Typography>}
+      {failed && <Problem error={failed.error} retry={() => void load(failed.page)} />}
+      {!failed && !loading && items.length === 0 && <Typography variant="body2" color="text.secondary" role="status" sx={{ py: 2 }}>{str(node.empty, 'Nothing here yet.')}</Typography>}
       {items.length > 0 && (
-        <Paper variant="outlined" component="ul" sx={{ m: 0, p: 0, listStyle: 'none', overflow: 'hidden' }}>
+        <Paper ref={rows} variant="outlined" component="ul" sx={{ m: 0, p: 0, listStyle: 'none', overflow: 'hidden' }}>
           {items.map((item, i) => (
-            <Box component="li" key={item.id} sx={{ borderTop: i ? `1px solid ${tokens.border}` : 'none' }}>
-              <Box
-                component={item.onClick?.length ? 'button' : 'div'}
-                onClick={item.onClick?.length ? () => void run(item.onClick) : undefined}
-                sx={{ all: 'unset', boxSizing: 'border-box', display: 'flex', gap: 1.5, alignItems: 'center', width: '100%', px: 2, py: 1.25, cursor: item.onClick?.length ? 'pointer' : 'default', '&:hover': item.onClick?.length ? { bgcolor: tokens.hover } : {}, '&:focus-visible': { outline: `2px solid ${tokens.focus}`, outlineOffset: -2 } }}
-              >
-                <Box sx={{ flexGrow: 1, minWidth: 0 }}>
-                  <Typography variant="body2" sx={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.title}</Typography>
-                  {item.subtitle && <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>{item.subtitle}</Typography>}
-                  {item.meta && item.meta.length > 0 && <Typography variant="caption" color="text.secondary">{item.meta.join(' · ')}</Typography>}
-                  {typeof item.progress === 'number' && <LinearProgress variant="determinate" value={item.progress * 100} sx={{ mt: 0.5, height: 4, borderRadius: 2, maxWidth: 240 }} aria-label={`${Math.round(item.progress * 100)}%`} />}
-                </Box>
-                <Stack sx={{ alignItems: 'flex-end', gap: 0.5, flexShrink: 0 }}>
-                  {item.trailing && <Typography variant="body2" sx={{ fontWeight: 600 }}>{item.trailing}</Typography>}
-                  {item.badge && <ToneBadge text={item.badge.text} tone={item.badge.tone} />}
-                </Stack>
-              </Box>
+            <Box component="li" key={item.id} tabIndex={-1} sx={{ borderTop: i ? `1px solid ${tokens.border}` : 'none', '&:focus-visible': { outlineOffset: -2 } }}>
+              <ListRow item={item} />
             </Box>
           ))}
         </Paper>
       )}
       {loading && <Loading />}
-      {!loading && items.length < total && <Button onClick={() => void load(page + 1, true)} sx={{ alignSelf: 'center' }}>Load more ({total - items.length})</Button>}
+      {!loading && !failed && items.length < total && <Button onClick={() => void load(page + 1)} sx={{ alignSelf: 'center' }}>Load more ({total - items.length})</Button>}
     </Stack>
   );
 }
 
-function ListFilter({ filter }: Readonly<{ filter: { bind: string; label: string; options: Array<{ value: string; label: string }> } }>) {
+/** One row of a list: a button when it opens something, so only text is in it. */
+function ListRow({ item }: Readonly<{ item: ListItem }>) {
+  const { run } = useSdui();
+  const opens = !!item.onClick?.length;
+  const progress = typeof item.progress === 'number' ? percent(item.progress) : null;
+  return (
+    <Box
+      {...(opens ? { component: 'button', type: 'button', onClick: () => void run(item.onClick) } : {})}
+      sx={{ all: 'unset', boxSizing: 'border-box', display: 'flex', gap: 1.5, alignItems: 'center', width: '100%', minHeight: 56, px: 2, py: 1.5, '&:focus-visible': { outline: `2px solid ${tokens.focus}`, outlineOffset: -2 }, ...(opens && { cursor: 'pointer', '&:hover': { bgcolor: tokens.hover } }) }}
+    >
+      <Box component="span" sx={{ flexGrow: 1, minWidth: 0, ...WRAP, '& > *': { display: 'block' } }}>
+        <Typography component="span" variant="body2" sx={{ fontWeight: 600 }}>{item.title}</Typography>
+        {item.subtitle && <Typography component="span" variant="caption" color="text.secondary">{item.subtitle}</Typography>}
+        {!!item.meta?.length && <Typography component="span" variant="caption" color="text.secondary">{item.meta.join(' · ')}</Typography>}
+        {progress !== null && <LinearProgress variant="determinate" value={progress} sx={{ mt: 0.75, height: 4, borderRadius: 2, maxWidth: 240, bgcolor: TRACK }} aria-label={`${progress}%`} />}
+      </Box>
+      {(item.trailing || item.badge) && (
+        <Stack component="span" sx={{ alignItems: 'flex-end', gap: 0.5, flexShrink: 0, maxWidth: '45%', textAlign: 'right', ...WRAP }}>
+          {item.trailing && <Typography component="span" variant="body2" sx={{ fontWeight: 600 }}>{item.trailing}</Typography>}
+          {item.badge && <ToneBadge text={item.badge.text} tone={item.badge.tone} />}
+        </Stack>
+      )}
+    </Box>
+  );
+}
+
+/** The search box writes its signal after a pause, so typing does not fetch on every key. */
+function SearchBox({ bind, label }: Readonly<{ bind: string; label: string }>) {
+  const { store } = useSdui();
+  const [term, setTerm] = useState(() => asText(store.get(bind)));
+  useEffect(() => {
+    const t = setTimeout(() => store.set(bind, term), 300);
+    return () => clearTimeout(t);
+  }, [term, bind, store]);
+  return (
+    <TextField
+      value={term}
+      onChange={(e) => setTerm(e.target.value)}
+      placeholder={label}
+      slotProps={{ input: { startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }, htmlInput: { 'aria-label': label } }}
+      sx={{ flex: '1 1 220px' }}
+    />
+  );
+}
+
+type Filter = { bind: string; label: string; options: Option[] };
+
+function ListFilter({ filter }: Readonly<{ filter: Filter }>) {
   const { store } = useSdui();
   const value = asText(useSignal(store, filter.bind));
   return (
-    <TextField select label={filter.label} value={value} onChange={(e) => store.set(filter.bind, e.target.value)} sx={{ minWidth: 160 }}>
-      {filter.options.map((o) => <MenuItem key={o.value || 'all'} value={o.value}>{o.label}</MenuItem>)}
+    <TextField select label={filter.label} value={value} onChange={(e) => store.set(filter.bind, e.target.value)} sx={{ flex: { xs: '1 1 160px', sm: '0 1 200px' } }}>
+      {filter.options.map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
     </TextField>
   );
 }
@@ -485,63 +540,77 @@ function formatAt(at: string): string {
 }
 
 function Chat({ node }: NodeProps) {
-  const { store, get, run } = useSdui();
+  const { get } = useSdui();
   const url = str(isObject(node.source) ? node.source.url : '');
-  const send = isObject(node.send) ? (node.send as { url: string; bind: string; busy?: string }) : null;
+  const send = isObject(node.send) ? (node.send as Send) : null;
   const [thread, setThread] = useState<ChatThread | null>(null);
   const [error, setError] = useState<Error | null>(null);
-  const draft = useSignal(store, send?.bind);
-  const busy = useSignal(store, send?.busy) === true;
-  const end = useRef<HTMLDivElement>(null);
+  const log = useRef<HTMLDivElement>(null);
   const load = useCallback(async () => {
     try {
       setThread(await get<ChatThread>(url));
       setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e : new Error(errorMessage(e)));
+      setError(e as Error);
     }
   }, [get, url]);
   useEffect(() => { void load(); }, [load]);
   useRefreshOn(node, () => void load());
-  useEffect(() => { end.current?.scrollIntoView?.({ block: 'nearest' }); }, [thread?.messages.length]);
-  const submit = () => {
-    if (!send || !asText(draft).trim()) return;
-    void run([{ type: 'request', method: 'POST', url: send.url, body: { body: `$signal:${send.bind}` }, busy: send.busy, onSuccess: [{ type: 'set', signal: send.bind, value: '' }] }]).then(load);
-  };
+  // The newest message is at the end: scroll the conversation there, never the page around it.
+  useEffect(() => { log.current!.scrollTop = log.current!.scrollHeight; }, [thread?.messages.length]);
+  const closed = thread?.canSend === false;
   return (
     <Paper variant="outlined" sx={{ display: 'flex', flexDirection: 'column', minHeight: 260 }}>
-      <Stack sx={{ gap: 1.25, p: 2, flexGrow: 1, maxHeight: 520, overflowY: 'auto' }} role="log" aria-live="polite" aria-label="Conversation">
+      <Stack ref={log} tabIndex={0} sx={{ gap: 2, p: 2, flexGrow: 1, maxHeight: 520, overflowY: 'auto', '&:focus-visible': { outlineOffset: -2 } }} role="log" aria-live="polite" aria-label="Conversation">
         {error && <Problem error={error} retry={() => void load()} />}
         {!thread && !error && <Loading />}
         {thread?.messages.map((m) => (
-          <Box key={m.id} sx={{ alignSelf: m.mine ? 'flex-end' : 'flex-start', maxWidth: '80%' }}>
-            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', textAlign: m.mine ? 'right' : 'left' }}>
+          <Box key={m.id} sx={{ alignSelf: m.mine ? 'flex-end' : 'flex-start', maxWidth: '85%' }}>
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5, textAlign: m.mine ? 'right' : 'left' }}>
               {m.mine ? 'You' : m.authorName}{m.role === 'team' && !m.mine ? ' · DashApp team' : ''} · {formatAt(m.at)}
             </Typography>
-            <Box sx={{ px: 1.5, py: 1, borderRadius: 2, bgcolor: m.mine ? tokens.button : tokens.raised, color: m.mine ? tokens.onButton : tokens.text, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: '0.875rem' }}>{m.body}</Box>
+            <Box sx={{ px: 1.5, py: 1, borderRadius: 2, bgcolor: m.mine ? tokens.button : tokens.raised, color: m.mine ? tokens.onButton : tokens.text, whiteSpace: 'pre-wrap', ...WRAP, fontSize: '0.9375rem', lineHeight: 1.5 }}>{m.body}</Box>
           </Box>
         ))}
-        <div ref={end} />
       </Stack>
-      {send && thread?.canSend !== false && (
-        <Stack direction="row" component="form" onSubmit={(e) => { e.preventDefault(); submit(); }} sx={{ gap: 1, p: 1.5, borderTop: `1px solid ${tokens.border}`, alignItems: 'flex-end' }}>
-          <TextField
-            value={asText(draft)}
-            onChange={(e) => store.set(send.bind, e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } }}
-            placeholder={str(node.placeholder, 'Write a message')}
-            multiline
-            maxRows={6}
-            fullWidth
-            slotProps={{ htmlInput: { 'aria-label': 'Message' } }}
-          />
-          <Button type="submit" variant="contained" disabled={busy || !asText(draft).trim()} aria-label="Send" sx={{ minWidth: 44 }}>
-            {busy ? <CircularProgress size={16} color="inherit" /> : <SendIcon fontSize="small" />}
-          </Button>
-        </Stack>
-      )}
-      {thread?.canSend === false && <Typography variant="caption" color="text.secondary" sx={{ p: 1.5, borderTop: `1px solid ${tokens.border}` }}>This conversation is closed.</Typography>}
+      {send && !closed && <Composer send={send} placeholder={str(node.placeholder, 'Write a message')} sent={load} />}
+      {closed && <Typography variant="body2" color="text.secondary" sx={{ p: 2, borderTop: `1px solid ${tokens.border}` }}>This conversation is closed.</Typography>}
     </Paper>
+  );
+}
+
+type Send = { url: string; bind: string; busy?: string };
+
+/** Writes a message: Enter sends, Shift+Enter starts a new line. */
+function Composer({ send, placeholder, sent }: Readonly<{ send: Send; placeholder: string; sent: () => void }>) {
+  const { store, run } = useSdui();
+  const draft = asText(useSignal(store, send.bind));
+  const busy = useSignal(store, send.busy) === true;
+  const input = useRef<HTMLTextAreaElement>(null);
+  const submit = () => {
+    if (!draft.trim()) return;
+    // The button goes off once the message is sent: the next one is typed here.
+    input.current!.focus();
+    void run([{ type: 'request', method: 'POST', url: send.url, body: { body: `${SIGNAL_REF}${send.bind}` }, busy: send.busy, onSuccess: [{ type: 'set', signal: send.bind, value: '' }] }]).then(sent);
+  };
+  return (
+    <Stack direction="row" component="form" onSubmit={(e) => { e.preventDefault(); submit(); }} sx={{ gap: 1, p: 1.5, borderTop: `1px solid ${tokens.border}`, alignItems: 'flex-end' }}>
+      <TextField
+        inputRef={input}
+        value={draft}
+        onChange={(e) => store.set(send.bind, e.target.value)}
+        // While an input method composes a word (Hindi, Japanese), Enter only accepts the word.
+        onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } }}
+        placeholder={placeholder}
+        multiline
+        maxRows={6}
+        fullWidth
+        slotProps={{ htmlInput: { 'aria-label': 'Message' } }}
+      />
+      <Button type="submit" variant="contained" disabled={busy || !draft.trim()} aria-busy={busy || undefined} aria-label="Send" sx={{ minWidth: 44 }}>
+        {busy ? <CircularProgress size={16} color="inherit" aria-hidden /> : <SendIcon fontSize="small" />}
+      </Button>
+    </Stack>
   );
 }
 
@@ -602,10 +671,12 @@ export function SduiScreen({ screensUrl, route, signalsUrl, fetcher, navigate, b
   const [confirming, setConfirming] = useState<Confirming | null>(null);
   const [tick, setTick] = useState(0);
   const loaded = useRef<string | null>(null);
+  const region = useRef<HTMLDivElement>(null);
+  const moved = useRef(false);
 
   const get = useCallback(async <T,>(url: string): Promise<T> => {
-    const a = await fetcher('GET', url, undefined);
-    if (!a.ok) throw new Error(isObject(a.data) && typeof a.data.error === 'string' ? a.data.error : 'This could not be loaded. Try again.');
+    const a = await fetcher('GET', url, undefined).catch(() => ({ ok: false, status: 0, data: null }));
+    if (!a.ok) throw new Error(errorText(a.status, a.data));
     return a.data as T;
   }, [fetcher]);
 
@@ -621,7 +692,7 @@ export function SduiScreen({ screensUrl, route, signalsUrl, fetcher, navigate, b
     confirm: (title, text, label) => new Promise<boolean>((done) => setConfirming({ title, text, label, done })),
   }), [fetcher, navigate, back, switchOrg]);
   const runner = useMemo(() => new ActionRunner(store, bus, host), [store, bus, host]);
-  const run = useCallback((list: Action[] | undefined, event: Json = null) => runner.run(list, event), [runner]);
+  const run = useCallback((todo: Action[] | undefined, event: Json = null) => runner.run(todo, event), [runner]);
 
   useEffect(() => {
     let live = true;
@@ -630,19 +701,27 @@ export function SduiScreen({ screensUrl, route, signalsUrl, fetcher, navigate, b
       .then((value) => {
         if (!live) return;
         const s = parseScreen(value);
-        store.seed(s.state ?? {}, loaded.current === route);
+        const before = loaded.current;
+        store.seed(s.state ?? {}, before === route);
         loaded.current = route;
         setScreen(s);
+        moved.current = before !== null && before !== route;
         onScreen?.(s);
       })
-      .catch((e: unknown) => live && setError(e instanceof Error ? e : new Error(errorMessage(e))));
+      .catch((e: Error) => live && setError(e));
     return () => { live = false; };
   }, [get, screensUrl, route, tick, store]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // What was pressed to come to another screen is gone: go on at the new one, which a screen reader then names.
+  useEffect(() => {
+    if (moved.current && document.activeElement === document.body) region.current!.focus({ preventScroll: true });
+    moved.current = false;
+  }, [screen]);
 
   // The screen's own handlers of server signals (`on`).
   useEffect(() => {
     const on = screen?.on ?? {};
-    const offs = Object.entries(on).map(([key, list]) => bus.on([key], (_, data) => void runner.run(list, data)));
+    const offs = Object.entries(on).map(([key, todo]) => bus.on([key], (_, data) => void runner.run(todo, data)));
     return () => offs.forEach((off) => off());
   }, [screen, bus, runner]);
 
@@ -654,6 +733,11 @@ export function SduiScreen({ screensUrl, route, signalsUrl, fetcher, navigate, b
 
   const value = useMemo<Sdui>(() => ({ store, bus, run, get, registry: { ...defaultRegistry, ...registry } }), [store, bus, run, get, registry]);
 
+  const answer = (question: Confirming, yes: boolean) => {
+    setConfirming(null);
+    question.done(yes);
+  };
+
   let body: ReactNode;
   if (error) body = <Problem error={error} retry={() => setTick((t) => t + 1)} />;
   else if (!screen || loaded.current !== route) body = <Loading />;
@@ -661,18 +745,22 @@ export function SduiScreen({ screensUrl, route, signalsUrl, fetcher, navigate, b
 
   return (
     <SduiContext.Provider value={value}>
-      {body}
-      <Snackbar open={!!toast} key={toast?.key} autoHideDuration={4000} onClose={() => setToast(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}>
-        <Alert severity={severity(toast?.tone)} variant="filled" onClose={() => setToast(null)}>{toast?.text}</Alert>
-      </Snackbar>
-      <Dialog open={!!confirming} onClose={() => { confirming?.done(false); setConfirming(null); }}>
-        <DialogTitle>{confirming?.title}</DialogTitle>
-        {confirming?.text && <DialogContent><DialogContentText>{confirming.text}</DialogContentText></DialogContent>}
-        <DialogActions>
-          <Button onClick={() => { confirming?.done(false); setConfirming(null); }}>Cancel</Button>
-          <Button variant="contained" onClick={() => { confirming?.done(true); setConfirming(null); }}>{confirming?.label}</Button>
-        </DialogActions>
-      </Dialog>
+      <Box ref={region} tabIndex={-1} role="group" aria-label={screen?.title} sx={{ minWidth: 0, outline: 'none' }}>{body}</Box>
+      {toast && (
+        <Snackbar open key={toast.key} autoHideDuration={toast.tone === 'error' ? 10_000 : 5000} onClose={(_, reason) => { if (reason !== 'clickaway') setToast(null); }} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}>
+          <Alert severity={severity(toast.tone)} variant="filled" onClose={() => setToast(null)}>{toast.text}</Alert>
+        </Snackbar>
+      )}
+      {confirming && (
+        <Dialog open onClose={() => answer(confirming, false)} aria-describedby={confirming.text ? 'sdui-confirm' : undefined}>
+          <DialogTitle>{confirming.title}</DialogTitle>
+          {confirming.text && <DialogContent><DialogContentText id="sdui-confirm">{confirming.text}</DialogContentText></DialogContent>}
+          <DialogActions>
+            <Button onClick={() => answer(confirming, false)}>Cancel</Button>
+            <Button variant="contained" onClick={() => answer(confirming, true)}>{confirming.label}</Button>
+          </DialogActions>
+        </Dialog>
+      )}
     </SduiContext.Provider>
   );
 }
