@@ -118,7 +118,7 @@ impl Line {
 #[serde(rename_all = "camelCase", default)]
 pub struct Event {
     pub at: String,
-    /// placed, changed, payment, refund, packed, shipped, delivered, cancelled, return, note.
+    /// placed, changed, payment, refund, packed, shipped, delivered, cancelled, return, parcel, note.
     pub kind: String,
     pub text: String,
     pub note: String,

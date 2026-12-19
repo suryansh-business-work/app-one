@@ -66,6 +66,15 @@ const CARDS: Array<[string, Item[]]> = [
     { key: 'minOrder', label: 'Smallest order ({currency})', kind: 'amount', help: '0 for none.' },
     { key: 'postcodesOnly', label: 'Deliver only to the postal codes of the list', kind: 'switch', help: 'The list is under Postal codes.' },
   ]],
+  ['Couriers', [
+    { key: 'shippingOn', label: 'Book couriers from the order page', kind: 'switch', help: 'Connect the courier in the Integrations portal first.' },
+    { key: 'parcelWeight', label: 'Weight of a product without its own (g)', kind: 'count', when: 'shippingOn' },
+    { key: 'parcelLength', label: 'Usual box, length (cm)', kind: 'count', help: 'For products without a size of their own.', when: 'shippingOn' },
+    { key: 'parcelWidth', label: 'Usual box, width (cm)', kind: 'count', when: 'shippingOn' },
+    { key: 'parcelHeight', label: 'Usual box, height (cm)', kind: 'count', when: 'shippingOn' },
+    { key: 'pickupName', label: 'Pickup address', help: 'Its name at the courier. Left empty for the usual one.', when: 'shippingOn' },
+    { key: 'pickupPostcode', label: 'Postal code parcels start from', help: 'For the prices. Left empty for the pickup address.', when: 'shippingOn' },
+  ]],
   ['Tax and totals', [
     { key: 'pricesIncludeTax', label: 'Product prices already include tax', kind: 'switch', help: 'Orders that exist keep how they were counted.' },
     { key: 'roundTotal', label: 'Round totals to whole units', kind: 'switch' },

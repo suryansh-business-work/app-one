@@ -133,6 +133,8 @@ impl Letter {
         let mut kept = v.clone();
         kept.insert("body".into(), json!(HIDDEN));
         let stored = tx.create::<Value>(MODULE, &kept, None, false).await?;
+        // Every portal that does not send it hears only that there was one.
+        v.insert("secret".into(), json!(true));
         tx.announce(MODULE, &stored, v).await
     }
 }

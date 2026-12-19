@@ -5,7 +5,7 @@ import { act, fireEvent, screen, within } from '@testing-library/react';
 import { useLocation } from 'react-router-dom';
 import type { ReactElement } from 'react';
 import portal from '../../../portal.json';
-import type { Customer, Dashboard, Level, Order, OrderLine, Product, Quote, Return, Settings, Variant } from '../api.ts';
+import type { Customer, Dashboard, Level, Order, OrderLine, Parcel, Product, Quote, Return, Settings, Variant } from '../api.ts';
 
 // Whole forms are filled in here, and a busy machine (CI, many workspaces at once) needs longer than five seconds for one.
 vi.setConfig({ testTimeout: 30_000 });
@@ -58,6 +58,10 @@ export const line = (change: Partial<OrderLine> = {}): OrderLine => ({
 const NO_ACTIONS: Order['actions'] = { change: false, contact: false, pack: false, ship: false, deliver: false, track: false, cancel: false, pay: false, refund: false, return: false, lateReturn: false };
 export const home = { name: 'Asha Rao', phone: '', line1: '1 Park Street', line2: '', city: 'Pune', region: 'MH', postalCode: '411001', country: 'India' };
 
+export const parcel = ({ can, ...change }: Partial<Omit<Parcel, 'can'>> & { can?: Partial<Parcel['can']> } = {}): Parcel => ({
+  on: true, status: '', text: '', courier: '', awb: '', trackingUrl: '', labelUrl: '', pickupAt: '', eta: '', price: null, currency: '', steps: [], error: '', waiting: null,
+  size: { weight: 800, length: 20, width: 15, height: 10 }, collect: 0, prices: null, can: { rates: false, book: false, label: false, track: false, cancel: false, ...can }, ...change,
+});
 type OrderChange = Partial<Omit<Order, 'record' | 'actions'>> & { values?: PortalRecord['values']; actions?: Partial<Order['actions']>; version?: number };
 export const order = ({ values, actions, version = 3, ...change }: OrderChange = {}): Order => ({
   record: record({
@@ -68,7 +72,7 @@ export const order = ({ values, actions, version = 3, ...change }: OrderChange =
   taxes: [{ name: 'GST 5', rate: 5, taxable: 180.95, tax: 9.05 }], pointsUsed: 0, pointsWorth: 0, pointsEarned: 0, subtotal: 200, discount: 10, shipping: 0, tax: 9.05,
   roundOff: { minus: false, amount: 0 }, total: 190, creditUsed: 0, credit: 0, creditOn: true, test: false, events: [{ at: '2026-12-01T10:00:00Z', kind: 'placed', text: 'Order placed', note: '', by: 'asha@acme.com' }],
   actions: { ...NO_ACTIONS, ...actions }, refundable: 0, refundableMoney: change.refundable ?? 0, payments: [], returns: [],
-  shop: { shopName: 'Acme Shop', legalName: '', taxNumber: '', address: '', email: '', phone: '', website: '', invoiceNote: '' }, ...change,
+  shop: { shopName: 'Acme Shop', legalName: '', taxNumber: '', address: '', email: '', phone: '', website: '', invoiceNote: '' }, parcel: parcel({ on: false }), ...change,
 });
 export const quote = (change: Partial<Quote> = {}): Quote => ({
   ...order(), due: 190, lines: [{ ...line(), left: 4, short: false }], shippingRates: [{ id: 's1', name: 'Courier', amount: 40, deliveryTime: '3 days' }, { id: 's2', name: 'Pick up', amount: 0, deliveryTime: null }], pointsEarned: 2, ...change,
@@ -120,5 +124,6 @@ export const settings = (change: Partial<Settings> = {}): Settings => ({
   shoppersCancel: true, reviewsOn: true, stockAlertsOn: true, customerEmails: false, teamEmail: '', testOn: false, postcodesOnly: false, accountsOn: false, guestCheckout: true, creditOn: true, creditDays: 0,
   giftCardsOn: false, giftAmounts: [500, 1000], giftMin: 100, giftMax: 10000, giftDays: 365, giftMost: 5,
   referralsOn: false, referralReward: 'credit', referralAmount: 100, referralCoupon: '', referralFriendCoupon: '', referralMinOrder: 0, referralMessage: '',
-  cartsOn: false, cartHours: 4, cartCoupon: '', ...change,
+  cartsOn: false, cartHours: 4, cartCoupon: '',
+  shippingOn: false, parcelWeight: 500, parcelLength: 20, parcelWidth: 15, parcelHeight: 10, pickupName: '', pickupPostcode: '', ...change,
 });

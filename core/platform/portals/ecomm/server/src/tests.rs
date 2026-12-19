@@ -5,6 +5,7 @@ mod accounts;
 mod catalogue;
 mod giftcards;
 mod orders;
+mod parcels;
 mod people;
 mod programs;
 mod returns;

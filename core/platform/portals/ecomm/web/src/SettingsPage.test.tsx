@@ -67,6 +67,17 @@ test('opens the shop page and says how shoppers pay', async () => {
   });
 });
 
+test('booking couriers needs a usual box', async () => {
+  const api = mockApi({ [GET]: settings(), [PUT]: settings({ version: 5, shippingOn: true }) });
+  show();
+  fireEvent.click(await screen.findByLabelText('Book couriers from the order page'));
+  type('Weight of a product without its own (g)', '750');
+  type('Pickup address', 'Main');
+  click('Save the settings');
+  await waitFor(() => expect(api.to(PUT)).toHaveLength(1));
+  expect(api.to(PUT)[0]!.body).toMatchObject({ shippingOn: true, parcelWeight: 750, parcelLength: 20, pickupName: 'Main', pickupPostcode: '' });
+});
+
 test('a member only reads them', async () => {
   mockApi({ [GET]: settings() });
   show('member');

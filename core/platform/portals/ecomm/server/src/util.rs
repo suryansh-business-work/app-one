@@ -76,6 +76,9 @@ pub fn iso(at: DateTime) -> String {
 pub fn now_iso() -> String {
     iso(DateTime::now())
 }
+pub fn now_ms() -> i64 {
+    DateTime::now().timestamp_millis()
+}
 /// The day `days` from today.
 pub fn day_in(days: i64) -> String {
     iso(from_now(days * 86_400_000))[..10].to_owned()

@@ -3,6 +3,7 @@
 
 use crate::orders::steps::{self, Cancel, Pay, Refund, Step};
 use crate::own::Find;
+use crate::parcels::{self, Act, Book, Measure};
 use crate::routes::{change_settings, full_product};
 use crate::settings::{Patch, Settings};
 use crate::stock::{self, LevelQuery};
@@ -29,6 +30,24 @@ struct Id {
 struct OrderKey {
     /// The order's record id or number (ORD-1001).
     order: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ParcelPrices {
+    /// The order's record id or number (ORD-1001).
+    order: String,
+    #[serde(default)]
+    parcel: Measure,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ParcelBook {
+    /// The order's record id or number (ORD-1001).
+    order: String,
+    #[serde(default)]
+    book: Book,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -237,7 +256,12 @@ async fn return_view(call: &ToolCall, r: &tx::Stored) -> ApiResult<Value> {
 }
 
 /// What the shop's staff (plain members) may use, as in the portal; the other tools are for owners and admins.
-const STAFF: [&str; 41] = [
+const STAFF: [&str; 46] = [
+    "ask_parcel_prices",
+    "book_parcel",
+    "get_parcel_label",
+    "track_parcel",
+    "cancel_parcel",
     "change_products",
     "import_parcels",
     "get_collection",
@@ -290,6 +314,7 @@ pub fn tools() -> Vec<McpTool> {
     let mut all = catalogue();
     all.extend(shelf_tools());
     all.extend(order_tools());
+    all.extend(parcel_tools());
     all.extend(people_tools());
     all.extend(program_tools());
     all.extend(postcode_tools());
@@ -585,6 +610,52 @@ fn order_tools() -> Vec<McpTool> {
                     returns::refund(&c.state.records, &c.org, &a.id, &a.refund, &c.actor).await?;
                 return_view(&c, &r).await
             },
+        )
+        .confirmed(),
+    ]
+}
+
+async fn parcel_act(c: ToolCall, a: OrderKey, what: Act) -> ApiResult<Value> {
+    let id = order_id(&c, &a.order).await?;
+    let o = parcels::act(&c.state.records, &c.org, &id, what, &c.actor).await?;
+    order_view(&c, &o).await
+}
+
+fn parcel_tools() -> Vec<McpTool> {
+    vec![
+        McpTool::write(
+            "ask_parcel_prices",
+            "Asks the couriers what they want for an order's parcel. Nothing is booked. Weight (grams) and size (centimetres) come from the products and the settings unless you give them. The answer comes a moment later: read the order until `parcel.waiting` is null, then `parcel.prices` has the couriers.",
+            |c: ToolCall, a: ParcelPrices| async move {
+                let id = order_id(&c, &a.order).await?;
+                let o = parcels::rates(&c.state.records, &c.org, &id, &a.parcel, &c.actor).await?;
+                order_view(&c, &o).await
+            },
+        ),
+        McpTool::write(
+            "book_parcel",
+            "Books a courier for an order, which costs money: tell the person the courier and the price first. Ask for the prices before. Works once; the order becomes packed when the courier answers (`parcel.status` is booked).",
+            |c: ToolCall, a: ParcelBook| async move {
+                let id = order_id(&c, &a.order).await?;
+                let o = parcels::book(&c.state.records, &c.org, &id, &a.book, &c.actor).await?;
+                order_view(&c, &o).await
+            },
+        )
+        .confirmed(),
+        McpTool::write(
+            "get_parcel_label",
+            "Asks the courier for the label of a booked parcel; `parcel.labelUrl` has it a moment later.",
+            |c: ToolCall, a: OrderKey| parcel_act(c, a, Act::Label),
+        ),
+        McpTool::write(
+            "track_parcel",
+            "Asks the courier where a parcel is now; `parcel.status` and `parcel.steps` have it a moment later. It is also asked by itself every few hours.",
+            |c: ToolCall, a: OrderKey| parcel_act(c, a, Act::Track),
+        ),
+        McpTool::write(
+            "cancel_parcel",
+            "Calls a booked parcel back before the courier fetched it. The order stays and can be booked again.",
+            |c: ToolCall, a: OrderKey| parcel_act(c, a, Act::Cancel),
         )
         .confirmed(),
     ]

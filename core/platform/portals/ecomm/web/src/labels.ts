@@ -6,6 +6,8 @@ const TONES: Record<string, Tone> = {
   pending: 'warn', paid: 'info', packed: 'info', shipped: 'info', delivered: 'good', cancelled: 'bad',
   // Payment
   unpaid: 'warn', 'partly-paid': 'warn', 'partly-refunded': 'warn',
+  // Parcels
+  booked: 'info', 'picked-up': 'info', 'in-transit': 'info', 'out-for-delivery': 'info', 'failed-delivery': 'warn', returning: 'warn', returned: 'bad', lost: 'bad', failed: 'bad',
   // Returns
   requested: 'warn', approved: 'info', received: 'info', refunded: 'good', rejected: 'bad',
   // Products and their stock

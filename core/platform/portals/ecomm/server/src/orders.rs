@@ -16,7 +16,7 @@ use crate::settings::Settings;
 use crate::stock::{self, Change, Why};
 use crate::tx::{self, Save, Stored, Tx, checked, next_number, same_version};
 use crate::util::{Values, bad_field, clean, conflict, int, now_iso, opt, s, yes};
-use crate::{carts, in_tx, returns};
+use crate::{carts, in_tx, parcels, returns};
 use futures::TryStreamExt;
 use mongodb::bson::{Bson, Document, doc};
 use portal_engine::error::{ApiError, ApiResult};
@@ -674,6 +674,7 @@ pub async fn change(
                 "Only an order that waits for its payment can be changed. Cancel it or make a return instead.",
             ));
         }
+        parcels::none_on_its_way(tx, id).await?;
         let old: Detail = before.detail()?;
         let mut d = work_out(tx, &input, Some(&old), &settings).await?.detail;
         (d.paid, d.refunded) = (old.paid, old.refunded);
@@ -756,7 +757,12 @@ pub async fn contact(
             }
         }
         if let Some(a) = &input.delivery {
-            d.delivery = a.cleaned("delivery")?;
+            let to = a.cleaned("delivery")?;
+            if to != d.delivery {
+                // The courier has the address that was there before.
+                parcels::none_on_its_way(tx, id).await?;
+            }
+            d.delivery = to;
             values.insert("city".into(), json!(d.delivery.city));
         }
         if let Some(a) = &input.billing {
@@ -845,6 +851,7 @@ pub async fn view(records: &Records, org: &str, o: &Stored) -> ApiResult<Value> 
             .map(|d| Stored::new(d).view.json())
             .collect();
     }
+    out["parcel"] = parcels::view(records, org, o, &d, &settings).await?;
     let shop = settings.json();
     out["shop"] = [
         "shopName",

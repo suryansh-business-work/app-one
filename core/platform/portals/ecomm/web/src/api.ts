@@ -1,5 +1,6 @@
 /** What the shop's API answers (`/api/o/:org/shop/…`, see the portal README). Amounts are in whole units of the currency. */
 import type { FileValue, PortalRecord } from '@dashapp/platform-ui';
+import type { ParcelStep } from './parcel.tsx';
 
 export type Address = {
   name: string; phone: string; line1: string; line2: string; city: string; region: string; postalCode: string; country: string;
@@ -31,6 +32,23 @@ export type Quote = Figures & {
 export type Shop = {
   shopName: string; legalName: string; taxNumber: string; address: string; email: string; phone: string; website: string; invoiceNote: string;
 };
+/** What one courier asks for a parcel; `cod`: it collects money at the door. */
+export type CourierPrice = { courier: string; name: string; price: number; days: number | null; cod: boolean; recommended: boolean };
+/** The parcel of an order at a courier. `on`: the shop books couriers. */
+export type Parcel = {
+  on: boolean;
+  /** '' before anything was booked; the others have their names in parcel.tsx. */
+  status: string; text: string; courier: string; awb: string; trackingUrl: string; labelUrl: string; pickupAt: string; eta: string; price: number | null; currency: string;
+  steps: ParcelStep[]; error: string;
+  /** What the courier was asked and did not answer yet. */
+  waiting: string | null;
+  /** Grams and whole centimetres. */
+  size: { weight: number; length: number; width: number; height: number };
+  /** What is paid at the door. */
+  collect: number;
+  prices: { currency: string; rates: CourierPrice[] } | null;
+  can: Record<'rates' | 'book' | 'label' | 'track' | 'cancel', boolean>;
+};
 export type OrderAction = 'change' | 'contact' | 'pack' | 'ship' | 'deliver' | 'track' | 'cancel' | 'pay' | 'refund' | 'return' | 'lateReturn';
 export type Order = Figures & {
   record: PortalRecord; lines: OrderLine[]; delivery: Address; billing: Address | null; discountKind: 'amount' | 'percent'; discountValue: number;
@@ -43,7 +61,7 @@ export type Order = Figures & {
   credit: number; creditOn: boolean;
   /** Only for trying the shop out. */
   test: boolean;
-  payments: PortalRecord[]; returns: PortalRecord[]; shop: Shop;
+  payments: PortalRecord[]; returns: PortalRecord[]; shop: Shop; parcel: Parcel;
 };
 
 export type ReturnLine = { product: string; variant: string; title: string; sku: string; image: string | null; quantity: number; amount: number; restocked: number };
@@ -143,6 +161,7 @@ export type Settings = {
   giftCardsOn: boolean; giftAmounts: number[]; giftMin: number; giftMax: number; giftDays: number; giftMost: number;
   referralsOn: boolean; referralReward: 'credit' | 'coupon'; referralAmount: number; referralCoupon: string; referralFriendCoupon: string; referralMinOrder: number; referralMessage: string;
   cartsOn: boolean; cartHours: number; cartCoupon: string;
+  shippingOn: boolean; parcelWeight: number; parcelLength: number; parcelWidth: number; parcelHeight: number; pickupName: string; pickupPostcode: string;
 };
 
 /** What became of each product of a change to many. */

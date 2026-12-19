@@ -226,6 +226,17 @@ describe('an order', () => {
     expect(screen.queryByRole('button', { name: 'Send something back' })).not.toBeInTheDocument();
   });
 
+  test('says where the courier has the parcel', async () => {
+    const parcel = { status: 'out-for-delivery', courier: 'Steady', eta: 'Tomorrow', steps: [{ at: 'Today', text: 'Reached the hub', place: 'Pune' }] };
+    const { unmount } = own({ status: 'shipped', parcel });
+    expect(await screen.findByText('Out for delivery')).toBeInTheDocument();
+    for (const text of ['Steady', 'Tomorrow', 'Today · Reached the hub · Pune']) expect(screen.getByText(text)).toBeInTheDocument();
+    unmount();
+    own({ status: 'shipped', parcel: { status: 'odd', courier: 'Steady', eta: '', steps: [] } });
+    expect(await screen.findByText('odd')).toBeInTheDocument();
+    expect(screen.queryByText('Where the parcel was')).not.toBeInTheDocument();
+  });
+
   test('is cancelled', async () => {
     const { api } = own({ canCancel: true }, { [POST('/orders/cancel')]: order({ status: 'cancelled', due: 0 }) });
     fireEvent.click(await screen.findByRole('button', { name: 'Cancel the order' }));

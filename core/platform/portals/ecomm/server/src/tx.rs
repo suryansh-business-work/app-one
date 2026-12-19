@@ -297,18 +297,27 @@ impl<'a> Tx<'a> {
             .and_then(|m| view.values.get(&m.title_field))
             .and_then(Value::as_str)
             .unwrap_or_default();
+        let data = json!({ "id": view.id, "title": title, "values": view.values, "changed": changed, "source": view.source });
+        Some(self.envelope(&format!("{module}.{action}"), data))
+    }
+
+    fn envelope(&self, kind: &str, data: Value) -> Document {
         let portal = &self.records.def.id;
-        Some(
-            Envelope::new(
-                &format!("{portal}.{module}.{action}"),
-                portal,
-                self.org,
-                &self.actor.email,
-                self.actor.hops,
-                json!({ "id": view.id, "title": title, "values": view.values, "changed": changed, "source": view.source }),
-            )
-            .outbox_doc(),
-        )
+        let kind = format!("{portal}.{kind}");
+        let (by, hops) = (&self.actor.email, self.actor.hops);
+        Envelope::new(&kind, portal, self.org, by, hops, data).outbox_doc()
+    }
+
+    /// Asks another portal for something, once this change is saved: `ecomm.{what}.created` with the request's `id`,
+    /// which its answer names.
+    pub async fn ask(&mut self, what: &str, id: &str, values: &Value) -> ApiResult<()> {
+        let data =
+            json!({ "id": id, "title": "", "values": values, "changed": [], "source": null });
+        let event = self
+            .records
+            .events
+            .then(|| self.envelope(&format!("{what}.created"), data));
+        self.tell(event).await
     }
 
     async fn tell(&mut self, event: Option<Document>) -> ApiResult<()> {

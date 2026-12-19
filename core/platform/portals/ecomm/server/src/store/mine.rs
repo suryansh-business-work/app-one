@@ -6,6 +6,7 @@ use super::{Answer, FORMS, opened, read, robot, shopper};
 use crate::accounts;
 use crate::money;
 use crate::orders::{self, Detail, steps};
+use crate::parcels;
 use crate::products;
 use crate::returns;
 use crate::reviews;
@@ -179,11 +180,12 @@ async fn view(
     let events: Vec<Value> = d
         .events
         .iter()
-        .filter(|e| !matches!(e.kind.as_str(), "note" | "changed"))
+        .filter(|e| !matches!(e.kind.as_str(), "note" | "changed" | "parcel"))
         .map(|e| json!({ "at": e.at, "kind": e.kind, "text": e.text }))
         .collect();
     let couriers = records.choices(org, orders::MODULE, "courier");
     let courier = couriers.iter().find(|(k, _)| k == s(v, "courier"));
+    let (parcel, free) = parcels::for_shopper(records, org, o.id()).await?;
     let due = d.due(status == "cancelled");
     let cod = yes(v, "payOnDelivery");
     let note = (due > 0 && !cod && settings.page.pay_later).then_some(&settings.page.pay_note);
@@ -203,9 +205,10 @@ async fn view(
         "due": money::major(due), "creditUsed": money::major(d.credit_used), "payOnDelivery": cod, "payNote": note,
         // Money can become store credit when there is a customer to have it.
         "toCredit": full && opt(v, "customer").is_some(), "test": d.test,
-        "courier": courier.map(|(_, label)| label), "trackingNumber": v["trackingNumber"], "trackingUrl": v["trackingUrl"],
+        "courier": courier.map(|(_, label)| label), "parcel": parcel,
+        "trackingNumber": v["trackingNumber"], "trackingUrl": v["trackingUrl"],
         "email": covered(email), "city": d.delivery.city,
-        "canCancel": full && may_cancel(v, settings), "canReturn": full && back,
+        "canCancel": full && free && may_cancel(v, settings), "canReturn": full && back,
         "returns": returns,
     });
     if full {
@@ -250,7 +253,8 @@ pub async fn cancel(
     let records = &st.records;
     let who = accounts::signed_in(records, &org, &settings, &h).await?;
     let (o, _) = owned(records, &org, &f.proof, who.as_ref()).await?;
-    if !may_cancel(o.values(), &settings) {
+    let (_, free) = parcels::for_shopper(records, &org, o.id()).await?;
+    if !free || !may_cancel(o.values(), &settings) {
         return Err(conflict(
             "This order can no longer be cancelled here. Please write to the shop.",
         ));

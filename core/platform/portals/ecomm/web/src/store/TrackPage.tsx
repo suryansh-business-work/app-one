@@ -12,6 +12,7 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { AskDialog, Choice, Field, Row, Toggle, type Errors } from '../common.tsx';
 import { toneOf } from '../labels.ts';
+import { courierTime, PARCEL_LABELS, ParcelSteps } from '../parcel.tsx';
 import { post, useStore, type Order, type OrderLine, type Proof } from './api.ts';
 import { Quantity, useForm } from './forms.tsx';
 import { Picture, Sums, Title, To, useTitle } from './parts.tsx';
@@ -83,10 +84,12 @@ function OrderView({ order, proof, isNew, onChange }: Readonly<{ order: Order; p
   const [reviewing, setReviewing] = useState<OrderLine | null>(null);
   const close = () => { setAsking(null); setReviewing(null); };
   const off = order.status === 'cancelled';
+  const { parcel } = order;
   const sent: Array<[string, string | null | undefined]> = [
     ['Ordered', formatDateTime(order.placedAt)], ['Name', order.name], ['Email', order.email], ['Phone', order.phone],
     ['Sent to', order.delivery ? [order.delivery.line1, order.delivery.line2, order.delivery.city, order.delivery.region, order.delivery.postalCode, order.delivery.country].filter(Boolean).join(', ') : order.city],
-    ['Sent with', order.courier], ['Tracking number', order.trackingNumber],
+    ['Parcel', parcel && (PARCEL_LABELS[parcel.status] ?? parcel.status)], ['Expected', parcel?.eta && courierTime(parcel.eta)],
+    ['Sent with', order.courier ?? parcel?.courier], ['Tracking number', order.trackingNumber],
   ];
   return (
     <Stack spacing={2}>
@@ -126,6 +129,7 @@ function OrderView({ order, proof, isNew, onChange }: Readonly<{ order: Order; p
               ))}
             </Card>
           )}
+          {!!parcel?.steps.length && <Card title="Where the parcel was"><ParcelSteps steps={parcel.steps} /></Card>}
           <Card title="What happened">
             <Box component="ol" sx={{ listStyle: 'none', m: 0, p: 0, display: 'grid', gap: 1 }}>
               {order.events.toReversed().map((e) => <Typography key={`${e.at}-${e.text}`} component="li" variant="body2">{formatDateTime(e.at)}: {e.text}</Typography>)}

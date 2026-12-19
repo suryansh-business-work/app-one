@@ -13,6 +13,7 @@ use crate::dashboard::{self, Query as DashboardQuery};
 use crate::giftcards;
 use crate::orders::{self, steps};
 use crate::own::Find;
+use crate::parcels::{self, Act};
 use crate::postcodes;
 use crate::products;
 use crate::referrals;
@@ -43,7 +44,10 @@ pub fn router() -> Router<AppState> {
         .route("/o/{org}/shop/products", post(create_product))
         .route("/o/{org}/shop/products/status", post(product_status))
         .route("/o/{org}/shop/products/bulk", post(change_products))
-        .route("/o/{org}/shop/parcels", get(parcels).post(import_parcels))
+        .route(
+            "/o/{org}/shop/parcels",
+            get(parcel_file).post(import_parcels),
+        )
         .route("/o/{org}/shop/collections", post(create_collection))
         .route(
             "/o/{org}/shop/collections/preview",
@@ -76,6 +80,7 @@ pub fn router() -> Router<AppState> {
         .route("/o/{org}/shop/orders/{id}/refunds", post(refund))
         .route("/o/{org}/shop/orders/{id}/cancel", post(cancel))
         .route("/o/{org}/shop/orders/{id}/notes", post(add_note))
+        .route("/o/{org}/shop/orders/{id}/parcel/{what}", post(parcel_step))
         .route("/o/{org}/shop/returns", post(open_return))
         .route("/o/{org}/shop/returns/{id}", get(show_return))
         .route("/o/{org}/shop/returns/{id}/status", post(return_status))
@@ -270,7 +275,7 @@ async fn change_products(
 }
 
 /// Every variant's parcel as a CSV file.
-async fn parcels(
+async fn parcel_file(
     State(st): State<AppState>,
     Path(org): Path<String>,
     h: HeaderMap,
@@ -541,6 +546,26 @@ async fn add_note(
     let b: NoteBody = read(body)?;
     let o = orders::note(&w.records, &org, &id, &b.note, &w.actor).await?;
     Ok(Json(orders::view(&w.records, &org, &o).await?))
+}
+
+async fn parcel_step(
+    State(st): State<AppState>,
+    Path((org, id, what)): Path<(String, String, String)>,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    let (records, actor) = (&w.records, &w.actor);
+    let act = |what| parcels::act(records, &org, &id, what, actor);
+    let o = match what.as_str() {
+        "rates" => parcels::rates(records, &org, &id, &read(body)?, actor).await?,
+        "book" => parcels::book(records, &org, &id, &read(body)?, actor).await?,
+        "label" => act(Act::Label).await?,
+        "track" => act(Act::Track).await?,
+        "cancel" => act(Act::Cancel).await?,
+        _ => return Err(ApiError::not_found("There is no such step.")),
+    };
+    Ok(Json(orders::view(records, &org, &o).await?))
 }
 
 async fn open_return(

@@ -232,6 +232,38 @@ impl Default for Carts {
     }
 }
 
+/// Parcels that couriers fetch. Integrations has the courier's account.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Shipping {
+    /// Orders can be given to a courier here.
+    pub on: bool,
+    /// Grams of a product without a weight of its own.
+    pub weight: i64,
+    /// The box when products have no size of their own, in whole centimetres.
+    pub length: i64,
+    pub width: i64,
+    pub height: i64,
+    /// What the courier calls the pickup address; empty for the courier account's own.
+    pub pickup: String,
+    /// Where parcels start, when the courier's price should count from there.
+    pub from: String,
+}
+
+impl Default for Shipping {
+    fn default() -> Self {
+        Self {
+            on: false,
+            weight: 500,
+            length: 20,
+            width: 15,
+            height: 10,
+            pickup: String::new(),
+            from: String::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
@@ -273,6 +305,7 @@ pub struct Settings {
     pub gifts: Gifts,
     pub referrals: Referrals,
     pub carts: Carts,
+    pub shipping: Shipping,
     /// What shoppers see and may do on the shop's own page.
     pub page: ShopPage,
 }
@@ -309,6 +342,7 @@ impl Default for Settings {
             gifts: Gifts::default(),
             referrals: Referrals::default(),
             carts: Carts::default(),
+            shipping: Shipping::default(),
             page: ShopPage::default(),
         }
     }
@@ -435,6 +469,18 @@ pub struct Patch {
     pub cart_hours: Option<i64>,
     /// A coupon code in that email.
     pub cart_coupon: Option<String>,
+    /// Give orders to a courier from the order page. Integrations needs a courier account for it.
+    pub shipping_on: Option<bool>,
+    /// Grams of a product without a weight of its own.
+    pub parcel_weight: Option<i64>,
+    /// The box for products without a size of their own, in whole centimetres.
+    pub parcel_length: Option<i64>,
+    pub parcel_width: Option<i64>,
+    pub parcel_height: Option<i64>,
+    /// What the courier calls the pickup address; empty for the courier account's own.
+    pub pickup_name: Option<String>,
+    /// The postal code parcels start from, for the courier's price; empty for the pickup address.
+    pub pickup_postcode: Option<String>,
 }
 
 /// One whole number of the settings: its key, where it goes, what was sent, the least and the most.
@@ -491,7 +537,12 @@ impl Settings {
             "referralMinOrder": money::major(r.min_order), "referralMessage": r.message,
             "cartsOn": self.carts.on, "cartHours": self.carts.hours, "cartCoupon": self.carts.coupon,
         });
-        for (k, v) in [page, programs]
+        let s = &self.shipping;
+        let shipping = json!({
+            "shippingOn": s.on, "parcelWeight": s.weight, "parcelLength": s.length, "parcelWidth": s.width,
+            "parcelHeight": s.height, "pickupName": s.pickup, "pickupPostcode": s.from,
+        });
+        for (k, v) in [page, programs, shipping]
             .iter()
             .filter_map(Value::as_object)
             .flatten()
@@ -510,6 +561,7 @@ impl Settings {
             (&mut self.gifts.on, p.gift_cards_on),
             (&mut self.referrals.on, p.referrals_on),
             (&mut self.carts.on, p.carts_on),
+            (&mut self.shipping.on, p.shipping_on),
             (&mut self.page.test, p.test_on),
             (&mut self.page.postcodes_only, p.postcodes_only),
         ] {
@@ -539,7 +591,18 @@ impl Settings {
             }
         }
         let of = |m: Option<Money>| m.map(|m| m.0);
-        let numbers: [Number<'_>; 8] = [
+        let parcel = &mut self.shipping;
+        let numbers: [Number<'_>; 12] = [
+            (
+                "parcelWeight",
+                &mut parcel.weight,
+                p.parcel_weight,
+                1,
+                100_000,
+            ),
+            ("parcelLength", &mut parcel.length, p.parcel_length, 1, 300),
+            ("parcelWidth", &mut parcel.width, p.parcel_width, 1, 300),
+            ("parcelHeight", &mut parcel.height, p.parcel_height, 1, 300),
             ("creditDays", &mut self.credit.days, p.credit_days, 0, 3650),
             (
                 "giftMin",
@@ -642,6 +705,9 @@ impl Settings {
         text(&mut n.order_prefix, p.order_prefix, "orderPrefix", 10);
         text(&mut n.return_prefix, p.return_prefix, "returnPrefix", 10);
         text(&mut n.sku_prefix, p.sku_prefix, "skuPrefix", 10);
+        let shipping = &mut n.shipping;
+        text(&mut shipping.pickup, p.pickup_name, "pickupName", 60);
+        text(&mut shipping.from, p.pickup_postcode, "pickupPostcode", 10);
         let page = &mut n.page;
         text(&mut page.tagline, p.tagline, "tagline", 160);
         text(&mut page.announcement, p.announcement, "announcement", 200);
@@ -1025,6 +1091,26 @@ mod tests {
             (json!({ "cartHours": 721 }), "cartHours"),
         ] {
             let fields = with(v).unwrap_err().extra.unwrap().1;
+            assert!(fields[k].is_string(), "{k}: {fields}");
+        }
+    }
+
+    #[test]
+    fn checks_the_parcels() {
+        let with = |v: Value| Settings::default().with(patch(v));
+        let s = with(json!({
+            "shippingOn": true, "parcelWeight": 750, "parcelLength": 30, "pickupName": " Main ", "pickupPostcode": "411001"
+        }))
+        .unwrap();
+        let j = s.json();
+        assert_eq!((s.shipping.weight, s.shipping.height), (750, 10));
+        assert_eq!(
+            (&j["shippingOn"], &j["parcelLength"], &j["pickupName"]),
+            (&json!(true), &json!(30), &json!("Main"))
+        );
+        let no = json!({ "parcelWeight": 0, "parcelWidth": 301, "pickupPostcode": "1".repeat(11) });
+        let fields = with(no).unwrap_err().extra.unwrap().1;
+        for k in ["parcelWeight", "parcelWidth", "pickupPostcode"] {
             assert!(fields[k].is_string(), "{k}: {fields}");
         }
     }

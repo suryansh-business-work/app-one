@@ -15,6 +15,7 @@ import { AddressText, ChoiceChip, Facts, Photo, RecordLink, Timeline, useSection
 import { OpenReturn } from '../returns/OpenReturn.tsx';
 import { Invoice } from './Invoice.tsx';
 import { OrderDialog, type Open } from './OrderDialogs.tsx';
+import { ParcelCard } from './ParcelCard.tsx';
 import { Totals } from './Totals.tsx';
 
 /** The buttons of an order, in the order they are used: the action the server allows, its dialog and its name. */
@@ -161,7 +162,7 @@ export function OrderView({ id }: Readonly<{ id: string }>) {
           <StatTile label="Pieces" value={num(record, 'units')} />
           {order.pointsEarned > 0 && <StatTile label="Points earned" value={order.pointsEarned} />}
         </>} />
-    )} side={<><Buyer record={record} coupon={order.coupon !== null} /><Delivery order={order} /><Payments payments={order.payments} />{order.returns.length > 0 && <Returns returns={order.returns} />}</>}>
+    )} side={<><Buyer record={record} coupon={order.coupon !== null} /><Delivery order={order} /><ParcelCard order={order} onChange={setChanged} /><Payments payments={order.payments} />{order.returns.length > 0 && <Returns returns={order.returns} />}</>}>
       <Lines order={order} />
       <Card title="History"><Timeline events={order.events} /></Card>
       {open === 'invoice' || open === 'slip' ? <Invoice order={order} kind={open} onClose={close} /> : null}

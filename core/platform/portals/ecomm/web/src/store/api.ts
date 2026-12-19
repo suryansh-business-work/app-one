@@ -2,6 +2,7 @@
 import { request } from '@dashapp/platform-ui';
 import { createContext, useContext } from 'react';
 import type { Address, Content, Pair, SavedAddress } from '../api.ts';
+import type { ParcelStep } from '../parcel.tsx';
 import type { StoredState } from './stored.ts';
 
 export type Category = { id: string; slug: string; name: string; parent: string | null; description: string | null; image: string | null; menu: boolean };
@@ -75,6 +76,8 @@ export type Order = {
   name?: string; phone?: string; delivery?: Place; creditUsed: number; test: boolean;
   /** A refund can become store credit. */
   toCredit: boolean;
+  /** The parcel, once a courier has it booked. */
+  parcel: { status: string; courier: string; eta: string; steps: ParcelStep[] } | null;
 };
 
 /** Who is signed in to the shop. `points` is null in a shop without points. */

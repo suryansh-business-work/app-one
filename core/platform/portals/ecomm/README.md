@@ -12,7 +12,7 @@ order on the shop page at `/p/:org`, as a guest or with an account, once the org
   organization has its own.
 - `server/`: the `portal-ecomm` crate. `routes.rs` the API, `mcp.rs` the MCP tools (both call the same functions),
   `products.rs` (`products/shape.rs` variants and page texts), `stock.rs`, `pricing.rs` the sums of an order, `orders.rs`
-  (`orders/steps.rs` payments, status, refunds, cancelling), `returns.rs`, `customers.rs` (customers and points),
+  (`orders/steps.rs` payments, status, refunds, cancelling), `parcels.rs` couriers (`parcels/shape.rs` size, prices and news), `returns.rs`, `customers.rs` (customers and points),
   `reviews.rs`, `collections.rs`, `coupons.rs`, `bulk.rs` changes to many products and the parcel file, `alerts.rs` back in
   stock, `accounts.rs` shoppers who sign in, `credit.rs` store credit, `giftcards.rs`, `referrals.rs`, `carts.rs` carts left
   behind, `postcodes.rs`, `own.rs` the collections these keep beside the records, `notices.rs` the emails, `store.rs` the public API (`store/catalogue.rs` lists and product pages,
@@ -35,6 +35,14 @@ order on the shop page at `/p/:org`, as a guest or with an account, once the org
 - **Order status**: `pending`, `paid`, `packed`, `shipped`, `delivered`, only forward; `cancelled` until it is sent.
   Unpaid orders move on only when they are paid on delivery. Cancelling puts stock (by a setting) and points back. What
   was ordered can change while the order is pending, the address until it is sent. Every step is on the timeline.
+- **Parcels** (off until the shop turns them on): the order page asks the couriers for their prices, books one, gets the label, says
+  where the parcel is and calls it back before it is fetched. The courier's account is in Integrations; this portal only asks
+  with events and waits for the answer. Weight and size come from the products, pieces stacked on each other, with the shop's usual
+  weight and box for what a product does not say; staff can correct both before asking. An order has one parcel, so nobody can book it twice; after it is
+  cancelled, or when the courier said no, it can be booked again. Prices count for a day and only for the order as it was. While a parcel is with a
+  courier the order cannot be cancelled and its address cannot change. Booked makes an order `packed`, fetched `shipped`, delivered `delivered`, never
+  back; late or repeated news changes nothing. When a delivery fails or a parcel comes back, the team's address gets an email. Shoppers
+  see the status, the courier, the expected day and the places on their order.
 - **Payments and refunds are records of money that moved elsewhere**: nothing is charged or sent back by this portal. A
   refund is never more than what was paid.
 - **Returns** are for delivered orders, within the days the shop sets; later ones need an owner or admin. `requested`,
@@ -105,6 +113,8 @@ Any member of the organization with this portal is shop staff. (M) is for owners
 | `POST orders`, `POST orders/quote` | Place an order; work out what it would cost. A `reference` cannot be used twice. |
 | `GET/PUT orders/:id` | By id or number; `PUT` while it is pending. `POST orders/:id/quote` prices the change. |
 | `POST orders/:id/contact`, `status`, `payments`, `notes` | Contact and address, the next step, money received, a note. |
+| `POST orders/:id/parcel/rates` | Asks the couriers for prices; `{ weight, length, width, height }` (grams, cm) only where it differs. |
+| `POST orders/:id/parcel/book`, `label`, `track`, `cancel` | Books `{ courier }` from the prices (else the recommended one); a new label, where it is, call it back. The answer shows in `parcel` of the order once `waiting` is null. |
 | `POST orders/:id/refunds` (M), `POST orders/:id/cancel` | Money given back; cancel (a refund with it is (M)). |
 | `POST returns`, `GET returns/:id`, `POST returns/:id/status` | Open a return (`late` is (M)), approve, reject, receive. |
 | `POST returns/:id/refund` (M) | The money for a received return. |
@@ -158,7 +168,12 @@ other portals hear of a sale. Stock movements send none; a product sends `update
 Communications can send email, notices stay `queued` and nobody gets one, also no sign-in code and no gift card. The text of a code or a
 gift card is never kept here, only in the event.
 
-In: `marketing.coupons.created`, `.updated` and `.deleted` keep the copy of the coupons; `communications.messages.updated`
+`ecomm.shipping-requests.created` asks Integrations for a courier (`kind`: rates, book, label, track, cancel), see "Parcels" in its README.
+
+In: `integrations.shipping-answers.created` answers that, and `integrations.shipments.created` and `.updated` are news of a parcel;
+they may come twice, late or in another order.
+
+`marketing.coupons.created`, `.updated` and `.deleted` keep the copy of the coupons; `communications.messages.updated`
 marks a notice as sent or failed and drops the text of a sent one.
 
 On a schedule: back-in-stock emails, gift cards whose day has come and reminders of carts every 15 minutes; orders of the shop
@@ -171,6 +186,7 @@ Sign-in codes, gift cards and reminders are notices too. They are sent even when
 Staff: `get_shop_dashboard`, `get_product`, `save_product`, `set_product_status`, `duplicate_product`,
 `suggest_product_texts`, `list_stock`, `adjust_stock`, `get_shop_settings`, `quote_order`, `place_order`, `get_order`,
 `change_order`, `change_order_contact`, `record_payment`, `set_order_status`, `add_order_note`, `cancel_order` (confirm),
+`ask_parcel_prices`, `book_parcel` (confirm), `get_parcel_label`, `track_parcel`, `cancel_parcel` (confirm),
 `open_return`, `get_return`, `set_return_status`, `get_customer`, `save_customer`, `get_loyalty_overview`, `add_review`,
 `moderate_review`, `change_products`, `import_parcels`, `get_collection`, `preview_collection`, `save_collection`,
 `delete_collection` (confirm), `send_stock_alerts`, `list_store_credit`, `list_gift_cards`, `get_gift_card`,
@@ -186,7 +202,8 @@ The engine's record tools read every list and write categories, brands, filters,
 
 ## Not here yet
 
-A payment gateway, couriers with booking and live tracking, signing in with a password, phone or Google, a code by phone before paying on delivery,
+A payment gateway, several parcels for one order, labels of many orders at once, a courier that fetches returns, the money couriers collected at
+the door, signing in with a password, phone or Google, a code by phone before paying on delivery,
 WhatsApp messages, pages made by the server for search engines and an own domain, a builder for the first page, invoices
 made on the server (they print from the browser), paying for a gift card online, printed
 gift cards, subscriptions and other sellers. Marketing

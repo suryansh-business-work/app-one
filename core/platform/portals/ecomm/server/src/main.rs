@@ -22,6 +22,7 @@ mod money;
 mod notices;
 mod orders;
 mod own;
+mod parcels;
 mod postcodes;
 mod pricing;
 mod products;
@@ -42,6 +43,7 @@ use mongodb::bson::{Bson, Document, doc};
 use mongodb::options::IndexOptions;
 use portal_engine::ai::PromptDef;
 use portal_engine::error::ApiResult;
+use portal_engine::events::Envelope;
 use portal_engine::extension::{BoxFuture, Draft, Extension};
 use portal_engine::mcp::McpTool;
 use portal_engine::records::Records;
@@ -117,6 +119,7 @@ async fn indexes(records: &Records) -> Result<(), mongodb::error::Error> {
         (carts::COLL, doc! { "orgId": 1, "email": 1 }, true),
         (carts::COLL, doc! { "orgId": 1, "touchedAt": -1 }, false),
         (postcodes::COLL, doc! { "orgId": 1, "plain": 1 }, true),
+        (parcels::COLL, doc! { "orgId": 1, "number": 1 }, true),
     ] {
         let index = IndexModel::builder()
             .keys(key)
@@ -168,6 +171,22 @@ async fn indexes(records: &Records) -> Result<(), mongodb::error::Error> {
 impl Extension for Ecomm {
     fn init<'a>(&'a self, records: &'a Records) -> BoxFuture<'a, Result<(), String>> {
         Box::pin(async move { indexes(records).await.map_err(|e| e.to_string()) })
+    }
+
+    fn bindings(&self) -> Vec<String> {
+        [parcels::ANSWERS]
+            .iter()
+            .chain(&parcels::NEWS)
+            .map(|k| (*k).to_owned())
+            .collect()
+    }
+
+    fn on_event<'a>(
+        &'a self,
+        records: &'a Records,
+        ev: &'a Envelope,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(parcels::on_event(records, ev))
     }
 
     fn before_write<'a>(

@@ -9,7 +9,7 @@ use crate::settings::Settings;
 use crate::stock::{self, Why};
 use crate::tx::{Save, Stored, Tx, next_number, same_version};
 use crate::util::{Values, bad_field, clean, conflict, int, now_iso, opt, s, yes};
-use crate::{coupons, credit, customers, referrals};
+use crate::{coupons, credit, customers, parcels, referrals};
 use futures::TryStreamExt;
 use mongodb::bson::{Bson, DateTime, Document, doc};
 use portal_engine::error::ApiResult;
@@ -221,6 +221,15 @@ pub struct Step {
     pub note: String,
 }
 
+/// An order's way; a cancelled one left it.
+const WAY: [&str; 5] = ["pending", "paid", "packed", "shipped", "delivered"];
+
+/// Whether an order at `from` still has `to` before it.
+pub fn ahead(from: &str, to: &str) -> bool {
+    let at = |s: &str| WAY.iter().position(|w| *w == s);
+    at(from).is_some_and(|from| at(to).is_some_and(|to| to > from))
+}
+
 /// Packs, ships or delivers an order. Only forward, and only paid orders unless they are paid on delivery.
 pub async fn step(
     records: &Records,
@@ -229,9 +238,8 @@ pub async fn step(
     input: &Step,
     actor: &Actor,
 ) -> ApiResult<Stored> {
-    const WAY: [&str; 5] = ["pending", "paid", "packed", "shipped", "delivered"];
     let to = input.status.as_str();
-    let Some(target) = WAY.iter().position(|w| *w == to).filter(|i| *i > 1) else {
+    if !ahead("paid", to) {
         return Err(bad_field(
             "status",
             if to == "paid" {
@@ -242,27 +250,13 @@ pub async fn step(
                 "Choose packed, shipped or delivered."
             },
         ));
-    };
+    }
     let note = clean(&input.note, 1000, "note")?;
     let settings = Settings::of(records, org).await?;
     in_tx!(records, org, actor, |tx| {
         let before = tx.live(MODULE, id, MISSING).await?;
         same_version(&before, input.version)?;
-        let mut d: Detail = before.detail()?;
         let mut values = before.values().clone();
-        let from = s(before.values(), "status");
-        let Some(at) = WAY.iter().position(|w| *w == from) else {
-            return Err(conflict("This order was cancelled."));
-        };
-        let again = at == target && to == "shipped";
-        if target <= at && !again {
-            return Err(conflict(format!("The order is already {from}.")));
-        }
-        if d.due(false) > 0 && !yes(&values, "payOnDelivery") {
-            return Err(conflict(
-                "The order is not paid yet. Record the payment, or mark it as paid on delivery.",
-            ));
-        }
         if to == "shipped" {
             for (k, v) in [
                 ("courier", &input.courier),
@@ -274,30 +268,56 @@ pub async fn step(
                 }
             }
         }
-        values.insert("status".into(), json!(to));
-        let now = now_iso();
-        if to == "shipped" && !again {
+        forward(tx, &before, values, to, &note, &settings).await
+    })
+}
+
+/// Moves an order on to `to` with `values` (its own, with other tracking maybe).
+pub async fn forward(
+    tx: &mut Tx<'_>,
+    before: &Stored,
+    mut values: Values,
+    to: &str,
+    note: &str,
+    settings: &Settings,
+) -> ApiResult<Stored> {
+    let mut d: Detail = before.detail()?;
+    let from = s(before.values(), "status");
+    if !WAY.contains(&from) {
+        return Err(conflict("This order was cancelled."));
+    }
+    let again = from == to && to == "shipped";
+    if !ahead(from, to) && !again {
+        return Err(conflict(format!("The order is already {from}.")));
+    }
+    if d.due(false) > 0 && !yes(&values, "payOnDelivery") {
+        return Err(conflict(
+            "The order is not paid yet. Record the payment, or mark it as paid on delivery.",
+        ));
+    }
+    values.insert("status".into(), json!(to));
+    let now = now_iso();
+    if to == "shipped" && !again {
+        values.insert("shippedAt".into(), json!(now));
+    }
+    if to == "delivered" {
+        if opt(&values, "shippedAt").is_none() {
             values.insert("shippedAt".into(), json!(now));
         }
-        if to == "delivered" {
-            if opt(&values, "shippedAt").is_none() {
-                values.insert("shippedAt".into(), json!(now));
-            }
-            values.insert("deliveredAt".into(), json!(now));
-        }
-        let text = match to {
-            "packed" => "Packed".to_owned(),
-            "delivered" => "Delivered".to_owned(),
-            _ if again => "Tracking changed".to_owned(),
-            _ => match opt(&values, "trackingNumber") {
-                Some(n) => format!("Shipped, tracking number {n}"),
-                None => "Shipped".to_owned(),
-            },
-        };
-        d.event(tx, to, &text, &note);
-        finished(tx, &values, &mut d, &settings).await?;
-        keep(tx, &before, values, &d).await
-    })
+        values.insert("deliveredAt".into(), json!(now));
+    }
+    let text = match to {
+        "packed" => "Packed".to_owned(),
+        "delivered" => "Delivered".to_owned(),
+        _ if again => "Tracking changed".to_owned(),
+        _ => match opt(&values, "trackingNumber") {
+            Some(n) => format!("Shipped, tracking number {n}"),
+            None => "Shipped".to_owned(),
+        },
+    };
+    d.event(tx, to, &text, note);
+    finished(tx, &values, &mut d, settings).await?;
+    keep(tx, before, values, &d).await
 }
 
 /// Money for a refund, and how it goes back.
@@ -456,6 +476,7 @@ pub async fn cancel(
             }
             _ => {}
         }
+        parcels::none_on_its_way(tx, id).await?;
         let number = s(&values, "number").to_owned();
         let back: Vec<stock::Change> = d
             .lines
