@@ -10,6 +10,7 @@ import Typography from '@mui/material/Typography';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import { useTheme } from '@mui/material/styles';
 import { Component, useEffect, useId, useRef, type ErrorInfo, type KeyboardEvent, type ReactNode } from 'react';
+import { failedComponent, reportError } from '../feedback/errorReports.ts';
 import { t } from '../i18n/texts.ts';
 import { useScrollStop } from '../kit/ScrollBox.tsx';
 
@@ -21,6 +22,7 @@ export class PanelBoundary extends Component<{ children: ReactNode; onReset?: ()
   }
   override componentDidCatch(error: Error, info: ErrorInfo) {
     console.error('Panel failed to render', error, info.componentStack);
+    reportError(error, failedComponent(info.componentStack));
   }
   override render() {
     if (!this.state.error) return this.props.children;

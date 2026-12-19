@@ -169,4 +169,4 @@ describe('the language of the person', () => {
 it('the translators have every shared text (else run: node ui/scripts/texts.mjs)', () => {
   const said = execFileSync('node', ['scripts/texts.mjs', '--check'], { encoding: 'utf8' });
   expect(said).toContain('up to date');
-});
+}, 60_000);

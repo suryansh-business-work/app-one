@@ -3,7 +3,7 @@ import Slider from '@mui/material/Slider';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { useId } from 'react';
+import { useId, type FocusEventHandler, type Ref } from 'react';
 import { t } from '../i18n/texts.ts';
 
 /** `#abc` or `#aabbcc`. */
@@ -15,8 +15,9 @@ export function longHex(hex: string): string {
 }
 
 /** A colour as a swatch (the browser's colour picker) beside its hex code; a wrong code shows "Must be a hex colour". */
-export function ColorField({ label, value, onChange, hint, name, disabled }: Readonly<{ label: string; value: string; onChange: (hex: string) => void; hint?: string; name?: string; disabled?: boolean }>) {
+export function ColorField({ label, value, onChange, hint, error, ...input }: Readonly<{ label: string; value: string; onChange: (hex: string) => void; hint?: string; error?: string; name?: string; required?: boolean; disabled?: boolean; inputRef?: Ref<HTMLInputElement>; onBlur?: FocusEventHandler }>) {
   const valid = HEX_COLOR.test(value);
+  const wrong = error ?? (valid ? undefined : t('Must be a hex colour, like #d10f49'));
   return (
     <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }}>
       <Box
@@ -24,11 +25,11 @@ export function ColorField({ label, value, onChange, hint, name, disabled }: Rea
         type="color"
         aria-label={t('{{label}} swatch', { label })}
         value={valid ? longHex(value) : '#000000'}
-        disabled={disabled}
+        disabled={input.disabled}
         onChange={(e) => onChange((e.target as HTMLInputElement).value)}
         sx={{ width: 40, height: 40, p: 0.25, border: 1, borderColor: 'divider', borderRadius: 1, bgcolor: 'background.paper', cursor: 'pointer', flexShrink: 0 }}
       />
-      <TextField label={label} name={name} value={value} onChange={(e) => onChange(e.target.value.trim())} error={!valid} helperText={valid ? hint ?? ' ' : t('Must be a hex colour, like #d10f49')} disabled={disabled} slotProps={{ htmlInput: { maxLength: 7, spellCheck: false } }} fullWidth />
+      <TextField {...input} label={label} value={value} onChange={(e) => onChange(e.target.value.trim())} error={Boolean(wrong)} helperText={wrong ?? hint ?? ' '} slotProps={{ htmlInput: { maxLength: 7, spellCheck: false } }} fullWidth />
     </Stack>
   );
 }

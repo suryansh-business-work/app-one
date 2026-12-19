@@ -7,6 +7,7 @@ import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import Switch from '@mui/material/Switch';
 import TextField from '@mui/material/TextField';
+import { useId, type FocusEventHandler, type Ref } from 'react';
 import { t } from '../i18n/texts.ts';
 import { fileList, maxTextLength, type FormValue } from '../fields.ts';
 import { currencySymbol, optionLabel } from '../format.ts';
@@ -21,6 +22,8 @@ type Props = Readonly<{
   org?: string; module?: string;
   /** The linked record of a ref field, from the record's `refs`, so the picker can show its title. */
   link?: RefLink;
+  /** What a form wires to its inputs. */
+  name?: string; inputRef?: Ref<any>; onBlur?: FocusEventHandler;
 }>;
 
 const INPUT_TYPE: Partial<Record<FieldType, string>> = { email: 'email', url: 'url', phone: 'tel', date: 'date', datetime: 'datetime-local' };
@@ -28,25 +31,26 @@ const maxLength = (field: Field): number | undefined =>
   (field.type === 'phone' ? 30 : ['text', 'email', 'url', 'longtext'].includes(field.type) ? maxTextLength(field) : undefined);
 
 /** One form control for a field, chosen by its type. Dates use the browser's own date inputs. */
-export function FieldInput({ field, value, onChange, error, org, module, link }: Props) {
+export function FieldInput({ field, value, onChange, error, org, module, link, ...input }: Props) {
+  const id = useId();
   const label = field.required ? field.label : t('{{field}} (optional)', { field: field.label });
   const help = error ?? field.help ?? '';
   const text = typeof value === 'string' ? value : '';
   const list = Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 
   if (field.type === 'ref') {
-    return <RefPicker field={field} value={text} onChange={onChange} label={label} help={help} error={error} org={org} link={link} />;
+    return <RefPicker field={field} value={text} onChange={onChange} label={label} help={help} error={error} org={org} link={link} {...input} />;
   }
 
   if (field.type === 'file') {
-    return <FileInput field={field} files={fileList(value)} onChange={onChange} label={label} help={help} error={error} org={org} module={module} />;
+    return <FileInput field={field} files={fileList(value)} onChange={onChange} label={label} help={help} error={error} org={org} module={module} inputRef={input.inputRef} />;
   }
 
   if (field.type === 'boolean') {
     return (
       <Stack>
-        <FormControlLabel control={<Switch size="small" checked={value === true} onChange={(event) => onChange(event.target.checked)} />} label={field.label} />
-        {help && <FormHelperText error={!!error} sx={{ mt: 0 }}>{help}</FormHelperText>}
+        <FormControlLabel control={<Switch name={input.name} size="small" checked={value === true} onBlur={input.onBlur} onChange={(event) => onChange(event.target.checked)} slotProps={{ input: { ref: input.inputRef, 'aria-describedby': help ? id : undefined } }} />} label={field.label} />
+        {help && <FormHelperText id={id} error={!!error} sx={{ mt: 0 }}>{help}</FormHelperText>}
       </Stack>
     );
   }
@@ -55,11 +59,11 @@ export function FieldInput({ field, value, onChange, error, org, module, link }:
     const choices = field.type === 'multiselect' ? offered(field, list).map((option) => option.value) : [];
     return (
       <Autocomplete
-        multiple freeSolo={field.type === 'tags'} options={choices} value={list} size="small" filterSelectedOptions
+        multiple freeSolo={field.type === 'tags'} options={choices} value={list} size="small" filterSelectedOptions onBlur={input.onBlur}
         onChange={(_, next) => onChange(next.map(String))} getOptionLabel={(option) => optionLabel(field, option)}
         renderValue={(selected, getItemProps) => selected.map((option, index) => <Chip label={optionLabel(field, option)} {...getItemProps({ index })} key={option} />)}
         renderInput={(params) => (
-          <TextField {...params} label={label} error={!!error} helperText={help || (field.type === 'tags' ? t('Type and press Enter to add') : '')} />
+          <TextField {...params} name={input.name} inputRef={input.inputRef} label={label} error={!!error} helperText={help || (field.type === 'tags' ? t('Type and press Enter to add') : '')} />
         )}
       />
     );
@@ -69,7 +73,7 @@ export function FieldInput({ field, value, onChange, error, org, module, link }:
   const dateLike = field.type === 'date' || field.type === 'datetime';
   return (
     <TextField
-      label={label} value={text} onChange={(event) => onChange(event.target.value)} fullWidth autoComplete="off"
+      {...input} label={label} value={text} onChange={(event) => onChange(event.target.value)} fullWidth autoComplete="off"
       select={field.type === 'select'} type={INPUT_TYPE[field.type] ?? 'text'}
       multiline={field.type === 'longtext'} minRows={field.type === 'longtext' ? 3 : undefined}
       required={field.required} error={!!error} helperText={help}

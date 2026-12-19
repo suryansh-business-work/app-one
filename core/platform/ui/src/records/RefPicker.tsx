@@ -1,7 +1,7 @@
 import Autocomplete from '@mui/material/Autocomplete';
 import CircularProgress from '@mui/material/CircularProgress';
 import TextField from '@mui/material/TextField';
-import { useContext, useEffect, useState } from 'react';
+import { useContext, useEffect, useState, type FocusEventHandler, type Ref } from 'react';
 import { t } from '../i18n/texts.ts';
 import { errorMessage, listQuery, moduleApi, useApi, withQuery } from '../api.ts';
 import { PortalContext } from '../context.ts';
@@ -14,6 +14,7 @@ type Option = { id: string; title: string };
 type Props = Readonly<{
   field: Field; value: string; onChange: (id: string) => void;
   label: string; help: string; error?: string; org?: string; link?: RefLink;
+  name?: string; inputRef?: Ref<HTMLInputElement>; onBlur?: FocusEventHandler;
 }>;
 
 const PAGE = 10;
@@ -22,7 +23,7 @@ const PAGE = 10;
  * Picks a record of the field's module. Typing searches that module through the list API (`q=`, 10 at a time);
  * the current link shows its title (from the record's `refs`).
  */
-export function RefPicker({ field, value, onChange, label, help, error, org: orgProp, link }: Props) {
+export function RefPicker({ field, value, onChange, label, help, error, org: orgProp, link, name, inputRef, onBlur }: Props) {
   const portal = useContext(PortalContext);
   const org = orgProp ?? portal?.org.slug;
   const target = portal?.definition.modules.find((m) => m.id === field.module);
@@ -45,7 +46,7 @@ export function RefPicker({ field, value, onChange, label, help, error, org: org
   return (
     <Autocomplete<Option>
       options={options} value={selected} size="small" fullWidth
-      open={open} onOpen={() => setOpen(true)} onClose={() => setOpen(false)}
+      open={open} onOpen={() => setOpen(true)} onClose={() => setOpen(false)} onBlur={onBlur}
       filterOptions={(all) => all} isOptionEqualToValue={(a, b) => a.id === b.id} getOptionLabel={(option) => option.title}
       renderOption={(props, option) => <li {...props} key={option.id}>{option.title}</li>}
       loading={loading} loadingText={t('Searching…')}
@@ -57,7 +58,7 @@ export function RefPicker({ field, value, onChange, label, help, error, org: org
       }}
       renderInput={(params) => (
         <TextField
-          {...params} label={label} required={field.required} error={!!error} helperText={help}
+          {...params} name={name} inputRef={inputRef} label={label} required={field.required} error={!!error} helperText={help}
           slotProps={{
             ...params.slotProps,
             input: {

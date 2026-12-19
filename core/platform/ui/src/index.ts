@@ -29,6 +29,8 @@ export { ThemeToggle } from './shell/ThemeToggle.tsx';
 export { NoticeBell, noticesChanged, useNoticesChanged, type Notice, type NoticeFeed } from './shell/NoticeBell.tsx';
 export type * from './types.ts';
 export { z } from './zod.ts';
+export { rules, y } from './yup.ts';
+export type { AnySchema, InferType } from 'yup';
 export { CodeBlock, LogDetail, LogView, prettyJson, type LogTabs } from './kit/LogView.tsx';
 export { addFlowNode, configureFlowNode, connectFlow, FlowEditor, moveFlowNode, removeFlowNode, type FlowEdge, type FlowExit, type FlowGraph, type FlowIssue, type FlowKind, type FlowNode } from './kit/FlowEditor.tsx';
 export { TrendChart, type TrendSeries } from './kit/TrendChart.tsx';
@@ -66,9 +68,17 @@ export { TAB_PARAM, UrlTabs, useTabParam, type TabItem } from './layout/UrlTabs.
 export { ActionButton, DetailHero, DetailPage, initials, StatTile, type DetailHeroProps, type DetailPageProps } from './layout/DetailPage.tsx';
 export { DetailDrawer, PanelBoundary, PanelSection, ShiftingDrawer, type DetailDrawerProps, type ShiftingDrawerProps } from './layout/SideDrawer.tsx';
 export { clampRect, FloatingWindow, initialRect, useFloatingFrame, type FloatingWindowProps, type FrameMode, type FrameRect } from './layout/FloatingWindow.tsx';
-// Forms.
-export { coversKey, SectionedForm, sectionErrorCount, type FormSection, type SectionedFormProps, type SubmitIntent } from './forms/SectionedForm.tsx';
-export { duplicateRowErrors, RepeatingRows, rowErrorsOf, validateRows, type RepeatingRowsProps, type RowHelpers } from './forms/RepeatingRows.tsx';
+// Forms (README, "Forms"): React Hook Form with a Yup schema.
+export { useWatch } from 'react-hook-form';
+export { useSchemaForm, type AnyForm, type FormErrors, type SchemaForm, type SubmitIntent } from './forms/useSchemaForm.ts';
+export { Form, FormField, FormProblem, FormScope, FormSubmit, useFormField, useFormScope, type FormFieldState } from './forms/Form.tsx';
+export {
+  FormAutocomplete, FormCheckbox, FormCheckboxes, FormColor, FormDate, FormDateTime, FormFile, FormMoney, FormNumber, FormPassword, FormPhone, FormRadio,
+  FormRecordInput, FormSelect, FormStaff, FormSwitch, FormTags, FormText, FormTime, type FormOption, type FormTextProps,
+} from './forms/FormFields.tsx';
+export { recordSchema } from './records/recordSchema.ts';
+export { coversKey, SectionedForm, sectionErrorCount, type FormSection, type SectionedFormProps } from './forms/SectionedForm.tsx';
+export { duplicateRowErrors, FormRows, RepeatingRows, rowErrorsOf, validateRows, type RepeatingRowsProps, type RowHelpers } from './forms/RepeatingRows.tsx';
 export { COUNTRY_DIALS, DEFAULT_DIAL, joinPhone, PhoneInput, phoneKey, splitPhone, type PhoneInputProps } from './forms/PhoneInput.tsx';
 export { StaffPicker, type StaffPickerProps } from './forms/StaffPicker.tsx';
 export {

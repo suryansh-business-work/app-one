@@ -4,7 +4,7 @@ import Box from '@mui/material/Box';
 import CircularProgress from '@mui/material/CircularProgress';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type FocusEventHandler, type Ref } from 'react';
 import { t } from '../i18n/texts.ts';
 import { useOrgSlug } from '../engine/org.ts';
 import { staffByEmails, useStaffSearch, type StaffMember } from '../engine/staff.ts';
@@ -26,6 +26,8 @@ export type StaffPickerProps = Readonly<{
   disabled?: boolean;
   /** Members to offer instead of the staff directory (tests, a fixed team). */
   options?: readonly StaffMember[];
+  inputRef?: Ref<HTMLInputElement>;
+  onBlur?: FocusEventHandler;
 }>;
 
 /** A member as the picker shows them: `removed` for an email the directory no longer knows. */
@@ -41,7 +43,7 @@ const removedMember = (email: string): Shown => ({ email, name: email, role: 'me
  * each option shows the avatar, name and email. A saved email the first page does not include is looked up once, so
  * the field always shows the person's name ("(removed)" for someone no longer in the organization).
  */
-export function StaffPicker({ label: fieldLabel, value, onChange, name, required, error, helperText, legacy, disabled, options }: StaffPickerProps) {
+export function StaffPicker({ label: fieldLabel, value, onChange, name, required, error, helperText, legacy, disabled, options, inputRef, onBlur }: StaffPickerProps) {
   const org = useOrgSlug();
   const [input, setInput] = useState('');
   const [open, setOpen] = useState(false);
@@ -77,6 +79,7 @@ export function StaffPicker({ label: fieldLabel, value, onChange, name, required
       open={open}
       onOpen={() => setOpen(true)}
       onClose={() => setOpen(false)}
+      onBlur={onBlur}
       onChange={(_, next) => onChange(next)}
       onInputChange={(_, next, reason) => { if (reason === 'input') setInput(next); if (reason === 'clear') setInput(''); }}
       filterOptions={(list) => list}
@@ -103,6 +106,7 @@ export function StaffPicker({ label: fieldLabel, value, onChange, name, required
           {...params}
           label={fieldLabel}
           name={name}
+          inputRef={inputRef}
           required={required}
           error={error || Boolean(search.error)}
           helperText={search.error ? t('Staff could not be loaded: {{message}}', { message: search.error.message }) : hint}

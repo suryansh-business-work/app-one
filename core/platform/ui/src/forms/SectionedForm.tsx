@@ -15,6 +15,8 @@ import Typography from '@mui/material/Typography';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { t, tn } from '../i18n/texts.ts';
 import { ApiError, errorMessage } from '../api.ts';
+import { FormProblem, FormScope } from './Form.tsx';
+import type { AnyForm, FormErrors, SubmitIntent } from './useSchemaForm.ts';
 
 export type FormSection = {
   id: string;
@@ -31,8 +33,6 @@ export type FormSection = {
   defaultExpanded?: boolean;
 };
 
-export type SubmitIntent = 'save' | 'continue';
-
 /** Does error key `key` belong to field path `field`? */
 export const coversKey = (field: string, key: string) => key === field || key.startsWith(`${field}.`) || key.startsWith(`${field}[`);
 
@@ -42,18 +42,8 @@ export const sectionErrorCount = (section: Pick<FormSection, 'fields'>, errors: 
 
 export type SectionedFormProps = Readonly<{
   sections: readonly FormSection[];
-  /** Field errors by key path (`name`, `contacts.0.email`), from the page's own check of its values. */
-  errors: Readonly<Record<string, string>>;
   /** Names for error keys in the summary (`{ 'contacts.0.email': 'Contact 1 · Email' }`); default the key. */
   labelOf?: (key: string) => string;
-  /**
-   * Called when there are no `errors`. Throw an `ApiError` with `fields` to put server errors on the page
-   * (`onFieldErrors`); any error's message shows above the actions.
-   */
-  onSubmit: (intent: SubmitIntent) => Promise<unknown> | unknown;
-  onFieldErrors?: (fields: Record<string, string>) => void;
-  /** Someone tries to save: from now on the page may show its errors at the fields (a fresh form opens without red). */
-  onAttempt?: () => void;
   onCancel?: () => void;
   saveLabel?: string;
   /** "Save & Continue" keeps the page open; null hides it. */
@@ -65,7 +55,26 @@ export type SectionedFormProps = Readonly<{
   disabled?: boolean;
   /** Something left of the actions ("Unsaved changes"). */
   status?: ReactNode;
-}>;
+} & ({
+  /** The form of `useSchemaForm`: it keeps the errors and sends. */
+  form: AnyForm;
+  errors?: undefined;
+  onSubmit?: undefined;
+  onFieldErrors?: undefined;
+  onAttempt?: undefined;
+} | {
+  form?: undefined;
+  /** Field errors by key path (`name`, `contacts.0.email`), from the page's own check of its values. */
+  errors: Readonly<Record<string, string>>;
+  /**
+   * Called when there are no `errors`. Throw an `ApiError` with `fields` to put server errors on the page
+   * (`onFieldErrors`); any error's message shows above the actions.
+   */
+  onSubmit: (intent: SubmitIntent) => Promise<unknown> | unknown;
+  onFieldErrors?: (fields: Record<string, string>) => void;
+  /** Someone tries to save: from now on the page may show its errors at the fields (a fresh form opens without red). */
+  onAttempt?: () => void;
+})>;
 
 /**
  * A long form as accordion sections. Each section's header counts its errors (after the first save attempt) and turns
@@ -73,11 +82,13 @@ export type SectionedFormProps = Readonly<{
  * Cancel, "Save & Continue" (stays on the page) and Save, with Expand all / Collapse all above the sections.
  * Fields find their way from the summary by `name` or `id` equal to the error key.
  */
-export function SectionedForm({ sections, errors, labelOf, onSubmit, onFieldErrors, onAttempt, onCancel, saveLabel = t('Save'), continueLabel = t('Save & Continue'), busyLabel = t('Saving…'), showErrors = false, disabled, status }: SectionedFormProps) {
+export function SectionedForm({ sections, form: schemaForm, errors: own, labelOf, onSubmit, onFieldErrors, onAttempt, onCancel, saveLabel = t('Save'), continueLabel = t('Save & Continue'), busyLabel = t('Saving…'), showErrors = false, disabled, status }: SectionedFormProps) {
   const [open, setOpen] = useState<Set<string>>(() => new Set(sections.filter((s, i) => s.defaultExpanded ?? i === 0).map((s) => s.id)));
   const [attempted, setAttempted] = useState(false);
   const [busy, setBusy] = useState<SubmitIntent | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [failure, setProblem] = useState<string | null>(null);
+  const errors: FormErrors = schemaForm?.errors ?? own!;
+  const problem = schemaForm ? schemaForm.problem : failure;
   const summary = useRef<HTMLDivElement | null>(null);
   const form = useRef<HTMLFormElement | null>(null);
   const id = useId();
@@ -101,19 +112,28 @@ export function SectionedForm({ sections, errors, labelOf, onSubmit, onFieldErro
     setAttempted(true);
     onAttempt?.();
     setProblem(null);
-    const keys = Object.keys(errors);
-    if (keys.length > 0) {
-      setOpen((current) => new Set([...current, ...keys.map((k) => sectionOf(k)?.id).filter((v): v is string => Boolean(v))]));
+    const openAt = (keys: string[]) => setOpen((current) => new Set([...current, ...keys.map((k) => sectionOf(k)?.id).filter((v): v is string => Boolean(v))]));
+    const refuse = (keys: string[]) => {
+      if (keys.length === 0) return false;
+      openAt(keys);
       setFocusSummary((n) => n + 1);
+      return true;
+    };
+    if (schemaForm) {
+      setBusy(intent);
+      const wrong = await schemaForm.submit(event, intent);
+      setBusy(null);
+      refuse(Object.keys(wrong ?? {}));
       return;
     }
+    if (refuse(Object.keys(errors))) return;
     setBusy(intent);
     try {
-      await onSubmit(intent);
+      await onSubmit!(intent);
     } catch (error) {
       if (error instanceof ApiError && Object.keys(error.fields).length) {
         onFieldErrors?.(error.fields);
-        setOpen((current) => new Set([...current, ...Object.keys(error.fields).map((k) => sectionOf(k)?.id).filter((v): v is string => Boolean(v))]));
+        openAt(Object.keys(error.fields));
       }
       setProblem(errorMessage(error));
     } finally {
@@ -132,11 +152,12 @@ export function SectionedForm({ sections, errors, labelOf, onSubmit, onFieldErro
       const target = root.querySelector<HTMLElement>(`[name="${escaped}"], [id="${escaped}"], [data-field="${escaped}"]`)
         ?? (section ? document.getElementById(`${id}-${section.id}-summary`) : null);
       target?.focus();
+      schemaForm?.setFocus(key);
       target?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
     }, 200);
   };
 
-  return (
+  const page = (
     <Box component="form" ref={form} noValidate onSubmit={(e: FormEvent) => void submit('save', e)} sx={{ minWidth: 0 }}>
       <Stack spacing={1.25}>
         {count > 0 && (
@@ -188,7 +209,7 @@ export function SectionedForm({ sections, errors, labelOf, onSubmit, onFieldErro
             );
           })}
         </Box>
-        {problem && <Alert severity="error">{problem}</Alert>}
+        <FormProblem problem={problem} />
         <Paper variant="outlined" sx={{ position: 'sticky', bottom: 0, zIndex: 2, p: 1, display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center' }}>
           <Box sx={{ flexGrow: 1, minWidth: 0 }}>{status}</Box>
           {onCancel && <Button color="inherit" onClick={onCancel} disabled={busy !== null}>{t('Cancel')}</Button>}
@@ -202,4 +223,5 @@ export function SectionedForm({ sections, errors, labelOf, onSubmit, onFieldErro
       </Stack>
     </Box>
   );
+  return schemaForm ? <FormScope value={schemaForm}>{page}</FormScope> : page;
 }

@@ -753,7 +753,8 @@ async fn exercise_reaction(
             .unwrap_or_else(|| panic!("{at}: no record was created")),
     };
     if existing.is_some() {
-        assert_eq!(record.version, 2, "{at}: the target was not updated");
+        // More than one reaction of a portal may listen to the same event.
+        assert!(record.version >= 2, "{at}: the target was not updated");
         assert_eq!(record.updated_by, ACTOR, "{at}");
     }
     for (k, v) in reactions::resolve(&r.set, &ev) {

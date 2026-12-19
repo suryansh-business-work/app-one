@@ -1,6 +1,4 @@
-import { t } from './i18n/texts.ts';
-import { numberText } from './i18n/formats.ts';
-import type { Field, FileValue, PortalRecord, RecordValues } from './types.ts';
+import type { Field, FileValue, PortalRecord } from './types.ts';
 
 /**
  * A form value: text for text-like, number and date inputs (and a ref's record id); lists for multiselect and tags;
@@ -47,8 +45,7 @@ export function fileList(value: unknown): FileValue[] {
   return isFileValue(value) ? [value] : [];
 }
 export const PHONE = /^\+?\d[\d ()-]{6,19}$/;
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
+export const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export const isListField = (field: Field) => field.type === 'multiselect' || field.type === 'tags';
 export const isNumericField = (field: Field) => field.type === 'number' || field.type === 'currency';
@@ -76,91 +73,13 @@ export function initialFormValues(fields: readonly Field[], record: PortalRecord
   return Object.fromEntries(fields.map((field) => [field.key, toFormValue(field, record ? record.values[field.key] : field.defaultValue)]));
 }
 
-function isValidDate(value: string): boolean {
-  if (!DATE.test(value)) return false;
-  const [y, m, d] = value.split('-').map(Number) as [number, number, number];
-  const date = new Date(Date.UTC(y, m - 1, d));
-  return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
-}
-
-function isHttpUrl(value: string): boolean {
+export function isHttpUrl(value: string): boolean {
   try {
     const url = new URL(value);
     return url.protocol === 'http:' || url.protocol === 'https:';
   } catch {
     return false;
   }
-}
-
-type Checked = { value: unknown; error?: string };
-
-function checkText(field: Field, text: string): Checked {
-  const max = maxTextLength(field);
-  if (text.length > max) return { value: text, error: t('Use at most {{max}} characters', { max: numberText(max) }) };
-  if (field.type === 'email' && !EMAIL.test(text)) return { value: text, error: t('Enter a valid email address') };
-  if (field.type === 'phone' && !PHONE.test(text)) return { value: text, error: t('Enter a valid phone number, like +91 98765 43210') };
-  if (field.type === 'url' && !isHttpUrl(text)) return { value: text, error: t('Enter a full link starting with https://') };
-  if (field.type === 'select' && !field.options?.some((option) => option.value === text)) return { value: text, error: t('Choose one of the options') };
-  if (field.pattern && !new RegExp(field.pattern).test(text)) return { value: text, error: field.patternMessage ?? t('This value is not in the expected format') };
-  return { value: text };
-}
-
-/** One field's form value → the stored value (null when empty), or an error message. Mirrors the server's rules. */
-export function checkField(field: Field, raw: FormValue | undefined): Checked {
-  if (field.type === 'boolean') return { value: raw === true };
-
-  if (field.type === 'file') {
-    const files = fileList(raw);
-    if (files.length === 0) return field.required ? { value: null, error: t('{{field}} is required', { field: field.label }) } : { value: null };
-    if (!field.multiple) return files.length > 1 ? { value: files, error: t('Attach one file') } : { value: files[0] };
-    return files.length > LIMITS.files ? { value: files, error: t('Attach at most {{max}} files', { max: LIMITS.files }) } : { value: files };
-  }
-
-  if (isListField(field)) {
-    const items = (Array.isArray(raw) ? raw : []).filter((item): item is string => typeof item === 'string').map((item) => item.trim()).filter(Boolean);
-    const unique = [...new Set(items)];
-    if (unique.length === 0) return field.required ? { value: null, error: t('Choose at least one') } : { value: null };
-    if (unique.length > LIMITS.listItems) return { value: unique, error: t('Use at most {{max}} items', { max: LIMITS.listItems }) };
-    if (field.type === 'multiselect' && unique.some((item) => !field.options?.some((option) => option.value === item))) {
-      return { value: unique, error: t('Choose from the options') };
-    }
-    if (field.type === 'tags' && unique.some((item) => item.length > LIMITS.tag)) return { value: unique, error: t('Keep each tag under {{max}} characters', { max: LIMITS.tag + 1 }) };
-    return { value: unique };
-  }
-
-  const text = typeof raw === 'string' ? raw.trim() : '';
-  if (text === '') return field.required ? { value: null, error: t('{{field}} is required', { field: field.label }) } : { value: null };
-
-  if (isNumericField(field)) {
-    const number = Number(text);
-    if (!Number.isFinite(number)) return { value: text, error: t('Enter a number') };
-    if (field.type === 'currency') {
-      if (number < 0) return { value: number, error: t('Amounts cannot be negative') };
-      if (Math.round(number * 100) / 100 !== number) return { value: number, error: t('Use at most 2 decimals') };
-    }
-    return { value: number };
-  }
-  if (field.type === 'ref') return { value: text };
-  if (field.type === 'date') return isValidDate(text) ? { value: text } : { value: text, error: t('Enter a date') };
-  if (field.type === 'datetime') {
-    const date = new Date(text);
-    return Number.isNaN(date.getTime()) ? { value: text, error: t('Enter a date and time') } : { value: date.toISOString() };
-  }
-  return checkText(field, text);
-}
-
-export type Validation = { values: RecordValues; errors: Record<string, string> };
-
-/** Validates a whole form. `values` has every field: empty ones are null, so an update can clear them. */
-export function validateForm(fields: readonly Field[], form: FormValues): Validation {
-  const values: RecordValues = {};
-  const errors: Record<string, string> = {};
-  for (const field of fields) {
-    const checked = checkField(field, form[field.key]);
-    values[field.key] = checked.value;
-    if (checked.error) errors[field.key] = checked.error;
-  }
-  return { values, errors };
 }
 
 /** A record's title, for headings and messages. */

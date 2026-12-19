@@ -20,6 +20,7 @@ import { BareShell, Shell, visibleSections } from './shell/Shell.tsx';
 import { OrgSwitcher } from './shell/OrgSwitcher.tsx';
 import { ColorModeProvider } from './colorMode.tsx';
 import { ConfirmProvider } from './feedback/confirm.tsx';
+import { useErrorReports } from './feedback/errorReports.ts';
 import { ToastHost } from './feedback/notify.tsx';
 import { translateDefinition } from './i18n/definition.ts';
 import { LanguageGate } from './i18n/LanguageGate.tsx';
@@ -171,8 +172,12 @@ function SessionGate({ definition, custom }: DefinitionProps) {
   );
 }
 
-/** A whole portal web app, built from its definition (portal.json). */
-export function PortalApp({ definition, custom }: DefinitionProps) {
+/**
+ * A whole portal web app, built from its definition (portal.json). `errorsTo` is the address under the organization's
+ * API that takes errors of the pages (`feedback/errorReports.ts`); without it none are sent.
+ */
+export function PortalApp({ definition, custom, errorsTo }: DefinitionProps & Readonly<{ errorsTo?: string }>) {
+  useErrorReports(errorsTo);
   return (
     <ColorModeProvider>
       <LanguageTheme>

@@ -30,6 +30,7 @@ say so; the routes are in "Engine contract" below.
 | Confirm dialog | `ConfirmProvider, useConfirm, useConfirmOrNative` | `if (await confirm({ title: 'Delete Asha?', destructive: true, confirmLabel: 'Delete' })) …` (`useConfirmOrNative` falls back to `window.confirm` outside a provider) |
 | Toasts | `notify, notifySuccess, notifyError, notifyWarning, useNotify, ToastHost` | `notify('Saved', { action: { label: 'Undo', onClick: undo } })`; toasts queue and show one at a time |
 | Bell of the header | `NoticeBell, noticesChanged, useNoticesChanged` | `custom = { …pages, header: Bell }` puts a portal's own component in the header of every page; `Bell` returns `<NoticeBell path={…} read={(answer) => ({ items, unread })} onSeen={(answer) => markAll()} onOpen={(n) => markOne(n.id)} page="/o/acme/alerts" />`. It shows how many are new, opens a panel with the latest eight, and looks again every minute. The portal's page of notices calls `noticesChanged()` after marking some as read and `useNoticesChanged(reload)`, so both stay the same |
+| Error reports | `PortalApp errorsTo` | `<PortalApp definition={…} custom={…} errorsTo="own-errors" />`: a crashed panel and errors nobody caught go to `POST /api/o/:org/own-errors` `{ errors: [{ name, message, stack, component, page }] }` with the signed-in session; each once, ten a page at most, without emails, long numbers, ids or queries. Off when it is left out (`src/feedback/errorReports.ts`) |
 | Polling | `usePolling` | `usePolling(reload, { intervalMs: 5000, enabled: running })`: pauses while the tab is hidden |
 
 ### Data table
@@ -63,10 +64,74 @@ the parts of a page use `tokens.section`, inside cards the theme's spacing (`p: 
 
 ### Forms
 
+Every form is React Hook Form with a Yup schema: `useSchemaForm(schema, { defaultValues, onSubmit })`. It checks a field
+when a person leaves it, from then on with every change, and all of them on submit, which focuses the first wrong one.
+Messages stand under their fields. `onSubmit` gets what the schema made of the values (trimmed, numbers as numbers).
+When it throws, an `ApiError` puts its `fields` at the fields; any other message is one line under the form. Nothing is
+sent twice.
+
+```tsx
+import { FormDialog, FormMoney, FormNumber, FormRows, FormSelect, FormText, orgApi, request, rules, useSchemaForm, y } from '@dashapp/platform-ui';
+
+const TEAM = y.object({
+  name: rules.text(80).required('Name the team.'),
+  lead: rules.email().required('Say who leads it.'),
+  kind: y.string().oneOf(['sales', 'support']).required(),
+  seats: rules.whole(1, 50),
+  budget: rules.money().when('kind', ([kind], budget) => (kind === 'sales' ? budget.required('Sales teams need a budget.') : budget)),
+  links: y.array().of(y.object({ url: rules.url().required('Paste a link.') })).max(5),
+});
+
+function NewTeam({ org, onClose, onSaved }: Readonly<{ org: string; onClose: () => void; onSaved: () => void }>) {
+  const form = useSchemaForm(TEAM, {
+    defaultValues: { name: '', lead: '', kind: 'support', seats: '5', budget: '', links: [{ url: '' }] },
+    onSubmit: async (team) => {
+      await request(`${orgApi(org)}/teams`, { method: 'POST', body: team });
+      onSaved();
+    },
+  });
+  return (
+    <FormDialog title="New team" submitLabel="Create" form={form} onClose={onClose}>
+      <FormText name="name" label="Name" required autoFocus />
+      <FormText name="lead" type="email" label="Lead" hint="Their work email." required />
+      <FormSelect name="kind" label="Kind" options={[{ value: 'sales', label: 'Sales' }, { value: 'support', label: 'Support' }]} />
+      <FormNumber name="seats" label="Seats" required />
+      {form.watch('kind') === 'sales' && <FormMoney name="budget" label="Budget" required />}
+      <FormRows name="links" label="Link" newRow={() => ({ url: '' })} max={5}>
+        {(nameOf) => <FormText name={nameOf('url')} label="Address" />}
+      </FormRows>
+    </FormDialog>
+  );
+}
+```
+
 | Block | Import | Use |
 | --- | --- | --- |
-| Sectioned form | `SectionedForm, sectionErrorCount, coversKey` | `<SectionedForm sections={[{ id: 'basics', title: 'Basics', fields: ['name'], content: … }]} errors={errors} onSubmit={(intent) => save(intent)} />`: an error summary that focuses the field, error counts per section, Save and Save & Continue |
-| Repeating rows | `RepeatingRows, validateRows, duplicateRowErrors, rowErrorsOf` | `<RepeatingRows label="Contacts" prefix="contacts" rows={rows} onChange={setRows} newRow={() => ({ name: '' })} renderRow={(row, h) => …} reorderable />` |
+| The form | `useSchemaForm` | All of React Hook Form (`watch`, `setValue`, `reset`, `control`) and `submit`, `errors` (by path: `links.0.url`), `problem`, `busy`, `changed`. A page with its own buttons calls `form.submit()` |
+| Around it | `FormDialog, SectionedForm, Wizard, Form, FormSubmit` | `form={form}` on any of them; `Form` is the plain one for a page, with `<FormSubmit>Save</FormSubmit>` inside. Sections and steps name their `fields`, so a wrong one opens |
+| Fields | `FormText, FormNumber, FormMoney, FormPassword, FormSelect, FormAutocomplete, FormTags, FormCheckbox, FormCheckboxes, FormSwitch, FormRadio, FormDate, FormDateTime, FormTime, FormPhone, FormColor, FormStaff, FormFile, FormRecordInput` | Each takes `name`, `label`, `hint`, `required` (the mark; the schema decides) and shows its message under itself. `FormText` takes what MUI's `TextField` takes |
+| Any other input | `FormField, useFormField` | `<FormField<string> name="body">{({ value, onChange, onBlur, inputRef, error }) => …}</FormField>` |
+| Rows | `FormRows` | A list in the form: add, remove, `reorderable`, `min`, `max`, `rowTitle`; `nameOf('email')` names a field of the row |
+| Schemas | `y, rules` | Yup with plain messages, and what many forms share: `rules.text, textOrNull, email, phone, url, day, whole, money`. A message is a plain string (it goes through `t()`), or a function when it has values in it |
+| A module's fields | `recordSchema` | The schema the generic record form uses: the server's rules for each field type |
+
+Yup has a few traps:
+
+- Form values are text. `y.number()` of this package reads `''` as nothing, so `required()` says your message; with plain Yup it is "must be a number". An optional number is then undefined, which JSON leaves out: to clear a saved one use `.nullable().default(null)`.
+- `y.string()` without `required()` lets `''` and undefined through, but `min(3)` refuses `''`. For "empty or at least 3" use `rules.text().test(…)`. `matches()` needs `excludeEmptyString: true`.
+- Write `required()` before the other checks: of several messages for one field the first is shown.
+- `trim()` changes the value only for `onSubmit`; the input keeps what was typed.
+- `when('kind', ([kind], schema) => …)` gets a list and has to return a schema in every case. A field that is not on the screen is still checked; its message then shows in the line under the form, so make it depend on `when` too.
+- Keys the schema does not name are dropped. `oneOf` does not let `''` through: add it (`oneOf(['', …])`) for an optional choice.
+- In a test, `checkForm(schema, values)` from `/testing` gives `{ value, errors }` without drawing the form.
+- Schemas are made when a file loads, before the language is known: never `t('…')` in a schema, only `() => t('…', { n })`.
+
+These go without a schema, or keep their own:
+
+| Block | Import | Use |
+| --- | --- | --- |
+| Sectioned form | `SectionedForm, sectionErrorCount, coversKey` | `<SectionedForm form={form} sections={[{ id: 'basics', title: 'Basics', fields: ['name'], content: … }]} />`: an error summary that focuses the field, error counts per section, Save and Save & Continue (`onSubmit(values, intent)`) |
+| Repeating rows | `RepeatingRows, validateRows, duplicateRowErrors, rowErrorsOf` | `<RepeatingRows label="Contacts" prefix="contacts" rows={rows} onChange={setRows} newRow={() => ({ name: '' })} renderRow={(row, h) => …} reorderable />` for a list a page keeps itself |
 | Phone | `PhoneInput, splitPhone, joinPhone, phoneKey, COUNTRY_DIALS` | `<PhoneInput label="Phone" value={number} dial={dial} onChange={(number, dial) => …} />` |
 | Staff picker | `StaffPicker` | `<StaffPicker label="Owner" value={ownerEmail} onChange={(m) => setOwner(m?.email ?? null)} />`: searches the staff directory and shows "(removed)" for someone no longer in the organization |
 | Filter builder | `FilterBuilder, useLiveCount, emptyFilter, cleanFilter, describeFilterTree, …` | `<FilterBuilder fields={fields} value={tree} onChange={setTree} count={(tree, signal) => countMatches(tree, signal)} />`: AND rules plus OR groups, with a live match count |

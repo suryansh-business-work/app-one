@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { eachDay, formatMonth, lastDayOf, monthGrid, parseMonth, shiftMonth, todayKey, weekdayNames } from './dates.ts';
-import { checkField, fileList, initialFormValues, isFileValue, isoToLocalInput, recordTitle } from './fields.ts';
+import { fileList, initialFormValues, isFileValue, isoToLocalInput, recordTitle } from './fields.ts';
+import { checkField } from './test/checkField.ts';
 import { displayValue, formatBytes, formatDate, formatDateTime, formatRelative, formatValue, initials, optionLabel, titleCase } from './format.ts';
 import { record } from './test/fixtures.ts';
 import type { Field, FileValue } from './types.ts';

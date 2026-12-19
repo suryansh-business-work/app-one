@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { checkField, initialFormValues, validateForm } from './fields.ts';
+import { initialFormValues } from './fields.ts';
+import { recordSchema } from './records/recordSchema.ts';
+import { checkField } from './test/checkField.ts';
 import { displayValue, formatValue, initials } from './format.ts';
 import { deals, record } from './test/fixtures.ts';
 import type { Field } from './types.ts';
@@ -51,9 +53,8 @@ describe('validation', () => {
   it('validates a whole form into stored values', () => {
     const form = initialFormValues(deals.fields, null);
     expect(form).toEqual({ name: '', stage: 'new', value: '', hot: false });
-    const { values, errors } = validateForm(deals.fields, { ...form, value: '1200' });
-    expect(errors).toEqual({ name: 'Name is required' });
-    expect(values).toEqual({ name: null, stage: 'new', value: 1200, hot: false });
+    expect(() => recordSchema(deals.fields).validateSync(form)).toThrow('Name is required');
+    expect(recordSchema(deals.fields).cast({ ...form, value: '1200' })).toEqual({ name: null, stage: 'new', value: 1200, hot: false });
   });
 
   it('fills the form from a record', () => {
