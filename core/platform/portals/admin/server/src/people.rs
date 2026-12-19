@@ -104,7 +104,7 @@ struct People {
     seen: HashMap<String, (String, Option<String>)>,
 }
 
-fn strings(v: Option<&Value>) -> Vec<String> {
+pub fn strings(v: Option<&Value>) -> Vec<String> {
     v.and_then(Value::as_array)
         .map(|a| {
             a.iter()
@@ -162,13 +162,25 @@ async fn waiting(records: &Records, org: &str) -> ApiResult<Vec<RecordView>> {
     records.all(org, CHANGES, &matching).await
 }
 
-async fn profile_of(records: &Records, org: &str, email: &str) -> ApiResult<Option<RecordView>> {
+pub async fn profile_of(
+    records: &Records,
+    org: &str,
+    email: &str,
+) -> ApiResult<Option<RecordView>> {
     let matching = Map::from_iter([("email".to_owned(), json!(email))]);
     Ok(records
         .all(org, PROFILES, &matching)
         .await?
         .into_iter()
         .next())
+}
+
+/// The keys of the custom roles someone holds.
+pub async fn roles_of(records: &Records, org: &str, email: &str) -> ApiResult<Vec<String>> {
+    let profile = profile_of(records, org, &email.trim().to_lowercase()).await?;
+    Ok(strings(
+        profile.as_ref().and_then(|p| p.values.get("roles")),
+    ))
 }
 
 fn pending(changes: &[RecordView]) -> Vec<Pending> {
@@ -487,7 +499,7 @@ fn shown(v: Option<&Value>) -> Value {
     }
 }
 
-fn moved(field: &str, before: Value, after: Value) -> Option<Value> {
+pub fn moved(field: &str, before: Value, after: Value) -> Option<Value> {
     (before != after).then(|| json!({ "field": field, "before": before, "after": after }))
 }
 

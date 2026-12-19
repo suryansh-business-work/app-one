@@ -1,12 +1,17 @@
 /** Words and small pieces the people pages share: roles, statuses, what moved, and the inputs of their dialogs. */
-import { StatusChip, usePortal, type Module, type Tone } from '@dashapp/platform-ui';
+import { ScrollBox, StatusChip, usePortal, type Module, type Tone } from '@dashapp/platform-ui';
 import Autocomplete from '@mui/material/Autocomplete';
 import Chip from '@mui/material/Chip';
 import Stack from '@mui/material/Stack';
+import Table from '@mui/material/Table';
+import TableBody from '@mui/material/TableBody';
+import TableCell from '@mui/material/TableCell';
+import TableHead from '@mui/material/TableHead';
+import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { useCallback, useMemo } from 'react';
-import type { Move, Person, PersonStatus } from './api.ts';
+import { useCallback, useMemo, type ReactNode } from 'react';
+import { LEVELS, type Move, type Person, type PersonStatus } from './api.ts';
 import { text } from './common.tsx';
 
 export const nameOf = (p: Pick<Person, 'name' | 'email'>) => p.name || p.email;
@@ -82,6 +87,27 @@ export function Moves({ moves }: Readonly<{ moves: readonly Move[] }>) {
     if (field === 'portals') return names(value.split(', '));
     return field === 'role' ? roleLabel(value) : value;
   };
+  return <MoveLines moves={moves} label={label} shown={shown} />;
+}
+
+/** What moved of a custom role: its details, and its level in each portal (`portal:<id>`). */
+export function RoleMoves({ moves }: Readonly<{ moves: readonly Move[] }>) {
+  const { fields } = useModule('roles');
+  const names = usePortalNames();
+  const portalOf = (key: string) => (key.startsWith('portal:') ? key.slice(7) : null);
+  const label = (key: string) => {
+    const portal = portalOf(key);
+    return portal ? names([portal]) : fields.find((f) => f.key === key)!.label;
+  };
+  const shown = (field: string, value: string | null | undefined) => {
+    if (portalOf(field)) return LEVELS.find((l) => l.value === (value ?? 'none'))!.label;
+    const option = fields.find((f) => f.key === field)!.options?.find((o) => o.value === value);
+    return option ? option.label : value || 'empty';
+  };
+  return <MoveLines moves={moves} label={label} shown={shown} />;
+}
+
+function MoveLines({ moves, label, shown }: Readonly<{ moves: readonly Move[]; label: (field: string) => string; shown: (field: string, value: string | null | undefined) => string }>) {
   return (
     <Stack>
       {moves.map((m) => (
@@ -90,6 +116,22 @@ export function Moves({ moves }: Readonly<{ moves: readonly Move[] }>) {
         </Typography>
       ))}
     </Stack>
+  );
+}
+
+/** A small table of lines that came with a page: no paging, no sorting. */
+export function Lines({ label, heads, rows }: Readonly<{ label: string; heads: string[]; rows: Array<{ id: string; cells: ReactNode[] }> }>) {
+  return (
+    <ScrollBox label={label}>
+      <Table size="small" aria-label={label}>
+        <TableHead>
+          <TableRow>{heads.map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow>
+        </TableHead>
+        <TableBody>
+          {rows.map((r) => <TableRow key={r.id}>{r.cells.map((cell, i) => <TableCell key={heads[i]}>{cell}</TableCell>)}</TableRow>)}
+        </TableBody>
+      </Table>
+    </ScrollBox>
   );
 }
 

@@ -15,7 +15,7 @@ import { Moves, StepChip, useModule, useOpens } from './people.tsx';
 type Column = DataColumn<PortalRecord>;
 const WHEN: Column = { field: 'createdAt', header: 'When', type: 'datetime', filterable: false };
 /** The module's columns after the time, with the cells of `cells` drawn by them. */
-const drawn = (columns: Column[], cells: Record<string, Column['render']>): Column[] =>
+export const drawn = (columns: Column[], cells: Record<string, Column['render']>): Column[] =>
   [WHEN, ...columns.filter((c) => c.field !== 'updatedAt').map((c) => (cells[c.field] ? { ...c, render: cells[c.field] } : c))];
 
 /** The moves a history line keeps as JSON text; none when it cannot be read. */

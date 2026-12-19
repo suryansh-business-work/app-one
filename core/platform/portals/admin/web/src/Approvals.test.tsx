@@ -93,6 +93,49 @@ describe('Approvals', () => {
   });
 });
 
+describe('Approvals, asking and taking back', () => {
+  const ASK = `POST ${ADMIN}/approvals`;
+
+  it('lets anyone ask for something', async () => {
+    const api = mockApi({ [`GET ${M}/approvals`]: pageOf([]), [ASK]: { status: 422, body: { error: 'Check the highlighted fields.', fields: { dueDate: 'Enter a date' } } } });
+    page(member);
+    await userEvent.click(await screen.findByRole('button', { name: 'New request' }));
+    const dialog = within(screen.getByRole('dialog'));
+    await userEvent.click(dialog.getByRole('button', { name: 'Send request' }));
+    expect(await dialog.findByText('Say what you ask for')).toBeInTheDocument();
+    await userEvent.type(dialog.getByLabelText(/^Title/), ' New chair ');
+    await userEvent.type(dialog.getByLabelText(/^Summary/), 'Mine is broken');
+    await userEvent.click(dialog.getByRole('button', { name: 'Send request' }));
+    expect(await dialog.findByText('Enter a date')).toBeInTheDocument();
+    api.set(ASK, { status: 201, body: laptop });
+    await userEvent.click(dialog.getByRole('button', { name: 'Send request' }));
+    expect(await screen.findByText('Request sent.')).toBeInTheDocument();
+    expect(api.to(ASK)[1]?.body).toEqual({ values: { title: 'New chair', type: 'other', summary: 'Mine is broken' } });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: 'New request' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('takes back an own request that waits', async () => {
+    const own = record({ title: 'New chair', type: 'purchase', status: 'pending', requestedBy: 'asha@acme.com' }, { id: 'a9', version: 3 });
+    const gone = { ...own, values: { ...own.values, status: 'withdrawn' } };
+    const BACK = `POST ${ADMIN}/approvals/a9/withdraw`;
+    const api = mockApi({ [`GET ${M}/approvals`]: (c: { query: URLSearchParams }) => pageOf([c.query.get('f.status') === 'withdrawn' ? gone : own]), [BACK]: gone });
+    page(member);
+    await userEvent.click(await screen.findByRole('row', { name: 'Open New chair' }));
+    expect(screen.queryByText(/You cannot approve your own request/)).not.toBeInTheDocument();
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Take it back' }));
+    expect(await screen.findByText('Request taken back.')).toBeInTheDocument();
+    expect(api.to(BACK)[0]?.body).toEqual({ version: 3 });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: 'Taken back' }));
+    await waitFor(() => expect(within(screen.getByRole('row', { name: 'Open New chair' })).getByText('Taken back')).toBeInTheDocument());
+    await userEvent.click(screen.getByRole('row', { name: 'Open New chair' }));
+    expect(within(screen.getByRole('dialog')).queryByText('Reviewed by')).not.toBeInTheDocument();
+  });
+});
+
 describe('Approvals, more cases', () => {
   const reviewed = record(
     {

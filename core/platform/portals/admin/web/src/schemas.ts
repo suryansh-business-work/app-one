@@ -47,6 +47,9 @@ export const decisionSchema = z
   .object({ decision: z.enum(['approve', 'deny']), notes: z.string().trim().max(NOTES_MAX, 'Keep the notes under 2000 characters') })
   .refine((v) => v.decision === 'approve' || v.notes.length > 0, { message: 'Say why the request is denied', path: ['notes'] });
 
+/** A request someone makes; the server checks the rest of it. */
+export const requestSchema = z.object({ title: z.string().trim().min(3, 'Say what you ask for').max(200, tooLong(200)) });
+
 // ---- People ----
 
 export const reason = z.string().trim().min(3, 'Say why, in a few words').max(500, tooLong(500));
@@ -72,6 +75,13 @@ export const profileSchema = z.object({
 
 // ---- Categories ----
 
+/** A name of the icon list, or the address of an image. */
+const icon = z
+  .string()
+  .trim()
+  .max(1000, 'Icon must be 1000 characters or fewer')
+  .refine((v) => !v.includes(':') || isHttpUrl(v), 'Choose an icon, or use a web address that starts with https://');
+
 export const categorySchema = z.object({
   name: z
     .string()
@@ -81,7 +91,8 @@ export const categorySchema = z.object({
     .max(80, 'Name must be 80 characters or fewer')
     .refine((v) => /[\p{L}\p{N}]/u.test(v), 'Use at least one letter or digit'),
   description: z.string().trim().max(2000, 'Description must be 2000 characters or fewer'),
-  icon: z.string().trim().max(1000, 'Icon must be 1000 characters or fewer'),
+  icon,
+  iconDark: icon,
   sortOrder: whole(0, 9999, 'Use a whole number from 0 to 9999'),
   active: z.boolean(),
 });
@@ -140,6 +151,9 @@ export const badgeSchema = z
     if (c?.needs === 'category' && !v.category) ctx.addIssue({ code: 'custom', path: ['category'], message: 'Choose the category' });
   });
 
+/** A badge someone gives by hand. */
+export const giveSchema = z.object({ badge: z.string().min(1, 'Choose a badge'), email: z.string().min(1, 'Choose who gets it'), reason });
+
 // ---- Settings ----
 
 export const brandingSchema = z.object({
@@ -147,6 +161,8 @@ export const brandingSchema = z.object({
   tagline: z.string().trim().max(120, 'Tagline must be 120 characters or fewer'),
   primaryColor: colour,
   accentColor: colour,
+  primaryColorDark: colour,
+  accentColorDark: colour,
   colorMode: z.enum(['light', 'dark', 'system']),
   fontFamily: z.string(),
   supportEmail: z.string().trim().refine((v) => !v || isEmail(v), 'Enter a valid email address'),

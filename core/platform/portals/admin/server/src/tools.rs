@@ -3,9 +3,15 @@
 //! undo, or opens a door to someone, also needs `confirm: true`.
 
 use crate::Admin;
+use crate::awards;
+use crate::email_reports::{self, LogQuery};
+use crate::locations::{self, Place, Zone};
 use crate::people::{self, Ask, Caller, ProfileInput};
+use crate::plans;
 use crate::rbac;
+use crate::roles;
 use crate::routes::{self, str_of};
+use crate::settings;
 use portal_engine::error::ApiResult;
 use portal_engine::mcp::{McpTool, ToolCall, schemars};
 use portal_engine::records::RecordView;
@@ -78,6 +84,9 @@ args!(RoleArgs {
     /// The role to change; left out, a new one is made.
     #[serde(default)]
     id: Option<String>,
+    /// For a new role: the id of the role whose permissions it starts with.
+    #[serde(default)]
+    copy: Option<String>,
     /// name, key (new roles only), description, status (active or archived).
     values: Map<String, Value>,
 });
@@ -93,6 +102,79 @@ args!(DecideArgs {
     /// approve or deny. Approving a request for portals also asks for that access.
     decision: String,
 });
+args!(RequestArgs {
+    /// title (required), type (a value of the approval types list), summary, details ("Label: value" lines), dueDate,
+    /// subjectName, subjectEmail, sourcePortal (a portal id).
+    values: Map<String, Value>,
+});
+args!(RequestsArgs {
+    /// pending, approved, denied or withdrawn; left out, all.
+    #[serde(default)]
+    status: String,
+});
+args!(LockArgs {
+    /// The category's id.
+    id: String,
+    /// true locks it, false unlocks it.
+    locked: bool,
+});
+args!(ZonesArgs {
+    /// The location's id.
+    id: String,
+    /// Every zone the location serves from now on, each with its PIN codes.
+    zones: Vec<Zone>,
+});
+args!(PlaceArgs {
+    /// The city.
+    city: String,
+    #[serde(default)]
+    state: String,
+    #[serde(default)]
+    country: String,
+});
+args!(PinArgs {
+    /// The PIN (postal) code.
+    pin: String,
+});
+args!(StatsArgs {
+    /// How many days up to today: 7 to 365, 30 when left out.
+    #[serde(default)]
+    days: Option<i64>,
+});
+args!(LogArgs {
+    /// Part of the address, or of who checked it.
+    #[serde(default)]
+    q: String,
+    /// valid, risky or invalid.
+    #[serde(default)]
+    verdict: String,
+    /// single or bulk.
+    #[serde(default)]
+    mode: String,
+    /// The id of the portal that asked.
+    #[serde(default)]
+    portal: String,
+    /// The first day, like 2026-12-31.
+    #[serde(default)]
+    from: String,
+    /// The last day.
+    #[serde(default)]
+    to: String,
+    /// The page, from 1; 25 checks each.
+    #[serde(default)]
+    page: usize,
+});
+args!(WhoseArgs {
+    /// The person's email; left out, the caller's own.
+    #[serde(default)]
+    email: String,
+});
+args!(GiveArgs {
+    /// The badge's id.
+    badge: String,
+    /// The email of the member who gets it.
+    email: String,
+});
 args!(ValuesArgs {
     /// Only the values that change; list_records on the module shows the fields.
     values: Map<String, Value>,
@@ -101,7 +183,7 @@ args!(CategoryArgs {
     /// The category to change; left out, a new one is made.
     #[serde(default)]
     id: Option<String>,
-    /// name, description, icon, sortOrder, active; for a new one also level (super, category or sub) and parent.
+    /// name, description, icon, iconDark, sortOrder, active; for a new one also level (super, category or sub) and parent.
     values: Map<String, Value>,
 });
 
@@ -195,10 +277,13 @@ async fn list_roles(call: ToolCall, _: NoArgs) -> ApiResult<Value> {
 async fn save_role(call: ToolCall, a: RoleArgs) -> ApiResult<Value> {
     let who = Caller::of_tool(&call).await?;
     who.must_manage()?;
-    let (records, by) = (&call.state.records, who.email.as_str());
+    let (records, reason) = (&call.state.records, Some(why(&call)));
     let saved = match &a.id {
-        Some(id) => routes::edit_role(records, &call.org, by, id, &a.values, None).await?,
-        None => routes::add_role(records, &call.org, by, &a.values).await?,
+        Some(id) => roles::edit(records, &call.org, &who, id, &a.values, None, reason).await?,
+        None => {
+            let copy = a.copy.as_deref();
+            roles::add(records, &call.org, &who, &a.values, copy, reason).await?
+        }
     };
     Ok(record(&saved))
 }
@@ -211,7 +296,27 @@ async fn decide(call: ToolCall, a: DecideArgs) -> ApiResult<Value> {
     Ok(record(&decided))
 }
 
-async fn settings(call: ToolCall, _: NoArgs) -> ApiResult<Value> {
+/// Requests with their figures short: a plain member's own, everyone's for owners and admins.
+async fn requests(call: ToolCall, a: RequestsArgs) -> ApiResult<Value> {
+    let who = Caller::of_tool(&call).await?;
+    let mut matching = Map::new();
+    if !a.status.is_empty() {
+        matching.insert("status".into(), json!(a.status));
+    }
+    if !who.rank.manages() {
+        matching.insert("requestedBy".into(), json!(people::address(&who.email)));
+    }
+    let mut rows = call
+        .state
+        .records
+        .all(&call.org, "approvals", &matching)
+        .await?;
+    rows.reverse();
+    rows.truncate(100);
+    Ok(json!({ "items": rows.iter().map(record).collect::<Vec<_>>() }))
+}
+
+async fn get_settings(call: ToolCall, _: NoArgs) -> ApiResult<Value> {
     let records = &call.state.records;
     let mut out = json!({});
     for (name, module) in [("branding", "branding"), ("app", "app-settings")] {
@@ -292,6 +397,14 @@ pub fn tools(ext: &Arc<Admin>) -> Vec<McpTool> {
             "The organization's custom roles and what each may do in every portal.",
             list_roles,
         ),
+        McpTool::read(
+            "get_role_history",
+            "Who holds a custom role, and every change of it: what each portal's level was and became, who and why.",
+            |call: ToolCall, a: IdArgs| async move {
+                let who = Caller::of_tool(&call).await?;
+                roles::about(&call.state.records, &call.org, &who, &a.id).await
+            },
+        ),
         McpTool::write(
             "save_role",
             "Make a custom role or change its name, description or status. set_role_permissions says what it opens.",
@@ -299,20 +412,16 @@ pub fn tools(ext: &Arc<Admin>) -> Vec<McpTool> {
         ),
         McpTool::write(
             "set_role_permissions",
-            "Set what a custom role may do in every portal. It replaces the role's whole list.",
+            "Set what a custom role may do in every portal. It replaces the role's whole list. An admin cannot give more to \
+             a role they hold themselves.",
             |call: ToolCall, a: PermissionArgs| async move {
                 let who = Caller::of_tool(&call).await?;
                 who.must_manage()?;
                 let records = &call.state.records;
-                let saved = routes::set_permissions(
-                    records,
-                    &call.org,
-                    &who.email,
-                    &a.id,
-                    &a.permissions,
-                    None,
-                )
-                .await?;
+                let (levels, reason) = (&a.permissions, Some(why(&call)));
+                let saved =
+                    roles::set_permissions(records, &call.org, &who, &a.id, levels, None, reason)
+                        .await?;
                 Ok(json!({ "id": saved.id, "permissions": rbac::parse(saved.values.get("permissions")) }))
             },
         ),
@@ -323,11 +432,39 @@ pub fn tools(ext: &Arc<Admin>) -> Vec<McpTool> {
                 let who = Caller::of_tool(&call).await?;
                 who.must_manage()?;
                 let records = &call.state.records;
-                routes::remove_role(records, &call.org, &who.email, &a.id, None).await?;
+                roles::remove(records, &call.org, &who, &a.id, None, Some(why(&call))).await?;
                 Ok(json!({ "deleted": a.id }))
             },
         )
         .confirmed(),
+        McpTool::read(
+            "list_approvals",
+            "The newest 100 approval requests. A plain member sees the ones they made.",
+            requests,
+        )
+        .for_members(),
+        McpTool::write(
+            "raise_approval",
+            "Ask the owners and admins to approve something. For access to portals use the Members page instead.",
+            |call: ToolCall, a: RequestArgs| async move {
+                let who = Caller::of_tool(&call).await?;
+                routes::raise(&call.state.records, &call.org, &who.email, &a.values)
+                    .await
+                    .map(|r| record(&r))
+            },
+        )
+        .for_members(),
+        McpTool::write(
+            "withdraw_approval",
+            "Take back a request that still waits. Only the person who made it can.",
+            |call: ToolCall, a: IdArgs| async move {
+                let who = Caller::of_tool(&call).await?;
+                routes::take_back(&call.state.records, &call.org, &who, &a.id, None)
+                    .await
+                    .map(|r| record(&r))
+            },
+        )
+        .for_members(),
         McpTool::write(
             "decide_approval",
             "Approve or deny a pending request; the reason is kept as the review notes. Nobody approves their own.",
@@ -337,18 +474,21 @@ pub fn tools(ext: &Arc<Admin>) -> Vec<McpTool> {
         McpTool::read(
             "get_organization_settings",
             "The organization's branding and app settings (formats, time zone, currency, minimum age).",
-            settings,
+            get_settings,
         ),
         McpTool::write(
             "save_branding",
-            "Change the organization's brand: appName, tagline, colours, font, support contacts and legal links.",
+            "Change the organization's brand: appName, tagline, colours (primaryColor, accentColor and their Dark twins), \
+             font, support contacts and legal links. The answer warns about colours that are hard to read.",
             |call: ToolCall, a: ValuesArgs| async move {
                 let who = Caller::of_tool(&call).await?;
                 who.must_manage()?;
                 let records = &call.state.records;
-                routes::save_branding(records, &call.org, &who.email, a.values, None)
-                    .await
-                    .map(|r| record(&r))
+                let saved =
+                    routes::save_branding(records, &call.org, &who.email, a.values, None).await?;
+                let mut out = record(&saved);
+                out["warnings"] = json!(settings::hard_to_read(&saved.values));
+                Ok(out)
             },
         ),
         McpTool::write(
@@ -380,6 +520,115 @@ pub fn tools(ext: &Arc<Admin>) -> Vec<McpTool> {
             },
         )
         .confirmed(),
+        McpTool::write(
+            "lock_category",
+            "Lock a category so nobody renames, hides or deletes it, or unlock it. Only an owner may.",
+            |call: ToolCall, a: LockArgs| async move {
+                let who = Caller::of_tool(&call).await?;
+                routes::set_locked(&call.state.records, &call.org, &who, &a.id, a.locked, None)
+                    .await
+                    .map(|r| record(&r))
+            },
+        ),
+        McpTool::read(
+            "check_service_area",
+            "Which places serve a PIN code, in which zone, and whether they are live yet.",
+            |call: ToolCall, a: PinArgs| async move {
+                locations::covering(&call.state.records, &call.org, &a.pin, false).await
+            },
+        )
+        .for_members(),
+        McpTool::write(
+            "set_location_zones",
+            "Set the zones a location serves, with their PIN codes. It replaces the location's whole list.",
+            |call: ToolCall, a: ZonesArgs| async move {
+                let who = Caller::of_tool(&call).await?;
+                locations::save_zones(&call.state.records, &call.org, &who, &a.id, &a.zones, None)
+                    .await
+                    .map(|r| record(&r))
+            },
+        ),
+        McpTool::read(
+            "suggest_location_zones",
+            "Ask the organization's AI for a city's neighbourhoods and PIN codes. Nothing is saved: show them to the \
+             user, then use set_location_zones.",
+            |call: ToolCall, a: PlaceArgs| async move {
+                let who = Caller::of_tool(&call).await?;
+                let place = Place {
+                    city: a.city,
+                    state: a.state,
+                    country: a.country,
+                };
+                locations::suggest(&call.state.records, &call.org, &who, &place).await
+            },
+        ),
+        McpTool::read(
+            "get_plan_interest",
+            "How many people wait to hear about each membership plan, became members or unsubscribed.",
+            |call: ToolCall, _: NoArgs| async move {
+                let who = Caller::of_tool(&call).await?;
+                plans::interest(&call.state.records, &call.org, &who).await
+            },
+        ),
+        McpTool::read(
+            "get_badge_progress",
+            "Every badge with whether a person holds it and how far they are. A plain member sees only their own.",
+            |call: ToolCall, a: WhoseArgs| async move {
+                let who = Caller::of_tool(&call).await?;
+                awards::progress(&call.state.records, &call.org, &who, &a.email).await
+            },
+        )
+        .for_members(),
+        McpTool::write(
+            "give_badge",
+            "Give a member a badge by hand. Nobody gives one to themselves.",
+            |call: ToolCall, a: GiveArgs| async move {
+                let who = Caller::of_tool(&call).await?;
+                let input = awards::Give {
+                    badge: a.badge,
+                    email: a.email,
+                    reason: why(&call).to_owned(),
+                };
+                awards::give(&call.state.records, &call.org, &who, &input)
+                    .await
+                    .map(|r| record(&r))
+            },
+        ),
+        McpTool::write(
+            "revoke_badge",
+            "Take a badge back from someone (the id of the badge given, from get_badge_progress under award).",
+            |call: ToolCall, a: IdArgs| async move {
+                let who = Caller::of_tool(&call).await?;
+                awards::revoke(&call.state.records, &call.org, &who, &a.id, why(&call))
+                    .await
+                    .map(|r| record(&r))
+            },
+        )
+        .confirmed(),
+        McpTool::read(
+            "get_email_check_stats",
+            "How email checks went over the last days next to the period before: verdicts, addresses, portals, failing tests.",
+            |call: ToolCall, a: StatsArgs| async move {
+                email_reports::stats(&call.state.records, &call.org, a.days, None).await
+            },
+        ),
+        McpTool::read(
+            "list_email_checks",
+            "The log of email checks, newest first, by address, verdict, mode, portal and days.",
+            |call: ToolCall, a: LogArgs| async move {
+                let query = LogQuery {
+                    q: a.q,
+                    verdict: a.verdict,
+                    mode: a.mode,
+                    portal: a.portal,
+                    from: a.from,
+                    to: a.to,
+                    page: a.page,
+                    page_size: 25,
+                };
+                email_reports::log(&call.state.records, &call.org, &query).await
+            },
+        ),
         McpTool::write(
             "check_email",
             "Check that an email address is well formed and takes mail. The result is kept in the log.",

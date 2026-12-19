@@ -13,7 +13,11 @@ use portal_engine::testing::{Harness, member_event, org_event, sso};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
+mod areas;
+mod awards;
 mod people;
+mod requests;
+mod roles;
 
 const DEFINITION: &str = include_str!("../../portal.json");
 const ORG: &str = "acme";
@@ -56,6 +60,11 @@ impl World {
 }
 
 async fn world() -> World {
+    world_with(false).await
+}
+
+/// `events`: a world that speaks to other portals, which asking the AI needs.
+async fn world_with(events: bool) -> World {
     let mut fake = Fake::with(
         "acme.com",
         Some(SmtpAnswer {
@@ -75,7 +84,7 @@ async fn world() -> World {
     let ext = Admin {
         verifier: Arc::new(fake),
     };
-    let h = Harness::with_ext(DEFINITION, true, false, Some(Arc::new(ext))).await;
+    let h = Harness::with_ext(DEFINITION, true, events, Some(Arc::new(ext))).await;
     h.send(org_event(ORG, 1, "Acme")).await;
     for (email, role) in [
         ("owner@acme.com", "owner"),

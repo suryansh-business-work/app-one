@@ -4,6 +4,7 @@
  */
 import { Card, check, errorMessage, SectionHeader, useApi, usePortal } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
+import Autocomplete from '@mui/material/Autocomplete';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
 import FormControlLabel from '@mui/material/FormControlLabel';
@@ -19,7 +20,10 @@ import { appSettingsSchema } from './schemas.ts';
 
 const DATE_PRESETS = ['dd MMM yyyy', 'dd/MM/yyyy', 'MM/dd/yyyy', 'yyyy-MM-dd', 'EEE, dd MMM yyyy'];
 const TIME_PRESETS = ['hh:mm a', 'HH:mm', 'h:mm a', 'HH:mm:ss'];
-export const TIME_ZONES = ['Asia/Kolkata', 'Asia/Dubai', 'Asia/Singapore', 'Europe/London', 'Europe/Berlin', 'America/New_York', 'America/Los_Angeles', 'Australia/Sydney', 'UTC'];
+/** The usual ones first, then every time zone the browser knows. */
+export const TIME_ZONES = [...new Set([
+  'Asia/Kolkata', 'Asia/Dubai', 'Asia/Singapore', 'Europe/London', 'Europe/Berlin', 'America/New_York', 'America/Los_Angeles', 'Australia/Sydney', 'UTC', ...Intl.supportedValuesOf('timeZone'),
+])];
 const WEEK: Record<string, string> = { monday: 'Monday', sunday: 'Sunday', saturday: 'Saturday' };
 
 /** A sample of a date format, enough to see what it means (EEE, dd, d, MMMM, MMM, MM, yyyy; hh, h, HH, mm, ss, a). */
@@ -140,9 +144,19 @@ function Form({ title, answer }: Readonly<{ title: string; answer: SettingsAnswe
           <datalist id="dateFormat-presets">{dates.map((p) => <option key={p} value={p} />)}</datalist>
           <datalist id="timeFormat-presets">{times.map((p) => <option key={p} value={p} />)}</datalist>
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-            <TextField select label="Time zone" value={draft.timeZone} onChange={set('timeZone')} error={Boolean(errors.timeZone)} helperText={errors.timeZone} size="small" fullWidth disabled={!manager}>
-              {[...new Set([draft.timeZone, ...TIME_ZONES])].map((z) => <MenuItem key={z} value={z}>{z}</MenuItem>)}
-            </TextField>
+            <Autocomplete
+              fullWidth
+              disableClearable
+              size="small"
+              options={[...new Set([draft.timeZone, ...TIME_ZONES])]}
+              value={draft.timeZone}
+              disabled={!manager}
+              onChange={(_, timeZone) => {
+                setSaved(false);
+                setDraft((d) => ({ ...d, timeZone }));
+              }}
+              renderInput={(params) => <TextField {...params} label="Time zone" error={Boolean(errors.timeZone)} helperText={errors.timeZone ?? 'Type a city to find it.'} />}
+            />
             <TextField label="Currency" value={draft.currency} onChange={set('currency')} error={Boolean(errors.currency)} helperText={errors.currency} size="small" fullWidth disabled={!manager} />
             <TextField select label="Week starts on" value={draft.weekStart} onChange={set('weekStart')} size="small" fullWidth disabled={!manager}>
               {Object.entries(WEEK).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}

@@ -1,8 +1,9 @@
 /**
  * Badges: what members earn, and what earns each one (given by an admin, a completed profile, days as a member,
- * records created, a role, or activity in a category). Each condition asks only for what it needs.
+ * records created, a role, or activity in a category). Each condition asks only for what it needs. Owners and admins
+ * give a badge by hand here; the ones with a rule are given by themselves, or at once with "Check now".
  */
-import { Card, check, fileUrl, FormDialog, SectionHeader, StatusChip, uploadFile, useApi, usePortal, type FileValue, type PortalRecord } from '@dashapp/platform-ui';
+import { Card, check, errorMessage, fileUrl, FormDialog, notifyError, notifySuccess, SectionHeader, StaffPicker, StatusChip, uploadFile, useApi, usePortal, type FileValue, type PortalRecord } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import FormControlLabel from '@mui/material/FormControlLabel';
@@ -12,9 +13,10 @@ import Switch from '@mui/material/Switch';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
-import { allPath, bool, createRecord, deleteRecord, files, num, str, updateRecord, type Page } from './api.ts';
+import { allPath, bool, checkBadges, createRecord, deleteRecord, files, giveBadge, num, str, updateRecord, type Page } from './api.ts';
 import { Empty, Loading, Problem, ReadOnly, text, useManager } from './common.tsx';
-import { badgeSchema, CONDITIONS } from './schemas.ts';
+import { Reason } from './people.tsx';
+import { badgeSchema, CONDITIONS, giveSchema } from './schemas.ts';
 
 /** "Days as a member: 365". */
 export function ruleText(v: PortalRecord['values'], names: { role?: string | null; category?: string | null } = {}): string {
@@ -33,6 +35,19 @@ export function Badges({ title }: Readonly<{ title: string }>) {
   const badges = useApi<Page>(allPath(org.slug, 'badges', 'title'));
   const [editing, setEditing] = useState<PortalRecord | 'new' | null>(null);
   const [deleting, setDeleting] = useState<PortalRecord | null>(null);
+  const [giving, setGiving] = useState(false);
+  const [looking, setLooking] = useState(false);
+  const look = async () => {
+    setLooking(true);
+    try {
+      const { given } = await checkBadges(org.slug);
+      notifySuccess(given === 0 ? 'Nobody earned a new badge.' : `Badges given: ${given}.`);
+    } catch (error) {
+      notifyError(errorMessage(error));
+    } finally {
+      setLooking(false);
+    }
+  };
 
   if (badges.loading && !badges.data) return <Loading />;
   if (badges.error && !badges.data) return <Problem error={badges.error} retry={badges.reload} />;
@@ -43,7 +58,13 @@ export function Badges({ title }: Readonly<{ title: string }>) {
       <SectionHeader
         title={title}
         description="Badges members earn, and the rule that gives each one."
-        actions={manager && <Button variant="contained" color="inherit" onClick={() => setEditing('new')}>New badge</Button>}
+        actions={manager && (
+          <Stack direction="row" spacing={1}>
+            <Button color="inherit" disabled={looking} onClick={() => void look()}>Check now</Button>
+            <Button variant="outlined" color="inherit" onClick={() => setGiving(true)}>Give a badge</Button>
+            <Button variant="contained" color="inherit" onClick={() => setEditing('new')}>New badge</Button>
+          </Stack>
+        )}
       />
       {!manager && <ReadOnly />}
       {items.length === 0 ? <Card><Empty>No badges yet.</Empty></Card> : (
@@ -84,6 +105,7 @@ export function Badges({ title }: Readonly<{ title: string }>) {
           }}
         />
       )}
+      {giving && <GiveDialog badges={items.filter((b) => bool(b.values.active))} onClose={() => setGiving(false)} />}
       {deleting && (
         <FormDialog
           title="Delete badge"
@@ -102,6 +124,37 @@ export function Badges({ title }: Readonly<{ title: string }>) {
         </FormDialog>
       )}
     </Stack>
+  );
+}
+
+/** Gives a badge by hand, with the reason. Nobody gives one to themselves. */
+function GiveDialog({ badges, onClose }: Readonly<{ badges: PortalRecord[]; onClose: () => void }>) {
+  const { org } = usePortal();
+  const [draft, setDraft] = useState({ badge: '', email: '', reason: '' });
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const change = (patch: Partial<typeof draft>) => setDraft((d) => ({ ...d, ...patch }));
+  return (
+    <FormDialog
+      title="Give a badge"
+      submitLabel="Give badge"
+      busyLabel="Giving…"
+      onClose={onClose}
+      onFieldErrors={setErrors}
+      onSubmit={async () => {
+        const checked = check(giveSchema, draft);
+        if (!checked.ok) return { fields: checked.errors };
+        setErrors({});
+        await giveBadge(org.slug, checked.value);
+        notifySuccess('Badge given.');
+        onClose();
+      }}
+    >
+      <TextField select label="Badge" value={draft.badge} onChange={text((badge) => change({ badge }))} error={Boolean(errors.badge)} helperText={errors.badge} size="small" fullWidth>
+        {badges.map((b) => <MenuItem key={b.id} value={b.id}>{str(b.values.title)}</MenuItem>)}
+      </TextField>
+      <StaffPicker label="Who gets it" value={draft.email || null} onChange={(m) => change({ email: m ? m.email : '' })} error={Boolean(errors.email)} helperText={errors.email} />
+      <Reason value={draft.reason} onChange={(reason) => change({ reason })} error={errors.reason} help="They see it next to the badge." />
+    </FormDialog>
   );
 }
 

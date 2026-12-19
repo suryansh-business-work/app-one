@@ -1,10 +1,10 @@
 import { check } from '@dashapp/platform-ui';
 import { describe, expect, it } from 'vitest';
-import { accessSchema, badgeSchema, brandingSchema, isEmail, isHttpUrl, keyOf, profileSchema } from './schemas.ts';
+import { accessSchema, badgeSchema, brandingSchema, categorySchema, giveSchema, isEmail, isHttpUrl, keyOf, profileSchema, requestSchema } from './schemas.ts';
 
 const badge = { title: 'Helper', description: '', condition: 'manual', threshold: null, role: null, category: null, active: true };
 const branding = {
-  appName: 'Acme', tagline: '', primaryColor: '', accentColor: '', colorMode: 'system', fontFamily: 'inter', supportEmail: '', supportPhone: '',
+  appName: 'Acme', tagline: '', primaryColor: '', accentColor: '', primaryColorDark: '', accentColorDark: '', colorMode: 'system', fontFamily: 'inter', supportEmail: '', supportPhone: '',
   website: '', termsUrl: '', privacyUrl: '', emailFooter: '',
 };
 
@@ -44,6 +44,18 @@ describe('Admin form rules', () => {
     expect(category.ok ? {} : category.errors).toEqual({ category: 'Choose the category' });
     expect(check(badgeSchema, { ...badge, condition: 'category-activity', threshold: 3, category: 'c1' }).ok).toBe(true);
     expect(check(badgeSchema, { ...badge, condition: 'role-granted', role: 'r1' }).ok).toBe(true);
+  });
+
+  it('takes an icon by name or by address, and nothing that runs', () => {
+    const card = { name: 'Arts', description: '', icon: 'brush', iconDark: '', sortOrder: 0, active: true };
+    expect(check(categorySchema, card).ok).toBe(true);
+    expect(check(categorySchema, { ...card, iconDark: 'https://acme.com/a.png' }).ok).toBe(true);
+    expect(Object.keys(check(categorySchema, { ...card, icon: 'javascript:alert(1)' }).errors)).toEqual(['icon']);
+  });
+
+  it('asks who gets a badge and why, and what a request is about', () => {
+    expect(Object.keys(check(giveSchema, { badge: '', email: '', reason: '' }).errors).sort()).toEqual(['badge', 'email', 'reason']);
+    expect(check(requestSchema, { title: ' a ' }).errors).toEqual({ title: 'Say what you ask for' });
   });
 
   it('checks the support email of the branding', () => {

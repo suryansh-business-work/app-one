@@ -59,7 +59,7 @@ export function AccessDialog({ person, onClose, onDone }: Done & Readonly<{ pers
 }
 
 /** A dialog that only needs the reason (and, for custom roles, what `children` hold). */
-function WhyDialog({ title, description, submitLabel, danger, done, onClose, onDone, onErrors, onSubmit, children }: Done & Readonly<{
+export function WhyDialog({ title, description, submitLabel, danger, done, onClose, onDone, onErrors, onSubmit, children }: Done & Readonly<{
   title: string; description: string; submitLabel: string; danger?: boolean; done: string;
   onErrors?: (errors: Errors) => void; onSubmit: (reason: string) => Promise<unknown>; children?: ReactNode;
 }>) {

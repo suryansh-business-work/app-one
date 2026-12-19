@@ -3,7 +3,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Badges, ruleText } from './Badges.tsx';
-import { M, member, owner } from './fixtures.ts';
+import { ADMIN, definition, M, member, owner } from './fixtures.ts';
 
 const upload = vi.hoisted(() => vi.fn());
 vi.mock('@dashapp/platform-ui', async (original) => ({ ...(await original<object>()), uploadFile: upload }));
@@ -37,6 +37,49 @@ describe('Badges', () => {
     page();
     expect(await screen.findByText('No badges yet.')).toBeInTheDocument();
   });
+
+  it('gives a badge by hand, with a reason', async () => {
+    const off = record({ title: 'Old one', condition: 'manual', active: false }, { id: 'g9' });
+    const GIVE = `POST ${ADMIN}/badge-awards`;
+    const people = [{ email: 'ravi@acme.com', name: 'Ravi Shah', role: 'member' }];
+    const api = mockApi({ ...routes([veteran, off]), ['GET /api/o/acme/staff']: { items: people, total: 1, page: 1, pageSize: 20 }, [GIVE]: { status: 422, body: { error: 'Check the highlighted fields.', fields: { email: 'They hold this badge already.' } } } });
+    renderPage(<Badges title="Badges" />, { definition, session: owner });
+    await userEvent.click(await screen.findByRole('button', { name: 'Give a badge' }));
+    const dialog = within(screen.getByRole('dialog'));
+    await userEvent.click(dialog.getByRole('button', { name: 'Give badge' }));
+    expect(await dialog.findByText('Choose a badge')).toBeInTheDocument();
+    expect(dialog.getByText('Choose who gets it')).toBeInTheDocument();
+    await userEvent.click(dialog.getByLabelText('Badge'));
+    expect(screen.queryByRole('option', { name: 'Old one' })).not.toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('option', { name: 'Veteran' }));
+    await userEvent.click(dialog.getByRole('combobox', { name: 'Who gets it' }));
+    await userEvent.click(await screen.findByRole('option', { name: /Ravi Shah/ }));
+    await userEvent.click(dialog.getByLabelText('Clear'));
+    await userEvent.click(dialog.getByRole('combobox', { name: 'Who gets it' }));
+    await userEvent.click(await screen.findByRole('option', { name: /Ravi Shah/ }));
+    await userEvent.type(dialog.getByLabelText('Reason'), 'Great quarter');
+    await userEvent.click(dialog.getByRole('button', { name: 'Give badge' }));
+    expect(await dialog.findByText('They hold this badge already.')).toBeInTheDocument();
+    api.set(GIVE, { status: 201, body: record({}) });
+    await userEvent.click(dialog.getByRole('button', { name: 'Give badge' }));
+    expect(await screen.findByText('Badge given.')).toBeInTheDocument();
+    expect(api.to(GIVE)[1]?.body).toEqual({ badge: 'g1', email: 'ravi@acme.com', reason: 'Great quarter' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: 'Give a badge' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  }, 30000);
+
+  it('gives the earned badges at once', async () => {
+    const CHECK = `POST ${ADMIN}/badge-awards/check`;
+    for (const [answer, said] of [[{ given: 2 }, 'Badges given: 2.'], [{ given: 0 }, 'Nobody earned a new badge.'], [{ status: 500, body: { error: 'Badges are down' } }, 'Badges are down']] as const) {
+      mockApi({ ...routes([veteran]), [CHECK]: answer });
+      const { unmount } = page();
+      await userEvent.click(await screen.findByRole('button', { name: 'Check now' }));
+      expect(await screen.findByText(said, {}, { timeout: 15000 })).toBeInTheDocument();
+      unmount();
+    }
+  }, 60000);
 
   it('asks only for what the condition needs', async () => {
     const api = mockApi({ ...routes([]), [`POST ${M}/badges`]: veteran });

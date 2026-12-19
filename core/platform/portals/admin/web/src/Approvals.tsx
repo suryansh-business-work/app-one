@@ -1,12 +1,14 @@
 /**
- * Approvals: requests from every portal waiting for an owner or admin. Open one to read its details and approve or
- * deny it; a denial needs a reason. Nobody decides their own request, and a request is decided once.
+ * Approvals: requests from people and portals waiting for an owner or admin. Anyone may ask and take back what still
+ * waits. Open one to read its details and approve or deny it; a denial needs a reason. Nobody decides their own
+ * request, and a request is decided once.
  */
 import {
-  check, fileUrl, formatDate, formatDateTime, FormDialog, KeyValues, ModuleDataTable, SectionHeader, StatusChip, useChoices, usePortal,
-  type ColumnFilter, type DataColumn, type PortalRecord, type Tone,
+  check, FieldInput, fileUrl, formatDate, formatDateTime, FormDialog, KeyValues, ModuleDataTable, notifySuccess, SectionHeader, StatusChip, useChoices, usePortal,
+  type ColumnFilter, type DataColumn, type FileValue, type PortalRecord, type Tone,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
+import Button from '@mui/material/Button';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
@@ -14,15 +16,16 @@ import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
 import { useMemo, useRef, useState } from 'react';
-import { decideApproval, details, files, list, str, type Decision } from './api.ts';
+import { decideApproval, details, files, list, raiseApproval, str, withdrawApproval, type Decision } from './api.ts';
 import { text, useManager } from './common.tsx';
 import { useModule, usePortalNames } from './people.tsx';
-import { decisionSchema } from './schemas.ts';
+import { decisionSchema, requestSchema } from './schemas.ts';
 
 const STATUS: Record<string, { label: string; tone: Tone }> = {
   pending: { label: 'Pending', tone: 'warn' },
   approved: { label: 'Approved', tone: 'good' },
   denied: { label: 'Denied', tone: 'bad' },
+  withdrawn: { label: 'Taken back', tone: 'neutral' },
 };
 
 const askedBy = (r: PortalRecord) => str(r.values.requestedBy) || r.createdBy;
@@ -48,15 +51,26 @@ export function Approvals({ title }: Readonly<{ title: string }>) {
   const filters = useMemo<ColumnFilter[]>(() => (status === 'all' ? [] : [{ field: 'status', op: 'eq', value: status }]), [status]);
   const reload = useRef<(() => void) | null>(null);
   const [open, setOpen] = useState<PortalRecord | null>(null);
+  const [asking, setAsking] = useState(false);
+  const done = () => {
+    setOpen(null);
+    setAsking(false);
+    reload.current!();
+  };
 
   return (
     <Stack spacing={2}>
-      <SectionHeader title={title} description="Requests from every portal that need an owner or admin to say yes or no." />
+      <SectionHeader
+        title={title}
+        description="Requests that need an owner or admin to say yes or no."
+        actions={<Button variant="contained" color="inherit" onClick={() => setAsking(true)}>New request</Button>}
+      />
       {!manager && <Alert severity="info">You see the requests you made. An owner or admin answers them.</Alert>}
       <ToggleButtonGroup exclusive size="small" value={status} onChange={(_, v: string | null) => v && setStatus(v)} aria-label="Show">
         <ToggleButton value="pending">Pending</ToggleButton>
         <ToggleButton value="approved">Approved</ToggleButton>
         <ToggleButton value="denied">Denied</ToggleButton>
+        <ToggleButton value="withdrawn">Taken back</ToggleButton>
         <ToggleButton value="all">All</ToggleButton>
       </ToggleButtonGroup>
       <ModuleDataTable
@@ -70,18 +84,45 @@ export function Approvals({ title }: Readonly<{ title: string }>) {
         searchPlaceholder="Search requests"
         emptyText={status === 'pending' ? 'Nothing is waiting for a decision.' : 'No requests here.'}
       />
-      {open && (
-        <ReviewDialog
-          approval={open}
-          canDecide={manager}
-          onClose={() => setOpen(null)}
-          onDone={() => {
-            setOpen(null);
-            reload.current!();
-          }}
-        />
-      )}
+      {open && <ReviewDialog approval={open} canDecide={manager} onClose={() => setOpen(null)} onDone={done} />}
+      {asking && <RequestDialog onClose={() => setAsking(false)} onDone={done} />}
     </Stack>
+  );
+}
+
+/** What someone fills in to ask; the server adds who asked and that it waits. */
+const ASKED = ['title', 'type', 'summary', 'details', 'dueDate', 'attachment'];
+type Form = Record<string, string | FileValue[]>;
+
+/** Asks the owners and admins for something. Access to portals has its own form, on the Members page. */
+function RequestDialog({ onClose, onDone }: Readonly<{ onClose: () => void; onDone: () => void }>) {
+  const { org } = usePortal();
+  const types = useChoices('approvals', 'type');
+  const fields = useModule('approvals').fields.filter((f) => ASKED.includes(f.key));
+  const [form, setForm] = useState<Form>(() => Object.fromEntries(fields.map((f) => [f.key, f.type === 'file' ? [] : f.key === 'type' ? types.initial('other') : ''])));
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  return (
+    <FormDialog
+      title="New request"
+      description="An owner or admin answers it, and you get an email. To open more portals, ask on the Members page."
+      submitLabel="Send request"
+      busyLabel="Sending…"
+      onClose={onClose}
+      onFieldErrors={setErrors}
+      onSubmit={async () => {
+        const checked = check(requestSchema, form);
+        if (!checked.ok) return { fields: checked.errors };
+        setErrors({});
+        const filled = Object.entries(form).map(([key, v]) => [key, typeof v === 'string' ? v.trim() : v] as const);
+        await raiseApproval(org.slug, Object.fromEntries(filled.filter(([, v]) => v.length > 0)));
+        notifySuccess('Request sent.');
+        onDone();
+      }}
+    >
+      {fields.map((f) => (
+        <FieldInput key={f.key} field={f} value={form[f.key]!} onChange={(v) => setForm((d) => ({ ...d, [f.key]: v as string | FileValue[] }))} error={errors[f.key]} module="approvals" />
+      ))}
+    </FormDialog>
   );
 }
 
@@ -108,7 +149,7 @@ export function ReviewDialog({ approval, canDecide, onClose, onDone }: Readonly<
   if (list(v.portals).length > 0) facts.push(['Portals asked for', portalNames(list(v.portals))]);
   if (str(v.dueDate)) facts.push(['Due', formatDate(str(v.dueDate))]);
   if (!pending) {
-    facts.push(['Reviewed by', str(v.reviewedBy)]);
+    if (str(v.reviewedBy)) facts.push(['Reviewed by', str(v.reviewedBy)]);
     if (str(v.reviewedAt)) facts.push(['Reviewed on', formatDateTime(str(v.reviewedAt))]);
   }
 
@@ -129,13 +170,28 @@ export function ReviewDialog({ approval, canDecide, onClose, onDone }: Readonly<
     </>
   );
 
-  if (!pending || !canDecide || own) {
+  if (pending && own) {
     return (
-      <FormDialog title={str(v.title)} submitLabel="Close" onClose={onClose} onSubmit={onClose}>
+      <FormDialog
+        title={str(v.title)}
+        submitLabel="Take it back"
+        busyLabel="Taking it back…"
+        danger
+        onClose={onClose}
+        onSubmit={async () => {
+          await withdrawApproval(org.slug, approval);
+          notifySuccess('Request taken back.');
+          onDone();
+        }}
+      >
         {body}
-        {pending && own && canDecide && <Alert severity="info">You cannot approve your own request. Another admin has to review it.</Alert>}
+        {canDecide && <Alert severity="info">You cannot approve your own request. Another admin has to review it.</Alert>}
       </FormDialog>
     );
+  }
+
+  if (!pending || !canDecide) {
+    return <FormDialog title={str(v.title)} submitLabel="Close" onClose={onClose} onSubmit={onClose}>{body}</FormDialog>;
   }
 
   return (

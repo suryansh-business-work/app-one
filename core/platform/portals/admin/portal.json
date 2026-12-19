@@ -125,6 +125,22 @@
       ]
     },
     {
+      "id": "role-history",
+      "name": "Role history",
+      "singular": "Role change",
+      "description": "Every change of a custom role: what it was, what it became, who did it and why.",
+      "titleField": "role", "writes": "extension", "owner": "changedBy",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [
+        { "key": "role", "label": "Role", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "roleKey", "label": "Key", "type": "text", "required": true, "search": true },
+        { "key": "action", "label": "Change", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "created", "label": "Created" }, { "value": "details", "label": "Details" }, { "value": "permissions", "label": "Permissions" }, { "value": "archived", "label": "Archived" }, { "value": "activated", "label": "Active again" }, { "value": "deleted", "label": "Deleted" }] },
+        { "key": "changes", "label": "Changes", "type": "longtext", "list": true, "help": "The old and new values, as the Role history page shows them." },
+        { "key": "reason", "label": "Reason", "type": "longtext", "list": true, "search": true },
+        { "key": "changedBy", "label": "By", "type": "email", "required": true, "list": true, "search": true }
+      ]
+    },
+    {
       "id": "roles",
       "name": "Roles",
       "singular": "Role",
@@ -154,7 +170,7 @@
       "fields": [
         { "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true },
         { "key": "type", "label": "Type", "type": "select", "required": true, "defaultValue": "other", "list": true, "filter": true, "optionList": "approval-types" },
-        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "pending", "list": true, "filter": true, "options": [{ "value": "pending", "label": "Pending" }, { "value": "approved", "label": "Approved" }, { "value": "denied", "label": "Denied" }] },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "pending", "list": true, "filter": true, "options": [{ "value": "pending", "label": "Pending" }, { "value": "approved", "label": "Approved" }, { "value": "denied", "label": "Denied" }, { "value": "withdrawn", "label": "Withdrawn" }] },
         { "key": "sourcePortal", "label": "Raised in", "type": "text", "list": true, "help": "The portal the request came from." },
         { "key": "summary", "label": "Summary", "type": "longtext", "search": true },
         { "key": "details", "label": "Details", "type": "longtext", "help": "One line per detail, as Label: value." },
@@ -187,8 +203,10 @@
         { "key": "loginBackground", "label": "Sign-in background", "type": "file", "accept": ["image/*"], "maxSizeMb": 10 },
         { "key": "primaryColor", "label": "Primary colour", "type": "text", "list": true, "help": "A hex colour such as #5B3DF5." },
         { "key": "accentColor", "label": "Accent colour", "type": "text", "help": "A hex colour such as #F59E0B." },
+        { "key": "primaryColorDark", "label": "Main colour in dark mode", "type": "text", "help": "Left out, the main colour is used in both." },
+        { "key": "accentColorDark", "label": "Accent colour in dark mode", "type": "text" },
         { "key": "colorMode", "label": "Default colour mode", "type": "select", "defaultValue": "light", "options": [{ "value": "light", "label": "Light" }, { "value": "dark", "label": "Dark" }, { "value": "system", "label": "Follow the device" }] },
-        { "key": "fontFamily", "label": "Font", "type": "select", "defaultValue": "inter", "options": [{ "value": "inter", "label": "Inter" }, { "value": "roboto", "label": "Roboto" }, { "value": "open-sans", "label": "Open Sans" }, { "value": "lato", "label": "Lato" }, { "value": "poppins", "label": "Poppins" }, { "value": "montserrat", "label": "Montserrat" }, { "value": "nunito", "label": "Nunito" }, { "value": "source-sans-3", "label": "Source Sans 3" }, { "value": "system", "label": "System font" }] },
+        { "key": "fontFamily", "label": "Font", "type": "select", "defaultValue": "inter", "options": [{ "value": "inter", "label": "Inter" }, { "value": "roboto", "label": "Roboto" }, { "value": "open-sans", "label": "Open Sans" }, { "value": "lato", "label": "Lato" }, { "value": "poppins", "label": "Poppins" }, { "value": "montserrat", "label": "Montserrat" }, { "value": "nunito", "label": "Nunito" }, { "value": "source-sans-3", "label": "Source Sans 3" }, { "value": "nunito-sans", "label": "Nunito Sans" }, { "value": "noto-sans", "label": "Noto Sans" }, { "value": "work-sans", "label": "Work Sans" }, { "value": "dm-sans", "label": "DM Sans" }, { "value": "manrope", "label": "Manrope" }, { "value": "plus-jakarta-sans", "label": "Plus Jakarta Sans" }, { "value": "outfit", "label": "Outfit" }, { "value": "figtree", "label": "Figtree" }, { "value": "lexend", "label": "Lexend" }, { "value": "urbanist", "label": "Urbanist" }, { "value": "sora", "label": "Sora" }, { "value": "space-grotesk", "label": "Space Grotesk" }, { "value": "rubik", "label": "Rubik" }, { "value": "mulish", "label": "Mulish" }, { "value": "raleway", "label": "Raleway" }, { "value": "quicksand", "label": "Quicksand" }, { "value": "karla", "label": "Karla" }, { "value": "barlow", "label": "Barlow" }, { "value": "public-sans", "label": "Public Sans" }, { "value": "ibm-plex-sans", "label": "IBM Plex Sans" }, { "value": "fira-sans", "label": "Fira Sans" }, { "value": "pt-sans", "label": "PT Sans" }, { "value": "ubuntu", "label": "Ubuntu" }, { "value": "cabin", "label": "Cabin" }, { "value": "hind", "label": "Hind" }, { "value": "mukta", "label": "Mukta" }, { "value": "oswald", "label": "Oswald" }, { "value": "merriweather", "label": "Merriweather" }, { "value": "lora", "label": "Lora" }, { "value": "playfair-display", "label": "Playfair Display" }, { "value": "libre-baskerville", "label": "Libre Baskerville" }, { "value": "roboto-slab", "label": "Roboto Slab" }, { "value": "system", "label": "System font" }] },
         { "key": "supportEmail", "label": "Support email", "type": "email", "list": true },
         { "key": "supportPhone", "label": "Support phone", "type": "phone" },
         { "key": "website", "label": "Website", "type": "url" },
@@ -257,11 +275,14 @@
         { "key": "level", "label": "Level", "type": "select", "required": true, "defaultValue": "super", "list": true, "filter": true, "options": [{ "value": "super", "label": "Super category" }, { "value": "category", "label": "Category" }, { "value": "sub", "label": "Sub-category" }] },
         { "key": "parent", "label": "Parent", "type": "ref", "module": "categories", "list": true, "filter": true },
         { "key": "slug", "label": "Slug", "type": "text", "search": true },
-        { "key": "icon", "label": "Icon", "type": "text", "help": "An emoji or an icon name." },
+        { "key": "icon", "label": "Icon", "type": "text", "help": "An icon name, an emoji or an image address." },
+        { "key": "iconDark", "label": "Icon in dark mode", "type": "text", "help": "Left out, the icon is used in both." },
         { "key": "image", "label": "Image", "type": "file", "accept": ["image/*"], "maxSizeMb": 5 },
+        { "key": "gallery", "label": "Photos", "type": "file", "accept": ["image/*"], "maxSizeMb": 5, "multiple": true },
         { "key": "description", "label": "Description", "type": "longtext", "search": true },
         { "key": "sortOrder", "label": "Sort order", "type": "number", "defaultValue": 0, "list": true },
-        { "key": "active", "label": "Active", "type": "boolean", "defaultValue": true, "list": true, "filter": true }
+        { "key": "active", "label": "Active", "type": "boolean", "defaultValue": true, "list": true, "filter": true },
+        { "key": "locked", "label": "Locked", "type": "boolean", "defaultValue": false, "filter": true, "help": "A locked category cannot be renamed, hidden or deleted. Only an owner locks and unlocks." }
       ]
     },
     {
@@ -312,6 +333,11 @@
         { "key": "photo", "label": "Photo", "type": "file", "accept": ["image/*"], "maxSizeMb": 5 },
         { "key": "headcount", "label": "Headcount", "type": "number", "list": true },
         { "key": "openedOn", "label": "Opened on", "type": "date" },
+        { "key": "launchStatus", "label": "Launch", "type": "select", "defaultValue": "live", "list": true, "filter": true, "options": [{ "value": "planned", "label": "Planned" }, { "value": "coming-soon", "label": "Coming soon" }, { "value": "live", "label": "Live" }, { "value": "paused", "label": "Paused" }, { "value": "closed", "label": "Closed" }], "help": "Whether customers are served here yet. Places added before this count as live." },
+        { "key": "launchDate", "label": "Launch date", "type": "date", "help": "The day it goes live, or went live." },
+        { "key": "launchTarget", "label": "People to wait for", "type": "number", "help": "How many interested people you want before the launch." },
+        { "key": "launchNote", "label": "Launch note", "type": "longtext", "help": "What people read while this place is not live." },
+        { "key": "zones", "label": "Zones", "type": "longtext", "maxLength": 100000, "help": "The zones served with their PIN codes, kept by the Service areas page." },
         { "key": "active", "label": "Active", "type": "boolean", "defaultValue": true, "list": true, "filter": true }
       ]
     },
@@ -378,7 +404,7 @@
       "name": "Membership subscribers",
       "singular": "Subscriber",
       "description": "People who asked to hear about membership, and the plan they are interested in.",
-      "titleField": "email",
+      "titleField": "email", "owner": "email",
       "boardField": "status",
       "unique": [["email"]],
       "defaultSort": { "field": "createdAt", "dir": "desc" },
@@ -408,6 +434,25 @@
         { "key": "role", "label": "Role", "type": "ref", "module": "roles", "filter": true },
         { "key": "category", "label": "Category", "type": "ref", "module": "categories", "filter": true },
         { "key": "active", "label": "Active", "type": "boolean", "defaultValue": true, "list": true, "filter": true }
+      ]
+    },
+    {
+      "id": "badge-awards",
+      "name": "Badges given",
+      "singular": "Badge given",
+      "description": "Who holds which badge, what gave it to them, and the ones taken back.",
+      "titleField": "email", "writes": "extension", "owner": "email",
+      "boardField": "status",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [
+        { "key": "email", "label": "Person", "type": "email", "required": true, "list": true, "search": true },
+        { "key": "badge", "label": "Badge", "type": "ref", "module": "badges", "required": true, "list": true, "filter": true },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "held", "list": true, "filter": true, "options": [{ "value": "held", "label": "Held" }, { "value": "revoked", "label": "Taken back" }] },
+        { "key": "given", "label": "Given", "type": "select", "required": true, "defaultValue": "hand", "list": true, "filter": true, "options": [{ "value": "hand", "label": "By hand" }, { "value": "rule", "label": "By its rule" }] },
+        { "key": "reason", "label": "Why", "type": "longtext", "list": true, "search": true },
+        { "key": "givenBy", "label": "Given by", "type": "email", "search": true },
+        { "key": "revokedBy", "label": "Taken back by", "type": "email" },
+        { "key": "revokedReason", "label": "Why it was taken back", "type": "longtext" }
       ]
     },
     {
@@ -494,16 +539,19 @@
     { "id": "member-history", "label": "Member history", "kind": "custom", "module": "member-history", "group": "People" },
     { "id": "users-dashboard", "label": "Members dashboard", "kind": "custom", "group": "People" },
     { "id": "roles", "label": "Roles and permissions", "kind": "custom", "module": "roles", "group": "People" },
+    { "id": "role-history", "label": "Role history", "kind": "custom", "module": "role-history", "group": "People" },
     { "id": "approvals", "label": "Approvals", "kind": "custom", "module": "approvals", "group": "People" },
-    { "id": "departments", "label": "Departments", "kind": "module", "module": "departments", "group": "Organization" },
-    { "id": "locations", "label": "Locations", "kind": "module", "module": "locations", "group": "Organization" },
+    { "id": "departments", "label": "Departments", "kind": "custom", "module": "departments", "group": "Organization" },
+    { "id": "locations", "label": "Locations", "kind": "custom", "module": "locations", "group": "Organization" },
+    { "id": "service-areas", "label": "Service areas", "kind": "custom", "module": "locations", "group": "Organization" },
     { "id": "categories", "label": "Categories", "kind": "custom", "module": "categories", "group": "Organization" },
-    { "id": "policies", "label": "Policies", "kind": "module", "module": "policies", "group": "Organization" },
-    { "id": "partners", "label": "Partners", "kind": "module", "module": "partners", "group": "Organization" },
+    { "id": "policies", "label": "Policies", "kind": "custom", "module": "policies", "group": "Organization" },
+    { "id": "partners", "label": "Partners", "kind": "custom", "module": "partners", "group": "Organization" },
     { "id": "plans", "label": "Plans", "kind": "custom", "module": "membership-plans", "group": "Membership" },
     { "id": "benefits", "label": "Benefits", "kind": "custom", "module": "membership-benefits", "group": "Membership" },
-    { "id": "subscribers", "label": "Subscribers", "kind": "module", "module": "membership-subscribers", "group": "Membership" },
+    { "id": "subscribers", "label": "Subscribers", "kind": "custom", "module": "membership-subscribers", "group": "Membership" },
     { "id": "badges", "label": "Badges", "kind": "custom", "module": "badges", "group": "Membership" },
+    { "id": "badge-awards", "label": "Badges given", "kind": "custom", "module": "badge-awards", "group": "Membership" },
     { "id": "email-validations", "label": "Email validations", "kind": "custom", "module": "email-validations", "group": "Email" },
     { "id": "branding", "label": "Branding", "kind": "custom", "module": "branding", "group": "Settings" },
     { "id": "app-settings", "label": "App settings", "kind": "custom", "module": "app-settings", "group": "Settings" },

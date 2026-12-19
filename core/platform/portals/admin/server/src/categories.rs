@@ -48,6 +48,18 @@ pub fn check_parent(level: &str, parent: Option<&str>) -> Result<(), String> {
     }
 }
 
+/// What is wrong with an icon: it is an icon name, an emoji or an image address, so an address has to be one.
+pub fn icon_problem(icon: &str) -> Option<String> {
+    let icon = icon.trim();
+    if icon.chars().count() > ICON_MAX {
+        Some(format!("Keep it under {ICON_MAX} characters"))
+    } else if icon.contains(':') && !crate::settings::is_http_url(icon) {
+        Some("Use an icon name, an emoji or an address that starts with https://".into())
+    } else {
+        None
+    }
+}
+
 /// The checks the category form makes, by field: name length, description and icon length, sort order range.
 pub fn check_fields(
     name: &str,
@@ -76,11 +88,8 @@ pub fn check_fields(
             format!("Keep it under {DESCRIPTION_MAX} characters"),
         );
     }
-    if icon.trim().chars().count() > ICON_MAX {
-        e.insert(
-            "icon".into(),
-            format!("Keep it under {ICON_MAX} characters"),
-        );
+    if let Some(m) = icon_problem(icon) {
+        e.insert("icon".into(), m);
     }
     if let Some(s) = sort_order
         && (s.fract() != 0.0 || s < 0.0 || s > 9999.0)

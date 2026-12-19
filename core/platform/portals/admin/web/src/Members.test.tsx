@@ -263,6 +263,14 @@ describe('One member', () => {
     expect(screen.queryByRole('button', { name: 'Change custom roles' })).not.toBeInTheDocument();
   });
 
+  it('shows the badges of the person', async () => {
+    const badge = { id: 'g1', title: 'Star', description: null, image: null, condition: 'manual' };
+    const api = mockApi({ [`GET ${ONE}`]: detail(), [`GET ${ADMIN}/badge-awards/progress`]: { items: [{ badge, held: false, revoked: false, award: null, has: null, needs: null }] } });
+    open(undefined, '?selectedtab=badges');
+    expect(await screen.findByRole('group', { name: 'Star' })).toBeInTheDocument();
+    expect(api.to(`GET ${ADMIN}/badge-awards/progress`)[0]?.query.get('email')).toBe('asha@acme.com');
+  });
+
   it('says why an admin cannot touch an owner', async () => {
     mockApi({ [`GET ${ONE}`]: detail({ role: 'owner', can: { contact: false, work: false, access: false, why: 'Only an owner can change an owner.' } }) });
     open(sessionAs('admin', 'admin', 'meera@acme.com'));

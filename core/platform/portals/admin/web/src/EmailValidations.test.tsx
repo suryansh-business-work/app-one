@@ -1,10 +1,10 @@
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import type { EmailStats } from './api.ts';
-import { checksOf, EmailValidations, percent } from './EmailValidations.tsx';
-import { ADMIN, M, member, owner } from './fixtures.ts';
+import { checksOf, EmailValidations, moved, percent } from './EmailValidations.tsx';
+import { ADMIN, member, owner } from './fixtures.ts';
 
 const good = record(
   { email: 'asha@acme.com', verdict: 'valid', status: 'verified', validSyntax: true, acceptsMail: true, smtpConnected: true, deliverable: true, portal: 'crm', checkedBy: 'owner@acme.com' },
@@ -12,15 +12,16 @@ const good = record(
 );
 const typo = record({ email: 'ravi@gmial.com', verdict: 'invalid', status: 'invalid', validSyntax: true, acceptsMail: false, suggestion: 'ravi@gmail.com' }, { id: 'e2' });
 const stats: EmailStats = {
-  from: '2026-12-06', to: '2026-12-12', total: 4,
+  from: '2026-12-06', to: '2026-12-12', total: 4, unique: 3,
   verdicts: { valid: 2, risky: 1, invalid: 1 },
+  previous: { total: 0, unique: 3, verdicts: { valid: 0, risky: 0, invalid: 0 } },
   days: ['2026-12-06', '2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11', '2026-12-12'],
   trend: { valid: [0, 0, 0, 0, 1, 0, 1], risky: [0, 0, 0, 0, 0, 0, 1], invalid: [0, 0, 0, 0, 0, 0, 1] },
   portals: [{ portal: 'crm', valid: 2, risky: 1, invalid: 1, total: 4 }],
   failing: [{ key: 'syntax', count: 1 }, { key: 'mailbox-exists', count: 1 }],
 };
 const empty: EmailStats = { ...stats, total: 0, verdicts: { valid: 0, risky: 0, invalid: 0 }, portals: [], failing: [] };
-const pageOf = (items: unknown[]) => ({ items, total: items.length, page: 1, pageSize: 25 });
+const pageOf = (items: unknown[]) => ({ items, total: items.length, page: 1, pageSize: 25, portals: ['crm', 'legacy'] });
 const page = (session = owner) => renderPage(<EmailValidations title="Email validations" />, { session });
 
 describe('Email validations', () => {
@@ -33,15 +34,19 @@ describe('Email validations', () => {
     expect(checksOf({ validSyntax: false }).filter((c) => c.passed === null)).toHaveLength(8);
     expect(percent(1, 3)).toBe(33);
     expect(percent(0, 0)).toBe(0);
+    expect([moved(5, 3), moved(3, 5), moved(1, 1)]).toEqual(['2 more than the period before', '2 fewer than the period before', 'Same as the period before']);
   });
 
   it('shows the dashboard and changes the period', async () => {
     const api = mockApi({ [`GET ${ADMIN}/email-validations/stats`]: stats });
     page();
     expect(await screen.findByText('Checks')).toBeInTheDocument();
-    expect(screen.getByText('50%')).toBeInTheDocument();
+    expect(screen.getByText('50%, was 0%')).toBeInTheDocument();
     expect(screen.getByRole('img', { name: 'Checks per day from 2026-12-06 to 2026-12-12' })).toBeInTheDocument();
     expect(screen.getByText('Valid syntax')).toBeInTheDocument();
+    expect(screen.getByText('Addresses')).toBeInTheDocument();
+    expect(within(screen.getByRole('table', { name: 'By portal' })).getByText('CRM')).toBeInTheDocument();
+    expect(screen.getByText('Same as the period before')).toBeInTheDocument();
     expect(api.calls[0]?.query.get('days')).toBe('30');
     await userEvent.click(screen.getByLabelText('Period'));
     await userEvent.click(await screen.findByRole('option', { name: 'Last 7 days' }));
@@ -61,7 +66,7 @@ describe('Email validations', () => {
   it('reads the log, filters it and opens a check', async () => {
     const api = mockApi({
       [`GET ${ADMIN}/email-validations/stats`]: stats,
-      [`GET ${M}/email-validations`]: (c: { query: URLSearchParams }) => pageOf(c.query.get('f.verdict') === 'invalid' ? [typo] : [good, typo]),
+      [`GET ${ADMIN}/email-validations/log`]: (c: { query: URLSearchParams }) => pageOf(c.query.get('verdict') === 'invalid' ? [typo] : [good, typo]),
     });
     page(member);
     expect(screen.queryByRole('button', { name: 'Check an email' })).not.toBeInTheDocument();
@@ -70,7 +75,7 @@ describe('Email validations', () => {
     await userEvent.click(screen.getByLabelText('Verdict'));
     await userEvent.click(await screen.findByRole('option', { name: 'Invalid' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'asha@acme.com' })).not.toBeInTheDocument());
-    expect(api.to(`GET ${M}/email-validations`).at(-1)?.query.get('f.verdict')).toBe('invalid');
+    expect(api.to(`GET ${ADMIN}/email-validations/log`).at(-1)?.query.get('verdict')).toBe('invalid');
     await userEvent.click(screen.getByRole('button', { name: 'ravi@gmial.com' }));
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByText('Did you mean ravi@gmail.com?')).toBeInTheDocument();
@@ -103,7 +108,7 @@ describe('Email validations', () => {
   it('checks a logged address again', async () => {
     const api = mockApi({
       [`GET ${ADMIN}/email-validations/stats`]: stats,
-      [`GET ${M}/email-validations`]: pageOf([typo]),
+      [`GET ${ADMIN}/email-validations/log`]: pageOf([typo]),
       [`POST ${ADMIN}/email-validations/e2/revalidate`]: { record: { ...typo, id: 'e3' }, checks: checksOf(typo.values) },
     });
     page();
@@ -132,7 +137,7 @@ describe('Email validations, more cases', () => {
   });
 
   it('shows unknown and missing verdicts, and who made the check', async () => {
-    mockApi({ [`GET ${ADMIN}/email-validations/stats`]: stats, [`GET ${M}/email-validations`]: pageOf([odd, blank]) });
+    mockApi({ [`GET ${ADMIN}/email-validations/stats`]: stats, [`GET ${ADMIN}/email-validations/log`]: pageOf([odd, blank]) });
     page();
     await userEvent.click(screen.getByRole('button', { name: 'Log' }));
     const row = (await screen.findByRole('button', { name: 'who@acme.com' })).closest('tr')!;
@@ -145,7 +150,7 @@ describe('Email validations, more cases', () => {
   it('searches the log, pages through it and shows a failed or empty one', async () => {
     const api = mockApi({
       [`GET ${ADMIN}/email-validations/stats`]: stats,
-      [`GET ${M}/email-validations`]: (c: { query: URLSearchParams }) =>
+      [`GET ${ADMIN}/email-validations/log`]: (c: { query: URLSearchParams }) =>
         c.query.get('q') === 'none' ? pageOf([]) : { items: many(25), total: 30, page: Number(c.query.get('page')), pageSize: 25 },
     });
     page();
@@ -159,11 +164,27 @@ describe('Email validations, more cases', () => {
     expect(await screen.findByText('1–25 of 30')).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText('Search'), 'none');
     expect(await screen.findByText('No checks match.')).toBeInTheDocument();
-    expect(api.to(`GET ${M}/email-validations`).at(-1)?.query.get('page')).toBe('1');
+    expect(api.to(`GET ${ADMIN}/email-validations/log`).at(-1)?.query.get('page')).toBe('1');
+  });
+
+  it('filters the log by how, portal and days', async () => {
+    const LOG = `GET ${ADMIN}/email-validations/log`;
+    const api = mockApi({ [`GET ${ADMIN}/email-validations/stats`]: stats, [LOG]: pageOf([good]) });
+    page();
+    await userEvent.click(screen.getByRole('button', { name: 'Log' }));
+    const row = (await screen.findByRole('button', { name: 'asha@acme.com' })).closest('tr')!;
+    expect(within(row).getByText('CRM')).toBeInTheDocument();
+    await userEvent.click(screen.getByLabelText('How'));
+    await userEvent.click(await screen.findByRole('option', { name: 'From a list' }));
+    await userEvent.click(screen.getByLabelText('Portal'));
+    await userEvent.click(await screen.findByRole('option', { name: 'legacy' }));
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-12-01' } });
+    fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-12-05' } });
+    await waitFor(() => expect(Object.fromEntries(api.to(LOG).at(-1)!.query)).toEqual({ mode: 'bulk', portal: 'legacy', from: '2026-12-01', to: '2026-12-05', page: '1', pageSize: '25' }));
   });
 
   it('shows a failed log', async () => {
-    mockApi({ [`GET ${ADMIN}/email-validations/stats`]: stats, [`GET ${M}/email-validations`]: { status: 500, body: { error: 'Log is down' } } });
+    mockApi({ [`GET ${ADMIN}/email-validations/stats`]: stats, [`GET ${ADMIN}/email-validations/log`]: { status: 500, body: { error: 'Log is down' } } });
     page();
     await userEvent.click(screen.getByRole('button', { name: 'Log' }));
     expect(await screen.findByText('Log is down')).toBeInTheDocument();
@@ -172,7 +193,7 @@ describe('Email validations, more cases', () => {
   it('closes the dialogs, and names an unknown test by its key', async () => {
     mockApi({
       [`GET ${ADMIN}/email-validations/stats`]: stats,
-      [`GET ${M}/email-validations`]: pageOf([good]),
+      [`GET ${ADMIN}/email-validations/log`]: pageOf([good]),
       [`POST ${ADMIN}/email-validations`]: { record: good, checks: [{ key: 'greylisted', passed: false }] },
     });
     page();
@@ -190,7 +211,7 @@ describe('Email validations, more cases', () => {
   });
 
   it('lets a member close a check with the button', async () => {
-    mockApi({ [`GET ${ADMIN}/email-validations/stats`]: stats, [`GET ${M}/email-validations`]: pageOf([good]) });
+    mockApi({ [`GET ${ADMIN}/email-validations/stats`]: stats, [`GET ${ADMIN}/email-validations/log`]: pageOf([good]) });
     page(member);
     await userEvent.click(screen.getByRole('button', { name: 'Log' }));
     await userEvent.click(await screen.findByRole('button', { name: 'asha@acme.com' }));

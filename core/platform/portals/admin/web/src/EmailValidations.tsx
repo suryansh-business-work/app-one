@@ -2,7 +2,7 @@
  * Email validations: check an address (syntax, mail server, mailbox, throwaway and role addresses), see how checks
  * went over the last days and by portal, and read the log of every check with what each test found.
  */
-import { Card, check, formatDateTime, FormDialog, KeyValues, listQuery, moduleApi, ScrollBox, SectionHeader, Stat, StatusChip, useApi, useDebounced, usePortal, withQuery, type PortalRecord, type Tone } from '@dashapp/platform-ui';
+import { Card, check, formatDateTime, FormDialog, KeyValues, ScrollBox, SectionHeader, Stat, StatusChip, useApi, useDebounced, usePortal, type PortalRecord, type Tone } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -19,8 +19,9 @@ import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
-import { bool, CHECK_LABELS, checkEmail, revalidate, statsPath, str, type Check, type EmailStats, type Page, type Validation } from './api.ts';
+import { bool, CHECK_LABELS, checkEmail, logPath, revalidate, statsPath, str, type Check, type EmailStats, type LogPage, type Validation } from './api.ts';
 import { Empty, Loading, Problem, text, useManager } from './common.tsx';
+import { usePortalNames } from './people.tsx';
 import { emailSchema } from './schemas.ts';
 
 const VERDICT: Record<string, { label: string; tone: Tone }> = {
@@ -55,6 +56,12 @@ export function checksOf(v: PortalRecord['values']): Check[] {
 
 /** Share of a total as a whole percent; 0 of 0 is 0. */
 export const percent = (part: number, total: number) => (total > 0 ? Math.round((part / total) * 100) : 0);
+
+/** "12 more than before", next to the period of the same length just before. */
+export function moved(now: number, before: number): string {
+  if (now === before) return 'Same as the period before';
+  return `${Math.abs(now - before)} ${now > before ? 'more' : 'fewer'} than the period before`;
+}
 
 export function EmailValidations({ title }: Readonly<{ title: string }>) {
   const manager = useManager();
@@ -102,12 +109,15 @@ export function EmailValidations({ title }: Readonly<{ title: string }>) {
 
 function Dashboard() {
   const { org } = usePortal();
+  const names = usePortalNames();
   const [days, setDays] = useState(30);
   const stats = useApi<EmailStats>(statsPath(org.slug, days));
   if (stats.loading && !stats.data) return <Loading />;
   if (stats.error && !stats.data) return <Problem error={stats.error} retry={stats.reload} />;
   const s = stats.data;
   if (!s) return null;
+  const was = s.previous;
+  const share = (key: 'valid' | 'risky' | 'invalid') => `${percent(s.verdicts[key], s.total)}%, was ${percent(was.verdicts[key], was.total)}%`;
   const peak = Math.max(1, ...s.days.map((_, i) => s.trend.valid[i]! + s.trend.risky[i]! + s.trend.invalid[i]!));
 
   return (
@@ -117,11 +127,12 @@ function Dashboard() {
         <MenuItem value={30}>Last 30 days</MenuItem>
         <MenuItem value={90}>Last 90 days</MenuItem>
       </TextField>
-      <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: 'repeat(2, 1fr)', md: 'repeat(4, 1fr)' } }}>
-        <Stat label="Checks" value={s.total} />
-        <Stat label="Valid" value={s.verdicts.valid} hint={`${percent(s.verdicts.valid, s.total)}%`} />
-        <Stat label="Risky" value={s.verdicts.risky} hint={`${percent(s.verdicts.risky, s.total)}%`} />
-        <Stat label="Invalid" value={s.verdicts.invalid} hint={`${percent(s.verdicts.invalid, s.total)}%`} />
+      <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: 'repeat(2, 1fr)', md: 'repeat(5, 1fr)' } }}>
+        <Stat label="Checks" value={s.total} hint={moved(s.total, was.total)} />
+        <Stat label="Addresses" value={s.unique} hint={moved(s.unique, was.unique)} />
+        <Stat label="Valid" value={s.verdicts.valid} hint={share('valid')} />
+        <Stat label="Risky" value={s.verdicts.risky} hint={share('risky')} />
+        <Stat label="Invalid" value={s.verdicts.invalid} hint={share('invalid')} />
       </Box>
       {s.total === 0 ? <Card><Empty>No checks in this period.</Empty></Card> : (
         <>
@@ -149,16 +160,18 @@ function Dashboard() {
                         <TableCell align="right">Risky</TableCell>
                         <TableCell align="right">Invalid</TableCell>
                         <TableCell align="right">Total</TableCell>
+                        <TableCell align="right">Valid share</TableCell>
                       </TableRow>
                     </TableHead>
                     <TableBody>
                       {s.portals.map((p) => (
                         <TableRow key={p.portal}>
-                          <TableCell>{p.portal}</TableCell>
+                          <TableCell>{names([p.portal])}</TableCell>
                           <TableCell align="right">{p.valid}</TableCell>
                           <TableCell align="right">{p.risky}</TableCell>
                           <TableCell align="right">{p.invalid}</TableCell>
                           <TableCell align="right">{p.total}</TableCell>
+                          <TableCell align="right">{percent(p.valid, p.total)}%</TableCell>
                         </TableRow>
                       ))}
                     </TableBody>
@@ -179,28 +192,41 @@ function Dashboard() {
 }
 
 const PAGE = 25;
+const NO_FILTER = { q: '', verdict: '', mode: '', portal: '', from: '', to: '' };
+const MODES: Record<string, string> = { single: 'One by one', bulk: 'From a list' };
 
 function Log({ onOpen }: Readonly<{ onOpen: (r: PortalRecord) => void }>) {
   const { org } = usePortal();
-  const [q, setQ] = useState('');
-  const search = useDebounced(q, 300);
-  const [verdict, setVerdict] = useState('');
+  const names = usePortalNames();
+  const [filter, setFilter] = useState(NO_FILTER);
+  const q = useDebounced(filter.q, 300);
   const [page, setPage] = useState(1);
-  const query = listQuery({ q: search, filters: { verdict }, sort: { field: 'createdAt', dir: 'desc' }, page, pageSize: PAGE });
-  const list = useApi<Page>(withQuery(moduleApi(org.slug, 'email-validations'), query));
+  const list = useApi<LogPage>(logPath(org.slug, { ...filter, q }, page, PAGE));
+  const set = (key: keyof typeof NO_FILTER) => text((value) => {
+    setFilter((f) => ({ ...f, [key]: value }));
+    setPage(1);
+  });
+  const choice = (key: 'verdict' | 'mode' | 'portal', label: string, options: Array<[string, string]>) => (
+    <TextField select label={label} value={filter[key]} onChange={set(key)} size="small" sx={{ minWidth: 130 }}>
+      <MenuItem value="">Any</MenuItem>
+      {options.map(([value, name]) => <MenuItem key={value} value={value}>{name}</MenuItem>)}
+    </TextField>
+  );
+  const day = (key: 'from' | 'to', label: string) => (
+    <TextField type="date" label={label} value={filter[key]} onChange={set(key)} size="small" slotProps={{ inputLabel: { shrink: true } }} />
+  );
   const items = list.data?.items ?? [];
   const total = list.data?.total ?? 0;
 
   return (
     <Card>
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ mb: 1 }}>
-        <TextField label="Search" value={q} onChange={text((v) => { setQ(v); setPage(1); })} size="small" />
-        <TextField select label="Verdict" value={verdict} onChange={text((v) => { setVerdict(v); setPage(1); })} size="small" sx={{ minWidth: 160 }}>
-          <MenuItem value="">Any</MenuItem>
-          <MenuItem value="valid">Valid</MenuItem>
-          <MenuItem value="risky">Risky</MenuItem>
-          <MenuItem value="invalid">Invalid</MenuItem>
-        </TextField>
+      <Stack direction="row" useFlexGap spacing={1} sx={{ mb: 1, flexWrap: 'wrap' }}>
+        <TextField label="Search" value={filter.q} onChange={set('q')} size="small" />
+        {choice('verdict', 'Verdict', Object.entries(VERDICT).map(([value, v]) => [value, v.label]))}
+        {choice('mode', 'How', Object.entries(MODES))}
+        {choice('portal', 'Portal', (list.data?.portals ?? []).map((p) => [p, names([p])]))}
+        {day('from', 'From')}
+        {day('to', 'To')}
       </Stack>
       {list.loading && !list.data ? <Loading /> : list.error && !list.data ? <Problem error={list.error} retry={list.reload} /> : items.length === 0 ? <Empty>No checks match.</Empty> : (
         <>
@@ -220,7 +246,7 @@ function Log({ onOpen }: Readonly<{ onOpen: (r: PortalRecord) => void }>) {
                   <TableRow key={r.id} hover>
                     <TableCell><Link component="button" type="button" underline="hover" onClick={() => onOpen(r)}>{str(r.values.email)}</Link></TableCell>
                     <TableCell><Verdict value={r.values.verdict} /></TableCell>
-                    <TableCell>{str(r.values.portal) || '—'}</TableCell>
+                    <TableCell>{names([str(r.values.portal)]) || '—'}</TableCell>
                     <TableCell>{str(r.values.checkedBy) || r.createdBy}</TableCell>
                     <TableCell>{formatDateTime(r.createdAt)}</TableCell>
                   </TableRow>

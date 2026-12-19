@@ -3,14 +3,14 @@ import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Branding } from './Branding.tsx';
-import { ADMIN, member, owner } from './fixtures.ts';
+import { ADMIN, definition, member, owner } from './fixtures.ts';
 
 const upload = vi.hoisted(() => vi.fn());
 vi.mock('@dashapp/platform-ui', async (original) => ({ ...(await original<object>()), uploadFile: upload }));
 
 const PATH = `${ADMIN}/settings/branding`;
 const stored = record({ appName: 'Acme', key: 'default', primaryColor: '#5B3DF5', fontFamily: 'poppins', colorMode: 'dark', tagline: 'Hello' }, { id: 'b1', version: 4 });
-const page = (session = owner) => renderPage(<Branding title="Branding" />, { session });
+const page = (session = owner) => renderPage(<Branding title="Branding" />, { definition, session });
 
 describe('Branding', () => {
   beforeEach(() => upload.mockReset());
@@ -56,12 +56,36 @@ describe('Branding', () => {
     expect(await screen.findByText('Branding saved.')).toBeInTheDocument();
     expect(api.to(`PUT ${PATH}`)[0]?.body).toEqual({
       values: {
-        appName: 'Acme', tagline: 'Hello', primaryColor: '#5B3DF5', accentColor: '', colorMode: 'dark', fontFamily: 'poppins',
+        appName: 'Acme', tagline: 'Hello', primaryColor: '#5B3DF5', accentColor: '', primaryColorDark: '', accentColorDark: '', colorMode: 'dark', fontFamily: 'poppins',
         supportEmail: '', supportPhone: '', website: 'https://acme.com', termsUrl: '', privacyUrl: '', emailFooter: '',
         logo, logoDark: null, favicon: null, loginBackground: null,
       },
       version: 4,
     });
+  });
+
+  it('takes ready-made colours, previews them on dark and warns about what is hard to read', async () => {
+    const warning = 'White text on the main colour is hard to read: 1.5 to 1, where 4.5 is needed.';
+    const api = mockApi({ [`GET ${PATH}`]: { record: stored, warnings: [warning] }, [`PUT ${PATH}`]: { record: stored, warnings: [] } });
+    page();
+    expect(await screen.findByText(warning)).toBeInTheDocument();
+    const name = within(screen.getByRole('figure', { name: 'Preview' })).getByText('Acme');
+    expect(name.parentElement).toHaveStyle({ backgroundColor: '#5B3DF5' });
+    await userEvent.click(screen.getByRole('button', { name: 'Show dark' }));
+    expect(name.parentElement).toHaveStyle({ backgroundColor: '#5B3DF5' });
+    await userEvent.click(screen.getByRole('button', { name: 'Ocean' }));
+    expect(name.parentElement).toHaveStyle({ backgroundColor: '#7DD3FC' });
+    await userEvent.type(screen.getByLabelText('Email footer'), 'Acme, Pune');
+    expect(within(screen.getByRole('figure', { name: 'Preview' })).getByText('Acme, Pune')).toHaveStyle({ color: '#cfcfcf' });
+    await userEvent.click(screen.getByRole('button', { name: 'Show light' }));
+    expect(name.parentElement).toHaveStyle({ backgroundColor: '#075985' });
+    await userEvent.click(screen.getByLabelText('Font'));
+    expect((await screen.findAllByRole('option')).length).toBeGreaterThan(30);
+    await userEvent.click(screen.getByRole('option', { name: 'Sora' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save branding' }));
+    expect(await screen.findByText('Branding saved.')).toBeInTheDocument();
+    expect(screen.queryByText(warning)).not.toBeInTheDocument();
+    expect((api.to(`PUT ${PATH}`)[0]!.body as { values: unknown }).values).toMatchObject({ primaryColor: '#075985', accentColor: '#0F766E', primaryColorDark: '#7DD3FC', accentColorDark: '#5EEAD4', fontFamily: 'sora' });
   });
 
   it('puts server field errors under the fields', async () => {

@@ -2,13 +2,17 @@ import type { CustomSections } from '@dashapp/platform-ui';
 import { AccessChanges, MemberHistory } from './AccessChanges.tsx';
 import { AppSettings } from './AppSettings.tsx';
 import { Approvals } from './Approvals.tsx';
+import { BadgeAwards } from './BadgeAwards.tsx';
 import { Badges } from './Badges.tsx';
 import { Branding } from './Branding.tsx';
 import { Categories } from './Categories.tsx';
 import { EmailValidations } from './EmailValidations.tsx';
+import { Departments, Locations, Partners, Policies, Subscribers } from './Lists.tsx';
 import { Members } from './Members.tsx';
 import { Benefits, Plans } from './Membership.tsx';
+import { RoleHistory } from './RoleHistory.tsx';
 import { Roles } from './Roles.tsx';
+import { ServiceAreas } from './ServiceAreas.tsx';
 import { UploadSettings } from './UploadSettings.tsx';
 import { UsersDashboard } from './UsersDashboard.tsx';
 
@@ -19,11 +23,19 @@ export const custom: CustomSections = {
   'member-history': MemberHistory,
   'users-dashboard': UsersDashboard,
   roles: Roles,
+  'role-history': RoleHistory,
   approvals: Approvals,
+  departments: Departments,
+  locations: Locations,
+  'service-areas': ServiceAreas,
   categories: Categories,
+  policies: Policies,
+  partners: Partners,
   plans: Plans,
   benefits: Benefits,
+  subscribers: Subscribers,
   badges: Badges,
+  'badge-awards': BadgeAwards,
   'email-validations': EmailValidations,
   branding: Branding,
   'app-settings': AppSettings,

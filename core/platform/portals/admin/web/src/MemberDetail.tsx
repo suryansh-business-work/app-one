@@ -3,22 +3,18 @@
  * them. The server says what the viewer may do (`can`), and why not.
  */
 import {
-  ActionButton, Card, DetailHero, DetailPage, Empty, fileUrl, formatDate, formatDateTime, KeyValues, Loading, Problem, ScrollBox, sectionPath, StatTile, useApi, usePortal, type TabItem,
+  ActionButton, Card, DetailHero, DetailPage, Empty, fileUrl, formatDate, formatDateTime, KeyValues, Loading, Problem, sectionPath, StatTile, useApi, usePortal, type TabItem,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
-import Table from '@mui/material/Table';
-import TableBody from '@mui/material/TableBody';
-import TableCell from '@mui/material/TableCell';
-import TableHead from '@mui/material/TableHead';
-import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { LEVELS, memberHistoryPath, memberPath, str, type HistoryLine, type PersonDetail } from './api.ts';
+import { PersonBadges } from './BadgeAwards.tsx';
 import { useManager } from './common.tsx';
 import { AccessDialog, CancelDialog, ProfileDialog, RolesDialog, TakeDialog, type Take } from './MemberDialogs.tsx';
-import { ACTION, issueText, Moves, nameOf, PersonChip, RoleChip, roleLabel, StepChip, useOpens, usePortalNames } from './people.tsx';
+import { ACTION, issueText, Lines, Moves, nameOf, PersonChip, RoleChip, roleLabel, StepChip, useOpens, usePortalNames } from './people.tsx';
 
 type Open = 'profile' | 'access' | 'roles' | 'cancel' | Take;
 /** What the server only sends about people the viewer may see in full. */
@@ -34,6 +30,7 @@ export function MemberDetail({ email }: Readonly<{ email: string }>) {
     ? [
         { value: 'details', label: 'Details', content: <Details person={full} /> },
         { value: 'access', label: 'Access', content: <Access person={full} onRoles={() => setOpen('roles')} /> },
+        { value: 'badges', label: 'Badges', content: <PersonBadges email={full.email} /> },
         { value: 'history', label: 'History', content: <History key={`${full.profile?.version}/${full.waiting?.id}`} email={full.email} /> },
       ]
     : [];
@@ -127,21 +124,6 @@ function Details({ person }: Readonly<{ person: Full }>) {
         <KeyValues items={[line('Job title', person.jobTitle), line('Department', person.department?.title), line('Location', person.location?.title), line('Manager', v.manager), day('Joined on', v.joinedOn)]} />
       </Card>
     </Stack>
-  );
-}
-
-function Lines({ label, heads, rows }: Readonly<{ label: string; heads: string[]; rows: Array<{ id: string; cells: ReactNode[] }> }>) {
-  return (
-    <ScrollBox label={label}>
-      <Table size="small" aria-label={label}>
-        <TableHead>
-          <TableRow>{heads.map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow>
-        </TableHead>
-        <TableBody>
-          {rows.map((r) => <TableRow key={r.id}>{r.cells.map((cell, i) => <TableCell key={heads[i]}>{cell}</TableCell>)}</TableRow>)}
-        </TableBody>
-      </Table>
-    </ScrollBox>
   );
 }
 

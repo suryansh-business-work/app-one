@@ -47,15 +47,24 @@ export const LEVELS: Array<{ value: Level; label: string; hint: string }> = [
 ];
 export type Matrix = Record<string, Level>;
 
-export const savePermissions = (org: string, role: PortalRecord, permissions: Matrix) =>
-  request<PortalRecord>(`${adminApi(org)}/roles/${encodeURIComponent(role.id)}/permissions`, { method: 'PUT', body: { permissions, version: role.version } });
-/** A role's name, key, description and status go through the Admin API (permissions through `savePermissions`). */
-export const createRole = (org: string, values: RecordValues) =>
-  request<PortalRecord>(`${adminApi(org)}/roles`, { method: 'POST', body: { values } });
+const rolePath = (org: string, id: string) => `${adminApi(org)}/roles/${encodeURIComponent(id)}`;
+/** A reason nobody has to give: left out when empty. */
+const maybe = (reason: string) => reason.trim() || undefined;
+export const savePermissions = (org: string, role: PortalRecord, permissions: Matrix, reason: string) =>
+  request<PortalRecord>(`${rolePath(org, role.id)}/permissions`, { method: 'PUT', body: { permissions, version: role.version, reason: maybe(reason) } });
+/** A role's name, key, description and status go through the Admin API (permissions through `savePermissions`). `copy`: the role whose permissions a new one starts with. */
+export const createRole = (org: string, values: RecordValues, copy?: string) =>
+  request<PortalRecord>(`${adminApi(org)}/roles`, { method: 'POST', body: { values, copy } });
 export const updateRole = (org: string, role: PortalRecord, values: RecordValues) =>
-  request<PortalRecord>(`${adminApi(org)}/roles/${encodeURIComponent(role.id)}`, { method: 'PUT', body: { values, version: role.version } });
-export const deleteRole = (org: string, role: PortalRecord) =>
-  request<null>(withQuery(`${adminApi(org)}/roles/${encodeURIComponent(role.id)}`, `version=${role.version}`), { method: 'DELETE' });
+  request<PortalRecord>(rolePath(org, role.id), { method: 'PUT', body: { values, version: role.version } });
+export const deleteRole = (org: string, role: PortalRecord, reason: string) =>
+  request<null>(withQuery(rolePath(org, role.id), new URLSearchParams({ version: String(role.version), ...(maybe(reason) && { reason }) }).toString()), { method: 'DELETE' });
+/** Who holds a role, and everything that changed about it. */
+export type RoleAbout = {
+  holders: Array<{ email: string; name: string; status: PersonStatus }>;
+  history: Array<{ id: string; at: string; action: string; by: string; reason: string | null; changes: Move[] }>;
+};
+export const roleAboutPath = (org: string, id: string) => `${rolePath(org, id)}/about`;
 
 /** The stored matrix of a role, keeping only real levels. */
 export function matrixOf(record: PortalRecord): Matrix {
@@ -75,6 +84,10 @@ export const decideApproval = (org: string, approval: PortalRecord, decision: De
     method: 'POST',
     body: { decision, notes: notes.trim() || null, version: approval.version },
   });
+
+export const raiseApproval = (org: string, values: RecordValues) => request<PortalRecord>(`${adminApi(org)}/approvals`, { method: 'POST', body: { values } });
+export const withdrawApproval = (org: string, approval: PortalRecord) =>
+  request<PortalRecord>(`${adminApi(org)}/approvals/${encodeURIComponent(approval.id)}/withdraw`, { method: 'POST', body: { version: approval.version } });
 
 /** `Label: value` lines of a request's details, in order; a line without a colon is a value with no label. */
 export function details(raw: unknown): Array<[string, string]> {
@@ -128,7 +141,8 @@ export const askPortals = (org: string, portals: string[], reason: string) =>
 
 // ---- Settings ----
 
-export type SettingsAnswer = { record: PortalRecord | null; presets?: { date: string[]; time: string[] }; defaults?: { minSignupAge: number } };
+/** `warnings`: the brand's colours that are hard to read, in words. */
+export type SettingsAnswer = { record: PortalRecord | null; warnings?: string[]; presets?: { date: string[]; time: string[] }; defaults?: { minSignupAge: number } };
 export const brandingPath = (org: string) => `${adminApi(org)}/settings/branding`;
 export const appSettingsPath = (org: string) => `${adminApi(org)}/settings/app`;
 export const saveSettings = (path: string, values: RecordValues, version: number | null) =>
@@ -143,6 +157,44 @@ export const updateCategory = (org: string, record: PortalRecord, values: Record
   request<PortalRecord>(`${adminApi(org)}/categories/${encodeURIComponent(record.id)}`, { method: 'PUT', body: { values, version: record.version } });
 export const deleteCategory = (org: string, record: PortalRecord) =>
   request<{ deleted: number }>(withQuery(`${adminApi(org)}/categories/${encodeURIComponent(record.id)}`, `version=${record.version}`), { method: 'DELETE' });
+/** Only an owner locks a category: nobody renames, hides or deletes it until it is unlocked. */
+export const lockCategory = (org: string, record: PortalRecord, locked: boolean) =>
+  request<PortalRecord>(`${adminApi(org)}/categories/${encodeURIComponent(record.id)}/lock`, { method: 'PUT', body: { locked, version: record.version } });
+
+// ---- Service areas ----
+
+export type Zone = { name: string; pins: string[] };
+/** The zones a location keeps as JSON text; none when it cannot be read. */
+export function zonesOf(raw: unknown): Zone[] {
+  try {
+    const v: unknown = JSON.parse(str(raw));
+    return Array.isArray(v) ? (v as Zone[]) : [];
+  } catch {
+    return [];
+  }
+}
+export type Served = { pin: string; served: boolean; places: Array<{ id: string; name: string; city: string | null; zone: string | null; status: string; launchDate: string | null; note: string | null }> };
+export const saveZones = (org: string, location: PortalRecord, zones: Zone[]) =>
+  request<PortalRecord>(`${adminApi(org)}/locations/${encodeURIComponent(location.id)}/zones`, { method: 'PUT', body: { zones, version: location.version } });
+export const suggestZones = (org: string, place: { city: string; state: string; country: string }) =>
+  request<{ zones: Zone[] }>(`${adminApi(org)}/suggest-zones`, { method: 'POST', body: place });
+export const findPin = (org: string, pin: string) => request<Served>(withQuery(`${adminApi(org)}/service-area`, `pin=${encodeURIComponent(pin)}`));
+
+// ---- Membership ----
+
+/** People who want to hear about a plan; `plan` null: those who named none (and the total). */
+export type Interest = { plan: string | null; subscribed: number; members: number; unsubscribed: number };
+export const interestPath = (org: string) => `${adminApi(org)}/plan-interest`;
+
+const awardsPath = (org: string) => `${adminApi(org)}/badge-awards`;
+export type BadgeProgress = {
+  badge: { id: string; title: string; description: string | null; image: FileValue | null; condition: string };
+  held: boolean; revoked: boolean; award: { id: string; at: string; reason: string | null; given: string } | null; has: number | null; needs: number | null;
+};
+export const progressPath = (org: string, email: string) => withQuery(`${awardsPath(org)}/progress`, `email=${encodeURIComponent(email)}`);
+export const giveBadge = (org: string, give: { badge: string; email: string; reason: string }) => request<PortalRecord>(awardsPath(org), { method: 'POST', body: give });
+export const revokeBadge = (org: string, id: string, reason: string) => request<PortalRecord>(`${awardsPath(org)}/${encodeURIComponent(id)}/revoke`, { method: 'POST', body: { reason } });
+export const checkBadges = (org: string) => request<{ given: number }>(`${awardsPath(org)}/check`, { method: 'POST' });
 
 // ---- Email validations ----
 
@@ -152,7 +204,11 @@ export type EmailStats = {
   from: string;
   to: string;
   total: number;
+  /** Different addresses among the checks. */
+  unique: number;
   verdicts: { valid: number; risky: number; invalid: number };
+  /** The same number of days just before. */
+  previous: { total: number; unique: number; verdicts: { valid: number; risky: number; invalid: number } };
   days: string[];
   trend: { valid: number[]; risky: number[]; invalid: number[] };
   portals: Array<{ portal: string; valid: number; risky: number; invalid: number; total: number }>;
@@ -160,6 +216,11 @@ export type EmailStats = {
 };
 export const emailPath = (org: string) => `${adminApi(org)}/email-validations`;
 export const statsPath = (org: string, days: number) => `${emailPath(org)}/stats?days=${days}`;
+export type LogFilter = { q: string; verdict: string; mode: string; portal: string; from: string; to: string };
+/** A page of the log, and the portals that ever asked for a check. */
+export type LogPage = Page & { portals: string[] };
+export const logPath = (org: string, filter: LogFilter, page: number, pageSize: number) =>
+  withQuery(`${emailPath(org)}/log`, new URLSearchParams({ ...Object.fromEntries(Object.entries(filter).filter(([, v]) => v)), page: String(page), pageSize: String(pageSize) }).toString());
 export const checkEmail = (org: string, email: string) => request<Validation>(emailPath(org), { method: 'POST', body: { email } });
 export const revalidate = (org: string, id: string) =>
   request<Validation>(`${emailPath(org)}/${encodeURIComponent(id)}/revalidate`, { method: 'POST' });

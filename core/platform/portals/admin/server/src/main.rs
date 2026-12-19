@@ -1,25 +1,34 @@
 //! The Admin portal (admin.dashapp.cloud). The definition (`../portal.json`) holds the records; this crate adds what
 //! a module page cannot do on its own: the people of the organization with their profiles, access and history, the
 //! roles' permission matrix, deciding approval requests, the settings records (branding, app settings) with their
-//! rules, the category tree's levels and cascade delete, and email validation (DNS and SMTP checks, kept as a log).
+//! rules, the category tree's levels and cascade delete, the zones a place serves, the badges people hold, the public
+//! list of plans, and email validation (DNS and SMTP checks, kept as a log).
 
 mod access;
 mod approvals;
+mod awards;
 mod categories;
 mod email;
+mod email_reports;
+mod locations;
 mod people;
 mod people_routes;
+mod plans;
 mod rbac;
+mod roles;
 mod routes;
 mod settings;
 #[cfg(test)]
 mod tests;
 mod tools;
 
-use portal_engine::extension::{BoxFuture, Extension};
+use portal_engine::ai::PromptDef;
+use portal_engine::error::ApiResult;
+use portal_engine::extension::{BoxFuture, Draft, Extension, Via};
 use portal_engine::mcp::McpTool;
 use portal_engine::records::Records;
-use portal_engine::setup;
+use portal_engine::schedule::Schedule;
+use portal_engine::{setup, tenancy};
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -31,6 +40,32 @@ pub struct Admin {
 impl Extension for Admin {
     fn routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
         routes::router(self)
+    }
+
+    /// What a website asks without signing in: the plans, the list to hear about them, and whether a PIN code is served.
+    fn public_routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
+        plans::public_router().merge(locations::public_router())
+    }
+
+    /// Plain members read what the generic API serves here; only owners and admins write it.
+    fn before_write<'a>(
+        &'a self,
+        records: &'a Records,
+        draft: &'a mut Draft,
+    ) -> BoxFuture<'a, ApiResult<()>> {
+        Box::pin(async move {
+            if matches!(draft.via, Via::Api | Via::Workflow) {
+                let members = tenancy::members(&records.db, &draft.org).await?;
+                let by = draft.actor.to_lowercase();
+                if members.iter().any(|m| m.email == by && m.role == "member") {
+                    return Err(routes::manager_only());
+                }
+            }
+            if draft.module == locations::MODULE {
+                locations::before_write(draft)?;
+            }
+            Ok(())
+        })
     }
 
     /// A portal that starts asks what it missed: Admin answers with the organizations' currencies.
@@ -53,6 +88,14 @@ impl Extension for Admin {
 
     fn mcp_tools(self: Arc<Self>) -> Vec<McpTool> {
         tools::tools(&self)
+    }
+
+    fn schedules(self: Arc<Self>) -> Vec<Schedule> {
+        awards::schedules()
+    }
+
+    fn ai_prompts(&self) -> Vec<PromptDef> {
+        locations::prompts()
     }
 }
 

@@ -22,6 +22,8 @@ import Typography from '@mui/material/Typography';
 import { useMemo, useState } from 'react';
 import { allPath, bool, createRole, deleteRole, LEVELS, matrixOf, savePermissions, str, updateRole, type Level, type Matrix, type Page } from './api.ts';
 import { Empty, Loading, Problem, ReadOnly, text, useManager } from './common.tsx';
+import { Reason } from './people.tsx';
+import { RoleAbout } from './RoleHistory.tsx';
 import { keyOf, roleSchema } from './schemas.ts';
 
 const same = (a: Matrix, b: Matrix) => {
@@ -36,8 +38,9 @@ export function Roles({ title }: Readonly<{ title: string }>) {
   const [selected, setSelected] = useState<string | null>(null);
   const [edits, setEdits] = useState<{ id: string; matrix: Matrix } | null>(null);
   const [fresh, setFresh] = useState<PortalRecord | null>(null);
-  const [editing, setEditing] = useState<PortalRecord | 'new' | null>(null);
+  const [editing, setEditing] = useState<{ role?: PortalRecord; copy?: PortalRecord } | null>(null);
   const [deleting, setDeleting] = useState<PortalRecord | null>(null);
+  const [why, setWhy] = useState('');
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -63,8 +66,9 @@ export function Roles({ title }: Readonly<{ title: string }>) {
     setBusy(true);
     setProblem(null);
     try {
-      setFresh(await savePermissions(org.slug, role, draft));
+      setFresh(await savePermissions(org.slug, role, draft, why));
       setEdits(null);
+      setWhy('');
       setSaved(true);
       roles.reload();
     } catch (error) {
@@ -80,7 +84,7 @@ export function Roles({ title }: Readonly<{ title: string }>) {
       <SectionHeader
         title={title}
         description="What each role may do in every portal. Give someone a role on their page under Members; the levels here decide what those roles open."
-        actions={manager && <Button variant="contained" color="inherit" onClick={() => setEditing('new')}>New role</Button>}
+        actions={manager && <Button variant="contained" color="inherit" onClick={() => setEditing({})}>New role</Button>}
       />
       {!manager && <ReadOnly />}
       {items.length === 0 ? (
@@ -107,7 +111,8 @@ export function Roles({ title }: Readonly<{ title: string }>) {
                 title={str(role.values.name)}
                 action={manager && (
                   <Stack direction="row" spacing={1}>
-                    <Button size="small" color="inherit" onClick={() => setEditing(role)}>Edit details</Button>
+                    <Button size="small" color="inherit" onClick={() => setEditing({ role })}>Edit details</Button>
+                    <Button size="small" color="inherit" onClick={() => setEditing({ copy: role })}>Copy</Button>
                     {!bool(role.values.system) && <Button size="small" color="error" onClick={() => setDeleting(role)}>Delete</Button>}
                   </Stack>
                 )}
@@ -157,14 +162,16 @@ export function Roles({ title }: Readonly<{ title: string }>) {
                     </TableBody>
                   </Table>
                 </ScrollBox>
+                {dirty && <TextField label="Reason (optional)" value={why} onChange={text(setWhy)} helperText="Kept in the history of the role." size="small" fullWidth sx={{ mt: 1.5 }} />}
               </Card>
+              {manager && <RoleAbout key={`${role.id}/${role.version}`} id={role.id} />}
             </Stack>
           )}
         </Stack>
       )}
       {editing && (
         <RoleDialog
-          role={editing === 'new' ? null : editing}
+          {...editing}
           onClose={() => setEditing(null)}
           onDone={(r) => {
             setEditing(null);
@@ -174,22 +181,15 @@ export function Roles({ title }: Readonly<{ title: string }>) {
         />
       )}
       {deleting && (
-        <FormDialog
-          title="Delete role"
-          description={`Delete “${str(deleting.values.name)}”? Members who hold it lose what it gives them. You can restore it from the deleted records.`}
-          submitLabel="Delete"
-          busyLabel="Deleting…"
-          danger
+        <DeleteDialog
+          role={deleting}
           onClose={() => setDeleting(null)}
-          onSubmit={async () => {
-            await deleteRole(org.slug, deleting);
+          onDone={() => {
             setDeleting(null);
             setSelected(null);
             roles.reload();
           }}
-        >
-          <span />
-        </FormDialog>
+        />
       )}
     </Stack>
   );
@@ -197,14 +197,38 @@ export function Roles({ title }: Readonly<{ title: string }>) {
 
 const num = (v: unknown) => (typeof v === 'number' ? v : 0);
 
+function DeleteDialog({ role, onClose, onDone }: Readonly<{ role: PortalRecord; onClose: () => void; onDone: () => void }>) {
+  const { org } = usePortal();
+  const [reason, setReason] = useState('');
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  return (
+    <FormDialog
+      title="Delete role"
+      description={`Delete “${str(role.values.name)}”? Members who hold it lose what it gives them. Its history stays.`}
+      submitLabel="Delete"
+      busyLabel="Deleting…"
+      danger
+      onClose={onClose}
+      onFieldErrors={setErrors}
+      onSubmit={async () => {
+        await deleteRole(org.slug, role, reason);
+        onDone();
+      }}
+    >
+      <Reason label="Reason (optional)" value={reason} onChange={setReason} error={errors.reason} />
+    </FormDialog>
+  );
+}
+
 type Draft = { name: string; key: string; description: string; status: string };
 
-export function RoleDialog({ role, onClose, onDone }: Readonly<{ role: PortalRecord | null; onClose: () => void; onDone: (r: PortalRecord) => void }>) {
+/** A new role, one that starts with the permissions of `copy`, or the details of `role`. */
+export function RoleDialog({ role, copy, onClose, onDone }: Readonly<{ role?: PortalRecord; copy?: PortalRecord; onClose: () => void; onDone: (r: PortalRecord) => void }>) {
   const { org } = usePortal();
   const [draft, setDraft] = useState<Draft>({
     name: str(role?.values.name),
     key: str(role?.values.key),
-    description: str(role?.values.description),
+    description: str((role ?? copy)?.values.description),
     status: str(role?.values.status) || 'active',
   });
   const [keyTouched, setKeyTouched] = useState(Boolean(role));
@@ -214,6 +238,7 @@ export function RoleDialog({ role, onClose, onDone }: Readonly<{ role: PortalRec
   return (
     <FormDialog
       title={role ? 'Edit role' : 'New role'}
+      description={copy && `It starts with the permissions of “${str(copy.values.name)}”. Nobody has it until you give it to them.`}
       submitLabel={role ? 'Save' : 'Add role'}
       onClose={onClose}
       onFieldErrors={setErrors}
@@ -222,7 +247,7 @@ export function RoleDialog({ role, onClose, onDone }: Readonly<{ role: PortalRec
         if (!checked.ok) return { fields: checked.errors };
         setErrors({});
         const values = { ...checked.value, status: draft.status };
-        const saved = role ? await updateRole(org.slug, role, values) : await createRole(org.slug, values);
+        const saved = role ? await updateRole(org.slug, role, values) : await createRole(org.slug, values, copy?.id);
         onDone(saved);
       }}
     >

@@ -24,6 +24,67 @@ pub fn is_http_url(s: &str) -> bool {
 
 // ---- Branding ----
 
+/// The brand's colours: field, what it is called, and what it is read against (white text on it in the light theme,
+/// the dark page behind it in the dark one).
+const COLORS: [(&str, &str, &str); 4] = [
+    ("primaryColor", "the main colour", "#ffffff"),
+    ("accentColor", "the accent colour", "#ffffff"),
+    ("primaryColorDark", "the main colour", "#121212"),
+    ("accentColorDark", "the accent colour", "#121212"),
+];
+/// The least contrast that normal text needs (WCAG AA).
+const READABLE: f64 = 4.5;
+
+/// The relative luminance of a hex colour (WCAG 2).
+fn luminance(hex: &str) -> f64 {
+    let digits: Vec<u32> = hex.chars().filter_map(|c| c.to_digit(16)).collect();
+    let parts: Vec<f64> = match digits.len() {
+        3 => digits.iter().map(|d| f64::from(d * 17)).collect(),
+        _ => digits
+            .chunks(2)
+            .map(|c| f64::from(c.iter().fold(0, |n, d| n * 16 + d)))
+            .collect(),
+    };
+    let linear = |c: f64| {
+        let c = c / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    [0.2126, 0.7152, 0.0722]
+        .iter()
+        .zip(parts)
+        .map(|(weight, c)| weight * linear(c))
+        .sum()
+}
+
+/// How far two hex colours are apart, from 1 (the same) to 21 (black and white).
+pub fn contrast(a: &str, b: &str) -> f64 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// The colours of a saved brand that text is hard to read on (or in), in words.
+pub fn hard_to_read(values: &Map<String, Value>) -> Vec<String> {
+    COLORS
+        .iter()
+        .filter(|(key, ..)| is_hex_color(text(values, key)))
+        .filter_map(|(key, name, against)| {
+            let ratio = contrast(text(values, key), against);
+            let how = if *against == "#ffffff" {
+                format!("White text on {name}")
+            } else {
+                format!("In dark mode {name}")
+            };
+            (ratio < READABLE).then(|| {
+                format!("{how} is hard to read: {ratio:.1} to 1, where {READABLE} is needed.")
+            })
+        })
+        .collect()
+}
+
 pub const APP_NAME_MAX: usize = 80;
 pub const TAGLINE_MAX: usize = 120;
 
@@ -45,7 +106,7 @@ pub fn check_branding(values: &Map<String, Value>) -> FieldErrors {
             format!("Tagline must be {TAGLINE_MAX} characters or fewer"),
         );
     }
-    for key in ["primaryColor", "accentColor"] {
+    for key in COLORS.map(|(key, ..)| key) {
         let c = text(values, key);
         if !c.is_empty() && !is_hex_color(c) {
             e.insert(key.into(), "Use a hex colour like #5B3DF5".into());
@@ -142,6 +203,22 @@ mod tests {
 
     fn map(v: Value) -> Map<String, Value> {
         v.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn says_which_colours_are_hard_to_read() {
+        assert!((contrast("#000", "#ffffff") - 21.0).abs() < 0.01);
+        assert!((contrast("#777777", "#777") - 1.0).abs() < 0.01);
+        let brand = map(json!({ "primaryColor": "#F59E0B", "accentColor": "#1d4ed8",
+            "primaryColorDark": "#1e293b", "accentColorDark": "" }));
+        assert_eq!(
+            hard_to_read(&brand),
+            [
+                "White text on the main colour is hard to read: 2.1 to 1, where 4.5 is needed.",
+                "In dark mode the main colour is hard to read: 1.3 to 1, where 4.5 is needed.",
+            ]
+        );
+        assert!(hard_to_read(&Map::new()).is_empty());
     }
 
     #[test]

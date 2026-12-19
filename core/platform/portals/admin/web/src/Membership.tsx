@@ -2,7 +2,7 @@
  * Membership: the plans members can join (price, billing, a badge, a colour) and the benefits table that compares
  * them, one row per benefit and one column per plan. A plan's key names its column, so it cannot change later.
  */
-import { Card, check, formatMoney, FormDialog, ScrollBox, SectionHeader, StatusChip, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import { Card, check, formatMoney, FormDialog, moneyLabel, ScrollBox, SectionHeader, StatusChip, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import FormControlLabel from '@mui/material/FormControlLabel';
@@ -180,7 +180,7 @@ export function PlanDialog({ plan, nextOrder, onClose, onDone }: Readonly<{ plan
       />
       {field('tagline', 'Tagline')}
       <Stack direction="row" spacing={1}>
-        {field('price', 'Price (INR)', { slotProps: { htmlInput: { inputMode: 'decimal' } } })}
+        {field('price', moneyLabel('Price ({currency})'), { slotProps: { htmlInput: { inputMode: 'decimal' } } })}
         <TextField select label="Billing" value={draft.billing} onChange={set('billing')} size="small" fullWidth>
           {Object.entries(BILLING).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
         </TextField>
