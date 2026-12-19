@@ -267,6 +267,7 @@
         { "key": "policyTitle", "label": "Subject", "type": "text", "list": true, "search": true },
         { "key": "kind", "label": "About", "type": "select", "list": true, "filter": true, "defaultValue": "policy", "options": [{ "value": "policy", "label": "Policy change" }, { "value": "signature", "label": "Signature request" }, { "value": "copy", "label": "Signed copy" }, { "value": "receipt", "label": "Receipt" }, { "value": "reminder", "label": "Reminder" }, { "value": "grievance", "label": "Grievance" }, { "value": "appeal", "label": "Appeal" }, { "value": "request", "label": "Request to legal" }, { "value": "report", "label": "Reported content" }, { "value": "alert", "label": "Team alert" }] },
         { "key": "summary", "label": "Message", "type": "longtext", "private": true },
+        { "key": "secret", "label": "Holds a personal link", "type": "boolean", "defaultValue": false, "help": "Other portals never see its text." },
         { "key": "policyUrl", "label": "Policy link", "type": "url" },
         { "key": "contentHash", "label": "Wording fingerprint", "type": "text" },
         { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "queued", "list": true, "filter": true, "options": [{ "value": "queued", "label": "Queued" }, { "value": "sent", "label": "Sent" }, { "value": "failed", "label": "Failed" }] },

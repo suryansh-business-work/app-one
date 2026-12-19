@@ -7,7 +7,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::events::{Envelope, OUTBOX};
 use crate::files;
 use crate::live::{Audience, LiveEvent};
-use crate::values::{FieldErrors, is_id, normalize};
+use crate::values::{FieldErrors, is_id, normalize, stamp};
 use futures::TryStreamExt;
 use mongodb::bson::{self, Bson, DateTime, Document, Regex, doc};
 use mongodb::{Client, ClientSession, Collection, Database, IndexModel};
@@ -41,7 +41,7 @@ pub struct RecordView {
 
 fn iso(d: Option<&Bson>) -> Option<String> {
     match d {
-        Some(Bson::DateTime(d)) => d.try_to_rfc3339_string().ok(),
+        Some(Bson::DateTime(d)) => Some(stamp(*d)),
         _ => None,
     }
 }
@@ -884,7 +884,7 @@ impl Records {
         view.values = values;
         view.version = version + 1;
         view.updated_by.clone_from(&actor.email);
-        view.updated_at = now.try_to_rfc3339_string().unwrap_or_default();
+        view.updated_at = stamp(now);
         let event = self.event_doc(org, module, "updated", &view, changed, actor);
         let mut tx = self.begin().await?;
         let res = in_tx!(
@@ -942,7 +942,7 @@ impl Records {
         let mut view = current.clone();
         view.version = version + 1;
         view.updated_by.clone_from(&actor.email);
-        view.updated_at = now.try_to_rfc3339_string().unwrap_or_default();
+        view.updated_at = stamp(now);
         view.deleted_at = deleted.then(|| view.updated_at.clone());
         let event = self.event_doc(
             org,

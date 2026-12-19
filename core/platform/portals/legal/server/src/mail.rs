@@ -33,6 +33,9 @@ pub struct Letter {
     pub facts: Vec<(&'static str, String)>,
 }
 
+/// The kinds of notice that carry a link only their reader may open.
+const PERSONAL: [&str; 2] = ["signature", "copy"];
+
 /// A quote in an email is an extract, never the whole text.
 const QUOTE_MAX: usize = 1000;
 
@@ -82,7 +85,8 @@ impl Letter {
         let body = self.html(&org_name(records, org).await?);
         let mut mail = Mail::new(to, &self.subject, &body)
             .value("kind", self.kind)
-            .value("name", self.name.trim());
+            .value("name", self.name.trim())
+            .value("secret", PERSONAL.contains(&self.kind));
         for (field, value) in about {
             mail = mail.value(field, value.clone());
         }

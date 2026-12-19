@@ -211,6 +211,13 @@ async fn people_sign_a_contract_through_their_own_links() {
     assert_eq!(e["error"], OUT_FOR_SIGNATURE);
 
     let (subject, body) = w.emails("asha@x.com", "signature").await.remove(0);
+    assert!(
+        w.all("notices")
+            .await
+            .iter()
+            .all(|n| n.values["secret"] == json!(n.values["kind"] == "signature")),
+        "other portals never read a signing link"
+    );
     assert_eq!(subject, "Please read and sign: Office lease");
     assert!(body.contains("Before Friday please"), "{body}");
     let asha = w.token("asha@x.com", "signature").await;

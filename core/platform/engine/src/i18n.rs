@@ -22,6 +22,7 @@ use crate::events::{Envelope, OUTBOX};
 use crate::http::AppState;
 use crate::records::Records;
 use crate::setup::SNAPSHOT_REQUEST;
+use crate::values::stamp;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::routing::{get, put};
@@ -277,8 +278,7 @@ impl Records {
             row.get_str("day").ok().map(str::to_owned)
         };
         let utc = || {
-            let now = mongodb::bson::DateTime::now();
-            let now = now.try_to_rfc3339_string().unwrap_or_default();
+            let now = stamp(DateTime::now());
             now.chars().take(10).collect()
         };
         read.await.unwrap_or_else(utc)
@@ -312,7 +312,7 @@ async fn send_formats(records: &Records) -> Result<(), Error> {
         );
         ev.id = format!("screen-formats-zone-{id}-{version}");
         if let Ok(at) = row.get_datetime("updatedAt") {
-            ev.occurred_at = at.try_to_rfc3339_string().unwrap_or(ev.occurred_at);
+            ev.occurred_at = stamp(*at);
         }
         queue(records, &ev).await?;
     }
@@ -513,7 +513,7 @@ async fn choose(
         ));
     }
     let email = user.email.to_lowercase();
-    let at = DateTime::now().try_to_rfc3339_string().unwrap_or_default();
+    let at = stamp(DateTime::now());
     let data = json!({ "title": email, "email": email, "language": language, "at": at });
     choice(&s.records, &data)
         .await

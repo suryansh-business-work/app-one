@@ -853,6 +853,10 @@ applied once. Every event:
   "actor": "asha@acme.com", "hops": 0, "data": { … } }
 ```
 
+A message that carries a code or a private link is marked by its sender with `secret: true` in `values`. Only
+Communications and Integrations, which write and send it, get its text; every other portal (the audit log, Logs, webhooks,
+automations) hears of it with the texts replaced by "(hidden)".
+
 | Routing key | Sent by | `data` |
 | --- | --- | --- |
 | `superadmin.org.upserted` | super-admin | `{ slug, name, status, version, logo: { mime, data } or null }` |

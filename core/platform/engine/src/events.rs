@@ -3,6 +3,7 @@
 
 use crate::def::Store;
 use crate::records::Records;
+use crate::values::stamp;
 use crate::{reactions, tenancy};
 use futures::{StreamExt, TryStreamExt};
 use lapin::options::{
@@ -53,7 +54,7 @@ impl Envelope {
             kind: kind.into(),
             source: source.into(),
             org_id: org.into(),
-            occurred_at: DateTime::now().try_to_rfc3339_string().unwrap_or_default(),
+            occurred_at: stamp(DateTime::now()),
             actor: actor.into(),
             hops,
             data,
@@ -401,7 +402,55 @@ pub fn check_sender(ev: &Envelope, routing_key: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The portals a message with a code passes through: the one that writes it and the one that sends it.
+const CARRIERS: [&str; 2] = ["communications", "integrations"];
+/// What every other portal may know of such a message: to whom it went, what kind it is and what became of it.
+const TOLD: [&str; 13] = [
+    "secret",
+    "status",
+    "channel",
+    "category",
+    "kind",
+    "purpose",
+    "email",
+    "recipient",
+    "phone",
+    "sendAt",
+    "sentAt",
+    "error",
+    "origin",
+];
+
+/// The event without the text of a message that its sender marked `secret: true` (a sign-in code, a gift card code),
+/// for everyone who does not carry it: no log, audit or automation gets to read a code.
+fn without_secrets(ev: &Envelope) -> Option<Envelope> {
+    let values = ev.data.get("values")?.as_object()?;
+    if values.get("secret") != Some(&json!(true)) {
+        return None;
+    }
+    let mut ev = ev.clone();
+    for (key, v) in ev.data.get_mut("values")?.as_object_mut()? {
+        if v.is_string() && !TOLD.contains(&key.as_str()) || v.is_object() || v.is_array() {
+            *v = json!("(hidden)");
+        }
+    }
+    if ev.data.get("title").is_some_and(Value::is_string) {
+        ev.data["title"] = json!("(hidden)");
+    }
+    Some(ev)
+}
+
 pub async fn handle(records: &Records, ev: &Envelope) -> Result<(), String> {
+    let me = records.def.id.as_str();
+    let hidden = (ev.source != me && !CARRIERS.contains(&me))
+        .then(|| without_secrets(ev))
+        .flatten();
+    let mut ev = hidden.unwrap_or_else(|| ev.clone());
+    // Portals compare these texts to know which event is newer, whoever wrote them.
+    if let Ok(at) = DateTime::parse_rfc3339_str(&ev.occurred_at) {
+        ev.occurred_at = stamp(at);
+    }
+    let ev = &ev;
     let db = &records.db;
     match ev.kind.as_str() {
         "superadmin.org.upserted" => tenancy::apply_org(db, &ev.data).await?,
@@ -589,6 +638,28 @@ mod tests {
         assert_eq!(data["values"]["payee"], "Asha");
         assert!(!mask_accounts(&mut data));
         assert!(!mask_accounts(&mut json!({ "name": "Acme" })));
+    }
+
+    #[test]
+    fn a_code_is_for_those_who_carry_it() {
+        let data = json!({ "id": "n1", "title": "Your code is 4812", "values": { "secret": true, "email": "a@b.co", "kind": "code",
+            "subject": "Your code is 4812", "body": "<p>4812</p>", "variables": { "code": "4812" }, "status": "queued", "tries": 1 } });
+        let ev = Envelope::new("ecomm.notices.created", "ecomm", "acme", "shop", 0, data);
+        let told = without_secrets(&ev).unwrap();
+        assert!(!told.data.to_string().contains("4812"));
+        assert_eq!(
+            told.data["values"],
+            json!({ "secret": true, "email": "a@b.co", "kind": "code", "subject": "(hidden)", "body": "(hidden)",
+                "variables": "(hidden)", "status": "queued", "tries": 1 })
+        );
+        for open in [
+            json!({ "values": { "secret": false, "body": "Hi" } }),
+            json!({ "values": { "body": "Hi" } }),
+            json!({}),
+        ] {
+            let ev = Envelope::new("x.y.created", "x", "acme", "a", 0, open);
+            assert!(without_secrets(&ev).is_none());
+        }
     }
 
     #[test]

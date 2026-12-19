@@ -269,7 +269,10 @@ pub fn plan(portal: &str, module: &str, values: &Map<String, Value>) -> Result<P
             Ok(Plan {
                 channel,
                 slot: channel,
-                summary: if s(values, "subject").is_empty() {
+                // A message with a code in it (its sender says so) is never told by its text.
+                summary: if values.get("secret") == Some(&json!(true)) {
+                    "Private message".into()
+                } else if s(values, "subject").is_empty() {
                     crate::http::truncate(&body, 80)
                 } else {
                     s(values, "subject")
@@ -891,6 +894,9 @@ mod tests {
                 options: Box::default(),
             }
         );
+        let code = json!({ "channel": "email", "recipient": "a@b.co", "subject": "Code 4812", "body": "4812", "secret": true, "status": "queued" });
+        let p = plan("communications", "messages", &v(code)).unwrap();
+        assert_eq!(p.summary, "Private message");
         assert!(
             plan(
                 "communications",

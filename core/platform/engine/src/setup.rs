@@ -11,6 +11,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::events::{Envelope, OUTBOX};
 use crate::http::{AppState, limited};
 use crate::records::{Actor, RecordView, Records};
+use crate::values::stamp;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, put};
@@ -499,7 +500,7 @@ async fn write(
 }
 
 fn now() -> String {
-    DateTime::now().try_to_rfc3339_string().unwrap_or_default()
+    stamp(DateTime::now())
 }
 
 /// Saves a list of `org`. `version`: the one that was read (0 when the organization never changed it).
@@ -683,7 +684,7 @@ pub async fn send_settings(records: &Records) -> Result<(), String> {
         );
         ev.id = format!("app-settings-{}-{}", view.id, view.version);
         if let Ok(at) = row.get_datetime("updatedAt") {
-            ev.occurred_at = at.try_to_rfc3339_string().unwrap_or(ev.occurred_at);
+            ev.occurred_at = stamp(*at);
         }
         match outbox.insert_one(ev.outbox_doc()).await {
             Err(e) if !crate::tenancy::is_duplicate(&e) => return Err(fail(e)),
