@@ -10,11 +10,13 @@ use crate::live::{Audience, LiveEvent};
 use crate::values::{FieldErrors, is_id, normalize, stamp};
 use futures::TryStreamExt;
 use mongodb::bson::{self, Bson, DateTime, Document, Regex, doc};
+use mongodb::error::TRANSIENT_TRANSACTION_ERROR;
 use mongodb::{Client, ClientSession, Collection, Database, IndexModel};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::Notify;
 
 pub const PAGE_SIZES: [i64; 4] = [10, 25, 50, 100];
@@ -276,6 +278,32 @@ impl Records {
             self.outbox_ready.notify_one();
         }
         Ok(())
+    }
+
+    /// The change of a record that still is as `found` says, in a transaction of its own, and whether there was one.
+    /// Somebody who changes the same record at the same moment is waited for, so the answer is theirs or ours, never
+    /// an error of the database.
+    async fn change(
+        &self,
+        module: &str,
+        found: &Document,
+        change: &Document,
+    ) -> ApiResult<(Option<ClientSession>, bool)> {
+        let mut wait = 10;
+        loop {
+            let mut tx = self.begin().await?;
+            let coll = self.coll(module);
+            let action = coll.update_one(found.clone(), change.clone());
+            match in_tx!(tx, action) {
+                Ok(res) => return Ok((tx, res.matched_count > 0)),
+                Err(e) if e.contains_label(TRANSIENT_TRANSACTION_ERROR) && wait < 1000 => {
+                    drop(tx); // aborts the transaction
+                    tokio::time::sleep(Duration::from_millis(wait)).await;
+                    wait *= 2;
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
     }
 
     /// What a write leaves next to the record: its event for the other portals, and its row in the change log.
@@ -905,15 +933,11 @@ impl Records {
         view.updated_at = stamp(now);
         let event = self.event_doc(org, module, "updated", &view, changed, actor);
         let log = crate::changes::row(module, org, "updated", Some(&current), &view);
-        let mut tx = self.begin().await?;
-        let res = in_tx!(
-            tx,
-            self.coll(module_id).update_one(
-                doc! { "_id": id, "orgId": org, "version": version, "deletedAt": Bson::Null },
-                doc! { "$set": set }
-            )
-        )?;
-        if res.matched_count == 0 {
+        let found = doc! { "_id": id, "orgId": org, "version": version, "deletedAt": Bson::Null };
+        let (mut tx, ours) = self
+            .change(module_id, &found, &doc! { "$set": set })
+            .await?;
+        if !ours {
             drop(tx); // aborts the transaction
             return Ok(match self.get(org, module_id, id).await? {
                 Some(r) if r.deleted_at.is_none() => Outcome::Conflict(r),
@@ -964,16 +988,12 @@ impl Records {
         let action = if deleted { "deleted" } else { "restored" };
         let event = self.event_doc(org, module, action, &view, vec![], actor);
         let log = crate::changes::row(module, org, action, Some(&current), &view);
-        let mut tx = self.begin().await?;
         let set = doc! { "deletedAt": if deleted { Bson::DateTime(now) } else { Bson::Null }, "updatedAt": now, "updatedBy": &actor.email, "version": version + 1 };
-        let res = in_tx!(
-            tx,
-            self.coll(module_id).update_one(
-                doc! { "_id": id, "orgId": org, "version": version },
-                doc! { "$set": set }
-            )
-        )?;
-        if res.matched_count == 0 {
+        let found = doc! { "_id": id, "orgId": org, "version": version };
+        let (mut tx, ours) = self
+            .change(module_id, &found, &doc! { "$set": set })
+            .await?;
+        if !ours {
             drop(tx);
             return Ok(match self.get(org, module_id, id).await? {
                 Some(r) => Outcome::Conflict(r),

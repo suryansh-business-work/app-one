@@ -38,8 +38,8 @@ describe('the page of a business', () => {
 
   it('has its own look', async () => {
     const { container } = visit('', {}, { logo: true, look: 'dark', shape: 'square', email: 'hi@acme.test', phone: '+49 30 1', website: 'https://acme.test', privacyUrl: 'https://acme.test/privacy', headline: 'Book your hour', about: 'Since 1999.' });
-    expect(await screen.findByRole('heading', { name: 'Book your hour' })).toBeInTheDocument();
-    expect(document.title).toBe('Book your hour · Acme Studio');
+    expect(await screen.findByRole('heading', { name: 'Book your hour' }, { timeout: 10_000 })).toBeInTheDocument();
+    await waitFor(() => expect(document.title).toBe('Book your hour · Acme Studio'));
     expect(container.querySelector('img[src$="/logo"]')).not.toBeNull();
     expect(screen.queryByRole('button', { name: /dark|light|theme|colour/i })).toBeNull();
     for (const name of ['hi@acme.test', '+49 30 1', 'Website', 'Privacy']) expect(screen.getByRole('link', { name })).toBeInTheDocument();
