@@ -18,7 +18,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: check
-        run: bash core/ci/certificates.sh || echo "renew=true" >> "$GITHUB_OUTPUT"
+        run: |
+          code=0; bash core/ci/certificates.sh || code=$?
+          [ "$code" -ne 3 ] || echo "renew=true" >> "$GITHUB_OUTPUT"
+          [ "$code" -eq 3 ] || exit "$code"
       - name: Renew on the server and check again
         if: steps.check.outputs.renew == 'true'
         env:
