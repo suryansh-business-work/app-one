@@ -120,7 +120,8 @@ describe('Social posts', () => {
     await tick('Launch', 'Offer');
     await press('Plan');
     let dialog = await screen.findByRole('dialog', { name: 'Plan 2 posts' });
-    expect(within(dialog).getByRole('button', { name: 'Change them' })).toBeDisabled();
+    await press('Change them', dialog);
+    expect(await within(dialog).findByText('Pick when the first one goes out')).toBeInTheDocument();
     fireEvent.change(within(dialog).getByLabelText('First one goes out'), { target: { value: '2999-01-01T10:00' } });
     await userEvent.clear(within(dialog).getByLabelText('Hours between two posts'));
     await userEvent.type(within(dialog).getByLabelText('Hours between two posts'), '3');

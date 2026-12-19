@@ -386,6 +386,27 @@ async fn products_offers_and_videos_are_shown_while_they_should() {
     let html = w.html_at("/").await;
     assert!(html.contains("cms-video cms-upright") && html.contains("<h3>Set up</h3>"));
     assert!(html.contains("poster=\"https://cdn.acme.com/p.png\"") && !html.contains("Hidden"));
+    assert!(!html.contains("autoplay=1") && !html.contains(" muted"));
+    let play = |url: &str| {
+        tag(
+            "video",
+            json!({ "url": url, "autoplay": true, "loop": true }),
+        )
+    };
+    let blocks = [
+        play("https://youtu.be/dQw4w9WgXcQ"),
+        play("https://vimeo.com/123456789"),
+        play("https://cdn.acme.com/setup.mp4"),
+    ];
+    w.publish("pages", &s.home, &blocks.concat()).await;
+    let html = w.html_at("/").await;
+    for part in [
+        "/dQw4w9WgXcQ?autoplay=1&amp;mute=1&amp;playsinline=1&amp;loop=1&amp;playlist=dQw4w9WgXcQ\"",
+        "/123456789?autoplay=1&amp;muted=1&amp;playsinline=1&amp;loop=1\"",
+        "preload=\"metadata\" autoplay muted loop>",
+    ] {
+        assert!(html.contains(part), "{part}: {html}");
+    }
     let (_, b) = w.public(Method::GET, "/videos", None).await;
     assert_eq!(b["items"].as_array().unwrap().len(), 2);
     w.h.drop().await;

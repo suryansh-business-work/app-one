@@ -41,7 +41,6 @@ describe('CampaignWizard', () => {
     expect(screen.getByText('Pick the audience it goes to')).toBeInTheDocument();
     await pick('Goes to', 'Buyers (12 people)');
     await pick('But not to anyone in (optional)', 'Staff');
-    await userEvent.keyboard('{Escape}');
     await next();
     await next();
     expect(screen.getByText('Write a subject')).toBeInTheDocument();
@@ -57,7 +56,7 @@ describe('CampaignWizard', () => {
     expect(await screen.findByText('Lists could not be saved')).toBeInTheDocument();
     expect(api.to(`POST ${API}/m/campaigns`)[0]?.body).toEqual({
       values: {
-        name: 'Winter', goal: 'Ten orders', channel: 'email', audience: 'a1', subject: 'Hello', preheader: null, bodyMode: 'text', body: 'Dear {{first_name}}', template: null, params: null,
+        name: 'Winter', goal: 'Ten orders', channel: 'email', audience: 'a1', subject: 'Hello', preheader: null, bodyMode: 'text', body: 'Dear {{first_name}}', template: null, params: null, mediaUrl: null,
         scheduledAt: new Date('2099-01-02T10:30').toISOString(), status: 'planned',
       },
     });
@@ -74,7 +73,7 @@ describe('CampaignWizard', () => {
     show('c1');
     expect(await screen.findByRole('heading', { name: 'Edit Winter' })).toBeInTheDocument();
     await next();
-    expect(screen.getByText('Staff, A deleted list')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'A deleted list' })).toBeInTheDocument();
     await next();
     await userEvent.click(screen.getByRole('button', { name: 'City' }));
     expect(screen.getByLabelText(/Message \(rich\)/)).toHaveValue('<p>Hi{{city}}</p>');
@@ -106,11 +105,12 @@ describe('CampaignWizard', () => {
     await userEvent.type(screen.getByLabelText('Approved template'), 'winter_offer');
     await userEvent.type(screen.getByLabelText('Values for the template (optional)'), 'Dear ');
     await userEvent.click(screen.getByRole('button', { name: 'Full name' }));
+    await userEvent.type(screen.getByLabelText('Picture, video or document (optional)'), 'https://acme.com/a.jpg');
     await next();
     expect(within(screen.getByRole('group', { name: 'Time and review' })).getByText('winter_offer')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Save campaign' }));
     await waitFor(() => expect(onDone).toHaveBeenCalledWith('c1'));
-    expect(api.to(`POST ${API}/m/campaigns`)[0]?.body).toMatchObject({ values: { channel: 'whatsapp', template: 'winter_offer', params: 'Dear {{name}}', body: null, subject: null, bodyMode: null, scheduledAt: null } });
+    expect(api.to(`POST ${API}/m/campaigns`)[0]?.body).toMatchObject({ values: { channel: 'whatsapp', template: 'winter_offer', params: 'Dear {{name}}', mediaUrl: 'https://acme.com/a.jpg', body: null, subject: null, bodyMode: null, scheduledAt: null } });
   });
 
   it('says when there is no audience, and when it cannot load', async () => {

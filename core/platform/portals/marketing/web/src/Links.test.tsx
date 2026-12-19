@@ -82,7 +82,7 @@ describe('Links', () => {
     await userEvent.clear(days);
     await userEvent.type(days, '10');
     await userEvent.click(screen.getByRole('button', { name: 'Save privacy settings' }));
-    expect(await screen.findByText('Keep clicks for at least 30 days')).toBeInTheDocument();
+    expect(await screen.findByText('Enter a whole number from 30 to 1,095.')).toBeInTheDocument();
     await userEvent.clear(days);
     await userEvent.type(days, '90');
     await userEvent.click(screen.getByRole('button', { name: 'Save privacy settings' }));
@@ -211,16 +211,16 @@ describe('Links, more', () => {
     expect(screen.queryByText('3 clicks erased')).toBeNull();
   });
 
-  it('shows a privacy error, then nothing to show for an empty answer', async () => {
+  it('shows a privacy error, then the settings once they load', async () => {
     let answer: unknown = { status: 500, body: { error: 'Policy is down' } };
     mockApi({ [`GET ${API}/m/links`]: page([]), [`GET ${API}/links/policy`]: () => answer });
     renderPage(<Links title="Links" />, { definition, session: owner });
     await userEvent.click(await screen.findByRole('tab', { name: 'Privacy' }));
     expect(await screen.findByText('Policy is down')).toBeInTheDocument();
-    answer = null;
+    answer = policy;
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    expect(await screen.findByLabelText('Keep clicks for (days)')).toHaveValue(null);
-    expect(screen.queryByText('Clicks stored')).toBeNull();
+    expect(await screen.findByLabelText('Keep clicks for (days)')).toHaveValue(policy.retentionDays);
+    expect(screen.getByText('Clicks stored')).toBeInTheDocument();
   });
 
   it('sweeps, rotates, checks every field and reports failures', async () => {
@@ -239,10 +239,12 @@ describe('Links, more', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Run retention sweep now' }));
     expect(await screen.findByText('Sweep failed')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Close' }));
-    expect(screen.queryByText('Sweep failed')).toBeNull();
+    await waitFor(() => expect(screen.queryByText('Sweep failed')).toBeNull());
     sweepFails = false;
     await userEvent.click(screen.getByRole('button', { name: 'Run retention sweep now' }));
     expect(await screen.findByText('7 clicks deleted')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByText('7 clicks deleted')).toBeNull());
     await userEvent.click(screen.getByRole('button', { name: 'Rotate address salt' }));
     await waitFor(() => expect(api.to(`POST ${API}/links/policy/rotate`)).toHaveLength(1));
     expect(await screen.findAllByText('Address salt rotated')).toHaveLength(2);
@@ -253,8 +255,7 @@ describe('Links, more', () => {
     await userEvent.type(screen.getByLabelText('Own domains'), '{Enter}my site.com');
     await userEvent.click(screen.getByRole('switch', { name: 'Honour Do Not Track and Global Privacy Control' }));
     await userEvent.click(screen.getByRole('button', { name: 'Save privacy settings' }));
-    expect(await screen.findByText('Check the highlighted fields.')).toBeInTheDocument();
-    expect(screen.getByText('Retention has to be a number of days')).toBeInTheDocument();
+    expect(await screen.findByText('Enter a whole number from 30 to 1,095.')).toBeInTheDocument();
     expect(screen.getAllByText('One domain per line, with no spaces')).toHaveLength(2);
     expect(api.to(`PUT ${API}/links/policy`)).toHaveLength(0);
   });
@@ -282,9 +283,12 @@ describe('Links that are in use', () => {
     await userEvent.clear(within(dialog).getByLabelText('Destination'));
     await userEvent.type(within(dialog).getByLabelText('Destination'), 'https://shop.example.com/new');
     await choose(dialog, 'Campaign', 'Spring');
+    await userEvent.type(within(dialog).getByLabelText('Title on the card (optional)'), 'Summer is here');
+    await userEvent.type(within(dialog).getByLabelText('Text on the card (optional)'), 'All week');
+    expect(within(dialog).getByRole('group', { name: 'Card preview' })).toHaveTextContent('Summer is hereAll weekshop.example.com');
     await press('Save link', dialog);
     expect(await screen.findByText('Link saved')).toBeInTheDocument();
-    expect(api.to(`PUT ${L}`)[0]?.body).toEqual({ label: 'Spring sale', destination: 'https://shop.example.com/new', channel: 'instagram', medium: 'organic-social', campaign: 'c1' });
+    expect(api.to(`PUT ${L}`)[0]?.body).toEqual({ label: 'Spring sale', destination: 'https://shop.example.com/new', channel: 'instagram', medium: 'organic-social', campaign: 'c1', previewTitle: 'Summer is here', previewDescription: 'All week' });
   });
 
   it('copies the address and shows it as a QR code', async () => {

@@ -65,6 +65,18 @@ pub async fn new_leads(records: &Records, org: &str, at: i64) -> ApiResult<Vec<R
     store::find(records, org, f).await
 }
 
+/// Leads from before `at` that nobody dealt with.
+pub async fn waiting_leads(records: &Records, org: &str, at: i64) -> ApiResult<usize> {
+    let f = doc! { "data.handled": false, "at": { "$lt": at } };
+    Ok(store::find::<Lead>(records, org, f).await?.len())
+}
+
+/// How often a campaign was shown, ever.
+pub async fn views(records: &Records, org: &str, id: &str) -> ApiResult<i64> {
+    let days = counters(records, org, doc! { "campaign": id }).await?;
+    Ok(days.iter().filter_map(|d| d.get_i64("view").ok()).sum())
+}
+
 pub async fn handle(records: &Records, org: &str, id: &str, done: bool) -> ApiResult<Value> {
     let mut row = store::get::<Lead>(records, org, id).await?;
     row.data.handled = done;

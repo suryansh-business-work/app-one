@@ -1,5 +1,5 @@
 /** Content items as form values and back: blog posts, newsroom items, solutions, products and collection entries. */
-import type { Field, FieldInput, Module } from '@dashapp/platform-ui';
+import { recordSchema, y, type Field, type FieldInput, type Module } from '@dashapp/platform-ui';
 import { txt, type Rec } from '../api.ts';
 import { strings } from '../common.tsx';
 
@@ -35,28 +35,13 @@ function formValue(field: Field, rec: Rec | null): Value {
 
 export const formOf = (module: Module, rec: Rec | null): Form => Object.fromEntries(module.fields.map((f) => [f.key, formValue(f, rec)]));
 
-function savedValue(field: Field, value: Value): unknown {
-  if (typeof value !== 'string') return value;
-  const text = value.trim();
-  if (text === '') return null;
-  if (field.type === 'number' || field.type === 'currency') return Number(text);
-  if (field.type === 'datetime') return new Date(text).toISOString();
-  return text;
-}
-
 /**
- * The values to save, or what to correct first. The server checks everything again; the web address is made from the
- * title when it is blank. `must` are fields this page needs although the module does not.
+ * What an item must hold. The web address is made from the title by the server when it is blank. `must` are fields this
+ * page needs although the module does not.
  */
-export function valuesOf(module: Module, form: Form, must: readonly string[] = []): { values: Record<string, unknown>; errors: Record<string, string> } {
-  const errors: Record<string, string> = {};
-  const values: Record<string, unknown> = {};
-  for (const field of module.fields) {
-    const value = savedValue(field, form[field.key]!);
-    values[field.key] = value;
-    if (value === null && field.key !== 'slug' && (field.required || must.includes(field.key))) errors[field.key] = `${field.label} is needed`;
-    else if (typeof value === 'number' && Number.isNaN(value)) errors[field.key] = 'Enter a number';
-  }
-  if (String(form.body).length > BODY_MAX) errors.body = `This is ${String(form.body).length} characters with its formatting; at most ${BODY_MAX} can be kept`;
-  return { values, errors };
-}
+export const itemSchema = (module: Module, must: readonly string[] = []) => recordSchema(
+  module.fields.map((f) => ({ ...f, required: f.key !== 'slug' && (f.required || must.includes(f.key)) })),
+).shape({
+  body: y.string().nullable().default(null).transform((text: string) => text.trim() || null)
+    .max(BODY_MAX, ({ value }) => `This is ${value.length} characters with its formatting; at most ${BODY_MAX} can be kept`),
+});

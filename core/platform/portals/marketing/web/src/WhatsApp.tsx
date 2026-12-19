@@ -1,5 +1,7 @@
 /** WhatsApp templates and prices as Integrations knows them: picking a template, and what a campaign costs. */
-import { canManage, Card, FormDialog, formatMoney, moneyLabel, orgApi, orgCurrency, request, uiLocale, useApi, usePortal } from '@dashapp/platform-ui';
+import {
+  canManage, Card, Form, FormDialog, formatMoney, FormNumber, FormSubmit, FormText, moneyLabel, notifySuccess, orgApi, orgCurrency, request, uiLocale, useApi, usePortal, useSchemaForm,
+} from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Autocomplete from '@mui/material/Autocomplete';
 import Button from '@mui/material/Button';
@@ -7,6 +9,7 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { plural } from './common.tsx';
+import { mediaSchema, priceSchema } from './schemas.ts';
 
 export type Template = {
   id: string; name: string; language: string | null; category: string | null; status: string; reason: string | null; header: string | null; body: string | null; footer: string | null; variables: number | null;
@@ -15,10 +18,13 @@ export type Cost = {
   messages: number; category: string; amount: number; unpriced: number; sent: boolean; lines: Array<{ code: string; price: number; messages: number; amount: number }>;
 };
 export const templatesPath = (org: string) => `${orgApi(org)}/whatsapp/templates`;
+export const mediaPath = (org: string) => `${orgApi(org)}/whatsapp/media`;
 export const pricePath = (org: string) => `${orgApi(org)}/whatsapp/price`;
 export const costPath = (org: string, campaign: string) => `${orgApi(org)}/campaigns/${encodeURIComponent(campaign)}/cost`;
 
 const STATE: Record<string, string> = { pending: 'in review', rejected: 'refused', paused: 'paused', disabled: 'switched off' };
+/** What a template can start with. */
+export const HEADERS: Record<string, string> = { image: 'a picture', video: 'a video', document: 'a document' };
 const KINDS: Record<string, string> = { marketing: 'marketing', utility: 'utility', authentication: 'sign-in code' };
 
 /** What is wrong with a template for a message with `given` values; '' when it fits. */
@@ -51,6 +57,7 @@ export function TemplateField({ label, value, given, onChange, error, helperText
       {picked?.body && (
         <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', mt: 1, pl: 1.5, borderLeft: 3, borderColor: 'divider' }}>{picked.body}{picked.footer ? `\n${picked.footer}` : ''}</Typography>
       )}
+      {picked?.header && HEADERS[picked.header] && <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>It starts with {HEADERS[picked.header]}. Without one of its own, the message uses the usual one of the campaign settings.</Typography>}
       {problem && <Alert severity="warning" sx={{ mt: 1 }}>{problem}</Alert>}
     </div>
   );
@@ -97,22 +104,49 @@ export function CostCard({ campaign }: Readonly<{ campaign: string }>) {
 function PriceDialog({ onClose, onDone }: Readonly<{ onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
   const now = useApi<{ price: number | null }>(pricePath(org.slug));
-  const [typed, setTyped] = useState<string | null>(null);
-  const [error, setError] = useState('');
-  const price = typed ?? String(now.data?.price ?? '');
+  const form = useSchemaForm(priceSchema, {
+    defaultValues: { price: '' },
+    values: now.data ? { price: String(now.data.price ?? '') } : undefined,
+    onSubmit: async (body) => {
+      await request(pricePath(org.slug), { method: 'PUT', body });
+      onDone();
+    },
+  });
   return (
-    <FormDialog
-      title="Your own price"
-      description="Used for every number whose country has no price in Integrations."
-      submitLabel="Save price"
-      onClose={onClose}
-      onFieldErrors={(f) => setError(f.price ?? '')}
-      onSubmit={async () => {
-        await request(pricePath(org.slug), { method: 'PUT', body: { price: price.trim() === '' ? null : Number(price) } });
-        onDone();
-      }}
-    >
-      <TextField label={moneyLabel('Price of one message ({currency})')} type="number" value={price} onChange={(e) => setTyped(e.target.value)} error={Boolean(error)} helperText={error || 'Leave it empty when you do not know it.'} slotProps={{ htmlInput: { step: 'any', min: 0 } }} fullWidth />
+    <FormDialog title="Your own price" description="Used for every number whose country has no price in Integrations." submitLabel="Save price" onClose={onClose} form={form}>
+      <FormNumber name="price" label={moneyLabel('Price of one message ({currency})')} hint="Leave it empty when you do not know it." slotProps={{ htmlInput: { step: 'any', min: 0 } }} />
     </FormDialog>
+  );
+}
+
+type Media = { image: string; video: string; document: string };
+
+/** The picture, video and document templates start with when a message brings none of its own. */
+export function DefaultMedia() {
+  const { org } = usePortal();
+  const media = useApi<Media>(mediaPath(org.slug));
+  return media.data && <MediaForm media={media.data} />;
+}
+
+function MediaForm({ media }: Readonly<{ media: Media }>) {
+  const { org, session } = usePortal();
+  const form = useSchemaForm(mediaSchema, {
+    defaultValues: media,
+    onSubmit: async (body) => {
+      await request(mediaPath(org.slug), { method: 'PUT', body });
+      notifySuccess('Usual media saved.');
+    },
+  });
+  const disabled = !canManage(session, org);
+  return (
+    <Form form={form} label="Usual media">
+      <Card title="Usual media of WhatsApp templates">
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>Some templates start with a picture, video or document. These are sent when a campaign or sequence brings none of its own.</Typography>
+        <FormText name="image" label="Picture address" hint="https://…, a JPG or PNG" disabled={disabled} sx={{ mb: 2 }} />
+        <FormText name="video" label="Video address" hint="https://…, an MP4" disabled={disabled} sx={{ mb: 2 }} />
+        <FormText name="document" label="Document address" hint="https://…, a PDF" disabled={disabled} />
+      </Card>
+      {!disabled && <div><FormSubmit>Save media</FormSubmit></div>}
+    </Form>
   );
 }

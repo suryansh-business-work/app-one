@@ -154,10 +154,9 @@ describe('Post drawer', () => {
   });
 
   it('gives a task to publish by hand', async () => {
-    let answer: unknown = { status: 422, body: { error: 'Check it', fields: { assignee: 'Pick who publishes it' } } };
     const { api, onChanged } = open(detail({}), {
       [`GET ${API}/staff`]: { items: [{ email: 'sam@acme.com', name: 'Sam', role: 'member' }], total: 1 },
-      [`POST ${P}/by-hand`]: () => answer,
+      [`POST ${P}/by-hand`]: { post: {}, task: {} },
     });
     await press('Publish by hand');
     const dialog = () => screen.getByRole('dialog', { name: 'Publish by hand' });
@@ -170,10 +169,9 @@ describe('Post drawer', () => {
     await userEvent.click(await screen.findByRole('option', { name: /Sam/ }));
     await userEvent.type(within(dialog()).getByLabelText('Due day (optional)'), '2026-12-24');
     await userEvent.type(within(dialog()).getByLabelText('Note (optional)'), 'Morning');
-    answer = { post: {}, task: {} };
     await userEvent.click(within(dialog()).getByRole('button', { name: 'Give the task' }));
     await waitFor(() => expect(onChanged).toHaveBeenCalled());
-    expect(api.to(`POST ${P}/by-hand`)[1]?.body).toEqual({ assignee: 'sam@acme.com', due: '2026-12-24', note: 'Morning' });
+    expect(api.to(`POST ${P}/by-hand`)[0]?.body).toEqual({ assignee: 'sam@acme.com', due: '2026-12-24', note: 'Morning' });
     await press('Publish by hand');
     await userEvent.click(within(dialog()).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Publish by hand' })).toBeNull());

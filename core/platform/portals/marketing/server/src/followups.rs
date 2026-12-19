@@ -23,7 +23,14 @@ use serde_json::{Map, Value, json};
 /// Steps after campaigns, one document each.
 pub const FOLLOWUPS: &str = "_campaign_followups";
 /// The people of a campaign a step can be for.
-const GROUPS: [&str; 5] = ["reached", "opened", "not-opened", "clicked", "failed"];
+const GROUPS: [&str; 6] = [
+    "reached",
+    "opened",
+    "not-opened",
+    "clicked",
+    "converted",
+    "failed",
+];
 const MAX_STEPS: u64 = 10;
 /// People told in one hand-over to the notification centre.
 const CHUNK: usize = 100;
@@ -46,7 +53,7 @@ pub fn router() -> Router<AppState> {
 #[schemars(crate = "portal_engine::mcp::schemars")]
 #[serde(default, deny_unknown_fields)]
 pub struct Step {
-    /// Who it is for: reached, opened, not-opened, clicked or failed.
+    /// Who it is for: reached, opened, not-opened, clicked, converted or failed.
     pub group: String,
     /// Hours after the campaign started going out, 1 to 720; it also waits until every message is out.
     pub hours: i64,
@@ -345,6 +352,8 @@ pub async fn compare(records: &Records, org: &str, ids: &[String]) -> ApiResult<
         ("deliveredRate", false),
         ("openRate", false),
         ("clickRate", false),
+        ("conversionRate", false),
+        ("revenue", false),
         ("unsubscribeRate", true),
         ("failedRate", true),
     ] {

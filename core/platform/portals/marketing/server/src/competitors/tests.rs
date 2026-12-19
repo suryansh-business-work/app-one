@@ -351,15 +351,11 @@ async fn searches_refresh_and_find_competitors() {
     // The clock does the same once the days have passed; what goes wrong stays readable.
     let later = now_ms() + 8 * DAY_MS;
     find::run(&w.h.records, ORG, now_ms()).await.unwrap();
-    let (r, _, _) = tokio::join!(
-        find::run(&w.h.records, ORG, later),
-        async { w.h.lookup_reply(ORG, Ok(json!({ "items": [] }))).await },
-        async {
-            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-            w.h.lookup_reply(ORG, Err((429, "The quota is used up.")))
-                .await
-        }
-    );
+    let (r, ()) = tokio::join!(find::run(&w.h.records, ORG, later), async {
+        w.h.lookup_reply(ORG, Ok(json!({ "items": [] }))).await;
+        w.h.lookup_reply(ORG, Err((429, "The quota is used up.")))
+            .await;
+    });
     r.unwrap();
     let c = store::get::<Competitor>(&w.h.records, ORG, &id)
         .await

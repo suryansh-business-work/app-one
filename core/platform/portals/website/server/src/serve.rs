@@ -319,13 +319,31 @@ pub async fn html(
     Path((org, key)): Path<(String, String)>,
     Query(a): Query<Address>,
 ) -> ApiResult<Response> {
-    let records = &state.records;
-    open_org(records, &org).await?;
-    let s = at(records, &org, &key, &a).await?;
+    let mut res = document(&state.records, &org, &key, &a, preview::CSP).await?;
+    res.headers_mut().insert(
+        HeaderName::from_static("x-robots-tag"),
+        HeaderValue::from_static("noindex"),
+    );
+    Ok(res)
+}
+
+/// On the organization's own domain a page runs its own scripts, so only what no site needs is shut.
+pub const SITE_CSP: &str = "object-src 'none'; base-uri 'self'; frame-ancestors 'self'";
+
+/// The whole document of an address, under the rules `csp`.
+pub async fn document(
+    records: &Records,
+    org: &str,
+    key: &str,
+    a: &Address,
+    csp: &'static str,
+) -> ApiResult<Response> {
+    open_org(records, org).await?;
+    let s = at(records, org, key, a).await?;
     let mut stylesheets: Vec<String> = s.fonts_href.into_iter().collect();
     stylesheets.extend(s.font_urls);
     let title = s.seo["title"].as_str().unwrap_or(&s.title).to_owned();
-    let document = preview::document(&Document {
+    let page = preview::document(&Document {
         title,
         note: None,
         part: s.part,
@@ -334,10 +352,9 @@ pub async fn html(
         stylesheets,
     });
     let status = StatusCode::from_u16(s.status).unwrap_or(StatusCode::OK);
-    let mut res = (status, Html(document)).into_response();
+    let mut res = (status, Html(page)).into_response();
     for (name, value) in [
-        (header::CONTENT_SECURITY_POLICY, preview::CSP),
-        (HeaderName::from_static("x-robots-tag"), "noindex"),
+        (header::CONTENT_SECURITY_POLICY, csp),
         (header::CACHE_CONTROL, "public, max-age=60"),
     ] {
         res.headers_mut()

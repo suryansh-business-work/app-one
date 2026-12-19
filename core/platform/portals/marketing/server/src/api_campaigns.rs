@@ -11,7 +11,8 @@ use crate::campaigns::{self, ByHand, GROUPS, Settings};
 use crate::common::{address, conflict, every, fields, live, manager, refuse, save, viewer};
 use crate::links;
 use crate::util::{
-    DAY_MS, day_key, day_start, hour_of, instant, int, now_ms, parse_instant, percent, text,
+    DAY_MS, day_key, day_start, hour_of, instant, int, now_ms, num, parse_instant, percent, round2,
+    text,
 };
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
@@ -52,6 +53,10 @@ pub fn router() -> Router<AppState> {
         .route("/o/{org}/campaigns/{id}/do/{action}", post(action_route))
         .route("/o/{org}/campaigns/{id}/recipients", get(recipients_route))
         .route("/o/{org}/campaigns/{id}/recipients.csv", get(csv_route))
+        .route(
+            "/o/{org}/campaigns/{id}/conversions",
+            get(conversions_route),
+        )
         .route("/o/{org}/campaign-people/{id}/events", get(events_route))
         .route("/o/{org}/contacts/{id}/campaigns", get(history_route))
         .route("/p/{org}/o/{recipient}/{sig}", get(opened))
@@ -88,6 +93,10 @@ async fn check_ready(
         let given = params.lines().filter(|l| !l.trim().is_empty()).count();
         if let Some(why) = crate::whatsapp::problem(records, org, &name, given).await? {
             return Err(fields(&[("template", why)]));
+        }
+        let own = text(&c.values, "mediaUrl");
+        if let Err(why) = crate::whatsapp::media(records, org, &name, own).await? {
+            return Err(fields(&[("mediaUrl", why)]));
         }
     }
     let all = people(records, org, c, now).await?;
@@ -281,6 +290,7 @@ pub async fn duplicate(records: &Records, org: &str, id: &str, by: &str) -> ApiR
         "body",
         "template",
         "params",
+        "mediaUrl",
     ]
     .iter()
     .filter_map(|k| Some(((*k).to_owned(), c.values.get(*k)?.clone())))
@@ -503,7 +513,7 @@ pub async fn preview(
     let who = campaigns::person(&values, "");
     Ok(json!({
         "contact": person, "name": text(&values, "name"), "to": m.get("toEmail").or(m.get("toPhone")), "channel": m["kind"],
-        "subject": m["subject"], "preheader": campaigns::fill(&text(&c.values, "preheader").unwrap_or_default(), &who, false),
+        "subject": m["subject"], "mediaUrl": m.get("mediaUrl"), "preheader": campaigns::fill(&text(&c.values, "preheader").unwrap_or_default(), &who, false),
         "body": m["body"], "problems": if launched(&c) { Map::new() } else { problems },
         "fields": campaigns::VARIABLES.iter().map(|(k, l)| json!({ "key": k, "label": l })).collect::<Vec<_>>(),
     }))
@@ -662,6 +672,7 @@ fn person_row(r: &RecordView) -> Value {
         "status": text(v, "status"), "reason": text(v, "reason"), "sentAt": text(v, "sentAt"), "deliveredAt": text(v, "deliveredAt"),
         "openedAt": text(v, "openedAt"), "clickedAt": text(v, "clickedAt"), "unsubscribedAt": text(v, "unsubscribedAt"),
         "opens": int(v, "opens").unwrap_or(0), "clicks": int(v, "clicks").unwrap_or(0),
+        "conversions": int(v, "conversions").unwrap_or(0), "revenue": num(v, "revenue").unwrap_or(0.0),
     })
 }
 
@@ -864,6 +875,8 @@ pub struct Figures {
     clicked: i64,
     unsubscribed: i64,
     failed: i64,
+    converted: i64,
+    revenue: f64,
 }
 
 impl Figures {
@@ -874,15 +887,18 @@ impl Figures {
             (&mut self.clicked, "clicked"),
             (&mut self.unsubscribed, "unsubscribed"),
             (&mut self.failed, "failed"),
+            (&mut self.converted, "converted"),
         ] {
             *n += i64::from(campaigns::in_group(v, g));
         }
+        self.revenue += num(v, "revenue").unwrap_or(0.0);
     }
 
     pub fn json(self) -> Value {
         json!({
             "reached": self.reached, "opened": self.opened, "clicked": self.clicked, "unsubscribed": self.unsubscribed, "failed": self.failed,
             "openRate": percent(self.opened, self.reached), "clickRate": percent(self.clicked, self.reached),
+            "converted": self.converted, "conversionRate": percent(self.converted, self.reached), "revenue": round2(self.revenue),
         })
     }
 }
@@ -1252,6 +1268,8 @@ async fn csv_route(
                 "clickedAt",
                 "clicks",
                 "unsubscribedAt",
+                "conversions",
+                "revenue",
             ]
             .iter()
             .map(|k| v[*k].clone())
@@ -1270,6 +1288,8 @@ async fn csv_route(
         "First clicked at",
         "Clicks",
         "Unsubscribed at",
+        "Results",
+        "Revenue",
     ];
     let bytes =
         portal_engine::sheets::write_csv(&head, &rows).map_err(|e| ApiError::internal(&e))?;
@@ -1284,6 +1304,17 @@ async fn csv_route(
         HeaderValue::from_static("attachment; filename=\"campaign-people.csv\""),
     );
     Ok(r)
+}
+
+async fn conversions_route(
+    State(st): State<AppState>,
+    h: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+) -> Res {
+    viewer(&st, &h, &org).await?;
+    Ok(Json(
+        crate::conversions::list(&st.records, &org, &id).await?,
+    ))
 }
 
 async fn events_route(

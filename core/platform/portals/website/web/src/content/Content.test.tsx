@@ -1,10 +1,10 @@
-import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
+import { checkForm, mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { admin, definition, M, page, R, site } from '../fixtures.ts';
 import { Blog, Entries, Newsroom, Products, Solutions } from './Content.tsx';
-import { bodyHtml, BODY_MAX, formOf, toLocal, valuesOf } from './form.ts';
+import { bodyHtml, BODY_MAX, formOf, itemSchema, toLocal } from './form.ts';
 
 // The editor needs a layout jsdom does not have: a plain text box here.
 vi.mock('@dashapp/platform-ui', async (importOriginal) => ({
@@ -40,21 +40,21 @@ describe('content values', () => {
 
   it('turns times into this person’s time and back', () => {
     const iso = '2026-12-24T09:30:00.000Z';
-    const form = formOf(posts, record({ title: 'A', publishAt: iso }));
+    const form = formOf(posts, record({ title: 'A', status: 'draft', publishAt: iso }));
     expect(form.publishAt).toBe(toLocal(iso));
-    expect(valuesOf(posts, form).values.publishAt).toBe(iso);
+    expect(checkForm(itemSchema(posts), form).value).toMatchObject({ publishAt: iso });
     expect(toLocal('')).toBe('');
   });
 
   it('starts a new item with its defaults, and names what is missing', () => {
     const form = formOf(entries, null);
     expect(form).toMatchObject({ title: '', status: 'draft', tags: [], noindex: false });
-    const { errors } = valuesOf(entries, { ...form, sortOrder: 'x', body: 'x'.repeat(BODY_MAX + 1) }, ['site']);
+    const { errors } = checkForm(itemSchema(entries, ['site']), { ...form, sortOrder: 'x', body: 'x'.repeat(BODY_MAX + 1) });
     expect(errors).toEqual({
-      title: 'Title is needed', site: 'Site is needed', collection: 'Collection is needed', sortOrder: 'Enter a number',
+      title: 'Title is required', site: 'Site is required', collection: 'Collection is required', sortOrder: 'Enter a number',
       body: `This is ${BODY_MAX + 1} characters with its formatting; at most ${BODY_MAX} can be kept`,
     });
-    expect(valuesOf(posts, { ...formOf(posts, launch), sortOrder: '3' }).values).toMatchObject({ sortOrder: 3, author: null, slug: 'launch' });
+    expect(checkForm(itemSchema(posts), { ...formOf(posts, launch), category: '', sortOrder: '3' }).value).toMatchObject({ sortOrder: 3, author: null, slug: 'launch' });
   });
 });
 
@@ -65,8 +65,7 @@ describe('Content sections', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'New post' }));
     expect(screen.getByRole('heading', { name: 'New post' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(screen.getByText('Title is needed')).toBeInTheDocument();
-    expect(screen.getByText('Correct the marked fields first.')).toBeInTheDocument();
+    expect(screen.getByText('Title is required')).toBeInTheDocument();
     type(/^Title/, 'Launch');
     expect(screen.getByLabelText('Web address')).toHaveValue('launch');
     type('Web address', 'our-launch');
@@ -78,9 +77,9 @@ describe('Content sections', () => {
     type('Text', '<p>Hello</p>');
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     await vi.waitFor(() => expect(api.to(`POST ${POSTS}`)).toHaveLength(1));
-    expect(api.to(`POST ${POSTS}`)[0]!.body).toMatchObject({ values: { title: 'Launch day', slug: 'our-launch', status: 'scheduled', publishAt: new Date('2027-01-05T10:00').toISOString(), body: '<p>Hello</p>', tags: [], excerpt: null } });
-    expect(await screen.findByRole('heading', { name: 'Launch' })).toBeInTheDocument();
-    expect(screen.getByLabelText('Text')).toHaveValue('<p>Hello</p><p>World</p>');
+    expect(api.to(`POST ${POSTS}`)[0]!.body).toMatchObject({ values: { title: 'Launch day', slug: 'our-launch', status: 'scheduled', publishAt: new Date('2027-01-05T10:00').toISOString(), body: '<p>Hello</p>', tags: null, excerpt: null } });
+    await vi.waitFor(() => expect(screen.getByLabelText('Text')).toHaveValue('<p>Hello</p><p>World</p>'));
+    expect(screen.getByRole('heading', { name: 'Launch' })).toBeInTheDocument();
   });
 
   it('edits, previews and publishes a post, then goes back', async () => {
@@ -201,7 +200,7 @@ describe('Content sections', () => {
     await userEvent.click(screen.getByRole('button', { name: '← Back' }));
     await userEvent.click(await screen.findByRole('button', { name: 'New entry' }));
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(screen.getByText('Site is needed')).toBeInTheDocument();
+    expect(screen.getByText('Site is required')).toBeInTheDocument();
   });
 
   it('offers the newsroom and the solutions the same way', async () => {

@@ -54,7 +54,7 @@ describe('Newsletter', () => {
     const dialog = screen.getByRole('dialog');
     await userEvent.type(within(dialog).getByLabelText(/^Email/), 'nobody');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Add' }));
-    expect(within(dialog).getByText('Enter a valid email')).toBeInTheDocument();
+    expect(within(dialog).getByText('Enter a valid email address')).toBeInTheDocument();
     await userEvent.type(within(dialog).getByLabelText(/^Email/), '@Mail.com');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Add' }));
     await vi.waitFor(() => expect(api.to(`POST ${M('subscribers')}`)[0]?.body).toEqual({ values: { email: 'nobody@mail.com', name: null, signupSource: 'admin', status: 'subscribed' } }));

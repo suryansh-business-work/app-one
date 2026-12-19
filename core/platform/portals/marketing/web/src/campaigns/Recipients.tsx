@@ -1,5 +1,5 @@
 /** The people of a launched campaign by what they did, one person's story, the CSV, and keeping a group as an audience. */
-import { DetailDrawer, formatDateTime, ScrollBox, StatusChip, useApi, useDebounced, usePortal } from '@dashapp/platform-ui';
+import { DetailDrawer, formatDateTime, formatMoney, ScrollBox, StatusChip, useApi, useDebounced, usePortal } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
@@ -18,7 +18,7 @@ import { Pager, personState } from './parts.tsx';
 import { PersonHistory } from './PersonHistory.tsx';
 
 const GROUPS: Record<string, string> = {
-  all: 'Everyone', waiting: 'Waiting', reached: 'Sent', delivered: 'Delivered', opened: 'Opened', 'not-opened': 'Did not open', clicked: 'Clicked',
+  all: 'Everyone', waiting: 'Waiting', reached: 'Sent', delivered: 'Delivered', opened: 'Opened', 'not-opened': 'Did not open', clicked: 'Clicked', converted: 'Brought a result',
   unsubscribed: 'Unsubscribed', failed: 'Failed', skipped: 'Left out', cancelled: 'Cancelled',
 };
 const HAPPENED: Record<string, string> = {
@@ -54,7 +54,7 @@ export function Recipients({ campaign, name, counts, onOpen }: Props) {
         <ScrollBox label="People of this campaign">
           <Table size="small" aria-label="People of this campaign">
             <TableHead>
-              <TableRow><TableCell>Person</TableCell><TableCell>State</TableCell><TableCell>Sent</TableCell><TableCell align="right">Opens</TableCell><TableCell align="right">Clicks</TableCell><TableCell /></TableRow>
+              <TableRow><TableCell>Person</TableCell><TableCell>State</TableCell><TableCell>Sent</TableCell><TableCell align="right">Opens</TableCell><TableCell align="right">Clicks</TableCell><TableCell align="right">Revenue</TableCell><TableCell /></TableRow>
             </TableHead>
             <TableBody>
               {items.map((p) => (
@@ -64,6 +64,7 @@ export function Recipients({ campaign, name, counts, onOpen }: Props) {
                   <TableCell>{p.sentAt ? formatDateTime(p.sentAt) : '—'}</TableCell>
                   <TableCell align="right">{p.opens}</TableCell>
                   <TableCell align="right">{p.clicks}</TableCell>
+                  <TableCell align="right">{p.conversions > 0 ? formatMoney(p.revenue) : '—'}</TableCell>
                   <TableCell align="right"><Button size="small" onClick={() => setPerson(p)}>Story</Button></TableCell>
                 </TableRow>
               ))}

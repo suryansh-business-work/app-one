@@ -306,6 +306,21 @@ export function moveBlock(blocks: Block[], id: string, way: Way): Block[] {
   return to ? inBox(remove(blocks, id), to.box?.id ?? null, (list) => placed(list, to.at, row.block)) : blocks;
 }
 
+export type Spot = 'before' | 'after' | 'inside';
+
+/** The blocks with one dropped before, after or into another; the same list when it cannot be there. */
+export function dropBlock(blocks: Block[], id: string, on: string, spot: Spot): Block[] {
+  const row = rowOf(blocks, id);
+  const to = rowOf(blocks, on);
+  if (!row || !to || [to.block, ...to.path].some((b) => b.id === id)) return blocks;
+  const box = spot === 'inside' ? to.block : to.parent;
+  if (spot === 'inside' && !holds(to.block)) return blocks;
+  // Columns stand in a row of columns and nothing else does.
+  if ((row.block.type === 'column') !== (box?.type === 'columns')) return blocks;
+  const at = (list: Block[]) => (spot === 'inside' ? list.length : list.findIndex((b) => b.id === on) + (spot === 'after' ? 1 : 0));
+  return inBox(remove(blocks, id), box?.id ?? null, (list) => placed(list, at(list), row.block));
+}
+
 /** "Paragraph, 2 of 3 in Section", for people who cannot see where it went. */
 export function placeOf(blocks: Block[], id: string): string {
   const { block, parent, index, siblings } = rowOf(blocks, id)!;

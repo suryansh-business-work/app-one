@@ -1,3 +1,4 @@
+import { formatMoney } from '@dashapp/platform-ui';
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -13,14 +14,14 @@ const onOpen = vi.fn();
 beforeEach(() => { vi.clearAllMocks(); });
 vi.setConfig({ testTimeout: 20_000 });
 
-const counts = { all: 60, waiting: 5, reached: 50, delivered: 45, opened: 20, 'not-opened': 30, clicked: 8, unsubscribed: 1, failed: 3, skipped: 2, cancelled: 0 };
+const counts = { all: 60, waiting: 5, reached: 50, delivered: 45, opened: 20, 'not-opened': 30, clicked: 8, converted: 2, unsubscribed: 1, failed: 3, skipped: 2, cancelled: 0 };
 const zero = Object.fromEntries(Object.keys(counts).map((k) => [k, 0]));
 const detail = (values: object, more: object = {}) => ({
   campaign: { ...record({ name: 'Winter', channel: 'email', status: 'planned', goal: 'Ten orders', audience: 'a1', ...values }, { id: 'c1' }), refs: { audience: { id: 'a1', title: 'Buyers', module: 'audiences' } } },
   counts: zero, leftOut: [], failures: [], links: [], devices: [], machineOpens: 0, quietNow: false, ...more,
 });
 const launched = { launchedAt: '2026-12-01T10:00:00.000Z', launchedBy: 'boss@acme.com' };
-const preview = { contact: 'p1', name: 'Asha', to: 'asha@x.com', channel: 'email', subject: 'Hi Asha', preheader: 'New things', body: '<p>Hello Asha</p>', problems: {}, fields: [] };
+const preview = { contact: 'p1', name: 'Asha', to: 'asha@x.com', channel: 'email', subject: 'Hi Asha', preheader: 'New things', body: '<p>Hello Asha</p>', mediaUrl: null, problems: {}, fields: [] };
 const people = {
   reached: 1, leftOut: 2, reasons: [{ reason: 'In an excluded list', count: 1 }], items: [{ id: 'p1', name: 'Asha', email: 'asha@x.com', phone: null, company: 'Acme', reason: null, added: true }],
   total: 30, page: 1, pageSize: 25, hand: { exclude: [], include: ['p1'], leaveOut: [] },
@@ -83,7 +84,7 @@ describe('A campaign before it goes out', () => {
   });
 
   it('lets a member ask for approval, and take it back', async () => {
-    const api = mockApi({ [`GET ${C}/detail`]: detail({}), [`GET ${C}/preview`]: preview, [`POST ${C}/submit`]: {}, [`POST ${C}/do/withdraw`]: {} });
+    const api = mockApi({ [`GET ${C}/detail`]: detail({}), [`GET ${C}/preview`]: preview, [`POST ${C}/submit`]: {}, [`GET ${API}/staff`]: { items: [{ email: 'boss@acme.com', name: 'Bo Boss', role: 'owner' }] }, [`POST ${C}/do/withdraw`]: {} });
     show(member);
     await screen.findByText('Hi Asha');
     expect(screen.queryByRole('button', { name: 'Launch' })).toBeNull();
@@ -91,7 +92,8 @@ describe('A campaign before it goes out', () => {
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await press('Ask for approval');
-    await userEvent.type(screen.getByLabelText("Reviewer's email (optional)"), 'boss@acme.com');
+    await userEvent.click(screen.getByLabelText('Reviewer (optional)'));
+    await userEvent.click(await screen.findByRole('option', { name: /Bo Boss/ }));
     await userEvent.type(screen.getByLabelText('Note (optional)'), 'For Friday');
     api.set(`GET ${C}/detail`, detail({ status: 'pending-approval' }));
     await press('Ask');
@@ -247,18 +249,19 @@ describe('A launched campaign', () => {
   });
 
   it('lists the people by what they did, with one story, a file and a new audience', async () => {
-    const asha = { id: 'r1', contact: 'p1', name: 'Asha', email: 'asha@x.com', phone: null, status: 'delivered', reason: null, sentAt: '2026-12-01T10:05:00.000Z', deliveredAt: null, openedAt: null, clickedAt: null, unsubscribedAt: null, opens: 2, clicks: 1 };
-    const ben = { ...asha, id: 'r2', name: 'Ben', email: null, phone: '+9198', status: 'skipped', reason: 'No email address', sentAt: null };
+    const asha = { id: 'r1', contact: 'p1', name: 'Asha', email: 'asha@x.com', phone: null, status: 'delivered', reason: null, sentAt: '2026-12-01T10:05:00.000Z', deliveredAt: null, openedAt: null, clickedAt: null, unsubscribedAt: null, opens: 2, clicks: 1, conversions: 1, revenue: 450 };
+    const ben = { ...asha, id: 'r2', name: 'Ben', email: null, phone: '+9198', status: 'skipped', reason: 'No email address', sentAt: null, conversions: 0 };
     const api = mockApi({
       [`GET ${C}/detail`]: done, [`GET ${C}/preview`]: preview, [`GET ${C}/recipients`]: { items: [asha, ben], total: 60, page: 1, pageSize: 25 },
       [`GET ${API}/campaign-people/r1/events`]: { items: [{ kind: 'sent', detail: null, device: null, at: '2026-12-01T10:05:00.000Z' }, { kind: 'click', detail: 'https://shop.example/', device: 'phone, Chrome', at: '2026-12-01T10:06:00.000Z' }] },
       [`GET ${API}/campaign-people/r2/events`]: { status: 500, body: { error: 'The story is not available' } },
       [`GET ${API}/contacts/p1/campaigns`]: { items: [], reached: 0, opened: 0, clicked: 0 },
-      [`POST ${C}/audience`]: { status: 422, body: { error: 'Check the form', fields: { name: 'Give it a name' } } },
+      [`POST ${C}/audience`]: { status: 422, body: { error: 'Check the form', fields: { name: 'There is a list with this name' } } },
     });
     show(owner, '/o/acme/campaigns?campaign=c1&view=people');
     expect(await screen.findByText('No email address')).toBeInTheDocument();
     expect(screen.getByText('Left out')).toBeInTheDocument();
+    expect(screen.getByText(formatMoney(450))).toBeInTheDocument();
     await userEvent.click(screen.getAllByRole('button', { name: 'Story' })[0]!);
     expect(await screen.findByText(/Pressed a link: https:\/\/shop.example\/ \(phone, Chrome\)/)).toBeInTheDocument();
     await press(/close/i);
@@ -280,7 +283,11 @@ describe('A launched campaign', () => {
     expect(within(dialog).getByLabelText('Name')).toHaveValue('Winter: Did not open');
     await userEvent.clear(within(dialog).getByLabelText('Name'));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Make the audience' }));
-    expect(await within(dialog).findByText('Give it a name')).toBeInTheDocument();
+    expect(await within(dialog).findByText('Give the list a name')).toBeInTheDocument();
+    await userEvent.type(within(dialog).getByLabelText('Name'), 'Buyers');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Make the audience' }));
+    expect(await within(dialog).findByText('There is a list with this name')).toBeInTheDocument();
+    await userEvent.clear(within(dialog).getByLabelText('Name'));
     api.set(`POST ${C}/audience`, { list: record({}), people: 30 });
     await userEvent.type(within(dialog).getByLabelText('Name'), 'Remind');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Make the audience' }));
@@ -290,6 +297,25 @@ describe('A launched campaign', () => {
     api.set(`GET ${C}/recipients`, { items: [], total: 0, page: 1, pageSize: 25 });
     await userEvent.type(screen.getByLabelText('Search people'), 'zed');
     expect(await screen.findByText('Nobody here.')).toBeInTheDocument();
+  });
+
+  it('shows what it brought', async () => {
+    const path = '/o/acme/campaigns?campaign=c1&view=brought';
+    const one = { id: 'o1', contact: 'p1', name: 'Asha', source: 'orders', label: 'ORD-7', amount: 450, at: '2026-12-02T10:00:00.000Z' };
+    const api = mockApi({ [`GET ${C}/detail`]: done, [`GET ${C}/preview`]: preview, [`GET ${C}/conversions`]: { items: [one], total: 1, revenue: 450, days: 7, sources: ['orders', 'leads'], perPerson: 9, perBudget: 1.5 } });
+    const first = show(owner, path);
+    expect(await screen.findByText('Order: ORD-7')).toBeInTheDocument();
+    expect(screen.getByText(/^Orders, Converted leads within 7 days after/)).toBeInTheDocument();
+    expect(screen.getByText('For each 1 spent')).toBeInTheDocument();
+    first.unmount();
+    api.set(`GET ${C}/conversions`, { items: [], total: 0, revenue: 0, days: 7, sources: [], perPerson: null, perBudget: null });
+    const second = show(owner, path);
+    expect(await screen.findByText(/^Nothing counts as a result/)).toBeInTheDocument();
+    expect(screen.queryByText('For each 1 spent')).toBeNull();
+    second.unmount();
+    api.set(`GET ${C}/conversions`, { status: 500, body: { error: 'Results are away' } });
+    show(owner, path);
+    expect(await screen.findByText('Results are away')).toBeInTheDocument();
   });
 
   it('says when the people cannot load', async () => {

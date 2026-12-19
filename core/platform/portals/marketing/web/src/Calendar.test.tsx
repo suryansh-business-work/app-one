@@ -52,7 +52,7 @@ describe('Calendar', () => {
     const dialog = screen.getByRole('dialog');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Move' }));
     expect(await within(dialog).findByText('Pick a time in the future.')).toBeInTheDocument();
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Shift by' }));
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'Shift by' }));
     const amount = within(dialog).getByLabelText('Amount');
     await userEvent.clear(amount);
     await userEvent.type(amount, '0');
@@ -110,16 +110,15 @@ describe('Calendar, more', () => {
     renderPage(<Calendar title="Calendar" />, { definition, session: owner });
     await userEvent.click(await screen.findByRole('button', { name: 'Move Launch post' }));
     let dialog = screen.getByRole('dialog');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'New time' }));
-    expect(within(dialog).getByLabelText('New time')).toBeInTheDocument();
-    fireEvent.change(within(dialog).getByLabelText('New time'), { target: { value: '2999-01-01T10:00' } });
+    expect(within(dialog).getByRole('radio', { name: 'New time' })).toBeChecked();
+    fireEvent.change(within(dialog).getByLabelText('Day and time'), { target: { value: '2999-01-01T10:00' } });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Move' }));
     await waitFor(() => expect(api.to(`POST ${API}/calendar/posts/p1/move`)).toHaveLength(1));
     expect(api.to(`POST ${API}/calendar/posts/p1/move`)[0]?.body).toMatchObject({ to: new Date('2999-01-01T10:00').toISOString() });
 
     await userEvent.click(await screen.findByRole('button', { name: 'Move Launch post' }));
     dialog = screen.getByRole('dialog');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Shift by' }));
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'Shift by' }));
     await userEvent.clear(within(dialog).getByLabelText('Amount'));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Move' }));
     expect(await within(dialog).findByText('Enter a whole number other than 0, within one year.')).toBeInTheDocument();

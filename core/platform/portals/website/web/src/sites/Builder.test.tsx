@@ -1,5 +1,5 @@
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { act, fireEvent, screen, within } from '@testing-library/react';
+import { act, createEvent, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { DesignDocument } from '../api.ts';
@@ -89,6 +89,38 @@ describe('Sections and columns', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Into the box above' }));
     await userEvent.click(screen.getByRole('button', { name: 'Out of the box' }));
     expect(screen.queryByRole('button', { name: 'Out of the box' })).not.toBeInTheDocument();
+  });
+
+  it('moves a block with the mouse to the place the line shows', async () => {
+    start([{ id: 's', type: 'section', children: [text('a')] }, text('b')]);
+    await screen.findByRole('list', { name: 'Blocks' });
+    const at = (name: RegExp) => {
+      const line = row(name).parentElement!;
+      line.getBoundingClientRect = () => ({ top: 0, height: 40 }) as DOMRect;
+      return line;
+    };
+    const dataTransfer = { setData: vi.fn(), effectAllowed: '' };
+    const drag = (type: 'dragOver' | 'drop', on: HTMLElement, clientY = 0) => {
+      const e = createEvent[type](on, { dataTransfer });
+      Object.defineProperty(e, 'clientY', { value: clientY });
+      fireEvent(on, e);
+      return e.defaultPrevented;
+    };
+    const b = at(/^Paragraph Text b/);
+    expect(drag('dragOver', b, 5)).toBe(false); // Nothing of this page is held.
+    fireEvent.dragStart(b, { dataTransfer });
+    expect(drag('dragOver', b, 5)).toBe(false); // Not onto itself.
+    drag('drop', b);
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    fireEvent.dragStart(b, { dataTransfer });
+    const section = at(/^Section 1 block/);
+    expect(drag('dragOver', section, 20)).toBe(true);
+    drag('drop', section);
+    expect(screen.getByRole('status')).toHaveTextContent('Paragraph, 2 of 2 in section');
+    fireEvent.dragStart(at(/^Paragraph Text b/), { dataTransfer });
+    expect(drag('dragOver', at(/^Section 2 blocks/), 39)).toBe(true);
+    fireEvent.dragEnd(at(/^Paragraph Text b/));
+    expect(screen.getByRole('status')).toHaveTextContent('Paragraph, 2 of 2 in section');
   });
 
   it('gives a block its own look', async () => {

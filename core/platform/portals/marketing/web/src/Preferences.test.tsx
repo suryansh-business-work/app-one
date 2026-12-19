@@ -46,7 +46,7 @@ describe('Preferences', () => {
     const dialog = screen.getByRole('dialog');
     await userEvent.type(within(dialog).getByLabelText('Email'), 'not-an-email');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
-    expect(await within(dialog).findByText('Enter a valid email address.')).toBeInTheDocument();
+    expect(await within(dialog).findByText(/^Enter a valid email address/)).toBeInTheDocument();
     await userEvent.clear(within(dialog).getByLabelText('Email'));
     await userEvent.type(within(dialog).getByLabelText('Email'), 'asha@example.com');
     await userEvent.type(within(dialog).getByLabelText('Why'), 'Asked on the phone');

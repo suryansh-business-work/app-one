@@ -1,13 +1,10 @@
 /** Campaign mail preferences: who opted out of what, who came back, where the change was made, and the full log. */
-import { canManage, check, formatDateTime, FormDialog, ScrollBox, SectionHeader, Stat, useApi, usePortal } from '@dashapp/platform-ui';
+import { canManage, formatDateTime, FormDialog, FormRadio, FormSelect, FormText, ScrollBox, SectionHeader, Stat, useApi, usePortal, useSchemaForm } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import MenuItem from '@mui/material/MenuItem';
 import Paper from '@mui/material/Paper';
-import Radio from '@mui/material/Radio';
-import RadioGroup from '@mui/material/RadioGroup';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
@@ -18,7 +15,7 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { preferencesPath, setPreference, type PreferenceSummary } from './api.ts';
-import { Empty, Loading, Problem } from './common.tsx';
+import { choices, Empty, Loading, Problem } from './common.tsx';
 import { preferenceSchema } from './schemas.ts';
 
 const SOURCES: Record<string, string> = { link: 'Unsubscribe link', team: 'By the team', other: 'Other' };
@@ -122,37 +119,16 @@ export function Preferences({ title }: Readonly<{ title: string }>) {
 
 export function PreferenceDialog({ onClose, onDone }: Readonly<{ onClose: () => void; onDone: (changed: number) => void }>) {
   const { org } = usePortal();
-  const [email, setEmail] = useState('');
-  const [category, setCategory] = useState('marketing');
-  const [enabled, setEnabled] = useState('false');
-  const [reason, setReason] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
-
+  const form = useSchemaForm(preferenceSchema, {
+    defaultValues: { email: '', category: 'marketing', enabled: 'false', reason: '' },
+    onSubmit: async ({ reason, ...values }) => onDone((await setPreference(org.slug, { ...values, ...(reason ? { reason } : {}) })).changed),
+  });
   return (
-    <FormDialog
-      title="Change a preference"
-      description="For a request made by phone or in person. It applies to every contact with this email."
-      submitLabel="Save"
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(preferenceSchema, { email, category, enabled: enabled === 'true', reason });
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        const v = checked.value;
-        const r = await setPreference(org.slug, { email: v.email, category: v.category, enabled: v.enabled, ...(v.reason ? { reason: v.reason } : {}) });
-        onDone(r.changed);
-      }}
-    >
-      <TextField label="Email" value={email} onChange={(e) => setEmail(e.target.value)} error={Boolean(errors.email)} helperText={errors.email} size="small" fullWidth />
-      <TextField select label="Kind of mail" value={category} onChange={(e) => setCategory(e.target.value)} size="small" fullWidth>
-        {CATEGORIES.map(([k, l]) => <MenuItem key={k} value={k}>{l}</MenuItem>)}
-      </TextField>
-      <RadioGroup row value={enabled} onChange={(e) => setEnabled(e.target.value)} aria-label="Change">
-        <FormControlLabel value="false" control={<Radio />} label="Opt out" />
-        <FormControlLabel value="true" control={<Radio />} label="Opt back in" />
-      </RadioGroup>
-      <TextField label="Why" value={reason} onChange={(e) => setReason(e.target.value)} error={Boolean(errors.reason)} helperText={errors.reason} size="small" fullWidth />
+    <FormDialog title="Change a preference" description="For a request made by phone or in person. It applies to every contact with this email." submitLabel="Save" onClose={onClose} form={form}>
+      <FormText name="email" label="Email" />
+      <FormSelect name="category" label="Kind of mail" options={choices(CATEGORIES)} />
+      <FormRadio name="enabled" label="Change" row options={[{ value: 'false', label: 'Opt out' }, { value: 'true', label: 'Opt back in' }]} />
+      <FormText name="reason" label="Why" />
     </FormDialog>
   );
 }

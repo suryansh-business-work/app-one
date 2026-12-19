@@ -14,6 +14,7 @@ import TableRow from '@mui/material/TableRow';
 import Tabs from '@mui/material/Tabs';
 import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
+import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { analyticsPath, insightsPath, type Analytics as Data, type Dashboard, type Tally } from './api.ts';
@@ -32,8 +33,13 @@ export function Analytics({ title }: Readonly<{ title: string }>) {
   const [days, setDays] = useState(30);
   const [networks, setNetworks] = useState<string[]>([]);
   const [tab, setTab] = useState<TabName>('Overview');
-  const to = today();
-  const from = addDays(to, -(days - 1));
+  // Days of their own choice; otherwise the last ones up to today.
+  const [own, setOwn] = useState<{ from: string; to: string } | null>(null);
+  const last = { from: addDays(today(), -(days - 1)), to: today() };
+  const { from, to } = own && own.from && own.from <= own.to ? own : last;
+  const day = (key: 'from' | 'to', label: string) => (
+    <TextField label={label} type="date" value={own![key]} onChange={(e) => setOwn({ ...own!, [key]: e.target.value })} error={own!.from > own!.to} helperText={own!.from > own!.to ? 'The first day is after the last one' : undefined} slotProps={{ inputLabel: { shrink: true }, htmlInput: { max: today() } }} />
+  );
   const data = useApi<Data>(analyticsPath(org.slug, from, to, networks));
   const insights = useApi<Dashboard>(insightsPath(org.slug));
   const toggle = (k: string) => setNetworks((all) => (all.includes(k) ? all.filter((x) => x !== k) : [...all, k]));
@@ -43,11 +49,13 @@ export function Analytics({ title }: Readonly<{ title: string }>) {
     <Stack spacing={2}>
       <SectionHeader title={title} description="How posts, links, contacts and automations are doing." />
       <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} sx={{ alignItems: { md: 'center' } }}>
-        <ToggleButtonGroup exclusive size="small" value={days} onChange={(_, v: number | null) => v && setDays(v)} aria-label="Window">
+        <ToggleButtonGroup exclusive size="small" value={own ? 0 : days} onChange={(_, v: number | null) => { if (v === null) return; if (v) setDays(v); setOwn(v ? null : last); }} aria-label="Window">
           <ToggleButton value={7}>7 days</ToggleButton>
           <ToggleButton value={30}>30 days</ToggleButton>
           <ToggleButton value={90}>90 days</ToggleButton>
+          <ToggleButton value={0}>Own days</ToggleButton>
         </ToggleButtonGroup>
+        {own && <>{day('from', 'From')}{day('to', 'To')}</>}
         <Stack direction="row" spacing={0.5} sx={{ flexWrap: 'wrap', gap: 0.5 }} role="group" aria-label="Networks">
           {Object.entries(NETWORKS).map(([k, name]) => (
             <Chip key={k} label={name} size="small" clickable color={networks.includes(k) ? 'primary' : 'default'} variant={networks.includes(k) ? 'filled' : 'outlined'} onClick={() => toggle(k)} aria-pressed={networks.includes(k)} />

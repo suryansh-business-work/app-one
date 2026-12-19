@@ -1,14 +1,13 @@
 /** A site's settings: its name and domains, collections, header and footer, how it looks in search and shared links. */
-import { check, FormDialog } from '@dashapp/platform-ui';
+import { FormDialog, FormField, FormSelect, FormSwitch, FormText, useSchemaForm } from '@dashapp/platform-ui';
 import Checkbox from '@mui/material/Checkbox';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import { useState } from 'react';
 import { createRecord, txt, updateRecord, type Rec } from '../api.ts';
-import { Choice, Field, Row, strings, Toggle, useRecords, useSite } from '../common.tsx';
-import { ImageField } from '../images/Images.tsx';
-import { siteSchema, SLUG, slugify, type SiteForm } from '../schemas.ts';
+import { Choice, choices, MONO, Row, strings, useRecords, useSite } from '../common.tsx';
+import { FormImage } from '../images/Images.tsx';
+import { siteSchema, SLUG, slugify } from '../schemas.ts';
 
 export const COLLECTIONS: ReadonlyArray<readonly [string, string, string]> = [
   ['blog', 'Blog', 'blogPath'], ['careers', 'Careers', 'careersPath'], ['newsletter', 'Newsletter', 'newsletterPath'],
@@ -22,8 +21,10 @@ const TEXTS = [
   'headerFragment', 'footerFragment',
 ] as const;
 
-const formOf = (site: Rec | null): SiteForm => ({
+const formOf = (site: Rec | null) => ({
   ...(Object.fromEntries(TEXTS.map((key) => [key, txt(site, key)])) as Record<(typeof TEXTS)[number], string>),
+  ...Object.fromEntries(COLLECTIONS.map(([c, , key]) => [key, txt(site, key) || `/${c}`])),
+  collections: strings(site?.values.collections),
   domains: strings(site?.values.domains).join(', '),
   blockedPaths: strings(site?.values.blockedPaths).join(', '),
   active: site?.values.active !== false,
@@ -32,78 +33,78 @@ const formOf = (site: Rec | null): SiteForm => ({
 
 export function SiteDialog({ site, onClose, onSaved }: Readonly<{ site: Rec | null; onClose: () => void; onSaved: (site: Rec) => void }>) {
   const { org } = useSite();
-  const [form, setForm] = useState<SiteForm>(() => formOf(site));
-  const [collections, setCollections] = useState<string[]>(() => strings(site?.values.collections));
-  const [paths, setPaths] = useState<Record<string, string>>(() => Object.fromEntries(COLLECTIONS.map(([c, , key]) => [key, txt(site, key) || `/${c}`])));
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const set = <K extends keyof SiteForm>(key: K) => (value: SiteForm[K]) => setForm((f) => ({ ...f, [key]: value }));
+  const form = useSchemaForm(siteSchema, {
+    defaultValues: formOf(site),
+    onSubmit: async (all) => {
+      const off = COLLECTIONS.filter(([c]) => !all.collections.includes(c)).map(([, , key]) => key);
+      const values = Object.fromEntries(Object.entries(all).filter(([key]) => !off.includes(key)));
+      onSaved(site ? await updateRecord(org, 'sites', site, values) : await createRecord(org, 'sites', values));
+    },
+  });
+  const [name, key, collections] = form.watch(['name', 'key', 'collections']);
   return (
-    <FormDialog title={site ? `${txt(site, 'name')} settings` : 'New site'} onClose={onClose} onFieldErrors={setErrors} maxWidth="md"
-      onSubmit={async () => {
-        const checked = check(siteSchema, form);
-        setErrors(checked.errors);
-        if (!checked.ok) return { fields: checked.errors };
-        const pathValues = Object.fromEntries(COLLECTIONS.filter(([c]) => collections.includes(c)).map(([, , key]) => [key, paths[key].trim() || null]));
-        const values = { ...checked.value, collections, ...pathValues };
-        const saved = site ? await updateRecord(org, 'sites', site, values) : await createRecord(org, 'sites', values);
-        onSaved(saved);
-      }}>
+    <FormDialog title={site ? `${txt(site, 'name')} settings` : 'New site'} onClose={onClose} maxWidth="md" form={form}>
       <Row>
-        <Field label="Name" value={form.name} onChange={(v) => { set('name')(v); if (!site && (!form.key || form.key === slugify(form.name))) set('key')(slugify(v)); }} error={errors.name} required />
-        <Field label="Key" value={form.key} onChange={set('key')} error={errors.key} help="Used in the site's API address" required disabled={!!site && SLUG.test(txt(site, 'key'))} />
+        <FormText name="name" label="Name" required onChange={(v) => {
+          if (!site && (!key || key === slugify(name))) form.setValue('key', slugify(v), { shouldValidate: !!form.errors.key });
+        }} />
+        <FormText name="key" label="Key" hint="Used in the site's API address" required disabled={!!site && SLUG.test(txt(site, 'key'))} />
       </Row>
-      <Field label="Domains" value={form.domains} onChange={set('domains')} error={errors.domains} help="example.com, www.example.com. A domain belongs to one site." />
-      <Toggle label="Site is live" checked={form.active} onChange={set('active')} />
+      <FormText name="domains" label="Domains" hint="example.com, www.example.com. A domain belongs to one site." />
+      <FormSwitch name="active" label="Site is live" />
 
       <Typography variant="subtitle2" component="h3">Collections</Typography>
-      {COLLECTIONS.map(([c, label, key]) => (
+      {COLLECTIONS.map(([c, label, path]) => (
         <Stack key={c} direction="row" sx={{ alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-          <FormControlLabel sx={{ minWidth: 170 }} label={label} control={<Checkbox checked={collections.includes(c)} onChange={(e) => setCollections((list) => (e.target.checked ? [...list, c] : list.filter((x) => x !== c)))} />} />
-          {collections.includes(c) && <div style={{ flex: '1 1 180px' }}><Field label={`${label} address`} value={paths[key]} onChange={(v) => setPaths((p) => ({ ...p, [key]: v }))} error={errors[key]} /></div>}
+          <FormControlLabel sx={{ minWidth: 170 }} label={label} control={<Checkbox checked={collections.includes(c)} onChange={(e) => form.setValue('collections', e.target.checked ? [...collections, c] : collections.filter((x) => x !== c))} />} />
+          {collections.includes(c) && <div style={{ flex: '1 1 180px' }}><FormText name={path} label={`${label} address`} /></div>}
         </Stack>
       ))}
 
-      {site && <Chrome site={site} form={form} errors={errors} set={set} />}
+      {site && <Chrome site={site} />}
 
       <Typography variant="subtitle2" component="h3">Search and shared links</Typography>
       <Typography variant="body2" color="text.secondary">What a page shows when it has no words or picture of its own.</Typography>
+      <Row><FormText name="seoTitle" label="SEO title" /><FormText name="seoDescription" label="SEO description" /></Row>
+      <ShareFields />
+      <FormImage name="faviconUrl" label="Favicon address" />
       <Row>
-        <Field label="SEO title" value={form.seoTitle} onChange={set('seoTitle')} error={errors.seoTitle} />
-        <Field label="SEO description" value={form.seoDescription} onChange={set('seoDescription')} error={errors.seoDescription} />
+        <FormSelect name="twitterCard" label="Card on X" options={choices(CARDS)} none="Small picture (default)" />
+        <FormText name="keywords" label="Keywords" />
       </Row>
-      <Row>
-        <Field label="Share title" value={form.ogTitle} onChange={set('ogTitle')} error={errors.ogTitle} />
-        <Field label="Share description" value={form.ogDescription} onChange={set('ogDescription')} error={errors.ogDescription} />
-      </Row>
-      <ImageField label="Share image" value={form.ogImageUrl} onChange={set('ogImageUrl')} error={errors.ogImageUrl} help="1200 × 630 works best" />
-      <ImageField label="Favicon address" value={form.faviconUrl} onChange={set('faviconUrl')} error={errors.faviconUrl} />
-      <Row>
-        <Choice label="Card on X" value={form.twitterCard} onChange={set('twitterCard')} options={CARDS} allowEmpty="Small picture (default)" />
-        <Field label="Keywords" value={form.keywords} onChange={set('keywords')} error={errors.keywords} />
-      </Row>
-      <Field label="Structured data (JSON-LD)" value={form.jsonLd} onChange={set('jsonLd')} error={errors.jsonLd} multiline rows={3} mono />
-      <Toggle label="Hide the whole site from search engines" checked={form.hideFromSearch} onChange={set('hideFromSearch')} />
-      <Field label="Paths search engines should skip" value={form.blockedPaths} onChange={set('blockedPaths')} error={errors.blockedPaths} help="/thank-you, /internal" />
+      <FormText name="jsonLd" label="Structured data (JSON-LD)" multiline minRows={3} slotProps={MONO} />
+      <FormSwitch name="hideFromSearch" label="Hide the whole site from search engines" />
+      <FormText name="blockedPaths" label="Paths search engines should skip" hint="/thank-you, /internal" />
     </FormDialog>
   );
 }
 
+/** How links to the site or a page look where they are shared. */
+export const ShareFields = () => (
+  <>
+    <Row><FormText name="ogTitle" label="Share title" /><FormText name="ogDescription" label="Share description" /></Row>
+    <FormImage name="ogImageUrl" label="Share image" help="1200 × 630 works best" />
+  </>
+);
+
 /** The components every page of the site starts and ends with. */
-function Chrome({ site, form, errors, set }: Readonly<{
-  site: Rec; form: SiteForm; errors: Record<string, string>; set: (key: 'headerFragment' | 'footerFragment') => (value: string) => void;
-}>) {
+function Chrome({ site }: Readonly<{ site: Rec }>) {
   const components = useRecords('fragments', { site: site.id });
-  const ofKind = (kind: string) => (components.data ?? []).filter((c) => txt(c, 'kind') === kind).map((c) => [c.id, txt(c, 'name')] as const);
-  const headers = ofKind('header');
-  const footers = ofKind('footer');
-  // Until the list is here the chosen one has no name to show.
-  const shown = (id: string, options: typeof headers) => (options.some(([o]) => o === id) ? id : '');
+  const choice = (kind: 'header' | 'footer', label: string, help: string, problem?: string) => {
+    const options = (components.data ?? []).filter((c) => txt(c, 'kind') === kind).map((c) => [c.id, txt(c, 'name')] as const);
+    return (
+      <FormField<string> name={`${kind}Fragment`}>
+        {/* Until the list is here the chosen one has no name to show. */}
+        {({ value, onChange, error }) => <Choice label={label} value={options.some(([id]) => id === value) ? value : ''} onChange={onChange} options={options} allowEmpty="None" error={error ?? problem} help={help} />}
+      </FormField>
+    );
+  };
   return (
     <>
       <Typography variant="subtitle2" component="h3">Header and footer</Typography>
       <Row>
-        <Choice label="Header" value={shown(form.headerFragment, headers)} onChange={set('headerFragment')} options={headers} allowEmpty="None" error={errors.headerFragment ?? components.error?.message} help="On top of every page" />
-        <Choice label="Footer" value={shown(form.footerFragment, footers)} onChange={set('footerFragment')} options={footers} allowEmpty="None" error={errors.footerFragment} help="At the end of every page" />
+        {choice('header', 'Header', 'On top of every page', components.error?.message)}
+        {choice('footer', 'Footer', 'At the end of every page')}
       </Row>
     </>
   );

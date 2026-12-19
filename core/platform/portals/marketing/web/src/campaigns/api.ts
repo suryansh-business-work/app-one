@@ -10,7 +10,7 @@ const query = (q: string, page: number) => `&page=${page}${q ? `&q=${enc(q)}` : 
 /** The channels the portal sends itself; the others are plans and results kept by hand. */
 export const sends = (channel: unknown): boolean => channel === 'email' || channel === 'whatsapp';
 
-export type Figures = { reached: number; opened: number; clicked: number; unsubscribed: number; failed: number; openRate: number; clickRate: number };
+export type Figures = { reached: number; opened: number; clicked: number; unsubscribed: number; failed: number; openRate: number; clickRate: number; converted: number; conversionRate: number; revenue: number };
 export type CampaignCard = { id: string; name: string; channel: string; status: string; scheduledAt: string | null; error: string | null; recipients: number | null };
 export type Dashboard = {
   from: string;
@@ -56,6 +56,7 @@ export type Preview = {
   subject: string;
   preheader: string;
   body: string;
+  mediaUrl: string | null;
   problems: Record<string, string>;
   fields: Array<{ key: string; label: string }>;
 };
@@ -75,6 +76,8 @@ export type Person = {
   unsubscribedAt: string | null;
   opens: number;
   clicks: number;
+  conversions: number;
+  revenue: number;
 };
 export type People = { items: Person[]; total: number; page: number; pageSize: number };
 export const recipientsPath = (org: string, id: string, which: string, q: string, page: number) => `${one(org, id)}/recipients?which=${which}${query(q, page)}`;
@@ -103,17 +106,27 @@ export type Settings = {
   capDays: number;
   testAddresses: string[];
   utm: boolean;
+  /** Days after a click in which an order, payment or lead counts, and which of them do. */
+  attributionDays: number;
+  conversionSources: string[];
   version: number;
 };
 export const settingsPath = (org: string) => `${base(org)}/settings`;
 export const saveSettings = (org: string, body: Settings) => request<Settings>(settingsPath(org), { method: 'PUT', body });
 
+/** What a campaign brought. */
+export type Conversions = {
+  items: Array<{ id: string; source: string; label: string; name: string; amount: number; at: string }>;
+  total: number; revenue: number; days: number; sources: string[]; perPerson: number | null; perBudget: number | null;
+};
+export const conversionsPath = (org: string, id: string) => `${one(org, id)}/conversions`;
+
 /** "a@x.com, b@x.com" or one a line, as a list. */
 export const addresses = (s: string): string[] => s.split(/[\s,;]+/).filter(Boolean);
 
 // ---- Follow-up steps and comparing ----
-export type StepInput = { group: string; hours: number; action: string; sequence: string; name: string; title: string; body: string; link: string };
-export type FollowUp = StepInput & { id: string; status: string; result: string | null; doneAt: string | null };
+export type StepInput = { group: string; hours?: number; action: string; sequence?: string; name?: string; title?: string; body?: string; link: string };
+export type FollowUp = Required<StepInput> & { id: string; status: string; result: string | null; doneAt: string | null };
 export const followupsPath = (org: string, id: string) => `${one(org, id)}/followups`;
 export const addFollowup = (org: string, id: string, step: StepInput) => post<{ items: FollowUp[] }>(followupsPath(org, id), step);
 export const removeFollowup = (org: string, id: string, step: string) => post<{ items: FollowUp[] }>(`${followupsPath(org, id)}/${enc(step)}/remove`, {});

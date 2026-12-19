@@ -106,6 +106,9 @@ describe('Composer', () => {
     const api = mockApi({ ...base, [`GET ${API}/m/campaigns`]: { status: 500, body: { error: 'No campaigns now' } } });
     const { done } = open({ text: 'Hi' });
     expect(await screen.findByText('No campaigns now')).toBeInTheDocument();
+    await userEvent.click(button('Create post'));
+    expect(await screen.findByText('Pick where it goes')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'X' }));
     await choose('What happens next', 'Publish it now');
     expect(screen.queryByLabelText('Day and time')).toBeNull();
     expect(screen.queryByRole('group', { name: 'Times to pick' })).toBeNull();

@@ -1,5 +1,5 @@
 /** A site's components (headers, footers and sections, built once and placed on many pages) and where each is used. */
-import { FormDialog, ScrollBox, useApi } from '@dashapp/platform-ui';
+import { FormDialog, FormSelect, FormText, ScrollBox, useApi, useSchemaForm } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
@@ -10,8 +10,8 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import { useState } from 'react';
 import { createRecord, siteApi, txt, updateRecord, type ComponentUse, type Rec } from '../api.ts';
-import { Choice, DesignStatus, Field, Loaded, Nothing, RowMenu, useRecords, useSite } from '../common.tsx';
-import { SLUG, slugify } from '../schemas.ts';
+import { choices, DesignStatus, Loaded, Nothing, RowMenu, useRecords, useSite } from '../common.tsx';
+import { componentSchema, slugify } from '../schemas.ts';
 import { CodeDialog } from './CodeDialog.tsx';
 import { PreviewLinksDialog, VersionsDialog } from './History.tsx';
 import { useDesignActions } from './PagesTab.tsx';
@@ -77,28 +77,22 @@ export function ComponentsTab({ site, onOpen }: Readonly<{ site: Rec; onOpen: (i
 
 function ComponentDialog({ site, component, onClose, onSaved }: Readonly<{ site: Rec; component: Rec | null; onClose: () => void; onSaved: (f: Rec) => void }>) {
   const { org } = useSite();
-  const [form, setForm] = useState(() => ({
-    name: txt(component, 'name'), key: txt(component, 'key'), kind: txt(component, 'kind') || 'section', category: txt(component, 'category'), description: txt(component, 'description'),
-  }));
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const set = (key: keyof typeof form) => (value: string) => setForm((f) => ({ ...f, [key]: value }));
-  const keyFollows = !component && (!form.key || form.key === slugify(form.name));
+  const form = useSchemaForm(componentSchema, {
+    defaultValues: { name: txt(component, 'name'), key: txt(component, 'key'), kind: txt(component, 'kind') || 'section', category: txt(component, 'category'), description: txt(component, 'description') },
+    onSubmit: async (values) => {
+      onSaved(component ? await updateRecord(org, 'fragments', component, values) : await createRecord(org, 'fragments', { ...values, site: site.id, status: 'draft' }));
+    },
+  });
+  const [name, key] = form.watch(['name', 'key']);
   return (
-    <FormDialog title={component ? `Edit ${txt(component, 'name')}` : 'New component'} submitLabel={component ? 'Save' : 'Create component'} onClose={onClose} onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const e: Record<string, string> = {};
-        if (!form.name.trim()) e.name = 'Name the component';
-        if (!SLUG.test(form.key.trim())) e.key = 'A key is lowercase letters, digits and hyphens';
-        setErrors(e);
-        if (Object.keys(e).length) return { fields: e };
-        const values = { name: form.name.trim(), key: form.key.trim(), kind: form.kind, category: form.category.trim() || null, description: form.description.trim() || null };
-        onSaved(component ? await updateRecord(org, 'fragments', component, values) : await createRecord(org, 'fragments', { ...values, site: site.id, status: 'draft' }));
-      }}>
-      <Field label="Name" value={form.name} onChange={(v) => setForm((f) => ({ ...f, name: v, ...(keyFollows ? { key: slugify(v) } : {}) }))} error={errors.name} required />
-      <Field label="Key" value={form.key} onChange={set('key')} error={errors.key} help="Pages place it by this key; it cannot change while they do" required />
-      <Choice label="Kind" value={form.kind} onChange={set('kind')} options={FRAGMENT_KINDS} error={errors.kind} />
-      <Field label="Group" value={form.category} onChange={set('category')} error={errors.category} help="To find it again, like Heroes or Forms" />
-      <Field label="What it is for" value={form.description} onChange={set('description')} error={errors.description} multiline />
+    <FormDialog title={component ? `Edit ${txt(component, 'name')}` : 'New component'} submitLabel={component ? 'Save' : 'Create component'} onClose={onClose} form={form}>
+      <FormText name="name" label="Name" required onChange={(v) => {
+        if (!component && (!key || key === slugify(name))) form.setValue('key', slugify(v), { shouldValidate: !!form.errors.key });
+      }} />
+      <FormText name="key" label="Key" hint="Pages place it by this key; it cannot change while they do" required />
+      <FormSelect name="kind" label="Kind" options={choices(FRAGMENT_KINDS)} />
+      <FormText name="category" label="Group" hint="To find it again, like Heroes or Forms" />
+      <FormText name="description" label="What it is for" multiline minRows={2} />
     </FormDialog>
   );
 }

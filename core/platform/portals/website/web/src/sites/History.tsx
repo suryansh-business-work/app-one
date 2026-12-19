@@ -1,5 +1,5 @@
 /** A design's published versions (look at one, bring it back) and the links that show it to people without a login. */
-import { FormDialog, HtmlPreview, useApi } from '@dashapp/platform-ui';
+import { FormDialog, FormSelect, HtmlPreview, useApi, useSchemaForm, y } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
 import FormControlLabel from '@mui/material/FormControlLabel';
@@ -10,7 +10,7 @@ import ListItemText from '@mui/material/ListItemText';
 import Typography from '@mui/material/Typography';
 import { useMemo, useState } from 'react';
 import { documentPath, post, siteApi, type DesignDocument, type DesignKind, type Draft, type OldVersion, type PreviewLink } from '../api.ts';
-import { Choice, CopyField, day, Loaded, useAct, useSite } from '../common.tsx';
+import { choices, CopyField, day, Loaded, useAct, useSite } from '../common.tsx';
 import { previewDocument } from './blocks.ts';
 import { useLive } from './live.ts';
 
@@ -64,6 +64,7 @@ function VersionView({ kind, id, doc, version }: Doc & Readonly<{ doc: DesignDoc
 }
 
 const HOURS = [['24', '1 day'], ['72', '3 days'], ['168', '7 days'], ['720', '30 days']] as const;
+const LINK = y.object({ version: y.number(), hours: y.number() });
 
 /** Links that show the draft or a kept version until they run out; anyone with the link can open it. */
 export function PreviewLinksDialog({ kind, id, name, onClose }: Doc & Readonly<{ name: string; onClose: () => void }>) {
@@ -71,19 +72,20 @@ export function PreviewLinksDialog({ kind, id, name, onClose }: Doc & Readonly<{
   const act = useAct();
   const links = useApi<{ items: PreviewLink[] }>(siteApi(org, `${documentPath(kind, id)}/previews`));
   const doc = useApi<DesignDocument>(siteApi(org, documentPath(kind, id)));
-  const [version, setVersion] = useState('');
-  const [hours, setHours] = useState('168');
   const [made, setMade] = useState<string | null>(null);
-  const versions = (doc.data?.versions ?? []).map((v) => [String(v.version), `Version ${v.version}`] as const);
+  const versions = (doc.data?.versions ?? []).map((v) => ({ value: String(v.version), label: `Version ${v.version}` }));
+  const form = useSchemaForm(LINK, {
+    defaultValues: { version: '', hours: '168' },
+    onSubmit: async (values) => {
+      const link = await post<PreviewLink>(org, `${documentPath(kind, id)}/previews`, values);
+      setMade(link.url!); // A new link always comes with its address.
+      links.reload();
+    },
+  });
   return (
-    <FormDialog title={`Share ${name}`} description="Anyone with the link can look at it, without signing in, until the link ends. Search engines never see it." submitLabel="Create link" busyLabel="Creating…" onClose={onClose}
-      onSubmit={async () => {
-        const link = await post<PreviewLink>(org, `${documentPath(kind, id)}/previews`, { hours: Number(hours), ...(version ? { version: Number(version) } : {}) });
-        setMade(link.url!); // A new link always comes with its address.
-        links.reload();
-      }}>
-      <Choice label="What to show" value={version} onChange={setVersion} options={versions} allowEmpty="The draft, as it is now" />
-      <Choice label="Works for" value={hours} onChange={setHours} options={HOURS} />
+    <FormDialog title={`Share ${name}`} description="Anyone with the link can look at it, without signing in, until the link ends. Search engines never see it." submitLabel="Create link" busyLabel="Creating…" onClose={onClose} form={form}>
+      <FormSelect name="version" label="What to show" options={versions} none="The draft, as it is now" />
+      <FormSelect name="hours" label="Works for" options={choices(HOURS)} />
       {made && <CopyField label="Preview link" value={made} help="Copy it now: it is not shown again." />}
       <Typography variant="subtitle2" component="h3">Links that still work</Typography>
       <Loaded state={links}>

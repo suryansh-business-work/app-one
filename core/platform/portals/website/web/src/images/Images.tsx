@@ -2,7 +2,7 @@
  * The website's pictures: the library page (upload, rename, move between folders, replace, delete), and the field
  * other forms use to pick one. Each picture has a public address, `/media/<org>/<id>`, that stays when it is replaced.
  */
-import { ImageLibrary, SectionHeader, uploadFile, useChoices, type FileValue, type LibraryImage } from '@dashapp/platform-ui';
+import { type FileValue, FormField, ImageLibrary, type LibraryImage, SectionHeader, uploadFile, useChoices } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
@@ -10,7 +10,7 @@ import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import Stack from '@mui/material/Stack';
-import { useState } from 'react';
+import { useState, type FocusEvent, type Ref } from 'react';
 import { createRecord, deleteRecord, txt, updateRecord, type Rec } from '../api.ts';
 import { Field, useRecords, useSite } from '../common.tsx';
 import { safeSrc } from '../sites/blocks.ts';
@@ -82,15 +82,16 @@ function Picker({ onPick, onClose }: Readonly<{ onPick: (image: LibraryImage) =>
 }
 
 /** The address of a picture: typed, or picked from the library (`onPick` also gets its name, for the description). */
-export function ImageField({ label, value, onChange, onPick, error, help }: Readonly<{
+export function ImageField({ label, value, onChange, onPick, help, ...input }: Readonly<{
   label: string; value: string; onChange: (url: string) => void; onPick?: (image: LibraryImage) => void; error?: string; help?: string;
+  onBlur?: (event: FocusEvent) => void; inputRef?: Ref<HTMLInputElement>;
 }>) {
   const [picking, setPicking] = useState(false);
   const shown = safeSrc(value);
   return (
     <Stack direction="row" sx={{ gap: 1, alignItems: 'flex-start', flexWrap: 'wrap' }}>
       {shown && <Box component="img" src={shown} alt="" sx={{ width: 40, height: 40, objectFit: 'cover', borderRadius: 1, border: 1, borderColor: 'divider' }} />}
-      <Box sx={{ flex: '1 1 180px', minWidth: 0 }}><Field label={label} value={value} onChange={onChange} error={error} help={help} /></Box>
+      <Box sx={{ flex: '1 1 180px', minWidth: 0 }}><Field label={label} value={value} onChange={onChange} help={help} {...input} /></Box>
       <Button variant="outlined" onClick={() => setPicking(true)} aria-label={`Choose ${label.toLowerCase()}`}>Choose</Button>
       {picking && (
         <Picker onClose={() => setPicking(false)} onPick={(image) => {
@@ -102,3 +103,8 @@ export function ImageField({ label, value, onChange, onPick, error, help }: Read
     </Stack>
   );
 }
+
+/** The same as a field of a form. */
+export const FormImage = ({ name, ...props }: Readonly<{ name: string; label: string; help?: string }>) => (
+  <FormField<string> name={name}>{(field) => <ImageField {...props} {...field} />}</FormField>
+);

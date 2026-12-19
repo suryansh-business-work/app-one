@@ -1,7 +1,7 @@
 /** Job applications: totals, a list to search and filter by job and status, and one application with its resume. */
 import {
-  fileUrl, FormDialog, KeyValues, ModuleDataTable, recordApi, SectionHeader, Stat, StatusChip, useApi, usePortal, withQuery,
-  type BulkAction, type ColumnFilter, type DataColumn, type FileValue, type TableSelection, type Tone,
+  type BulkAction, type ColumnFilter, type DataColumn, fileUrl, type FileValue, FormDialog, FormSelect, FormSwitch, FormText, KeyValues, ModuleDataTable, recordApi, rules,
+  SectionHeader, Stat, StatusChip, type TableSelection, type Tone, useApi, usePortal, useSchemaForm, withQuery, y,
 } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -10,9 +10,10 @@ import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useMemo, useRef, useState } from 'react';
 import { deleteRecord, post, siteApi, txt, type ApplicationTotals, type JobList, type Rec } from '../api.ts';
-import { Choice, day, Field, Loaded, Toggle, useAct, useParam, useSite } from '../common.tsx';
+import { Choice, choices, day, Loaded, useAct, useParam, useSite } from '../common.tsx';
 
 export const APPLICATION_STATUS: ReadonlyArray<readonly [string, string]> = [['new', 'New'], ['shortlisted', 'Shortlisted'], ['rejected', 'Rejected'], ['hired', 'Hired']];
+const ANSWER = y.object({ status: y.string(), tell: y.boolean(), message: rules.text(4000) });
 const TONES: Record<string, Tone> = { new: 'info', shortlisted: 'warn', rejected: 'bad', hired: 'good' };
 const statusLabel = (s: string) => APPLICATION_STATUS.find(([k]) => k === s)?.[1] ?? s;
 
@@ -81,11 +82,15 @@ function ApplicationDialog({ id, onClose, onChanged }: Readonly<{ id: string; on
   const act = useAct();
   const state = useApi<Rec>(recordApi(org, 'applications', id));
   const a = state.data;
-  const [picked, setPicked] = useState<string | null>(null);
-  const [tell, setTell] = useState(false);
-  const [message, setMessage] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const status = picked ?? (txt(a, 'status') || 'new');
+  const form = useSchemaForm(ANSWER, {
+    defaultValues: { status: '', tell: false, message: '' },
+    values: a ? { status: txt(a, 'status') || 'new', tell: false, message: '' } : undefined,
+    onSubmit: async (values) => {
+      await post(org, `careers/applications/${encodeURIComponent(id)}/status`, { ...values, version: a!.version }); // Save is off until it is loaded.
+      onChanged();
+    },
+  });
+  const [status, tell] = form.watch(['status', 'tell']);
   const link = (href: string, label: string) => (href ? <Link href={href} target="_blank" rel="noopener noreferrer">{label}</Link> : '—');
   const resume = (app: Rec) => {
     const file = app.values.resume as FileValue | null | undefined;
@@ -97,11 +102,7 @@ function ApplicationDialog({ id, onClose, onChanged }: Readonly<{ id: string; on
   };
   return (
     <FormDialog title={a ? txt(a, 'name') : 'Application'} description={a && `Applied for ${a.refs?.job?.title ?? txt(a, 'role')} on ${day(a.createdAt)}`} submitLabel="Save status" onClose={onClose}
-      disabled={!a || status === txt(a, 'status')} onFieldErrors={setErrors}
-      onSubmit={async () => {
-        await post(org, `careers/applications/${encodeURIComponent(id)}/status`, { status, tell, message: message.trim(), version: a!.version }); // Save is off until it is loaded.
-        onChanged();
-      }}>
+      disabled={!a || status === txt(a, 'status')} form={form}>
       <Loaded state={state}>
         {(app) => (
           <>
@@ -112,9 +113,9 @@ function ApplicationDialog({ id, onClose, onChanged }: Readonly<{ id: string; on
               ['Portfolio', link(txt(app, 'portfolioUrl'), 'Open the portfolio')],
             ]} />
             {txt(app, 'coverNote') && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{txt(app, 'coverNote')}</Typography>}
-            <Choice label="Status" value={status} onChange={setPicked} options={APPLICATION_STATUS} />
-            {status !== txt(app, 'status') && <Toggle label={`Tell ${txt(app, 'name')} by email`} checked={tell} onChange={setTell} />}
-            {tell && <Field label="Your words" value={message} onChange={setMessage} error={errors.message} help="Leave empty to send our standard text for this status" multiline rows={4} maxLength={4000} />}
+            <FormSelect name="status" label="Status" options={choices(APPLICATION_STATUS)} />
+            {status !== txt(app, 'status') && <FormSwitch name="tell" label={`Tell ${txt(app, 'name')} by email`} />}
+            {tell && <FormText name="message" label="Your words" hint="Leave empty to send our standard text for this status" multiline minRows={4} />}
             <Stack direction="row"><Button color="error" onClick={() => void remove(app)}>Delete</Button></Stack>
           </>
         )}

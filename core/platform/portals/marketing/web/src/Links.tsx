@@ -1,6 +1,6 @@
 /** Short and external links: the list, a new link, a link's click statistics, and the click privacy settings. */
 import {
-  canManage, check, errorMessage, formatDateTime, FormDialog, listQuery, moduleApi, OpenRow, ScrollBox, SectionHeader, Stat, TrendChart, useApi, useDebounced, usePortal, useConfirm, withQuery, type PortalRecord,
+  canManage, errorMessage, Form, formatDateTime, FormDialog, FormNumber, FormSelect, FormSubmit, FormSwitch, FormText, listQuery, moduleApi, notifySuccess, OpenRow, ScrollBox, SectionHeader, Stat, TrendChart, useApi, useDebounced, usePortal, useConfirm, useSchemaForm, withQuery, type PortalRecord,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -9,11 +9,9 @@ import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import MenuItem from '@mui/material/MenuItem';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
 import Tab from '@mui/material/Tab';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
@@ -23,12 +21,12 @@ import TableRow from '@mui/material/TableRow';
 import Tabs from '@mui/material/Tabs';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   createLink, deleteRecord, eraseClicks, linkStatsPath, num, policyPath, rotateSalt, savePolicy, str, sweepNow, updateLink, updateRecord,
   type LinkDetail, type LinkPolicy, type Page,
 } from './api.ts';
-import { Empty, Loading, Problem, RecordSelect, Status } from './common.tsx';
+import { choices, Empty, FormRecord, Loading, Problem, Status, useRun } from './common.tsx';
 import { Journeys } from './Journeys.tsx';
 import { qrSvg } from './qr.ts';
 import { linkSchema, MEDIUMS, policySchema, SOURCES } from './schemas.ts';
@@ -131,54 +129,42 @@ function LinkList({ kind, onOpen }: Readonly<{ kind: 'short' | 'external'; onOpe
 export function LinkDialog({ link, onClose, onDone }: Readonly<{ link?: PortalRecord; onClose: () => void; onDone: (shortUrl: string) => void }>) {
   const { org } = usePortal();
   const old = (k: string) => str(link?.values[k]);
-  const [form, setForm] = useState({
-    label: old('label'), destination: old('destination'), channel: old('channel'), channelOther: old('channelOther'), medium: old('medium'), mediumOther: old('mediumOther'), campaign: old('campaign'), code: '',
+  const form = useSchemaForm(linkSchema, {
+    defaultValues: { label: old('label'), destination: old('destination'), channel: old('channel'), channelOther: old('channelOther'), medium: old('medium'), mediumOther: old('mediumOther'), campaign: old('campaign'), code: '',
+      previewTitle: old('previewTitle'), previewDescription: old('previewDescription'), previewImage: old('previewImage'),
+    },
+    onSubmit: async ({ label: name, destination, channel, medium, ...more }) => {
+      const body = { label: name, destination, channel, medium, ...Object.fromEntries(Object.entries(more).filter(([, v]) => v)) };
+      if (link) await updateLink(org.slug, link.id, body);
+      onDone(link ? '' : (await createLink(org.slug, body)).shortUrl);
+    },
   });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value });
-  const field = (k: keyof typeof form) => ({ value: form[k], onChange: set(k), error: Boolean(errors[k]), helperText: errors[k], size: 'small' as const, fullWidth: true });
-
+  const { channel, medium, previewTitle, previewDescription, label: name, destination } = form.watch();
   return (
     <FormDialog
       title={link ? 'Change link' : 'New short link'}
       description={link ? 'What was shared or printed keeps working: only where it leads changes.' : 'One link per channel, so every click says where it came from.'}
       submitLabel={link ? 'Save link' : 'Create link'}
-      busyLabel={link ? 'Saving…' : 'Creating…'}
       onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(linkSchema, form);
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        const v = checked.value;
-        const body = {
-          label: v.label, destination: v.destination, channel: v.channel, medium: v.medium,
-          ...(v.channelOther ? { channelOther: v.channelOther } : {}),
-          ...(v.mediumOther ? { mediumOther: v.mediumOther } : {}),
-          ...(v.code ? { code: v.code } : {}),
-          ...(form.campaign ? { campaign: form.campaign } : {}),
-        };
-        if (link) {
-          await updateLink(org.slug, link.id, body);
-          onDone('');
-          return;
-        }
-        const made = await createLink(org.slug, body);
-        onDone(made.shortUrl);
-      }}
+      form={form}
     >
-      <TextField label="Label" {...field('label')} />
-      <TextField label="Destination" placeholder="https://" {...field('destination')} />
-      <TextField select label="Created for" {...field('channel')}>
-        {SOURCES.map(([v, l]) => <MenuItem key={v} value={v}>{l}</MenuItem>)}
-      </TextField>
-      {form.channel === 'other' && <TextField label="Which channel" {...field('channelOther')} />}
-      <TextField select label="Medium" {...field('medium')}>
-        {MEDIUMS.map(([v, l]) => <MenuItem key={v} value={v}>{l}</MenuItem>)}
-      </TextField>
-      {form.medium === 'other' && <TextField label="Which medium" {...field('mediumOther')} />}
-      <RecordSelect module="campaigns" label="Campaign" none="No campaign" value={form.campaign} onChange={(campaign) => setForm({ ...form, campaign })} error={errors.campaign} helperText="Adds its name to the address as utm_campaign." />
-      {!link && <TextField label="Custom path (optional)" {...field('code')} helperText={errors.code ?? 'Leave empty for a random 8-character path.'} />}
+      <FormText name="label" label="Label" />
+      <FormText name="destination" label="Destination" placeholder="https://" />
+      <FormSelect name="channel" label="Created for" options={choices(SOURCES)} />
+      {channel === 'other' && <FormText name="channelOther" label="Which channel" />}
+      <FormSelect name="medium" label="Medium" options={choices(MEDIUMS)} />
+      {medium === 'other' && <FormText name="mediumOther" label="Which medium" />}
+      <FormRecord name="campaign" module="campaigns" label="Campaign" none="No campaign" hint="Adds its name to the address as utm_campaign." />
+      <Typography variant="h3" component="h3">How it looks when shared</Typography>
+      <FormText name="previewTitle" label="Title on the card (optional)" hint="For chat apps and social networks. Leave all three empty to show the page's own card." />
+      <FormText name="previewDescription" label="Text on the card (optional)" multiline />
+      <FormText name="previewImage" label="Picture on the card (optional)" placeholder="https://" />
+      <Paper variant="outlined" role="group" aria-label="Card preview" sx={{ p: 2, overflowWrap: 'anywhere' }}>
+        <Typography variant="body2" sx={{ fontWeight: 600 }}>{previewTitle.trim() || name.trim() || 'Title'}</Typography>
+        {previewDescription.trim() && <Typography variant="body2">{previewDescription.trim()}</Typography>}
+        <Typography variant="caption" color="text.secondary">{/^https?:\/\/([^/?#]+)/.exec(destination)?.[1] ?? 'your link'}</Typography>
+      </Paper>
+      {!link && <FormText name="code" label="Custom path (optional)" hint="Leave empty for a random 8-character path." />}
     </FormDialog>
   );
 }
@@ -343,74 +329,44 @@ export function Privacy() {
   const { org, session } = usePortal();
   const pol = useApi<LinkPolicy>(policyPath(org.slug));
   const manager = canManage(session, org);
-  const [form, setForm] = useState({ retentionDays: '', honourConsent: true, blockedDomains: '', ownDomains: '' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [note, setNote] = useState<string | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (pol.data) {
-      setForm({
-        retentionDays: String(pol.data.retentionDays),
-        honourConsent: pol.data.honourConsent,
-        blockedDomains: pol.data.blockedDomains.join('\n'),
-        ownDomains: pol.data.ownDomains.join('\n'),
-      });
-    }
-  }, [pol.data]);
-
-  if (pol.loading && !pol.data) return <Loading />;
-  if (pol.error && !pol.data) return <Problem error={pol.error} retry={pol.reload} />;
+  const [busy, run] = useRun();
   const p = pol.data;
-  const run = async (what: () => Promise<string>) => {
-    setProblem(null);
-    try {
-      setNote(await what());
+  const form = useSchemaForm(policySchema, {
+    defaultValues: { retentionDays: '', honourConsent: true, blockedDomains: '', ownDomains: '' },
+    values: p ? { retentionDays: String(p.retentionDays), honourConsent: p.honourConsent, blockedDomains: p.blockedDomains.join('\n'), ownDomains: p.ownDomains.join('\n') } : undefined,
+    onSubmit: async (values) => {
+      await savePolicy(org.slug, values);
+      notifySuccess('Privacy settings saved');
       pol.reload();
-    } catch (e) {
-      setProblem((e as Error).message);
-    }
-  };
-  const save = () =>
-    run(async () => {
-      const checked = check(policySchema, { ...form, retentionDays: form.retentionDays.trim() === '' ? Number.NaN : Number(form.retentionDays) });
-      if (!checked.ok) {
-        setErrors(checked.errors);
-        throw new Error('Check the highlighted fields.');
-      }
-      setErrors({});
-      await savePolicy(org.slug, checked.value);
-      return 'Privacy settings saved';
-    });
-
+    },
+  });
+  if (!p) return pol.error ? <Problem error={pol.error} retry={pol.reload} /> : <Loading />;
+  const start = (work: () => Promise<unknown>, done?: string) => void run(work, done).then(pol.reload);
+  const locked = { disabled: !manager };
   return (
     <Stack spacing={2}>
-      {note && <Alert severity="success" onClose={() => setNote(null)}>{note}</Alert>}
-      {problem && <Alert severity="error" onClose={() => setProblem(null)}>{problem}</Alert>}
-      {p && (
-        <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, 1fr)' } }}>
-          <Stat label="Clicks stored" value={p.stored} />
-          <Stat label="Past retention" value={p.pastRetention} hint="Deleted at the next sweep" />
-          <Stat label="Minimised" value={p.minimised} />
-          <Stat label="Address salt rotated" value={p.saltRotatedAt ? formatDateTime(p.saltRotatedAt) : '—'} />
-        </Box>
-      )}
+      <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, 1fr)' } }}>
+        <Stat label="Clicks stored" value={p.stored} />
+        <Stat label="Past retention" value={p.pastRetention} hint="Deleted at the next sweep" />
+        <Stat label="Minimised" value={p.minimised} />
+        <Stat label="Address salt rotated" value={p.saltRotatedAt ? formatDateTime(p.saltRotatedAt) : '—'} />
+      </Box>
       <Paper variant="outlined" sx={{ p: 2 }}>
-        <Stack spacing={2}>
-          <TextField label="Keep clicks for (days)" type="number" value={form.retentionDays} onChange={(e) => setForm({ ...form, retentionDays: e.target.value })} error={Boolean(errors.retentionDays)} helperText={errors.retentionDays ?? 'From 30 to 1095 days.'} size="small" disabled={!manager} sx={{ maxWidth: 260 }} />
-          <FormControlLabel control={<Switch checked={form.honourConsent} onChange={(e) => setForm({ ...form, honourConsent: e.target.checked })} disabled={!manager} />} label="Honour Do Not Track and Global Privacy Control" />
-          <TextField label="Blocked domains" value={form.blockedDomains} onChange={(e) => setForm({ ...form, blockedDomains: e.target.value })} error={Boolean(errors.blockedDomains)} helperText={errors.blockedDomains ?? 'One domain per line. Links to them are refused.'} size="small" multiline minRows={2} disabled={!manager} />
-          <TextField label="Own domains" value={form.ownDomains} onChange={(e) => setForm({ ...form, ownDomains: e.target.value })} error={Boolean(errors.ownDomains)} helperText={errors.ownDomains ?? 'One domain per line. Links to them count as your own site.'} size="small" multiline minRows={2} disabled={!manager} />
+        <Form form={form} label="Click privacy">
+          <FormNumber name="retentionDays" label="Keep clicks for (days)" hint="From 30 to 1095 days." sx={{ maxWidth: 260 }} {...locked} />
+          <FormSwitch name="honourConsent" label="Honour Do Not Track and Global Privacy Control" {...locked} />
+          <FormText name="blockedDomains" label="Blocked domains" hint="One domain per line. Links to them are refused." multiline minRows={2} {...locked} />
+          <FormText name="ownDomains" label="Own domains" hint="One domain per line. Links to them count as your own site." multiline minRows={2} {...locked} />
           {manager ? (
-            <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap' }}>
-              <Button variant="contained" onClick={save}>Save privacy settings</Button>
-              <Button onClick={() => run(async () => `${(await sweepNow(org.slug)).deleted} clicks deleted`)}>Run retention sweep now</Button>
-              <Button onClick={() => run(async () => { await rotateSalt(org.slug); return 'Address salt rotated'; })}>Rotate address salt</Button>
+            <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap' }}>
+              <FormSubmit>Save privacy settings</FormSubmit>
+              <Button disabled={busy} onClick={() => start(async () => notifySuccess(`${(await sweepNow(org.slug)).deleted} clicks deleted`))}>Run retention sweep now</Button>
+              <Button disabled={busy} onClick={() => start(() => rotateSalt(org.slug), 'Address salt rotated')}>Rotate address salt</Button>
             </Stack>
           ) : (
             <Typography variant="body2" color="text.secondary">Only an owner or admin can change these settings.</Typography>
           )}
-        </Stack>
+        </Form>
       </Paper>
     </Stack>
   );

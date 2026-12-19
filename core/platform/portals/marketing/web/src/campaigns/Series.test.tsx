@@ -21,7 +21,7 @@ const press = async (name: string, scope: HTMLElement = document.body) => userEv
 
 describe('A campaign that repeats', () => {
   it('starts after the server has checked the plan', async () => {
-    const api = mockApi({ [`GET ${S}`]: { series: null }, [`POST ${S}`]: { status: 422, body: { error: 'Check the form', fields: { every: 'Enter a whole number from 1 to 90', first: 'Pick a moment in the future', until: 'The end is after the first time' } } } });
+    const api = mockApi({ [`GET ${S}`]: { series: null }, [`POST ${S}`]: { status: 422, body: { error: 'Check the form', fields: { first: 'Pick a moment in the future' } } } });
     show();
     expect(await screen.findByText('It goes out once.')).toBeInTheDocument();
     await press('Repeat it');
@@ -30,22 +30,25 @@ describe('A campaign that repeats', () => {
     await press('Repeat it');
     const dialog = screen.getByRole('dialog');
     await press('Start repeating', dialog);
-    expect(await within(dialog).findByText('Pick a moment in the future')).toBeInTheDocument();
-    expect(within(dialog).getByText('Enter a whole number from 1 to 90')).toBeInTheDocument();
-    expect(within(dialog).getByText('The end is after the first time')).toBeInTheDocument();
+    expect(await within(dialog).findByText('Pick the first time')).toBeInTheDocument();
     await userEvent.clear(within(dialog).getByLabelText('Every'));
     await userEvent.type(within(dialog).getByLabelText('Every'), '2');
     await choose('Days, weeks or months', 'months', dialog);
     fireEvent.change(within(dialog).getByLabelText('First time'), { target: { value: '2027-01-04T10:00' } });
+    fireEvent.change(within(dialog).getByLabelText('Until (optional)'), { target: { value: '2027-01-01T10:00' } });
+    await press('Start repeating', dialog);
+    expect(await within(dialog).findByText('It has to end after the first time')).toBeInTheDocument();
+    expect(api.to(`POST ${S}`)).toHaveLength(0);
     fireEvent.change(within(dialog).getByLabelText('Until (optional)'), { target: { value: '2027-06-04T10:00' } });
     await userEvent.click(within(dialog).getByRole('switch', { name: 'Only people no earlier time reached' }));
+    await press('Start repeating', dialog);
+    expect(await within(dialog).findByText('Pick a moment in the future')).toBeInTheDocument();
     api.set(`POST ${S}`, kept({}));
     api.set(`GET ${S}`, kept({ plan: { every: 2, unit: 'month', first: AT, until: NEXT, newOnly: true } }));
     await press('Start repeating', dialog);
     expect(await screen.findByText(`Every 2 months, next ${formatDateTime(NEXT)}`)).toBeInTheDocument();
     expect(screen.getByText(`Until ${formatDateTime(NEXT)}`)).toBeInTheDocument();
     expect(screen.getByText('Only people no earlier time reached.')).toBeInTheDocument();
-    expect(api.to(`POST ${S}`)[0]?.body).toMatchObject({ every: 1, unit: 'week', first: '', until: '', newOnly: true });
     expect(api.to(`POST ${S}`)[1]?.body).toEqual({ every: 2, unit: 'month', first: new Date('2027-01-04T10:00').toISOString(), until: new Date('2027-06-04T10:00').toISOString(), newOnly: false });
     await press('Change');
     expect(within(await screen.findByRole('dialog')).getByLabelText('Every')).toHaveValue(2);

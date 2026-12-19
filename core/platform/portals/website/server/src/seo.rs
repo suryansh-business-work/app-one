@@ -201,9 +201,12 @@ pub async fn sitemap(
     State(state): State<AppState>,
     Path((org, key)): Path<(String, String)>,
 ) -> ApiResult<Response> {
-    let records = &state.records;
-    open_org(records, &org).await?;
-    let site = site_by_key(records, &org, &key).await?;
+    sitemap_of(&state.records, &org, &key).await
+}
+
+pub async fn sitemap_of(records: &Records, org: &str, key: &str) -> ApiResult<Response> {
+    open_org(records, org).await?;
+    let site = site_by_key(records, org, key).await?;
     let origin = origin(&site).ok_or_else(|| {
         ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -213,7 +216,7 @@ pub async fn sitemap(
     let list = if rules::flag(&site.values, "hideFromSearch") {
         Vec::new()
     } else {
-        addresses(records, &org, &site).await?.0
+        addresses(records, org, &site).await?.0
     };
     Ok(plain(
         "application/xml; charset=utf-8",
@@ -226,8 +229,12 @@ pub async fn robots(
     State(state): State<AppState>,
     Path((org, key)): Path<(String, String)>,
 ) -> ApiResult<Response> {
-    open_org(&state.records, &org).await?;
-    let site = site_by_key(&state.records, &org, &key).await?;
+    robots_of(&state.records, &org, &key).await
+}
+
+pub async fn robots_of(records: &Records, org: &str, key: &str) -> ApiResult<Response> {
+    open_org(records, org).await?;
+    let site = site_by_key(records, org, key).await?;
     Ok(plain("text/plain; charset=utf-8", robots_txt(&site)))
 }
 

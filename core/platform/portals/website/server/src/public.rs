@@ -12,7 +12,7 @@ use crate::live::{self, Place, Shown};
 use crate::routes::{career_settings, internal};
 use crate::rules::{self, Part, text};
 use crate::store::{self, SiteState};
-use crate::{Website, careers, content, forms, preview, seo, serve, uploads};
+use crate::{Website, careers, content, domains, forms, preview, seo, serve, uploads};
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::routing::{get, post};
@@ -83,6 +83,7 @@ pub fn router(_ext: Arc<Website>) -> Router<AppState> {
             "/public/o/{org}/sites/{site}/collections/{collection}/{slug}",
             get(content::entry),
         )
+        .route("/public/domains/{host}", get(domains::known))
         .route("/public/o/{org}/content/{kind}", get(content::list))
         .route("/public/o/{org}/content/{kind}/{slug}", get(content::item))
         .route("/public/o/{org}/preview/{token}", get(preview::show))

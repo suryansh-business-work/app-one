@@ -1,5 +1,5 @@
 /** A site's pages: find one, design it, change its settings, share, publish, copy or delete it. */
-import { check, FormDialog, ScrollBox } from '@dashapp/platform-ui';
+import { FormDialog, FormText, ScrollBox, useSchemaForm } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
@@ -11,7 +11,7 @@ import TableRow from '@mui/material/TableRow';
 import { useState } from 'react';
 import { createRecord, deleteRecord, documentPath, post, txt, type DesignKind, type Rec } from '../api.ts';
 import { Choice, day, DesignStatus, Field, Loaded, Nothing, RowMenu, useAct, useRecords, useSite, type MenuAction } from '../common.tsx';
-import { pageSchema, type PageForm } from '../schemas.ts';
+import { pageSchema } from '../schemas.ts';
 import { PreviewLinksDialog, VersionsDialog } from './History.tsx';
 import { PageSettings } from './PageSettings.tsx';
 
@@ -112,24 +112,21 @@ export function PagesTab({ site, onOpen }: Readonly<{ site: Rec; onOpen: (id: st
 
 function PageDialog({ site, copy, onClose, onSaved }: Readonly<{ site: Rec; copy: Rec | null; onClose: () => void; onSaved: (page: Rec) => void }>) {
   const { org } = useSite();
-  const [form, setForm] = useState<PageForm>(() => (copy
-    ? { title: `${txt(copy, 'title')} (copy)`, path: txt(copy, 'path') === '/' ? '/home-copy' : `${txt(copy, 'path')}-copy` }
-    : { title: '', path: '/' }));
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(pageSchema, {
+    defaultValues: copy
+      ? { title: `${txt(copy, 'title')} (copy)`, path: txt(copy, 'path') === '/' ? '/home-copy' : `${txt(copy, 'path')}-copy` }
+      : { title: '', path: '/' },
+    onSubmit: async (values) => {
+      onSaved(copy
+        ? (await post<{ page: Rec }>(org, `pages/${encodeURIComponent(copy.id)}/duplicate`, values)).page
+        : await createRecord(org, 'pages', { ...values, site: site.id, kind: 'page', status: 'draft', showHeader: true, showFooter: true }));
+    },
+  });
   return (
     <FormDialog title={copy ? `Duplicate ${txt(copy, 'title')}` : 'New page'} description={copy ? 'The copy keeps the design and starts as a draft.' : undefined} submitLabel={copy ? 'Duplicate' : 'Create page'}
-      onClose={onClose} onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(pageSchema, form);
-        setErrors(checked.errors);
-        if (!checked.ok) return { fields: checked.errors };
-        const made = copy
-          ? (await post<{ page: Rec }>(org, `pages/${encodeURIComponent(copy.id)}/duplicate`, checked.value)).page
-          : await createRecord(org, 'pages', { ...checked.value, site: site.id, kind: 'page', status: 'draft', showHeader: true, showFooter: true });
-        onSaved(made);
-      }}>
-      <Field label="Title" value={form.title} onChange={(v) => setForm((f) => ({ ...f, title: v }))} error={errors.title} required />
-      <Field label="Address" value={form.path} onChange={(v) => setForm((f) => ({ ...f, path: v }))} error={errors.path} help="Like /about or /safety/tools" required />
+      onClose={onClose} form={form}>
+      <FormText name="title" label="Title" required />
+      <FormText name="path" label="Address" hint="Like /about or /safety/tools" required />
     </FormDialog>
   );
 }

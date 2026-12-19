@@ -30,6 +30,10 @@ const columns = (normal: number): OptionField => ({ key: 'columns', label: 'Colu
 const empty: OptionField = { key: 'empty', label: 'Words while there is nothing', type: 'text', help: 'Blank shows “Nothing here yet.”' };
 const picture: OptionField = { key: 'picture', label: 'Show pictures', type: 'switch', normal: true };
 const summary: OptionField = { key: 'summary', label: 'Show the summary', type: 'switch', normal: true };
+const plays: OptionField[] = [
+  { key: 'autoplay', label: 'Play by itself', type: 'switch', normal: false, help: 'Without sound, as browsers allow only that. Visitors can turn it on.' },
+  { key: 'loop', label: 'Start again at the end', type: 'switch', normal: false },
+];
 const date: OptionField = { key: 'date', label: 'Show the date and author', type: 'switch', normal: true };
 
 export const LIVE_FIELDS: Record<LiveKind, readonly OptionField[]> = {
@@ -59,13 +63,13 @@ export const LIVE_FIELDS: Record<LiveKind, readonly OptionField[]> = {
     { key: 'kind', label: 'Which', type: 'choice', normal: 'video', options: [['video', 'Videos'], ['reel', 'Short upright videos']] },
     { key: 'topic', label: 'Topic', type: 'category' },
     { key: 'count', label: 'How many', type: 'number', normal: 6, max: 24 },
-    layout, columns(3), summary, empty,
+    layout, columns(3), summary, ...plays, empty,
   ],
   video: [
     { key: 'url', label: 'Video link', type: 'text', help: 'YouTube, Vimeo, or an https link to an MP4 or WebM file' },
     { key: 'title', label: 'What it shows', type: 'text', help: 'Read out to people who cannot see it' },
     { key: 'poster', label: 'Picture before it plays', type: 'picture', help: 'For a video file' },
-    { key: 'upright', label: 'Upright, like on a phone', type: 'switch', normal: false },
+    { key: 'upright', label: 'Upright, like on a phone', type: 'switch', normal: false }, ...plays,
   ],
   form: [
     { key: 'form', label: 'Form', type: 'choice', normal: 'contact', options: [['contact', 'Write to us'], ['newsletter', 'Newsletter'], ['application', 'Apply for a job']] },

@@ -1,5 +1,5 @@
 /** What to do about the competitors: suggestions to plan, give to somebody as a task, finish or dismiss. */
-import { Card, formatDateTime, FormDialog, StaffPicker, StatusChip, useApi, usePortal, type Tone } from '@dashapp/platform-ui';
+import { Card, formatDateTime, FormDate, FormDialog, FormStaff, StatusChip, useApi, usePortal, useSchemaForm, type Tone } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
@@ -8,6 +8,7 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { addDays, Empty, Loading, Problem, today, useRun } from '../common.tsx';
+import { taskSchema } from '../schemas.ts';
 import { changeSuggestion, suggestionsPath, type Suggestion } from './api.ts';
 
 const STATES: Record<string, { label: string; tone: Tone }> = {
@@ -86,25 +87,17 @@ export function SuggestionCards({ items, onChanged }: Readonly<{ items: Suggesti
 
 function TaskDialog({ suggestion, onClose, onDone }: Readonly<{ suggestion: Suggestion; onClose: () => void; onDone: () => void }>) {
   const { org, session } = usePortal();
-  const [assignee, setAssignee] = useState(session.user.email);
-  const [dueDate, setDue] = useState(addDays(today(), 7));
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(taskSchema, {
+    defaultValues: { assignee: session.user.email, dueDate: addDays(today(), 7) },
+    onSubmit: async (values) => {
+      await changeSuggestion(org.slug, suggestion.id, values);
+      onDone();
+    },
+  });
   return (
-    <FormDialog
-      title="Make a task"
-      description={suggestion.title}
-      submitLabel="Create the task"
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      disabled={!assignee}
-      onSubmit={async () => {
-        setErrors({});
-        await changeSuggestion(org.slug, suggestion.id, { assignee, dueDate });
-        onDone();
-      }}
-    >
-      <StaffPicker label="Who does it" value={assignee || null} onChange={(m) => setAssignee(m?.email ?? '')} error={Boolean(errors.assignee)} helperText={errors.assignee} />
-      <TextField type="date" label="Due" value={dueDate} onChange={(e) => setDue(e.target.value)} error={Boolean(errors.dueDate)} helperText={errors.dueDate} slotProps={{ inputLabel: { shrink: true } }} />
+    <FormDialog title="Make a task" description={suggestion.title} submitLabel="Create the task" onClose={onClose} form={form}>
+      <FormStaff name="assignee" label="Who does it" />
+      <FormDate name="dueDate" label="Due" />
     </FormDialog>
   );
 }

@@ -35,9 +35,17 @@ const STALE: i64 = 10 * MINUTE_MS;
 /// Campaign fields only the engine writes.
 const OWNED: [&str; 4] = ["launchedAt", "launchedBy", "preparedAt", "error"];
 /// Counters of a launched campaign, kept by the engine.
-const COUNTERS: [&str; 5] = ["recipients", "opens", "clicks", "unsubscribes", "sentAt"];
+const COUNTERS: [&str; 7] = [
+    "recipients",
+    "opens",
+    "clicks",
+    "unsubscribes",
+    "conversions",
+    "revenue",
+    "sentAt",
+];
 /// What cannot change once a campaign is launched or waits for approval.
-const LOCKED: [(&str, &str); 10] = [
+const LOCKED: [(&str, &str); 11] = [
     ("status", "status"),
     ("channel", "channel"),
     ("audience", "audience"),
@@ -47,6 +55,7 @@ const LOCKED: [(&str, &str); 10] = [
     ("body", "message"),
     ("template", "template"),
     ("params", "template values"),
+    ("mediaUrl", "header media"),
     ("scheduledAt", "send time"),
 ];
 
@@ -318,6 +327,9 @@ pub async fn compose(
     let body = if get("channel") == "whatsapp" {
         task.insert("toPhone".into(), json!(to("phone")));
         task.insert("subject".into(), json!(get("template")));
+        let (template, own) = (get("template"), text(v, "mediaUrl"));
+        let media = crate::whatsapp::media(records, org, &template, own);
+        task.insert("mediaUrl".into(), json!(media.await?.ok().flatten()));
         campaigns::render_params(&get("params"), &who)
     } else {
         let email = to("email");
@@ -760,7 +772,10 @@ async fn sync(records: &Records, org: &str) -> ApiResult<()> {
                 .filter(|r| campaigns::in_group(&r.values, g))
                 .count()
         };
+        let (conversions, revenue) = crate::conversions::sums(rows.iter().map(|r| &r.values));
         let mut change = set(vec![
+            ("conversions", json!(conversions)),
+            ("revenue", json!(revenue)),
             ("recipients", json!(count("reached"))),
             ("opens", json!(count("opened"))),
             ("clicks", json!(count("clicked"))),

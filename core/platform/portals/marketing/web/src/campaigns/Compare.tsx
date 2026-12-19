@@ -1,5 +1,5 @@
 /** Campaigns side by side: the same figures for two to five of them, with the best one marked. */
-import { Card, formatValue, listQuery, moduleApi, ScrollBox, useApi, usePortal, withQuery } from '@dashapp/platform-ui';
+import { Card, formatMoney, formatValue, listQuery, moduleApi, ScrollBox, useApi, usePortal, withQuery } from '@dashapp/platform-ui';
 import Autocomplete from '@mui/material/Autocomplete';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
@@ -23,6 +23,8 @@ const ROWS: Array<[string, (c: Compared) => string, string?]> = [
   ['Delivered', (c) => percent(c.deliveredRate), 'deliveredRate'],
   ['Opened', (c) => percent(c.openRate), 'openRate'],
   ['Clicked', (c) => percent(c.clickRate), 'clickRate'],
+  ['Results', (c) => `${formatValue(c.converted, 'number')} (${percent(c.conversionRate)})`, 'conversionRate'],
+  ['Revenue', (c) => formatMoney(c.revenue), 'revenue'],
   ['Unsubscribed', (c) => percent(c.unsubscribeRate), 'unsubscribeRate'],
   ['Failed', (c) => percent(c.failedRate), 'failedRate'],
 ];

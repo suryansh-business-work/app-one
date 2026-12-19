@@ -1,3 +1,4 @@
+import { formatMoney } from '@dashapp/platform-ui';
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -11,14 +12,14 @@ vi.mock('@dashapp/platform-ui', async (original) => ({ ...(await original<object
 
 vi.setConfig({ testTimeout: 20_000 });
 const C = `${API}/campaigns`;
-const figures = { reached: 40, opened: 20, clicked: 8, unsubscribed: 1, failed: 2, openRate: 50, clickRate: 20 };
-const none = { reached: 0, opened: 0, clicked: 0, unsubscribed: 0, failed: 0, openRate: 0, clickRate: 0 };
+const figures = { reached: 40, opened: 20, clicked: 8, unsubscribed: 1, failed: 2, openRate: 50, clickRate: 20, converted: 0, conversionRate: 0, revenue: 0 };
+const none = { reached: 0, opened: 0, clicked: 0, unsubscribed: 0, failed: 0, openRate: 0, clickRate: 0, converted: 0, conversionRate: 0, revenue: 0 };
 const card = (id: string, more: object = {}) => ({ id, name: `Campaign ${id}`, channel: 'email', status: 'active', scheduledAt: null, error: null, recipients: 4, ...more });
 const heat = Array.from({ length: 7 }, (_, d) => Array.from({ length: 24 }, (__, h) => (d === 1 && h === 10 ? 9 : d === 2 && h === 3 ? 1 : 0)));
 const board = {
   from: '2026-11-19', to: '2026-12-18', totals: figures, previous: { ...figures, reached: 30, openRate: 60.5 }, campaigns: 2,
   channels: [{ ...figures, channel: 'email' }], days: [{ ...figures, day: '2026-12-18' }], heat,
-  best: [{ ...figures, id: 'b1', name: 'Diwali', channel: 'whatsapp' }],
+  best: [{ ...figures, revenue: 900, id: 'b1', name: 'Diwali', channel: 'whatsapp' }, { ...figures, id: 'b2', name: 'Holi', channel: 'email' }],
   running: [card('r1')], upcoming: [card('u1', { status: 'scheduled', scheduledAt: '2026-12-24T04:30:00.000Z' })],
   attention: [card('x1', { status: 'failed', error: 'The audience was deleted' })], drafts: [card('d1', { status: 'planned' })],
 };
@@ -33,7 +34,7 @@ describe('Campaign dashboard', () => {
     expect(screen.getByText('-10.5 points from the days before')).toBeInTheDocument();
     expect(screen.getByText('2 messages failed')).toBeInTheDocument();
     expect(screen.getByText('The audience was deleted')).toBeInTheDocument();
-    expect(screen.getByText('WhatsApp · 40 reached · 50% opened · 20% clicked')).toBeInTheDocument();
+    expect(screen.getByText(`WhatsApp · 40 reached · 50% opened · 20% clicked · ${formatMoney(900)}`)).toBeInTheDocument();
     expect(screen.getByText('Busiest: Tuesday at 10:00.')).toBeInTheDocument();
     expect(screen.getByText('People reached, day by day')).toBeInTheDocument();
     await userEvent.click(screen.getByLabelText('Period'));
@@ -103,7 +104,7 @@ describe('Campaigns', () => {
   it('finds a person and shows what they got', async () => {
     const asha = record({ name: 'Asha', email: 'asha@x.com' }, { id: 'p1' });
     const ben = record({ name: 'Ben', phone: '+919800000000' }, { id: 'p2' });
-    const base = { email: 'asha@x.com', phone: null, reason: null, openedAt: null, clickedAt: null, unsubscribedAt: null, sentAt: null, at: '2026-12-01T10:00:00.000Z' };
+    const base = { email: 'asha@x.com', phone: null, reason: null, openedAt: null, clickedAt: null, unsubscribedAt: null, conversions: 0, revenue: 0, sentAt: null, at: '2026-12-01T10:00:00.000Z' };
     const api = mockApi({
       [`GET ${API}/m/contacts`]: page([asha, ben]),
       [`GET ${API}/contacts/p1/campaigns`]: {
@@ -113,6 +114,7 @@ describe('Campaigns', () => {
           { ...base, id: 'r2', campaign: 'c2', campaignName: 'Spring', channel: 'whatsapp', status: 'failed', reason: 'No such number' },
           { ...base, id: 'r3', campaign: 'c3', campaignName: 'Summer', channel: 'email', status: 'sent', clickedAt: 'x' },
           { ...base, id: 'r4', campaign: 'c4', campaignName: 'Autumn', channel: 'email', status: 'sent', unsubscribedAt: 'x' },
+          { ...base, id: 'r5', campaign: 'c5', campaignName: 'Diwali', channel: 'email', status: 'sent', conversions: 1 },
         ],
       },
       [`GET ${API}/contacts/p2/campaigns`]: { status: 500, body: { error: 'History is not available' } },
@@ -126,7 +128,7 @@ describe('Campaigns', () => {
     await userEvent.type(find, 's');
     await userEvent.click(await screen.findByText('asha@x.com'));
     expect(await screen.findByText('2 sent, 1 opened, 1 clicked')).toBeInTheDocument();
-    for (const state of ['Opened', 'Failed', 'Clicked', 'Unsubscribed']) expect(screen.getByText(state)).toBeInTheDocument();
+    for (const state of ['Opened', 'Failed', 'Clicked', 'Unsubscribed', 'Result']) expect(screen.getByText(state)).toBeInTheDocument();
     expect(screen.getByText(/No such number/)).toBeInTheDocument();
     await userEvent.click(screen.getByText('Spring'));
     expect(await screen.findByText('Gone')).toBeInTheDocument();
@@ -151,10 +153,12 @@ describe('Campaigns', () => {
 });
 
 describe('Sending rules', () => {
-  const rules = { quietOn: true, quietFrom: 21, quietTo: 9, offset: 330, emailPerMinute: 60, whatsappPerMinute: 30, cap: 3, capDays: 7, testAddresses: ['qa@acme.com'], utm: true, version: 2 };
+  const rules = { quietOn: true, quietFrom: 21, quietTo: 9, offset: 330, emailPerMinute: 60, whatsappPerMinute: 30, cap: 3, capDays: 7, testAddresses: ['qa@acme.com'], utm: true, attributionDays: 7, conversionSources: ['orders', 'leads'], version: 2 };
+  const media = { image: '', video: '', document: 'https://acme.com/menu.pdf' };
+  const M = `${API}/whatsapp/media`;
 
   it('lets a manager change them', async () => {
-    const api = mockApi({ [`GET ${C}/settings`]: rules, [`PUT ${C}/settings`]: { ...rules, version: 3 } });
+    const api = mockApi({ [`GET ${C}/settings`]: rules, [`PUT ${C}/settings`]: { ...rules, version: 3 }, [`GET ${M}`]: media, [`PUT ${M}`]: media });
     show('rules');
     await userEvent.click(await screen.findByLabelText(/Add the campaign's name to links/));
     await userEvent.clear(screen.getByLabelText('Emails a minute'));
@@ -164,14 +168,24 @@ describe('Sending rules', () => {
     await userEvent.click(screen.getByRole('option', { name: '22:00' }));
     await userEvent.click(screen.getByLabelText('Clock'));
     await userEvent.click(screen.getByRole('option', { name: 'UTC+4:00' }));
+    await userEvent.click(screen.getByLabelText('Payments'));
+    await userEvent.click(screen.getByLabelText('Orders'));
     await userEvent.click(screen.getByLabelText(/Hold campaign messages at night/));
     await userEvent.click(screen.getByRole('button', { name: 'Save rules' }));
     expect(await screen.findByText('Sending rules saved.')).toBeInTheDocument();
-    expect(api.to(`PUT ${C}/settings`)[0]?.body).toEqual({ ...rules, utm: false, quietOn: false, emailPerMinute: 90, quietFrom: 22, offset: 240, testAddresses: ['qa@acme.com', 'boss@acme.com'] });
+    expect(api.to(`PUT ${C}/settings`)[0]?.body).toEqual({ ...rules, conversionSources: ['leads', 'payments'], utm: false, quietOn: false, emailPerMinute: 90, quietFrom: 22, offset: 240, testAddresses: ['qa@acme.com', 'boss@acme.com'] });
+    await userEvent.type(await screen.findByLabelText('Picture address'), 'http://acme.com/a.jpg');
+    await userEvent.click(screen.getByRole('button', { name: 'Save media' }));
+    expect(await screen.findByText('Use an address that starts with https://')).toBeInTheDocument();
+    await userEvent.clear(screen.getByLabelText('Picture address'));
+    await userEvent.type(screen.getByLabelText('Picture address'), 'https://acme.com/a.jpg');
+    await userEvent.click(screen.getByRole('button', { name: 'Save media' }));
+    expect(await screen.findByText('Usual media saved.')).toBeInTheDocument();
+    expect(api.to(`PUT ${M}`).map((c) => c.body)).toEqual([{ ...media, image: 'https://acme.com/a.jpg' }]);
   });
 
   it('shows what is wrong, and an odd clock', async () => {
-    const api = mockApi({ [`GET ${C}/settings`]: { ...rules, offset: 765 }, [`PUT ${C}/settings`]: { status: 422, body: { error: 'Check the form', fields: { cap: 'Use 0 for no limit, or up to 100' } } } });
+    const api = mockApi({ [`GET ${C}/settings`]: { ...rules, offset: 765 }, [`GET ${M}`]: media, [`PUT ${C}/settings`]: { status: 422, body: { error: 'Check the form', fields: { cap: 'Use 0 for no limit, or up to 100' } } } });
     show('rules');
     expect(await screen.findByText('UTC+12:45')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Save rules' }));
@@ -184,10 +198,11 @@ describe('Sending rules', () => {
   });
 
   it('only shows them to a member, and an error', async () => {
-    const api = mockApi({ [`GET ${C}/settings`]: rules });
+    const api = mockApi({ [`GET ${C}/settings`]: rules, [`GET ${M}`]: media });
     const { unmount } = show('rules', member);
     expect(await screen.findByText('Only managers change these rules.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Save rules' })).toBeNull();
+    expect(await screen.findByLabelText('Document address')).toBeDisabled();
+    expect(screen.queryByRole('button', { name: /Save/ })).toBeNull();
     unmount();
     api.set(`GET ${C}/settings`, { status: 500, body: { error: 'Rules are not available' } });
     show('rules');

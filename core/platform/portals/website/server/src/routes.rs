@@ -7,8 +7,8 @@
 use crate::rules::{self, CareerSettings, Design, SiteCode, text};
 use crate::store::{self, Draft, Saved, SiteState};
 use crate::{
-    Website, careers, fonts, live as live_blocks, preview, seo, settings as form_settings, uploads,
-    usage,
+    Website, careers, domains, fonts, links, live as live_blocks, preview, seo,
+    settings as form_settings, uploads, usage,
 };
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -36,6 +36,7 @@ pub fn router(_ext: Arc<Website>) -> Router<AppState> {
             get(read_form_settings).put(save_form_settings),
         )
         .route("/o/{org}/submissions/{id}/held", get(uploads::held))
+        .route("/o/{org}/submissions/{id}/links", get(links::route))
         .route(
             "/o/{org}/held/{id}",
             get(uploads::download_held).delete(uploads::delete_held),
@@ -61,6 +62,11 @@ pub fn router(_ext: Arc<Website>) -> Router<AppState> {
             get(site_design).put(save_design),
         )
         .route("/o/{org}/sites/{id}/code", put(save_code))
+        .route("/o/{org}/sites/{id}/domains", get(domains::list_route))
+        .route(
+            "/o/{org}/sites/{id}/domains/check",
+            post(domains::check_route),
+        )
         .route("/o/{org}/sites-overview", get(sites_overview))
         .route("/o/{org}/sites/{id}/component-uses", get(component_uses))
         .route(

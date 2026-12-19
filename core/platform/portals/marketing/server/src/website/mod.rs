@@ -5,6 +5,7 @@
 mod api;
 mod public;
 mod results;
+mod simulate;
 #[cfg(test)]
 mod tests;
 
@@ -155,7 +156,7 @@ fn pattern(p: &str) -> bool {
     body.starts_with('/') && p.len() <= 200 && !body.contains(['*', ' ', '?', '#'])
 }
 
-fn web_link(l: &str) -> bool {
+pub fn web_link(l: &str) -> bool {
     let path = l.starts_with('/') && !l.starts_with("//") && !l.contains('\\');
     l.len() <= 2000
         && (path || url::Url::parse(l).is_ok_and(|u| matches!(u.scheme(), "http" | "https")))
@@ -435,9 +436,14 @@ fn view(row: &Row<WebCampaign>, others: &[Row<WebCampaign>], now: i64) -> Value 
     v["state"] = json!(row.data.state(now));
     v["from"] = json!(start.map(instant));
     v["until"] = json!(end.map(instant));
+    // A draft says what it would meet once it is started.
+    let mut started = row.data.clone();
+    if ["draft", "paused"].contains(&row.data.state(now)) {
+        started.status = "on".into();
+    }
     v["meets"] = others
         .iter()
-        .filter(|o| o.id != row.id && row.data.meets(&o.data, now))
+        .filter(|o| o.id != row.id && started.meets(&o.data, now))
         .map(|o| json!({ "id": o.id, "name": o.data.name, "priority": o.data.priority }))
         .collect();
     v

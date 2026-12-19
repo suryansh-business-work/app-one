@@ -52,6 +52,10 @@ pub fn router() -> Router<AppState> {
             "/o/{org}/whatsapp/price",
             get(price_route).put(save_price_route),
         )
+        .route(
+            "/o/{org}/whatsapp/media",
+            get(media_route).put(save_media_route),
+        )
         .route("/o/{org}/campaigns/{id}/cost", get(cost_route))
 }
 
@@ -166,6 +170,96 @@ pub async fn problem(
     Ok(needed.filter(|n| (n - given).abs() > 0.5).map(|n| {
         format!("The template “{name}” needs {n} values, and this message gives {values}")
     }))
+}
+
+/// What a template starts with when a message brings nothing of its own.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(crate = "portal_engine::mcp::schemars")]
+#[serde(default, deny_unknown_fields)]
+pub struct Media {
+    /// The https address of a picture; empty for none.
+    pub image: String,
+    /// The https address of a video; empty for none.
+    pub video: String,
+    /// The https address of a PDF; empty for none.
+    pub document: String,
+}
+
+impl Media {
+    fn of(&self, header: &str) -> Option<(&'static str, &str)> {
+        match header {
+            "image" => Some(("a picture", &self.image)),
+            "video" => Some(("a video", &self.video)),
+            "document" => Some(("a document", &self.document)),
+            _ => None,
+        }
+    }
+}
+
+/// The picture, video or document a message with this template carries: its own, else the organization's usual one.
+/// None for a template without one; the reason it cannot go out when one is missing.
+pub async fn media(
+    records: &Records,
+    org: &str,
+    template: &str,
+    own: Option<String>,
+) -> ApiResult<Result<Option<String>, String>> {
+    let known = named(records, org, template).await?;
+    if known.is_empty() {
+        return Ok(Ok(own));
+    }
+    let header = known.first().and_then(|t| text(t, "header"));
+    let usual: Media = settings(records, org, "whatsapp-media").await?;
+    Ok(match usual.of(header.as_deref().unwrap_or_default()) {
+        Some(_) if own.is_some() => Ok(own),
+        Some((what, "")) => Err(format!(
+            "The template “{template}” starts with {what}. Add one, or save a usual one in the campaign settings"
+        )),
+        Some((_, url)) => Ok(Some(url.to_owned())),
+        None => Ok(None),
+    })
+}
+
+/// Saves the usual header media; each address must be one WhatsApp can fetch.
+pub async fn save_media(records: &Records, org: &str, m: Media, by: &str) -> ApiResult<Media> {
+    let m = Media {
+        image: m.image.trim().to_owned(),
+        video: m.video.trim().to_owned(),
+        document: m.document.trim().to_owned(),
+    };
+    let bad: Vec<(&str, &str)> = [
+        ("image", &m.image),
+        ("video", &m.video),
+        ("document", &m.document),
+    ]
+    .into_iter()
+    .filter(|(_, u)| !(u.is_empty() || u.starts_with("https://") && crate::website::web_link(u)))
+    .map(|(k, _)| (k, "Enter an address that starts with https://"))
+    .collect();
+    if !bad.is_empty() {
+        return Err(fields(&bad));
+    }
+    keep_settings(records, org, "whatsapp-media", &m, by).await?;
+    Ok(m)
+}
+
+async fn media_route(
+    State(st): State<AppState>,
+    h: HeaderMap,
+    Path(org): Path<String>,
+) -> ApiResult<Json<Media>> {
+    viewer(&st, &h, &org).await?;
+    Ok(Json(settings(&st.records, &org, "whatsapp-media").await?))
+}
+
+async fn save_media_route(
+    State(st): State<AppState>,
+    h: HeaderMap,
+    Path(org): Path<String>,
+    Json(m): Json<Media>,
+) -> ApiResult<Json<Media>> {
+    let who = manager(&st, &h, &org).await?;
+    Ok(Json(save_media(&st.records, &org, m, &who.email).await?))
 }
 
 async fn templates_route(
@@ -376,6 +470,20 @@ pub fn tools() -> Vec<McpTool> {
                 cost(&c.state.records, &c.org, &a.campaign_id).await
             },
         ),
+        McpTool::read(
+            "get_whatsapp_default_media",
+            "The picture, video and document a WhatsApp template starts with when a message brings none of its own.",
+            |c: ToolCall, _: NoArgs| async move {
+                settings::<Media>(&c.state.records, &c.org, "whatsapp-media").await
+            },
+        ),
+        McpTool::write(
+            "set_whatsapp_default_media",
+            "Replaces the picture, video and document that WhatsApp templates start with when a message brings none of its own. Read them with get_whatsapp_default_media first.",
+            |c: ToolCall, m: Media| async move {
+                save_media(&c.state.records, &c.org, m, &c.actor.email).await
+            },
+        ),
         McpTool::write(
             "set_whatsapp_price",
             "Sets the price of one WhatsApp message that estimates use when Integrations has no price for a country.",
@@ -512,6 +620,80 @@ mod tests {
         .await;
         w.ok(&w.owner, Method::POST, &launch, None).await;
         w.ok(&w.owner, Method::POST, &path, on).await;
+        w.h.drop().await;
+    }
+
+    #[tokio::test]
+    async fn a_template_starts_with_its_own_or_the_usual_media() {
+        let w = world().await;
+        let (no, path) = (StatusCode::UNPROCESSABLE_ENTITY, "/whatsapp/media");
+        for (id, name, header) in [
+            ("t1", "spring", "image"),
+            ("t2", "plain", "text"),
+            ("t3", "movie", "video"),
+        ] {
+            let mut t = template("approved");
+            (t["name"], t["header"]) = (json!(name), json!(header));
+            say(&w, "integrations.templates.updated", id, T1, t).await;
+        }
+        let r = &w.h.records;
+        let own = || Some("https://x.example.com/mine.png".to_owned());
+        assert_eq!(media(r, ORG, "unknown", own()).await.unwrap(), Ok(own()));
+        assert_eq!(media(r, ORG, "plain", own()).await.unwrap(), Ok(None));
+        assert_eq!(media(r, ORG, "spring", own()).await.unwrap(), Ok(own()));
+
+        let (list, people) = w.audience().await;
+        w.no_quiet(json!({})).await;
+        let c = json!({ "name": "S", "channel": "whatsapp", "audience": list, "template": "spring", "params": "Hi", "status": "planned" });
+        let c = w.seed("campaigns", c).await;
+        let launch = format!("/campaigns/{c}/do/launch");
+        let e = w.refused(&w.owner, Method::POST, &launch, None, no).await;
+        let why = e["fields"]["mediaUrl"].as_str().unwrap();
+        assert!(why.contains("starts with a picture"), "{why}");
+
+        let url = "https://x.example.com/usual.png";
+        let body = |image: &str| Some(json!({ "image": image, "document": "" }));
+        w.refused(
+            &w.member,
+            Method::PUT,
+            path,
+            body(url),
+            StatusCode::FORBIDDEN,
+        )
+        .await;
+        w.refused(
+            &w.owner,
+            Method::PUT,
+            path,
+            body("http://x.example.com/a.png"),
+            no,
+        )
+        .await;
+        w.ok(&w.owner, Method::PUT, path, body(url)).await;
+        let v = w.ok(&w.member, Method::GET, path, None).await;
+        assert_eq!((&v["image"], &v["video"]), (&json!(url), &json!("")));
+        w.ok(&w.owner, Method::POST, &launch, None).await;
+        w.pass(now_ms()).await;
+        let (_, asha) = w.got(&c, &people[0]).await;
+        let task = w.values("tasks", asha["task"].as_str().unwrap()).await;
+        assert_eq!(task["mediaUrl"], url);
+
+        let steps = r#"[{"kind":"whatsapp","template":"movie","params":["Asha"]}]"#;
+        let seq = json!({ "name": "Welcome", "steps": steps, "dailyLimit": 50, "quietStart": 21, "quietEnd": 9, "active": false });
+        let s = w.seed("sequences", seq).await;
+        let path = format!("/sequences/{s}/switch");
+        let on = Some(json!({ "active": true }));
+        let e = w
+            .refused(&w.owner, Method::POST, &path, on.clone(), no)
+            .await;
+        assert!(e["error"].as_str().unwrap().contains("a video"), "{e}");
+        let mut mcp = w.h.mcp().await;
+        let args =
+            json!({ "org": ORG, "reason": "our film", "video": "https://x.example.com/a.mp4" });
+        mcp.call("set_whatsapp_default_media", args).await.unwrap();
+        w.ok(&w.owner, Method::POST, &path, on).await;
+        let v = mcp.call("get_whatsapp_default_media", json!({ "org": ORG }));
+        assert_eq!(v.await.unwrap()["image"], "");
         w.h.drop().await;
     }
 

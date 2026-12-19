@@ -7,11 +7,13 @@
 
 mod careers;
 mod content;
+mod domains;
 mod fonts;
 mod forms;
 mod guards;
 mod images;
 mod items;
+mod links;
 mod live;
 mod mail;
 mod preview;
@@ -58,6 +60,8 @@ impl Extension for Website {
                 store::ensure_indexes(&records.db).await?;
                 uploads::ensure_indexes(&records.db).await?;
                 careers::ensure_indexes(&records.db).await?;
+                domains::ensure_indexes(&records.db).await?;
+                links::ensure_indexes(&records.db).await?;
                 forms::ensure_indexes(&records.db).await
             };
             made.await.map_err(|e| e.to_string())
@@ -65,7 +69,9 @@ impl Extension for Website {
     }
 
     fn bindings(&self) -> Vec<String> {
-        vec![pricing::EVENT.to_owned()]
+        links::bindings()
+            .chain([pricing::EVENT.to_owned()])
+            .collect()
     }
 
     fn on_event<'a>(
@@ -77,7 +83,7 @@ impl Extension for Website {
             if ev.kind == pricing::EVENT {
                 pricing::keep(records, ev).await?;
             }
-            Ok(())
+            links::keep(records, ev).await
         })
     }
 
@@ -100,6 +106,11 @@ impl Extension for Website {
                 "website.held-files",
                 Duration::from_secs(24 * 3600),
                 |records| async move { uploads::sweep(&records).await },
+            ),
+            Schedule::every(
+                "website.domains",
+                Duration::from_secs(6 * 3600),
+                |records| async move { domains::check_all(&records).await },
             ),
         ]
     }
@@ -128,11 +139,14 @@ impl Extension for Website {
         public::router(self)
     }
 
-    /// The pictures and fonts of the organization's websites, for its live sites to show.
+    /// The pictures and fonts of the organization's websites, for its live sites to show, and the sites themselves on
+    /// the organization's own domains.
     fn root_routes(self: Arc<Self>) -> Router<AppState> {
         Router::new()
             .route("/media/{org}/{id}", get(images::show))
             .route("/media/{org}/fonts/{file}", get(fonts::show))
+            .route("/site", get(domains::serve_page))
+            .route("/site/{*path}", get(domains::serve_page))
     }
 }
 

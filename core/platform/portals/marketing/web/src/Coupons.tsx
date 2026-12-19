@@ -1,14 +1,13 @@
 /** Coupons: the list, adding and changing a coupon, its usage, and trying a code on an order. */
 import {
-  check, formatDate, formatDateTime, formatMoney, FormDialog, listQuery, moduleApi, OpenRow, SectionHeader, Stat, useApi, useDebounced, usePortal, withQuery, moneyLabel, ScrollBox, type PortalRecord,
+  Form, formatDate, formatDateTime, formatMoney, FormDate, FormDialog, FormMoney, FormNumber, FormSubmit, FormSwitch, FormText, listQuery, moduleApi, OpenRow, SectionHeader, Stat, useApi, useDebounced, usePortal,
+  useSchemaForm, withQuery, ScrollBox, type PortalRecord,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
@@ -19,8 +18,9 @@ import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { couponUsagePath, createRecord, deleteRecord, num, quoteCoupon, str, updateRecord, type CouponUsage, type Page, type Quote } from './api.ts';
 import { Empty, Loading, Problem } from './common.tsx';
-import { couponSchema } from './schemas.ts';
+import { couponSchema, quoteSchema } from './schemas.ts';
 
+const two = { display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } } as const;
 const validity = (v: PortalRecord['values']): string => {
   const from = str(v.validFrom);
   const until = str(v.validUntil);
@@ -118,60 +118,34 @@ export function Coupons({ title }: Readonly<{ title: string }>) {
   );
 }
 
-const numberOrNull = (s: string): number | null => (s.trim() === '' ? null : Number(s));
-
 export function CouponDialog({ coupon, onClose, onDone }: Readonly<{ coupon: PortalRecord | null; onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
   const v = coupon?.values ?? {};
-  const text = (x: unknown, fallback = '') => (x === null || x === undefined ? fallback : String(x));
-  const [form, setForm] = useState({
-    code: text(v.code), description: text(v.description), discountPct: text(v.discountPct, '10'), minOrder: text(v.minOrder),
-    maxUses: text(v.maxUses), perUserLimit: text(v.perUserLimit), validFrom: text(v.validFrom), validUntil: text(v.validUntil),
+  const text = (x: unknown) => String(x ?? '');
+  const form = useSchemaForm(couponSchema, {
+    defaultValues: {
+      code: text(v.code), description: text(v.description), discountPct: text(v.discountPct ?? 10), minOrder: text(v.minOrder), maxUses: text(v.maxUses), perUserLimit: text(v.perUserLimit),
+      validFrom: text(v.validFrom), validUntil: text(v.validUntil), active: v.active !== false,
+    },
+    onSubmit: async (values) => {
+      if (coupon) await updateRecord(org.slug, 'coupons', coupon, values);
+      else await createRecord(org.slug, 'coupons', { ...values, usedCount: 0 });
+      onDone();
+    },
   });
-  const [active, setActive] = useState(v.active !== false);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const field = (k: keyof typeof form, label: string, type = 'text') => (
-    <TextField label={label} type={type} value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} error={Boolean(errors[k])} helperText={errors[k]} size="small" fullWidth slotProps={type === 'date' ? { inputLabel: { shrink: true } } : undefined} />
-  );
-
   return (
-    <FormDialog
-      title={coupon ? `Edit ${str(v.code)}` : 'New coupon'}
-      submitLabel={coupon ? 'Save' : 'Create coupon'}
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const input = {
-          code: form.code, description: form.description, discountPct: form.discountPct.trim() === '' ? Number.NaN : Number(form.discountPct),
-          minOrder: numberOrNull(form.minOrder), maxUses: numberOrNull(form.maxUses), perUserLimit: numberOrNull(form.perUserLimit),
-          validFrom: form.validFrom, validUntil: form.validUntil, active,
-        };
-        const checked = check(couponSchema, input);
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        const c = checked.value;
-        const values = {
-          code: c.code, description: c.description || null, discountPct: c.discountPct, minOrder: c.minOrder, maxUses: c.maxUses,
-          perUserLimit: c.perUserLimit, validFrom: c.validFrom || null, validUntil: c.validUntil || null, active: c.active,
-        };
-        if (coupon) await updateRecord(org.slug, 'coupons', coupon, values);
-        else await createRecord(org.slug, 'coupons', { ...values, usedCount: 0 });
-        onDone();
-      }}
-    >
-      {field('code', 'Code')}
-      {field('description', 'Description')}
-      {field('discountPct', 'Discount (%)', 'number')}
-      {field('minOrder', moneyLabel('Minimum order ({currency})'), 'number')}
-      <Stack direction="row" spacing={1}>
-        {field('maxUses', 'Uses in all', 'number')}
-        {field('perUserLimit', 'Uses per person', 'number')}
-      </Stack>
-      <Stack direction="row" spacing={1}>
-        {field('validFrom', 'Valid from', 'date')}
-        {field('validUntil', 'Valid until', 'date')}
-      </Stack>
-      <FormControlLabel control={<Switch checked={active} onChange={(e) => setActive(e.target.checked)} />} label="Active" />
+    <FormDialog title={coupon ? `Edit ${str(v.code)}` : 'New coupon'} submitLabel={coupon ? 'Save' : 'Create coupon'} onClose={onClose} form={form}>
+      <FormText name="code" label="Code" />
+      <FormText name="description" label="Description" />
+      <FormNumber name="discountPct" label="Discount (%)" />
+      <FormMoney name="minOrder" label="Minimum order" />
+      <Box sx={two}>
+        <FormNumber name="maxUses" label="Uses in all" />
+        <FormNumber name="perUserLimit" label="Uses per person" />
+        <FormDate name="validFrom" label="Valid from" />
+        <FormDate name="validUntil" label="Valid until" />
+      </Box>
+      <FormSwitch name="active" label="Active" />
     </FormDialog>
   );
 }
@@ -217,32 +191,24 @@ function Usage({ coupon }: Readonly<{ coupon: PortalRecord }>) {
 
 export function TryCode() {
   const { org } = usePortal();
-  const [code, setCode] = useState('');
-  const [amount, setAmount] = useState('');
   const [quote, setQuote] = useState<Quote | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  const run = async () => {
-    setQuote(null);
-    setProblem(null);
-    const n = Number(amount);
-    if (!code.trim()) return setProblem('Enter a code.');
-    if (amount.trim() === '' || !Number.isFinite(n) || n < 0) return setProblem('Enter the order amount.');
-    try {
-      setQuote(await quoteCoupon(org.slug, code, n));
-    } catch (e) {
-      setProblem((e as Error).message);
-    }
-  };
+  const form = useSchemaForm(quoteSchema, {
+    defaultValues: { code: '', amount: '' },
+    onSubmit: async ({ code, amount }) => {
+      setQuote(null);
+      setQuote(await quoteCoupon(org.slug, code, amount));
+    },
+  });
   return (
     <Paper variant="outlined" sx={{ p: 2 }}>
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'center' } }}>
-        <Typography variant="body2" sx={{ minWidth: 90 }}>Try a code</Typography>
-        <TextField label="Coupon code" value={code} onChange={(e) => setCode(e.target.value)} size="small" />
-        <TextField label={moneyLabel('Order amount ({currency})')} type="number" value={amount} onChange={(e) => setAmount(e.target.value)} size="small" />
-        <Button onClick={run}>Check</Button>
-      </Stack>
-      {quote && <Alert severity="success" sx={{ mt: 1 }}>{quote.code}: {formatMoney(quote.discount)} off, {formatMoney(quote.total)} to pay.</Alert>}
-      {problem && <Alert severity="warning" sx={{ mt: 1 }}>{problem}</Alert>}
+      <Form form={form} label="Try a code">
+        <Box sx={{ ...two, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr auto' }, alignItems: 'start' }}>
+          <FormText name="code" label="Coupon code" />
+          <FormMoney name="amount" label="Order amount" />
+          <FormSubmit variant="outlined" busyLabel="Checking…">Check</FormSubmit>
+        </Box>
+        {quote && <Alert severity="success">{quote.code}: {formatMoney(quote.discount)} off, {formatMoney(quote.total)} to pay.</Alert>}
+      </Form>
     </Paper>
   );
 }

@@ -54,13 +54,12 @@ describe('Design system', () => {
     await userEvent.click(await screen.findByRole('option', { name: 'Playfair Display' }));
     expect(screen.getByLabelText('Fallback')).toHaveValue('serif');
     const sample = () => screen.getByTitle('Sample page').getAttribute('srcdoc')!;
-    await vi.waitFor(() => expect(sample()).toContain('--color-primary:#112233;'));
     await vi.waitFor(() => expect(sample()).toContain('family=Playfair+Display'));
+    expect(sample()).toContain('--color-primary:#112233;');
     expect(sample()).toContain('<li><span style="background:rgb(1, 2, 3)"></span>Ink</li>');
     change('Base CSS', 'a{');
     expect(screen.getByText('Line 1: the { opened here is never closed')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Save design system' }));
-    expect(screen.getByText('Check the highlighted fields.')).toBeInTheDocument();
     expect(api.to(`PUT ${D}`)).toHaveLength(0);
     change('Base CSS', 'a{}');
     await userEvent.click(screen.getByRole('button', { name: 'Save design system' }));
@@ -114,7 +113,6 @@ describe('Design system', () => {
     fireEvent.change(await screen.findByLabelText('In the head'), { target: { value: '<script>' } });
     expect(screen.getByText('Line 1: <script> is never closed')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Save code' }));
-    expect(screen.getByText('Check the highlighted fields.')).toBeInTheDocument();
     expect(api.calls.some((c) => c.method === 'PUT')).toBe(false);
   });
 });

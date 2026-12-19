@@ -521,7 +521,7 @@ mod tests {
         let c = w.email(&list).await;
         let path = format!("/campaigns/{c}/series");
         assert_eq!(runs(&w, &c).await, Value::Null);
-        let soon = now_ms() + 60_000;
+        let soon = now_ms() + 3_600_000;
         let body = json!({ "every": 1, "unit": "week", "first": instant(soon), "newOnly": true });
         let (no, bad) = (StatusCode::FORBIDDEN, StatusCode::UNPROCESSABLE_ENTITY);
         w.refused(&w.member, Method::POST, &path, Some(body.clone()), no)

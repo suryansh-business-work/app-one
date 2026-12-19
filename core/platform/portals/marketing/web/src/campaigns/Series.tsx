@@ -1,21 +1,16 @@
 /** A campaign that goes out again by itself: how often, when next, and what each time did. */
-import { canManage, Card, formatDateTime, FormDialog, request, useApi, useConfirm, usePortal } from '@dashapp/platform-ui';
+import { canManage, Card, formatDateTime, FormDateTime, FormDialog, FormNumber, FormSelect, FormSwitch, request, useApi, useConfirm, usePortal, useSchemaForm } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import FormControlLabel from '@mui/material/FormControlLabel';
-import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
-import { localInput, Loading, plural, Problem, useRun } from '../common.tsx';
+import { instant, localInput, Loading, plural, Problem, useRun } from '../common.tsx';
+import { planSchema } from '../schemas.ts';
 import { seriesPath, type Plan, type SeriesAnswer, type Series as Kept } from './api.ts';
 
 const UNITS: Record<string, [string, string]> = { day: ['day', 'days'], week: ['week', 'weeks'], month: ['month', 'months'] };
 const often = (p: Plan) => (p.every === 1 ? `Every ${p.unit}` : `Every ${plural(p.every, ...UNITS[p.unit]!)}`);
-/** A `datetime-local` value as an instant; '' stays ''. */
-const moment = (v: string) => (v ? new Date(v).toISOString() : '');
 
 export function Series({ campaign, onOpen }: Readonly<{ campaign: string; onOpen: (id: string) => void }>) {
   const { org, session } = usePortal();
@@ -83,33 +78,26 @@ function State({ series: s }: Readonly<{ series: Kept }>) {
 }
 
 function PlanDialog({ path, plan, onClose, onDone }: Readonly<{ path: string; plan: Plan | null; onClose: () => void; onDone: () => void }>) {
-  const [every, setEvery] = useState(String(plan?.every ?? 1));
-  const [unit, setUnit] = useState(plan?.unit ?? 'week');
-  const [first, setFirst] = useState('');
-  const [until, setUntil] = useState(localInput(plan?.until ?? ''));
-  const [newOnly, setNewOnly] = useState(plan?.newOnly ?? true);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const when = { type: 'datetime-local', fullWidth: true, slotProps: { inputLabel: { shrink: true } } };
+  const form = useSchemaForm(planSchema, {
+    defaultValues: { every: String(plan?.every ?? 1), unit: plan?.unit ?? 'week', first: '', until: localInput(plan?.until ?? ''), newOnly: plan?.newOnly ?? true },
+    onSubmit: async (v) => {
+      await request(path, { method: 'POST', body: { ...v, first: instant(v.first), until: instant(String(v.until)) } });
+      onDone();
+    },
+  });
   return (
     <FormDialog
       title="Send it again and again"
       description="Every time it is sent to real people without asking you again. The audience, opt-outs, message limit and quiet hours count each time."
       submitLabel="Start repeating"
       onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        setErrors({});
-        await request(path, { method: 'POST', body: { every: Math.trunc(Number(every)), unit, first: moment(first), until: moment(until), newOnly } });
-        onDone();
-      }}
+      form={form}
     >
-      <TextField label="Every" type="number" value={every} onChange={(e) => setEvery(e.target.value)} error={Boolean(errors.every)} helperText={errors.every} fullWidth />
-      <TextField select label="Days, weeks or months" value={unit} onChange={(e) => setUnit(e.target.value)} fullWidth>
-        {Object.entries(UNITS).map(([v, [, many]]) => <MenuItem key={v} value={v}>{many}</MenuItem>)}
-      </TextField>
-      <TextField label="First time" value={first} onChange={(e) => setFirst(e.target.value)} error={Boolean(errors.first)} helperText={errors.first ?? 'Later ones keep its day and hour.'} {...when} />
-      <TextField label="Until (optional)" value={until} onChange={(e) => setUntil(e.target.value)} error={Boolean(errors.until)} helperText={errors.until} {...when} />
-      <FormControlLabel control={<Switch checked={newOnly} onChange={(e) => setNewOnly(e.target.checked)} />} label="Only people no earlier time reached" />
+      <FormNumber name="every" label="Every" />
+      <FormSelect name="unit" label="Days, weeks or months" options={Object.entries(UNITS).map(([value, [, label]]) => ({ value, label }))} />
+      <FormDateTime name="first" label="First time" hint="Later ones keep its day and hour." />
+      <FormDateTime name="until" label="Until (optional)" />
+      <FormSwitch name="newOnly" label="Only people no earlier time reached" />
     </FormDialog>
   );
 }

@@ -47,18 +47,20 @@ describe('the comparison', () => {
     await press('Try again');
     expect(await screen.findByText(/No competitors yet/)).toBeInTheDocument();
 
-    api.set(`POST ${API}`, { status: 422, body: { error: 'Check the highlighted fields.', fields: { name: 'Give it a name', accounts: 'Pick the network' } } });
+    api.set(`POST ${API}`, { status: 422, body: { error: 'Check the highlighted fields.', fields: { name: 'Two have this name' } } });
     await press('Add a competitor');
     const box = await screen.findByRole('dialog', { name: 'Add a competitor' });
     await press('Add an account');
     await press('Save');
-    expect(await within(box).findByText('Give it a name')).toBeInTheDocument();
-    expect(within(box).getByText('Pick the network')).toBeInTheDocument();
+    expect(await within(box).findByText('Give the name')).toBeInTheDocument();
+    expect(within(box).getByText('Write the account')).toBeInTheDocument();
     await choose('Network 1', 'YouTube', box);
     await press('Add an account');
-    await userEvent.type(within(box).getByLabelText('Account 1'), 'green');
-    await press('Remove account 2');
+    await userEvent.type(within(box).getByLabelText('Name or link 1'), 'green');
+    await press('Remove Account 2');
     await userEvent.type(within(box).getByLabelText('Name'), 'Green');
+    await press('Save');
+    expect(await within(box).findByText('Two have this name')).toBeInTheDocument();
     api.set(`POST ${API}`, rival({ id: 'c9', name: 'Green' }));
     api.set(`GET ${API}/c9`, detail({ competitor: rival({ id: 'c9', name: 'Green' }) }));
     await press('Save');
@@ -236,7 +238,8 @@ describe('suggestions', () => {
     await press('Make a task: Post twice a week');
     const who = await screen.findByLabelText('Who does it');
     await userEvent.clear(who);
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Create the task' })).toBeDisabled());
+    await press('Create the task');
+    expect(await screen.findByText('Pick who does it')).toBeInTheDocument();
   }, 30_000);
 });
 
@@ -282,17 +285,18 @@ describe('finding and settings', () => {
     await press('Try again');
     expect(await screen.findByText('Connected: places search, maps.')).toBeInTheDocument();
     for (const slider of screen.getAllByRole('slider')) fireEvent.change(slider, { target: { value: 0 } });
+    await press('Save settings');
     expect(await screen.findByText('At least one part has to count.')).toBeInTheDocument();
     fireEvent.change(screen.getByRole('slider', { name: 'Reach' }), { target: { value: 8 } });
     await userEvent.click(screen.getByLabelText('Refresh competitors by itself'));
     fireEvent.change(screen.getByLabelText('Days between two refreshes'), { target: { value: '40' } });
-    expect(screen.getByRole('button', { name: 'Save settings' })).toBeDisabled();
+    expect(await screen.findByText('Enter a whole number from 1 to 30.')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Days between two refreshes'), { target: { value: '3' } });
     await userEvent.type(screen.getByLabelText('What you are'), '!');
     await userEvent.type(screen.getByLabelText('Where you are'), '!');
     api.set(`PUT ${SETUP}`, { status: 500, body: { error: 'Not saved' } });
     await press('Save settings');
-    await dismiss('Not saved');
+    expect(await screen.findByText('Not saved')).toBeInTheDocument();
     api.set(`PUT ${SETUP}`, setup);
     await press('Save settings');
     await dismiss('Settings saved.');

@@ -1,36 +1,36 @@
 /** Businesses a search found that are not on the list yet: add them or take them away. */
-import { Card, useApi, usePortal } from '@dashapp/platform-ui';
+import { Card, Form, FormSubmit, FormText, useApi, usePortal, useSchemaForm } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { Empty, Loading, plural, Problem, useRun } from '../common.tsx';
+import { searchSchema } from '../schemas.ts';
 import { candidatesPath, decideCandidate, discover, setupPath, type Candidates, type Setup } from './api.ts';
 
 export function Found({ onAdded }: Readonly<{ onAdded: () => void }>) {
   const { org } = usePortal();
   const setup = useApi<Setup>(setupPath(org.slug));
   const list = useApi<Candidates>(candidatesPath(org.slug));
-  const [words, setWords] = useState<{ what?: string; area?: string }>({});
   const [said, setSaid] = useState('');
   const [busy, run] = useRun();
+  const form = useSchemaForm(searchSchema, {
+    defaultValues: { what: '', area: '' },
+    values: setup.data ? { what: setup.data.what, area: setup.data.area } : undefined,
+    onSubmit: async (values) => {
+      const r = await discover(org.slug, values);
+      setSaid(`${plural(r.found!, 'business', 'businesses')} found, ${r.added} new.`);
+      list.reload();
+    },
+  });
   const error = setup.error ?? list.error;
   const retry = () => {
     setup.reload();
     list.reload();
   };
   if (!setup.data || !list.data) return error ? <Problem error={error} retry={retry} /> : <Loading />;
-  const { what, area } = { what: setup.data.what, area: setup.data.area, ...words };
-  const search = async () => {
-    await run(async () => {
-      const r = await discover(org.slug, { what, area });
-      setSaid(`${plural(r.found!, 'business', 'businesses')} found, ${r.added} new.`);
-    });
-    list.reload();
-  };
   const decide = async (id: string, decision: 'add' | 'dismiss') => {
     await run(() => decideCandidate(org.slug, id, decision), decision === 'add' ? 'Added to your competitors.' : 'It will not come back.');
     list.reload();
@@ -40,11 +40,13 @@ export function Found({ onAdded }: Readonly<{ onAdded: () => void }>) {
     <Stack spacing={2}>
       <Card title="Search for businesses like yours">
         {setup.data.connected.length === 0 && <Typography variant="body2" sx={{ mb: 1.5 }}>Connect a places search or a web search in the Integrations portal first.</Typography>}
-        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ alignItems: { sm: 'center' } }}>
-          <TextField size="small" label="What to look for" value={what} onChange={(e) => setWords({ ...words, what: e.target.value })} />
-          <TextField size="small" label="Where" value={area} onChange={(e) => setWords({ ...words, area: e.target.value })} />
-          <Button variant="contained" disabled={busy || !what.trim() || setup.data.connected.length === 0} onClick={() => void search()}>Search</Button>
-        </Stack>
+        <Form form={form}>
+          <Box sx={{ display: 'grid', gap: 1.5, alignItems: 'start', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr auto' } }}>
+            <FormText name="what" label="What to look for" />
+            <FormText name="area" label="Where" />
+            <FormSubmit busyLabel="Searching…" disabled={setup.data.connected.length === 0}>Search</FormSubmit>
+          </Box>
+        </Form>
         <Typography role="status" variant="body2" sx={{ mt: 1.5 }}>{said}</Typography>
       </Card>
       {list.data.items.length === 0 && <Empty>Nobody is waiting for a decision.</Empty>}

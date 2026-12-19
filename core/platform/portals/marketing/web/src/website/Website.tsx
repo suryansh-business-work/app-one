@@ -1,5 +1,5 @@
 /** Website campaigns: top bars, pop-ups and corner cards, the seasonal looks, their leads, and the script with its safety switch. */
-import { canManage, DataTable, SectionHeader, UrlTabs, useApi, useParam, usePortal, type DataColumn } from '@dashapp/platform-ui';
+import { canManage, DataTable, EventCalendar, SectionHeader, UrlTabs, useApi, useParam, usePortal, type CalEvent, type DataColumn } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
 import { useState } from 'react';
@@ -9,6 +9,8 @@ import { CampaignDialog } from './CampaignDialog.tsx';
 import { CampaignPage } from './CampaignPage.tsx';
 import { Leads } from './Leads.tsx';
 import { Safety } from './Safety.tsx';
+import { ToFix } from './ToFix.tsx';
+import { TryIt } from './TryIt.tsx';
 
 const STATES = [
   { value: 'draft', label: 'Draft' }, { value: 'scheduled', label: 'Scheduled' }, { value: 'live', label: 'Live' }, { value: 'paused', label: 'Paused' }, { value: 'ended', label: 'Ended' },
@@ -25,6 +27,12 @@ const COLUMNS: DataColumn<WebCampaign>[] = [
   { field: 'figures.leads', header: 'Leads', type: 'number', align: 'right' },
   { field: 'figures.rate', header: 'Success %', type: 'number', align: 'right' },
 ];
+
+/** The first and last days, for the calendar. */
+export const daysOf = (items: WebCampaign[]): CalEvent[] => items.flatMap((c) => [
+  ...(c.from ? [{ id: `${c.id} from`, title: `${c.name} starts`, start: c.from, done: c.state !== 'scheduled' }] : []),
+  ...(c.until ? [{ id: `${c.id} until`, title: `${c.name} ends`, start: c.until, done: c.state === 'ended' }] : []),
+]);
 
 export function Website({ title }: Readonly<{ title: string }>) {
   const { org, session } = usePortal();
@@ -46,21 +54,20 @@ export function Website({ title }: Readonly<{ title: string }>) {
       />
     );
   }
-  const table = (looks: boolean) => {
-    if (!list.data) return list.error ? <Problem error={list.error} retry={list.reload} /> : <Loading />;
-    return (
+  const waiting = list.error ? <Problem error={list.error} retry={list.reload} /> : <Loading />;
+  const items = list.data?.items;
+  const table = (looks: boolean) => (items ? (
       <DataTable
         tableId={looks ? 'web-looks' : 'web-campaigns'}
         ariaLabel={looks ? 'Seasonal looks' : 'Website campaigns'}
         columns={COLUMNS}
-        rows={list.data.items.filter((c) => (c.kind === 'look') === looks)}
+        rows={items.filter((c) => (c.kind === 'look') === looks)}
         getRowId={(c) => c.id}
         rowLabel={(c) => c.name}
         onRowClick={(c) => setOpen(c.id)}
         emptyText={looks ? 'No seasonal looks yet. One gives the website a colour and a ribbon for some days, every year if you like.' : 'No website campaigns yet.'}
       />
-    );
-  };
+    ) : waiting);
   return (
     <Stack spacing={2}>
       <SectionHeader
@@ -79,6 +86,9 @@ export function Website({ title }: Readonly<{ title: string }>) {
           { value: 'campaigns', label: 'Campaigns', content: table(false) },
           { value: 'looks', label: 'Seasonal looks', content: table(true) },
           { value: 'leads', label: 'Leads', content: <Leads /> },
+          { value: 'calendar', label: 'Calendar', content: items ? <EventCalendar events={daysOf(items)} onEventClick={(e) => setOpen(e.id.split(' ')[0]!)} /> : waiting },
+          { value: 'try', label: 'Try it', content: items ? <TryIt campaigns={items} onOpen={setOpen} /> : waiting },
+          { value: 'fix', label: 'To fix', content: <ToFix onOpen={setOpen} /> },
           { value: 'setup', label: 'Script and safety', content: <Safety /> },
         ]}
       />

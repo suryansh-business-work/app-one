@@ -27,7 +27,7 @@ describe('A WhatsApp template', () => {
   });
 
   it('is picked from the list, with its text and what is missing', async () => {
-    mockApi({ [`GET ${API}/whatsapp/templates`]: { items: [template({ id: 't0', language: 'hi', status: 'pending' }), template({ footer: 'Acme' }), template({ id: 't2', name: 'autumn', status: 'paused', body: null }), template({ id: 't3', name: 'winter', body: 'Warm {{1}}' })] } });
+    mockApi({ [`GET ${API}/whatsapp/templates`]: { items: [template({ id: 't0', language: 'hi', status: 'pending' }), template({ footer: 'Acme' }), template({ id: 't2', name: 'autumn', status: 'paused', body: null }), template({ id: 't3', name: 'winter', body: 'Warm {{1}}', header: 'image' })] } });
     renderPage(<Field />, { definition, session: owner });
     const box = screen.getByRole('combobox', { name: 'Template' });
     await userEvent.click(box);
@@ -41,6 +41,7 @@ describe('A WhatsApp template', () => {
     await userEvent.clear(box);
     await userEvent.type(box, 'winter');
     expect(screen.getByText('Warm {{1}}')).toBeInTheDocument();
+    expect(screen.getByText(/^It starts with a picture\./)).toBeInTheDocument();
   });
 });
 
@@ -69,16 +70,20 @@ describe('What a WhatsApp campaign costs', () => {
 
   it('takes a price of your own', async () => {
     const P = `${API}/whatsapp/price`;
-    const api = mockApi({ [`GET ${C}`]: { ...cost, unpriced: 0 }, [`GET ${P}`]: { price: 2, known: 0 }, [`PUT ${P}`]: { status: 422, body: { error: 'Check the form', fields: { price: 'Enter a price from 0 to 10,000' } } } });
+    const api = mockApi({ [`GET ${C}`]: { ...cost, unpriced: 0 }, [`GET ${P}`]: { price: null, known: 0 }, [`PUT ${P}`]: { status: 422, body: { error: 'Check the form', fields: { price: 'Enter a price from 0 to 10,000' } } } });
     renderPage(<CostCard campaign="c1" />, { definition, session: owner });
     await userEvent.click(await screen.findByRole('button', { name: 'Set your own price' }));
     const dialog = screen.getByRole('dialog');
     const box = within(dialog).getByLabelText(/^Price of one message/);
-    await waitFor(() => expect(box).toHaveValue(2));
-    await userEvent.clear(box);
+    await waitFor(() => expect(api.to(`GET ${P}`)).toHaveLength(1));
     await userEvent.type(box, '-1');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save price' }));
     expect(await within(dialog).findByText('Enter a price from 0 to 10,000')).toBeInTheDocument();
+    expect(api.to(`PUT ${P}`)).toHaveLength(0);
+    await userEvent.clear(box);
+    await userEvent.type(box, '4');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save price' }));
+    await waitFor(() => expect(api.to(`PUT ${P}`)).toHaveLength(1));
     api.set(`PUT ${P}`, { status: 422, body: { error: 'Not saved', fields: { other: 'x' } } });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save price' }));
     expect(await within(dialog).findByText('Leave it empty when you do not know it.')).toBeInTheDocument();
@@ -86,9 +91,11 @@ describe('What a WhatsApp campaign costs', () => {
     await userEvent.clear(box);
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save price' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(api.to(`PUT ${P}`).map((c) => c.body)).toEqual([{ price: -1 }, { price: -1 }, { price: null }]);
+    expect(api.to(`PUT ${P}`).map((c) => c.body)).toEqual([{ price: 4 }, { price: 4 }, { price: null }]);
     expect(api.to(`GET ${C}`)).toHaveLength(2);
+    api.set(`GET ${P}`, { price: 2, known: 0 });
     await userEvent.click(screen.getByRole('button', { name: 'Set your own price' }));
+    await waitFor(() => expect(screen.getByLabelText(/^Price of one message/)).toHaveValue(2));
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });

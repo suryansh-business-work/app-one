@@ -1,14 +1,13 @@
 /** The social inbox: comments and messages from the connected accounts, by view, with replies and triage. */
-import { check, formatDateTime, FormDialog, listQuery, moduleApi, SectionHeader, StatusChip, useApi, usePortal, withQuery, type PortalRecord } from '@dashapp/platform-ui';
+import { formatDateTime, FormDialog, FormText, listQuery, moduleApi, SectionHeader, StatusChip, useApi, usePortal, useSchemaForm, withQuery, type PortalRecord } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { inboxSummaryPath, replyTo, str, updateRecord, type InboxCounts, type Page } from './api.ts';
 import { Empty, Loading, networkName, Problem, Status } from './common.tsx';
 import { REPLY_LIMITS, replySchema } from './schemas.ts';
@@ -109,27 +108,16 @@ export function Inbox({ title }: Readonly<{ title: string }>) {
 export function ReplyDialog({ item, onClose, onDone }: Readonly<{ item: PortalRecord; onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
   const network = str(item.values.network);
-  const [text, setText] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const max = REPLY_LIMITS[network]?.[0] ?? 2200;
-
+  const form = useSchemaForm(useMemo(() => replySchema(network), [network]), {
+    defaultValues: { text: '' },
+    onSubmit: async ({ text }) => {
+      await replyTo(org.slug, item.id, text);
+      onDone();
+    },
+  });
   return (
-    <FormDialog
-      title="Reply"
-      description={str(item.values.message)}
-      submitLabel="Send reply"
-      busyLabel="Sending…"
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(replySchema(network), text);
-        if (!checked.ok) return { fields: { text: checked.errors._! } };
-        setErrors({});
-        await replyTo(org.slug, item.id, checked.value);
-        onDone();
-      }}
-    >
-      <TextField label="Your reply" value={text} onChange={(e) => setText(e.target.value)} error={Boolean(errors.text)} helperText={errors.text ?? `${text.trim().length} / ${max}`} size="small" fullWidth multiline minRows={3} />
+    <FormDialog title="Reply" description={str(item.values.message)} submitLabel="Send reply" busyLabel="Sending…" onClose={onClose} form={form}>
+      <FormText name="text" label="Your reply" hint={`${form.watch('text').trim().length} / ${REPLY_LIMITS[network]?.[0] ?? 2200}`} multiline minRows={3} />
     </FormDialog>
   );
 }

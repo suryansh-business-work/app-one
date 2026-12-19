@@ -1,5 +1,5 @@
 /** One post in full: what it still needs, its figures next to the average, the AI's opinion, approvals and tasks. */
-import { Card, check, DetailDrawer, formatDateTime, FormDialog, KeyValues, PanelSection, ScoreRing, StaffPicker, useApi, useConfirm, usePortal, z, type ConfirmOptions, type PortalRecord } from '@dashapp/platform-ui';
+import { Card, DetailDrawer, formatDateTime, FormDate, FormDialog, FormStaff, FormText, KeyValues, PanelSection, ScoreRing, useApi, useConfirm, usePortal, useSchemaForm, type ConfirmOptions, type PortalRecord } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
@@ -9,11 +9,11 @@ import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState, type ReactNode } from 'react';
 import { list, num, str } from '../api.ts';
 import { Loading, networkName, Problem, Status, useRun } from '../common.tsx';
+import { handSchema, postedSchema } from '../schemas.ts';
 import { actOn, analysePost, byHand, checkPosts, markPosted, postPath, type Analysis, type Check, type Kept, type Planner, type PostAction, type PostDetail } from './api.ts';
 import { Shown } from './Composer.tsx';
 import { FORMATS, mediaOf, WEEKDAYS } from './rules.ts';
@@ -241,52 +241,40 @@ type DialogProps = Readonly<{ id: string; onClose: () => void; onDone: () => voi
 
 function HandDialog({ id, onClose, onDone }: DialogProps) {
   const { org } = usePortal();
-  const [assignee, setAssignee] = useState('');
-  const [due, setDue] = useState('');
-  const [note, setNote] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(handSchema, {
+    defaultValues: { assignee: '', due: '', note: '' },
+    onSubmit: async (values) => {
+      await byHand(org.slug, id, values);
+      onDone();
+    },
+  });
   return (
     <FormDialog
       title="Publish by hand"
       description="Somebody of the team posts it on the network. The post goes back to draft, so it does not go out twice."
       submitLabel="Give the task"
       onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        setErrors({});
-        await byHand(org.slug, id, { assignee, due, note });
-        onDone();
-      }}
+      form={form}
     >
-      <StaffPicker label="Who publishes it" value={assignee || null} onChange={(m) => setAssignee(m?.email ?? '')} error={Boolean(errors.assignee)} helperText={errors.assignee} />
-      <TextField label="Due day (optional)" type="date" value={due} onChange={(e) => setDue(e.target.value)} slotProps={{ inputLabel: { shrink: true } }} />
-      <TextField label="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} multiline />
+      <FormStaff name="assignee" label="Who publishes it" />
+      <FormDate name="due" label="Due day (optional)" />
+      <FormText name="note" label="Note (optional)" multiline />
     </FormDialog>
   );
 }
 
-const address = z.object({ url: z.string().trim().regex(/^https?:\/\/\S+$/, 'Paste the post\'s full https:// link') });
-
 function PostedDialog({ id, onClose, onDone }: DialogProps) {
   const { org } = usePortal();
-  const [url, setUrl] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(postedSchema, {
+    defaultValues: { url: '' },
+    onSubmit: async ({ url }) => {
+      await markPosted(org.slug, id, url);
+      onDone();
+    },
+  });
   return (
-    <FormDialog
-      title="It is out already"
-      description="Paste the post's link as proof. Its tasks are done with it."
-      submitLabel="Mark as published"
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(address, { url });
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        await markPosted(org.slug, id, checked.value.url);
-        onDone();
-      }}
-    >
-      <TextField label="Link of the post" value={url} onChange={(e) => setUrl(e.target.value)} error={Boolean(errors.url)} helperText={errors.url} placeholder="https://" />
+    <FormDialog title="It is out already" description="Paste the post's link as proof. Its tasks are done with it." submitLabel="Mark as published" onClose={onClose} form={form}>
+      <FormText name="url" label="Link of the post" placeholder="https://" />
     </FormDialog>
   );
 }

@@ -458,7 +458,61 @@ pub fn player(url: &str) -> Option<Player> {
     (file.scheme() == "https" && plays).then(|| Player::File(url.to_owned()))
 }
 
-fn video_html(url: &str, title: &str, poster: Option<&str>, upright: bool) -> Option<String> {
+/// How a video block plays. One that starts by itself is silent, as browsers allow only that.
+#[derive(Clone, Copy)]
+struct Plays {
+    alone: bool,
+    again: bool,
+}
+
+impl Plays {
+    fn of(o: &Options) -> Self {
+        Self {
+            alone: rules::flag(o, "autoplay"),
+            again: rules::flag(o, "loop"),
+        }
+    }
+
+    /// The same for another site's player, which is told in its address.
+    fn frame(self, mut src: String) -> String {
+        let youtube = src.contains("youtube");
+        let id = src.rsplit('/').next().unwrap_or_default().to_owned();
+        let mut asked = Vec::new();
+        if self.alone {
+            let mute = if youtube { "mute=1" } else { "muted=1" };
+            asked.extend([
+                "autoplay=1".to_owned(),
+                mute.to_owned(),
+                "playsinline=1".to_owned(),
+            ]);
+        }
+        if self.again {
+            asked.push("loop=1".into());
+        }
+        if self.again && youtube {
+            // YouTube repeats only a playlist: here one of this video.
+            asked.push(format!("playlist={id}"));
+        }
+        if !asked.is_empty() {
+            let _ = write!(src, "?{}", asked.join("&"));
+        }
+        src
+    }
+
+    fn file(self) -> String {
+        let alone = if self.alone { " autoplay muted" } else { "" };
+        let again = if self.again { " loop" } else { "" };
+        format!("{alone}{again}")
+    }
+}
+
+fn video_html(
+    url: &str,
+    title: &str,
+    poster: Option<&str>,
+    upright: bool,
+    plays: Plays,
+) -> Option<String> {
     let shape = if upright {
         "cms-video cms-upright"
     } else {
@@ -467,16 +521,17 @@ fn video_html(url: &str, title: &str, poster: Option<&str>, upright: bool) -> Op
     let title = escape(if title.is_empty() { "Video" } else { title });
     Some(match player(url)? {
         Player::Frame(src) => format!(
-            "<div class=\"{shape}\"><iframe src=\"{}\" title=\"{title}\" loading=\"lazy\" allow=\"encrypted-media; picture-in-picture; fullscreen\" allowfullscreen referrerpolicy=\"strict-origin-when-cross-origin\"></iframe></div>",
-            escape(&src)
+            "<div class=\"{shape}\"><iframe src=\"{}\" title=\"{title}\" loading=\"lazy\" allow=\"autoplay; encrypted-media; picture-in-picture; fullscreen\" allowfullscreen referrerpolicy=\"strict-origin-when-cross-origin\"></iframe></div>",
+            escape(&plays.frame(src))
         ),
         Player::File(src) => {
             let poster = source(poster)
                 .map(|p| format!(" poster=\"{p}\""))
                 .unwrap_or_default();
             format!(
-                "<div class=\"{shape}\"><video src=\"{}\" title=\"{title}\" controls playsinline preload=\"metadata\"{poster}></video></div>",
-                escape(&src)
+                "<div class=\"{shape}\"><video src=\"{}\" title=\"{title}\" controls playsinline preload=\"metadata\"{}{poster}></video></div>",
+                escape(&src),
+                plays.file()
             )
         }
     })
@@ -491,6 +546,7 @@ fn video(o: &Options) -> String {
         &title.unwrap_or_default(),
         poster.as_deref(),
         upright,
+        Plays::of(o),
     )
     .unwrap_or_default()
 }
@@ -498,6 +554,7 @@ fn video(o: &Options) -> String {
 async fn videos(p: &Place<'_>, o: &Options) -> ApiResult<String> {
     let kind = text(o, "kind").unwrap_or_else(|| "video".into());
     let topic = text(o, "topic");
+    let plays = Plays::of(o);
     let list = published(p.records, p.org, "videos", Map::new()).await?;
     let mut out = String::new();
     let chosen = list
@@ -511,7 +568,8 @@ async fn videos(p: &Place<'_>, o: &Options) -> ApiResult<String> {
         let title = text(v, "title").unwrap_or_default();
         let url = text(v, "url").unwrap_or_default();
         let poster = text(v, "posterUrl");
-        let Some(player) = video_html(&url, &title, poster.as_deref(), kind == "reel") else {
+        let Some(player) = video_html(&url, &title, poster.as_deref(), kind == "reel", plays)
+        else {
             continue;
         };
         let _ = write!(
@@ -965,8 +1023,8 @@ pub fn catalogue() -> Value {
             "jobs": "Roles open now. count; category: a department; layout; columns; summary: false to hide; empty.",
             "offers": "Offers that run now. count; columns; empty.",
             "plans": "The membership plans kept in Admin, with their prices. url: where the buttons go; columns; benefits: false to hide what each plan gets; table: true to compare them; empty.",
-            "videos": "The video library. kind: video or reel; topic; count; layout; columns; summary; empty.",
-            "video": "One video. url: YouTube, Vimeo or an https video file; title; poster; upright: true for 9:16.",
+            "videos": "The video library. kind: video or reel; topic; count; layout; columns; summary; autoplay: true to play without sound by itself; loop: true to start again at the end; empty.",
+            "video": "One video. url: YouTube, Vimeo or an https video file; title; poster; upright: true for 9:16; autoplay and loop as for videos.",
             "form": "A form. form: contact, newsletter or application; button; thanks; for contact: formType (contact, demo, quote, other), phone, company: true to ask; for newsletter: name: true to ask; for application: job, the slug of the role, outside a job's own page.",
             "items": "Only on a collection's list page: its items. pageSize 1 to 48; layout; columns; picture, summary, date; empty.",
             "pager": "Only on a collection's list page: links to the pages before and after.",

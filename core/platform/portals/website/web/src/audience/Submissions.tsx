@@ -1,17 +1,18 @@
 /** Contact submissions: what visitors sent through the site's forms, who answers each one, and where it stands. */
 import {
-  fileUrl, FormDialog, KeyValues, ModuleDataTable, recordApi, request, SectionHeader, StaffPicker, StatusChip, useApi, usePortal,
-  type ColumnFilter, type DataColumn, type FileValue, type Tone,
+  type ColumnFilter, type DataColumn, fileUrl, type FileValue, FormDialog, FormSelect, FormStaff, FormText, KeyValues, ModuleDataTable, recordApi, request, rules, SectionHeader, sectionPath,
+  StatusChip, type Tone, useApi, usePortal, useSchemaForm, y,
 } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useMemo, useRef, useState } from 'react';
-import { deleteRecord, heldPath, siteApi, txt, updateRecord, type HeldFile, type HeldFiles, type Rec } from '../api.ts';
-import { Choice, day, Field, Loaded, useAct, useParam, useSite } from '../common.tsx';
+import { deleteRecord, heldPath, siteApi, txt, updateRecord, type HeldFile, type HeldFiles, type Rec, type SubmissionLink } from '../api.ts';
+import { Choice, choices, day, Loaded, useAct, useParam, useSite } from '../common.tsx';
 
 export const SUBMISSION_STATUS: ReadonlyArray<readonly [string, string]> = [['new', 'New'], ['in-progress', 'In progress'], ['resolved', 'Resolved'], ['archived', 'Archived'], ['spam', 'Spam']];
+const ANSWER = y.object({ status: rules.textOrNull(), assignee: rules.textOrNull(), note: rules.textOrNull(10_000) });
 export const FORM_TYPES: ReadonlyArray<readonly [string, string]> = [['contact', 'Contact'], ['demo', 'Demo request'], ['quote', 'Quote request'], ['careers', 'Careers'], ['newsletter', 'Newsletter'], ['other', 'Other']];
 const TONES: Record<string, Tone> = { new: 'info', 'in-progress': 'warn', resolved: 'good', archived: 'neutral', spam: 'bad' };
 const name = (options: ReadonlyArray<readonly [string, string]>, v: string) => options.find(([k]) => k === v)?.[1] ?? v;
@@ -57,12 +58,16 @@ function SubmissionDialog({ id, onClose, onChanged }: Readonly<{ id: string; onC
   const act = useAct();
   const state = useApi<Rec>(recordApi(org, 'submissions', id));
   // What was changed here; the rest shows as it is saved.
-  const [edit, setEdit] = useState<Partial<Record<'status' | 'assignee' | 'note', string>>>({});
-  const [errors, setErrors] = useState<Record<string, string>>({});
   const s = state.data;
-  const value = (key: 'status' | 'assignee' | 'note') => edit[key] ?? txt(s, key);
-  const set = (key: 'status' | 'assignee' | 'note') => (next: string) => setEdit((e) => ({ ...e, [key]: next }));
-  const changed = Object.entries(edit).some(([key, next]) => next !== txt(s, key));
+  const form = useSchemaForm(ANSWER, {
+    defaultValues: { status: '', assignee: '', note: '' },
+    values: s ? { status: txt(s, 'status'), assignee: txt(s, 'assignee'), note: txt(s, 'note') } : undefined,
+    onSubmit: async (values) => {
+      const kept = s!; // Save is off until it is loaded and changed.
+      await updateRecord(org, 'submissions', kept, Object.fromEntries(Object.entries(values).filter(([key, value]) => value !== (kept.values[key] ?? null))));
+      onChanged();
+    },
+  });
   const files = Array.isArray(s?.values.attachments) ? (s.values.attachments as FileValue[]) : [];
   const remove = async (gone: Rec) => {
     const ask = { title: 'Delete this submission?', message: `The message from ${txt(gone, 'name')} and its files are deleted.`, confirmLabel: 'Delete', destructive: true };
@@ -70,11 +75,7 @@ function SubmissionDialog({ id, onClose, onChanged }: Readonly<{ id: string; onC
   };
   return (
     <FormDialog title={s ? txt(s, 'subject') || `${name(FORM_TYPES, txt(s, 'formType'))} from ${txt(s, 'name')}` : 'Submission'} description={s && `Received ${day(s.createdAt)}`} onClose={onClose}
-      disabled={!changed} onFieldErrors={setErrors}
-      onSubmit={async () => {
-        await updateRecord(org, 'submissions', s!, Object.fromEntries(Object.entries(edit).map(([key, next]) => [key, next.trim() || null]))); // Save is off until it is loaded and changed.
-        onChanged();
-      }}>
+      disabled={!form.changed} form={form}>
       <Loaded state={state}>
         {(sub) => (
           <>
@@ -92,10 +93,11 @@ function SubmissionDialog({ id, onClose, onChanged }: Readonly<{ id: string; onC
                 {files.map((f) => <Link key={f.id} href={fileUrl(org, f.id)} target="_blank" rel="noopener noreferrer">{f.name}</Link>)}
               </Stack>
             )}
+            <Became submission={sub.id} />
             <Held submission={sub.id} />
-            <Choice label="Status" value={value('status')} onChange={set('status')} options={SUBMISSION_STATUS} error={errors.status} />
-            <StaffPicker label="Who answers it" value={value('assignee') || null} onChange={(m) => set('assignee')(m?.email ?? '')} error={!!errors.assignee} helperText={errors.assignee} />
-            <Field label="Note" value={value('note')} onChange={set('note')} error={errors.note} help="Only your team sees this" multiline />
+            <FormSelect name="status" label="Status" options={choices(SUBMISSION_STATUS)} />
+            <FormStaff name="assignee" label="Who answers it" />
+            <FormText name="note" label="Note" hint="Only your team sees this" multiline minRows={2} />
             <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap' }}>
               <Button variant="outlined" href={`mailto:${txt(sub, 'email')}?subject=${encodeURIComponent(`Re: ${txt(sub, 'subject') || 'your message'}`)}`}>Reply by email</Button>
               <Button color="error" onClick={() => void remove(sub)}>Delete</Button>
@@ -104,6 +106,31 @@ function SubmissionDialog({ id, onClose, onChanged }: Readonly<{ id: string; onC
         )}
       </Loaded>
     </FormDialog>
+  );
+}
+
+const MADE = { 'support.tickets': ['support', 'Ticket', (id: string) => `tickets?ticket=${encodeURIComponent(id)}`], 'crm.leads': ['crm', 'Lead', (id: string) => `leads/${encodeURIComponent(id)}`] } as const;
+
+/** The ticket and the lead other portals made of it, for people who can open them. */
+function Became({ submission }: Readonly<{ submission: string }>) {
+  const { org, session } = usePortal();
+  const state = useApi<{ items: SubmissionLink[] }>(siteApi(org.slug, `submissions/${encodeURIComponent(submission)}/links`));
+  if (!state.data?.items.length) return null;
+  return (
+    <Stack spacing={0.5} component="section" aria-label="What became of it">
+      <Typography variant="subtitle2" component="h3">What became of it</Typography>
+      {state.data.items.map((l) => {
+        const [portal, kind, path] = MADE[l.kind];
+        const app = session.apps.find((a) => a.id === portal && org.portals.includes(a.id));
+        const words = `${kind}: ${l.title}`;
+        return (
+          <Stack key={l.kind + l.id} direction="row" sx={{ gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
+            {app ? <Link href={`${app.url.replace(/\/+$/, '')}${sectionPath(org.slug, 'overview')}/${path(l.id)}`} target="_blank" rel="noopener">{words}</Link> : <Typography variant="body2">{words}</Typography>}
+            <StatusChip label={l.state.replaceAll('-', ' ')} tone="neutral" />
+          </Stack>
+        );
+      })}
+    </Stack>
   );
 }
 

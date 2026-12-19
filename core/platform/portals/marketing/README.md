@@ -61,6 +61,7 @@ portal's own origin. Public routes (`/r/...`, `/p/...`) need no session.
 | `POST campaigns/:id/{test,submit,duplicate,audience}` | Send a test; ask for approval; copy; keep a group of its people as an audience. |
 | `POST campaigns/:id/do/{launch,pause,resume,cancel,retry,withdraw}` | Steer a campaign (managers; anyone may withdraw a request for approval). |
 | `GET/POST campaigns/:id/followups`, `POST campaigns/:id/followups/:step/remove` | Steps that run by themselves after a campaign (adding and removing: managers). |
+| `GET campaigns/:id/conversions` | The orders, payments and leads the campaign brought, with their amounts. |
 | `GET campaign-compare?ids` | Two to five campaigns side by side, with the best at each figure. |
 | `GET campaigns/:id/recipients`, `GET campaigns/:id/recipients.csv`, `GET campaign-people/:id/events`, `GET contacts/:id/campaigns` | People by what they did, as a file, one person's story, every campaign of one contact. |
 | `GET /p/:org/o/:recipient/:sig`, `GET /p/:org/c/:recipient/:link/:sig` | Signed open picture and click links. A click goes only to a link of that campaign. |
@@ -82,11 +83,12 @@ portal's own origin. Public routes (`/r/...`, `/p/...`) need no session.
 | `GET preferences/summary?days`, `POST preferences/set`, `GET preferences/link?email` | Opt-outs and returns by category and source; change one by hand (managers); a person's preference link. |
 | `GET/POST competitors`, `GET/PUT competitors/:id`, `POST competitors/:id/{remove,figures,refresh,analyse}`, `GET/PUT competitor-settings`, `competitor-candidates`, `competitor-suggestions` | Competitors: figures by day, pages a search found, AI's analysis, found businesses to add or dismiss, suggestions to accept, finish or dismiss. |
 | `GET/POST web-campaigns`, `GET/PUT web-campaigns/:id`, `POST web-campaigns/:id/{start,pause,stop,copy,remove,test}`, `.../winner/:variant`, `.../versions/:version` | Website campaigns: their figures, versions and the A/B test. |
+| `POST web-visit`, `GET web-issues` | What a visitor would see on a page at a moment on a kind of device, and why the rest stays away (nothing is counted); what to fix: campaigns in each other's way, ones nobody sees, unanswered leads. |
 | `GET web-leads?campaign`, `POST web-leads/:id/{done,open,remove}`, `GET/PUT web-safety` | Leads of website forms; the switch that hides every website campaign at once, and whether the script reports. |
 | `GET /p/:org/site.js`, `GET /p/:org/web-campaigns`, `POST /p/:org/web-events`, `POST /p/:org/web-leads` | For the organization's website (CORS, limited per address), see "Website campaigns". |
 | `GET links/:id/journeys?days`, `POST /p/:org/journeys` | What people did after a click; the website or its server reports a step with the click's id. |
 | `GET/PUT alerts` | What needs attention; PUT notes what the person has seen and which kinds they do not want. The bell in the header shows the same list on every page. |
-| `GET whatsapp/templates`, `GET/PUT whatsapp/price`, `GET campaigns/:id/cost` | The provider's templates; the organization's own price of a message; what a WhatsApp campaign costs, per country code. |
+| `GET whatsapp/templates`, `GET/PUT whatsapp/price`, `GET/PUT whatsapp/media`, `GET campaigns/:id/cost` | The provider's templates; the organization's own price of a message; the picture, video and document a template header takes when a campaign names none; what a WhatsApp campaign costs, per country code. |
 | `GET/POST campaigns/:id/series`, `POST campaigns/:id/series/stop` | Repeat a campaign every few days, weeks or months (changes: managers). |
 | `POST sequences/draft` | AI writes one email or direct message of a sequence; nothing is saved (managers). |
 | `GET analytics?from&to&networks&tz`, `GET insights`, `GET runs?status&page` | Analytics (overview, funnel, content, social, contacts, automation, links), insights for the overview, automation runs. |
@@ -116,6 +118,12 @@ people and figures; people an earlier time reached can be left out. Nobody new i
 series. A WhatsApp message goes out only with a template the provider approved and as many values as it needs, as far as
 Integrations told this portal. The cost of a WhatsApp campaign uses the prices of Integrations (the longest fitting country code, then the
 newest in force) and the organization's own price for the rest; messages without a price are counted, never guessed.
+
+Links in a message get UTM tags by themselves when the sending rules say so (a tag somebody wrote stays). What an email's
+click (or a read WhatsApp message) led to within the attribution days is counted for the campaign: orders
+(`ecomm.orders.*`), payments (`finance.payments.*`) and converted leads (`crm.leads.*`), as chosen in the same rules. The
+last campaign before it gets it; only what a campaign brought is kept, and a cancelled order is taken off again. Counting
+starts with the events after this was switched on.
 
 ## Website campaigns
 
@@ -183,11 +191,12 @@ Next to the generic tools of every module: `check_campaign_audience`, `preview_c
 `get_engagement_summary`, `get_post_planner`, `find_posting_times`, `get_post_detail`, `estimate_push_reach`, `compare_campaigns` and
 `list_campaign_followups`, `list_competitors`, `get_competitor`, `list_competitor_suggestions`, `get_competitor_settings`,
 `list_web_campaigns`, `get_web_campaign`, `list_web_leads`, `get_website_safety`, `get_link_journeys`, `list_marketing_alerts`,
-`list_whatsapp_templates`, `estimate_campaign_cost` and `get_campaign_series` read; `write_captions`, `suggest_content_ideas`, `check_post_quality`, `analyse_post_results`,
+`list_whatsapp_templates`, `estimate_campaign_cost`, `get_campaign_series`, `list_campaign_conversions`, `get_whatsapp_default_media`,
+`simulate_website_visit` and `list_website_issues` read; `write_captions`, `suggest_content_ideas`, `check_post_quality`, `analyse_post_results`,
 `ask_to_publish_by_hand`, `mark_post_published`, `get_media_address`, `remove_campaign_followup`, `set_campaign_people`, `submit_campaign_for_approval`, `duplicate_campaign`,
 `save_campaign_audience`, `save_competitor`, `record_competitor_figures`, `refresh_competitor`, `analyse_competitor`, `find_competitors`,
 `decide_found_competitor`, `update_competitor_suggestion`, `save_web_campaign`, `handle_web_lead`,
-`mark_marketing_alerts_seen`, `set_whatsapp_price` and `draft_sequence_step` write with a reason; `send_campaign_test`, `launch_campaign`, `change_campaign_run`,
+`mark_marketing_alerts_seen`, `set_whatsapp_price`, `set_whatsapp_default_media` and `draft_sequence_step` write with a reason; `send_campaign_test`, `launch_campaign`, `change_campaign_run`,
 `update_campaign_settings`, `decide_approval`, `send_customer_notification`, `compose_social_post`, `change_social_posts`, `delete_post_at_network`,
 `stop_publishing`, `update_post_planner`, `send_push_test`, `add_campaign_followup`, `remove_competitor`, `update_competitor_settings`, `change_web_campaign`,
 `pick_web_campaign_version`, `update_website_safety`, `repeat_campaign` and `stop_campaign_series` also ask for a confirmation.
@@ -205,7 +214,8 @@ Email and WhatsApp steps become queued `tasks` (channel, recipient, subject, tex
 turns each into a `messages` record (reaction on `marketing.tasks.created`, kind email or whatsapp, status `queued`),
 and this portal's reaction on `communications.messages.updated` sets the task to sent or failed, with `doneAt` and the
 error in `note`. `tasks` stays a generic module (people's to-dos live there too), so a member who queues an email
-task by hand sends it as well: Marketing members may already send to contacts. Task steps make an
+task by hand sends it as well: Marketing members may already send to contacts. `Tasks` shows a person their own open tasks first,
+with the post or link each is about, and closes several at once. Task steps make an
 open task and wait for it to be finished.
 
 ## Tests

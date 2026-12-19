@@ -1,17 +1,13 @@
 /** Audience lists: segments by filters, contacts from the CRM and hand-picked lists; making one, and its people. */
 import {
-  check, formatDate, FormDialog, listQuery, moduleApi, OpenRow, ScrollBox, SectionHeader, StatusChip, useApi, useChoices, useDebounced, usePortal, withQuery, Wizard, type PortalRecord,
+  formatDate, FormCheckboxes, FormDialog, FormField, FormRadio, FormSelect, FormStaff, FormSwitch, FormText, listQuery, moduleApi, OpenRow, ScrollBox, SectionHeader, StatusChip, useApi, useChoices, useDebounced, usePortal, useSchemaForm, withQuery, Wizard, type PortalRecord,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
-import FormControlLabel from '@mui/material/FormControlLabel';
-import FormLabel from '@mui/material/FormLabel';
 import IconButton from '@mui/material/IconButton';
 import MenuItem from '@mui/material/MenuItem';
 import Paper from '@mui/material/Paper';
-import Radio from '@mui/material/Radio';
-import RadioGroup from '@mui/material/RadioGroup';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
@@ -26,9 +22,9 @@ import {
   candidatesPath, changeMembers, createRecord, deleteRecord, duplicateAudience, membersPath, num, previewAudience, refreshAudience, str, tzOffset,
   type Counts, type Group, type Members, type Page, type Rule,
 } from './api.ts';
-import { Empty, Loading, plural, Problem } from './common.tsx';
-import { fieldOf, FIELDS, filterCount, groupsProblem, input, LIMITS, OPS, parseGroups } from './filters.ts';
-import { audienceNameSchema } from './schemas.ts';
+import { choices, Empty, Loading, plural, Problem, useRun } from './common.tsx';
+import { fieldOf, FIELDS, filterCount, input, LIMITS, OPS, parseGroups } from './filters.ts';
+import { audienceSchema, copySchema, moveToSchema, peopleSchema } from './schemas.ts';
 
 const KINDS: Array<[string, string, string]> = [
   ['segment', 'Contacts matching filters', 'Everyone in your contacts who matches the filters below.'],
@@ -53,6 +49,9 @@ function AudienceList({ title, onNew, onOpen }: Readonly<{ title: string; onNew:
   const { org } = usePortal();
   const lists = useApi<Page>(withQuery(moduleApi(org.slug, 'audiences'), listQuery({ pageSize: 100, sort: { field: 'createdAt', dir: 'desc' } })));
   const [removing, setRemoving] = useState<PortalRecord | null>(null);
+  const [owner, setOwner] = useState('');
+  const owners = [...new Set((lists.data?.items ?? []).map((l) => str(l.values.owner)).filter(Boolean))].sort();
+  const shown = lists.data?.items.filter((l) => !owners.includes(owner) || l.values.owner === owner) ?? [];
 
   return (
     <Stack spacing={2}>
@@ -60,6 +59,12 @@ function AudienceList({ title, onNew, onOpen }: Readonly<{ title: string; onNew:
       {lists.loading && !lists.data && <Loading />}
       {lists.error && !lists.data && <Problem error={lists.error} retry={lists.reload} />}
       {lists.data && lists.data.items.length === 0 && <Empty>No audience lists yet. Create one to get started.</Empty>}
+      {owners.length > 1 && (
+        <TextField select label="Owner" value={owners.includes(owner) ? owner : ''} onChange={(e) => setOwner(e.target.value)} sx={{ maxWidth: 320 }} slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
+          <MenuItem value="">Everyone</MenuItem>
+          {owners.map((o) => <MenuItem key={o} value={o}>{o}</MenuItem>)}
+        </TextField>
+      )}
       {lists.data && lists.data.items.length > 0 && (
         <Paper variant="outlined">
           <ScrollBox label="Audience lists">
@@ -68,7 +73,7 @@ function AudienceList({ title, onNew, onOpen }: Readonly<{ title: string; onNew:
                 <TableRow><TableCell>List</TableCell><TableCell>Owner</TableCell><TableCell align="right">People</TableCell><TableCell>Updates</TableCell><TableCell>Criteria</TableCell><TableCell>Created</TableCell><TableCell /></TableRow>
               </TableHead>
               <TableBody>
-                {lists.data.items.map((l) => {
+                {shown.map((l) => {
                   const v = l.values;
                   const n = filterCount(parseGroups(v.rules));
                   return (
@@ -189,100 +194,74 @@ export function GroupsEditor({ groups, onChange }: Readonly<{ groups: Group[]; o
   );
 }
 
+/** Choices that say what they mean. */
+const explained = (all: Array<[string, string, string]>) => all.map(([value, label, hint]) => ({ value, label: `${label} — ${hint}` }));
+
 function NewAudience({ onCancel, onDone }: Readonly<{ onCancel: () => void; onDone: (id: string) => void }>) {
   const { org, session } = usePortal();
-  const [kind, setKind] = useState('segment');
-  const [match, setMatch] = useState<'all' | 'any'>('all');
-  const [groups, setGroups] = useState<Group[]>([]);
-  const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
-  const [owner, setOwner] = useState(session.user.email);
-  const [mode, setMode] = useState('live');
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [filterProblem, setFilterProblem] = useState<string | null>(null);
   const [preview, setPreview] = useState<Counts | null>(null);
-
-  const runPreview = async () => {
-    setPreview(null);
-    const p = groupsProblem(groups);
-    setFilterProblem(p);
-    if (p) return;
-    try {
-      setPreview((await previewAudience(org.slug, { kind, rules: groups, match, search: '', tz: tzOffset() })).counts);
-    } catch (e) {
-      setFilterProblem((e as Error).message);
-    }
+  const [busy, run] = useRun();
+  const form = useSchemaForm(audienceSchema, {
+    defaultValues: { kind: 'segment', match: 'all', mode: 'live', groups: [] as Group[], name: '', description: '', owner: session.user.email },
+    onSubmit: async ({ groups, ...values }) => {
+      const made = await createRecord(org.slug, 'audiences', { ...values, rules: values.kind === 'list' ? '[]' : JSON.stringify(groups), memberCount: 0 });
+      await refreshAudience(org.slug, made.id);
+      onDone(made.id);
+    },
+  });
+  const { kind, groups } = form.watch();
+  const forget = () => setPreview(null);
+  const count = async () => {
+    forget();
+    if (!(await form.trigger('groups'))) return;
+    await run(async () => setPreview((await previewAudience(org.slug, { kind, rules: groups, match: form.getValues('match') as 'all' | 'any', search: '', tz: tzOffset() })).counts));
   };
-
   return (
     <Stack spacing={2}>
       <SectionHeader title="New audience list" />
-      <Paper variant="outlined" sx={{ p: 2 }}>
-        <Wizard
-          submitLabel="Create list"
-          onCancel={onCancel}
-          steps={[
-            {
-              label: 'Choose the audience',
-              validate: () => {
-                if (kind === 'list') return true;
-                const p = groupsProblem(groups);
-                setFilterProblem(p);
-                return p === null;
-              },
-              content: (
-                <Stack spacing={2}>
-                  <RadioGroup value={kind} onChange={(e) => { setKind(e.target.value); setPreview(null); }} aria-label="Who is in it">
-                    {KINDS.map(([k, l, hint]) => <FormControlLabel key={k} value={k} control={<Radio />} label={<span>{l} <Typography component="span" variant="caption" color="text.secondary">— {hint}</Typography></span>} />)}
-                  </RadioGroup>
-                  {kind !== 'list' && (
-                    <>
-                      {groups.length > 1 && (
-                        <TextField select label="Groups combine with" value={match} onChange={(e) => setMatch(e.target.value as 'all' | 'any')} size="small" sx={{ maxWidth: 240 }}>
-                          <MenuItem value="all">All groups (and)</MenuItem>
-                          <MenuItem value="any">Any group (or)</MenuItem>
-                        </TextField>
+      <Wizard
+        submitLabel="Create list"
+        onCancel={onCancel}
+        form={form}
+        steps={[
+          {
+            label: 'Choose the audience',
+            fields: ['kind', 'match', 'groups'],
+            content: (
+              <Stack spacing={2}>
+                <FormRadio name="kind" label="Who is in it" options={explained(KINDS)} onChange={forget} />
+                {kind !== 'list' && (
+                  <>
+                    {groups.length > 1 && <FormSelect name="match" label="Groups combine with" options={choices({ all: 'All groups (and)', any: 'Any group (or)' })} sx={{ maxWidth: 240 }} />}
+                    <FormField<Group[]> name="groups">
+                      {({ value, onChange, error }) => (
+                        <>
+                          <GroupsEditor groups={value} onChange={(g) => { onChange(g); forget(); }} />
+                          {error && <Alert severity="warning">{error}</Alert>}
+                        </>
                       )}
-                      <GroupsEditor groups={groups} onChange={(g) => { setGroups(g); setPreview(null); }} />
-                      {filterProblem && <Alert severity="warning">{filterProblem}</Alert>}
-                      <div><Button size="small" onClick={runPreview}>Preview</Button></div>
-                      {preview && <Typography variant="body2">{plural(preview.total, 'person matches', 'people match')} now ({preview.withEmail} with an email, {preview.withPhone} with a phone).</Typography>}
-                    </>
-                  )}
-                </Stack>
-              ),
-            },
-            {
-              label: 'Name the list',
-              validate: () => {
-                const c = check(audienceNameSchema, { name, owner });
-                setErrors(c.errors);
-                return c.ok;
-              },
-              content: (
-                <Stack spacing={2}>
-                  <TextField label="List name" value={name} onChange={(e) => setName(e.target.value)} error={Boolean(errors.name)} helperText={errors.name} size="small" fullWidth />
-                  <TextField label="Description" value={description} onChange={(e) => setDescription(e.target.value)} size="small" fullWidth />
-                  <TextField label="Owner" value={owner} onChange={(e) => setOwner(e.target.value)} error={Boolean(errors.owner)} helperText={errors.owner} size="small" fullWidth />
-                  <FormLabel>How this list updates</FormLabel>
-                  <Typography variant="caption" color="text.secondary">You cannot change this later.</Typography>
-                  <RadioGroup value={mode} onChange={(e) => setMode(e.target.value)} aria-label="How this list updates">
-                    {MODES.map(([k, l, hint]) => <FormControlLabel key={k} value={k} control={<Radio />} label={<span>{l} <Typography component="span" variant="caption" color="text.secondary">— {hint}</Typography></span>} />)}
-                  </RadioGroup>
-                </Stack>
-              ),
-            },
-          ]}
-          onSubmit={async () => {
-            const made = await createRecord(org.slug, 'audiences', {
-              name: name.trim(), description: description.trim() || null, owner: owner.trim(), kind, mode, match,
-              rules: kind === 'list' ? '[]' : JSON.stringify(groups), memberCount: 0,
-            });
-            await refreshAudience(org.slug, made.id);
-            onDone(made.id);
-          }}
-        />
-      </Paper>
+                    </FormField>
+                    <div><Button disabled={busy} onClick={() => void count()}>Preview</Button></div>
+                    {preview && <Typography variant="body2">{plural(preview.total, 'person matches', 'people match')} now ({preview.withEmail} with an email, {preview.withPhone} with a phone).</Typography>}
+                  </>
+                )}
+              </Stack>
+            ),
+          },
+          {
+            label: 'Name the list',
+            fields: ['name', 'description', 'owner', 'mode'],
+            content: (
+              <Stack spacing={2}>
+                <FormText name="name" label="List name" />
+                <FormText name="description" label="Description" />
+                <FormStaff name="owner" label="Owner" />
+                <FormRadio name="mode" label="How this list updates" options={explained(MODES)} hint="You cannot change this later." />
+              </Stack>
+            ),
+          },
+        ]}
+      />
     </Stack>
   );
 }
@@ -294,7 +273,9 @@ function AudienceDetail({ id, onBack, onOpen }: Readonly<{ id: string; onBack: (
   const [page, setPage] = useState(1);
   const members = useApi<Members>(membersPath(org.slug, id, search, page));
   const [adding, setAdding] = useState(false);
-  const [removing, setRemoving] = useState<PortalRecord | null>(null);
+  const [ticked, setTicked] = useState<PortalRecord[]>([]);
+  const [removing, setRemoving] = useState<PortalRecord[] | null>(null);
+  const [moving, setMoving] = useState(false);
   const [copying, setCopying] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -305,6 +286,13 @@ function AudienceDetail({ id, onBack, onOpen }: Readonly<{ id: string; onBack: (
   if (!m || !list) return null;
   const fixed = list.values.mode === 'fixed';
   const pages = Math.max(1, Math.ceil(m.total / m.pageSize));
+  const has = (c: PortalRecord) => ticked.some((x) => x.id === c.id);
+  const changed = () => {
+    setTicked([]);
+    setRemoving(null);
+    setMoving(false);
+    members.reload();
+  };
 
   return (
     <Stack spacing={2}>
@@ -327,21 +315,30 @@ function AudienceDetail({ id, onBack, onOpen }: Readonly<{ id: string; onBack: (
         {m.counts && <StatusChip label={`${m.counts.withEmail} with email · ${m.counts.optedOut} opted out`} />}
       </Stack>
       {problem && <Alert severity="error" onClose={() => setProblem(null)}>{problem}</Alert>}
+      {ticked.length > 0 && (
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+          <Typography variant="body2">{plural(ticked.length, 'person', 'people')} ticked</Typography>
+          <Button variant="outlined" onClick={() => setMoving(true)}>Put in another list</Button>
+          <Button variant="outlined" color="error" onClick={() => setRemoving(ticked)}>Remove them</Button>
+          <Button color="inherit" onClick={() => setTicked([])}>Untick</Button>
+        </Stack>
+      )}
       <TextField label="Search people" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} size="small" />
       {m.items.length === 0 ? <Empty>{q ? 'No one matches that search.' : 'Nobody is in this list yet.'}</Empty> : (
         <Paper variant="outlined">
           <ScrollBox label="People">
             <Table size="small" aria-label="People">
-              <TableHead><TableRow><TableCell>Name</TableCell><TableCell>Email</TableCell><TableCell>Phone</TableCell><TableCell>City</TableCell><TableCell>Stage</TableCell><TableCell /></TableRow></TableHead>
+              <TableHead><TableRow>{!fixed && <TableCell padding="checkbox"><Checkbox checked={m.items.every(has)} onChange={(e) => setTicked(e.target.checked ? [...ticked, ...m.items.filter((c) => !has(c))] : ticked.filter((x) => m.items.every((c) => c.id !== x.id)))} slotProps={{ input: { 'aria-label': 'Tick everyone on this page' } }} /></TableCell>}<TableCell>Name</TableCell><TableCell>Email</TableCell><TableCell>Phone</TableCell><TableCell>City</TableCell><TableCell>Stage</TableCell><TableCell /></TableRow></TableHead>
               <TableBody>
                 {m.items.map((c) => (
                   <TableRow key={c.id}>
+                    {!fixed && <TableCell padding="checkbox"><Checkbox checked={has(c)} onChange={(e) => setTicked(e.target.checked ? [...ticked, c] : ticked.filter((x) => x.id !== c.id))} slotProps={{ input: { 'aria-label': `Tick ${str(c.values.name)}` } }} /></TableCell>}
                     <TableCell>{str(c.values.name)}{c.mark === 'manual' ? ' (added)' : ''}</TableCell>
                     <TableCell>{str(c.values.email) || '—'}</TableCell>
                     <TableCell>{str(c.values.phone) || '—'}</TableCell>
                     <TableCell>{str(c.values.city) || '—'}</TableCell>
                     <TableCell>{str(c.values.stage) || '—'}</TableCell>
-                    <TableCell align="right">{!fixed && <Button size="small" color="inherit" onClick={() => setRemoving(c)}>Remove</Button>}</TableCell>
+                    <TableCell align="right">{!fixed && <Button size="small" color="inherit" onClick={() => setRemoving([c])}>Remove</Button>}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -359,20 +356,20 @@ function AudienceDetail({ id, onBack, onOpen }: Readonly<{ id: string; onBack: (
       {adding && <AddPeople id={id} onClose={() => setAdding(false)} onDone={() => { setAdding(false); members.reload(); }} />}
       {removing && (
         <FormDialog
-          title="Remove this person from the list?"
+          title={removing.length === 1 ? 'Remove this person from the list?' : `Remove ${removing.length} people from the list?`}
           description="They stay in your contacts, and the list does not take them back on its own."
           submitLabel="Remove"
           danger
           onClose={() => setRemoving(null)}
           onSubmit={async () => {
-            await changeMembers(org.slug, id, { remove: [removing.id] });
-            setRemoving(null);
-            members.reload();
+            await changeMembers(org.slug, id, { remove: removing.map((c) => c.id) });
+            changed();
           }}
         >
-          <Typography variant="body2">{str(removing.values.name)}</Typography>
+          <Typography variant="body2">{removing.slice(0, 10).map((c) => str(c.values.name)).join(', ')}{removing.length > 10 && ` and ${removing.length - 10} more`}</Typography>
         </FormDialog>
       )}
+      {moving && <MovePeople from={id} people={ticked} onClose={() => setMoving(false)} onDone={changed} />}
       {copying && <DuplicateDialog list={list} onClose={() => setCopying(false)} onDone={(newId) => { setCopying(false); onOpen(newId); }} />}
     </Stack>
   );
@@ -383,51 +380,59 @@ function AddPeople({ id, onClose, onDone }: Readonly<{ id: string; onClose: () =
   const [q, setQ] = useState('');
   const search = useDebounced(q, 300);
   const cands = useApi<Members>(candidatesPath(org.slug, id, search));
-  const [picked, setPicked] = useState<string[]>([]);
+  const form = useSchemaForm(peopleSchema, {
+    defaultValues: { people: [] as string[] },
+    onSubmit: async ({ people }) => {
+      await changeMembers(org.slug, id, { add: people });
+      onDone();
+    },
+  });
+  const picked = form.watch('people').length;
+  const found = cands.data?.items;
   return (
-    <FormDialog
-      title="Add people"
-      submitLabel={picked.length ? `Add ${picked.length}` : 'Add'}
-      onClose={onClose}
-      onSubmit={async () => {
-        if (picked.length === 0) throw new Error('Select at least one person to add');
-        await changeMembers(org.slug, id, { add: picked });
-        onDone();
-      }}
-    >
-      <TextField label="Search contacts" value={q} onChange={(e) => setQ(e.target.value)} size="small" fullWidth />
-      {cands.loading && !cands.data && <Loading />}
-      {cands.data && cands.data.items.length === 0 && <Empty>{q ? 'No one matches that search.' : 'Everyone eligible is already in this list.'}</Empty>}
-      {cands.data?.items.map((c) => (
-        <FormControlLabel
-          key={c.id}
-          control={<Checkbox checked={picked.includes(c.id)} onChange={(e) => setPicked(e.target.checked ? [...picked, c.id] : picked.filter((x) => x !== c.id))} />}
-          label={`${str(c.values.name)}${str(c.values.email) ? ` · ${str(c.values.email)}` : ''}`}
-        />
-      ))}
+    <FormDialog title="Add people" submitLabel={picked ? `Add ${picked}` : 'Add'} onClose={onClose} form={form}>
+      <TextField label="Search contacts" value={q} onChange={(e) => setQ(e.target.value)} fullWidth />
+      {cands.loading && !found && <Loading />}
+      {found?.length === 0 && <Empty>{q ? 'No one matches that search.' : 'Everyone eligible is already in this list.'}</Empty>}
+      {found && found.length > 0 && (
+        <FormCheckboxes name="people" label="Contacts" row={false} options={found.map((c) => ({ value: c.id, label: [str(c.values.name), str(c.values.email)].filter(Boolean).join(' · ') }))} />
+      )}
+    </FormDialog>
+  );
+}
+
+/** Puts people in another list, and takes them off this one unless they stay. */
+function MovePeople({ from, people, onClose, onDone }: Readonly<{ from: string; people: PortalRecord[]; onClose: () => void; onDone: () => void }>) {
+  const { org } = usePortal();
+  const lists = useApi<Page>(withQuery(moduleApi(org.slug, 'audiences'), listQuery({ pageSize: 100 })));
+  // A fixed list never changes.
+  const others = (lists.data?.items ?? []).filter((l) => l.id !== from && l.values.mode !== 'fixed');
+  const form = useSchemaForm(moveToSchema, {
+    defaultValues: { list: '', stay: false },
+    onSubmit: async ({ list, stay }) => {
+      const ids = people.map((c) => c.id);
+      await changeMembers(org.slug, list, { add: ids });
+      if (!stay) await changeMembers(org.slug, from, { remove: ids });
+      onDone();
+    },
+  });
+  return (
+    <FormDialog title={`Put ${plural(people.length, 'person', 'people')} in another list`} submitLabel="Put them there" onClose={onClose} form={form}>
+      <FormSelect name="list" label="List" options={others.map((l) => ({ value: l.id, label: str(l.values.name) }))} hint={lists.error?.message ?? 'Fixed lists are not offered: they never change.'} />
+      <FormSwitch name="stay" label="Keep them in this list too" />
     </FormDialog>
   );
 }
 
 function DuplicateDialog({ list, onClose, onDone }: Readonly<{ list: PortalRecord; onClose: () => void; onDone: (id: string) => void }>) {
   const { org } = usePortal();
-  const [name, setName] = useState(`${str(list.values.name)} (fixed)`);
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(copySchema, {
+    defaultValues: { name: `${str(list.values.name)} (fixed)` },
+    onSubmit: async ({ name }) => onDone((await duplicateAudience(org.slug, list.id, name)).list.id),
+  });
   return (
-    <FormDialog
-      title="Duplicate as a fixed list"
-      description="The copy keeps the people in this list now and never changes."
-      submitLabel="Duplicate"
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const c = check(audienceNameSchema.pick({ name: true }), { name });
-        if (!c.ok) return { fields: c.errors };
-        const r = await duplicateAudience(org.slug, list.id, c.value.name);
-        onDone(r.list.id);
-      }}
-    >
-      <TextField label="Name of the copy" value={name} onChange={(e) => setName(e.target.value)} error={Boolean(errors.name)} helperText={errors.name} size="small" fullWidth />
+    <FormDialog title="Duplicate as a fixed list" description="The copy keeps the people in this list now and never changes." submitLabel="Duplicate" onClose={onClose} form={form}>
+      <FormText name="name" label="Name of the copy" />
     </FormDialog>
   );
 }

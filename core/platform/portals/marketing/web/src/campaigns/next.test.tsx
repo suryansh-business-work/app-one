@@ -54,7 +54,7 @@ describe('What happens after a campaign', () => {
     const api = mockApi({
       [`GET ${F}`]: { items: [] },
       [`GET ${API}/m/sequences`]: { items: [record({ name: 'Remind' }, { id: 's1' })], total: 1, page: 1, pageSize: 100 },
-      [`POST ${F}`]: { status: 422, body: { error: 'Check it', fields: { sequence: 'Pick a sequence', hours: 'Wait 1 to 720 hours' } } },
+      [`POST ${F}`]: { status: 422, body: { error: 'Check it', fields: { title: 'Too long for a phone' } } },
     });
     renderPage(<FollowUps campaign="c1" />, { definition, session: owner });
     expect(await screen.findByText('No steps yet.')).toBeInTheDocument();
@@ -65,13 +65,15 @@ describe('What happens after a campaign', () => {
     const dialog = await screen.findByRole('dialog');
     await press('Add the step', dialog);
     expect(await within(dialog).findByText('Pick a sequence')).toBeInTheDocument();
-    expect(within(dialog).getByText('Wait 1 to 720 hours')).toBeInTheDocument();
+    expect(api.to(`POST ${F}`)).toHaveLength(0);
     await choose('Sequence', 'Remind', dialog);
     await choose('What happens', 'Save them as an audience', dialog);
     await userEvent.type(within(dialog).getByLabelText('Name of the new audience'), 'Quiet');
     await choose('What happens', 'Send them an app notification', dialog);
     await userEvent.type(within(dialog).getByLabelText('Notification title'), 'Still there?');
     await userEvent.type(within(dialog).getByLabelText('Notification text'), 'Have a look');
+    await press('Add the step', dialog);
+    expect(await within(dialog).findByText('Too long for a phone')).toBeInTheDocument();
     api.set(`POST ${F}`, { items: [] });
     await press('Add the step', dialog);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -82,7 +84,7 @@ describe('What happens after a campaign', () => {
 describe('Comparing campaigns', () => {
   const campaign = (id: string, name: string, values = {}) => record({ name, channel: 'email', launchedAt: '2026-12-01T10:00:00Z', ...values }, { id });
   const figures = (id: string, name: string, openRate: number): Compared => ({
-    id, name, channel: 'email', status: 'completed', sentAt: null, reached: 100, opened: openRate, clicked: 5, unsubscribed: 0, failed: 0, openRate, clickRate: 5, delivered: 99, deliveredRate: 99, unsubscribeRate: 0, failedRate: 0,
+    id, name, channel: 'email', status: 'completed', sentAt: null, reached: 100, opened: openRate, clicked: 5, unsubscribed: 0, failed: 0, openRate, clickRate: 5, converted: 0, conversionRate: 0, revenue: 0, delivered: 99, deliveredRate: 99, unsubscribeRate: 0, failedRate: 0,
   });
   const list = [campaign('c1', 'Spring'), campaign('c2', 'Summer'), campaign('c3', 'Draft', { launchedAt: null }), campaign('c4', 'Posters', { channel: 'events' })];
 

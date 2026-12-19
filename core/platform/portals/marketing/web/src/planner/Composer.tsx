@@ -1,6 +1,8 @@
 /** Writing a post once for several networks: its own words for each, a picture, hashtags, the AI, and when it goes out. */
-import { fileUrl, formatDateTime, formatValue, FormDialog, ImageLibrary, listQuery, moduleApi, useApi, usePortal, withQuery, type LibraryImage } from '@dashapp/platform-ui';
-import Autocomplete from '@mui/material/Autocomplete';
+import {
+  ApiError, fileUrl, formatDateTime, formatValue, FormAutocomplete, FormDateTime, FormDialog, FormField, FormSelect, FormText, ImageLibrary, listQuery, moduleApi, useApi, usePortal,
+  useSchemaForm, withQuery, type LibraryImage,
+} from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
@@ -14,14 +16,13 @@ import FormControlLabel from '@mui/material/FormControlLabel';
 import FormHelperText from '@mui/material/FormHelperText';
 import FormLabel from '@mui/material/FormLabel';
 import Link from '@mui/material/Link';
-import MenuItem from '@mui/material/MenuItem';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState, type ReactNode } from 'react';
 import { list, str, type Page } from '../api.ts';
-import { localInput, RecordSelect, useRun } from '../common.tsx';
+import { choices, FormRecord, localInput, useRun } from '../common.tsx';
+import { composeSchema } from '../schemas.ts';
 import { compose, editPost, mediaAddress, timesPath, writeCaptions, type Compose, type NetworkRule, type Planner, type PostRow } from './api.ts';
 import { FORMATS, formatOf, mediaOf, nextAt, places, staysOut, stillNeeds, WEEKDAYS, withTags } from './rules.ts';
 
@@ -31,20 +32,20 @@ export type Start = { post?: PostRow; title?: string; text?: string; brief?: str
 const row = { display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center' } as const;
 const two = { display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' } } as const;
 
-type Form = { title: string; text: string; captions: Record<string, string>; picked: string[]; media: string; more: string; formats: Record<string, string>; comment: string; link: string; campaign: string; labels: string[]; action: string; at: string };
-
-export function formOf({ post, title = '', text = '', at = '' }: Start, options: ReturnType<typeof places>): Form {
+/** What the form opens with. */
+function valuesOf({ post, title = '', text = '', brief = '', at = '' }: Start, options: ReturnType<typeof places>) {
   const v = post?.values ?? {};
   const network = str(v.network);
   const place = options.find((o) => o.network === network && o.account === str(v.account)) ?? options.find((o) => o.network === network);
   return {
     title: post ? str(v.title) : title,
     text: text || str(v.text),
-    captions: {},
-    picked: place ? [place.key] : [],
+    brief,
+    captions: {} as Record<string, string>,
+    targets: place ? [place.key] : [],
     media: str(v.mediaUrl),
     more: str(v.mediaUrls),
-    formats: network ? { [network]: str(v.format) } : {},
+    formats: (network ? { [network]: str(v.format) } : {}) as Record<string, string>,
     comment: str(v.firstComment),
     link: str(v.link),
     campaign: str(v.campaign),
@@ -53,22 +54,35 @@ export function formOf({ post, title = '', text = '', at = '' }: Start, options:
     at: localInput(post ? str(v.scheduledAt) : at),
   };
 }
+type Values = ReturnType<typeof valuesOf>;
+
+/** The server names a network's field `x.format` or `x.text`; here they are `formats.x` and `captions.x`. */
+const here = (key: string) => key.replace(/^(\w+)\.(\w+)$/, (_, network, field) => `${field === 'format' ? 'formats' : 'captions'}.${network}`);
+function placed({ status, message, fields }: ApiError): never {
+  throw new ApiError(status, message, Object.fromEntries(Object.entries(fields).map(([k, m]) => [here(k), m])));
+}
 
 export function Composer({ planner, start, onClose, onDone }: Readonly<{ planner: Planner; start: Start; onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
   const { post } = start;
   const options = places(planner);
-  const [form, setForm] = useState(() => formOf(start, options));
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const put = (patch: Partial<Form>) => setForm((f) => ({ ...f, ...patch }));
-  const picked = options.filter((o) => form.picked.includes(o.key));
-  const rules = planner.rules.filter((r) => picked.some((p) => p.network === r.id));
-  const pick = (key: string, on: boolean) => {
-    const others = picked.map((p) => p.key).filter((k) => k !== key);
-    put({ picked: on ? [...(post ? [] : others), key] : others });
-  };
-  const text = (name: 'title' | 'text' | 'media' | 'more' | 'comment' | 'link') => ({ value: form[name], onChange: (e: { target: { value: string } }) => put({ [name]: e.target.value }), fullWidth: true });
   const direct = planner.manager || !planner.settings.approvalRequired;
+  const form = useSchemaForm(composeSchema, {
+    defaultValues: valuesOf(start, options),
+    onSubmit: async ({ title, text, captions, formats, media, more, comment, link, campaign, labels, action, at }) => {
+      const own = (all: Record<string, string>) => Object.fromEntries(rules.flatMap((r) => (all[r.id]?.trim() ? [[r.id, all[r.id]!]] : [])));
+      const body: Compose = {
+        title, text, captions: own(captions), targets: picked.map(({ network, account }) => ({ network, account })), media_url: media,
+        media_urls: mediaOf('', more), formats: own(formats), first_comment: comment, link, campaign, labels, action, at: at ? new Date(at).toISOString() : '',
+      };
+      await (post ? editPost(org.slug, post.id, body) : compose(org.slug, body)).catch(placed);
+      onDone();
+    },
+  });
+  const values = form.watch();
+  const set = (name: 'text' | 'media' | 'more' | 'at', value: string) => form.setValue(name, value as never, { shouldDirty: true });
+  const picked = options.filter((o) => values.targets.includes(o.key));
+  const rules = planner.rules.filter((r) => picked.some((p) => p.network === r.id));
 
   return (
     <FormDialog
@@ -77,98 +91,75 @@ export function Composer({ planner, start, onClose, onDone }: Readonly<{ planner
       submitLabel={post ? 'Save post' : 'Create post'}
       maxWidth="lg"
       onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        setErrors({});
-        const captions = Object.fromEntries(Object.entries(form.captions).filter(([n, t]) => t.trim() && rules.some((r) => r.id === n)));
-        const formats = Object.fromEntries(rules.flatMap((r) => (form.formats[r.id] ? [[r.id, form.formats[r.id]!]] : [])));
-        const body: Compose = {
-          title: form.title, text: form.text, captions, targets: picked.map(({ network, account }) => ({ network, account })), media_url: form.media.trim(),
-          media_urls: mediaOf('', form.more), formats, first_comment: form.comment.trim(),
-          link: form.link.trim(), campaign: form.campaign, labels: form.labels, action: form.action, at: form.at ? new Date(form.at).toISOString() : '',
-        };
-        await (post ? editPost(org.slug, post.id, body) : compose(org.slug, body));
-        onDone();
-      }}
+      form={form}
     >
-      <TextField label="Title" {...text('title')} error={Boolean(errors.title)} helperText={errors.title ?? 'For your own list. YouTube shows it as the video title.'} />
-      <FormControl component="fieldset" error={Boolean(errors.targets)}>
-        <FormLabel component="legend">Where it goes</FormLabel>
-        <Box sx={row}>
-          {options.map((o) => (
-            <FormControlLabel key={o.key} control={<Checkbox checked={picked.includes(o)} onChange={(e) => pick(o.key, e.target.checked)} />} label={o.label} />
-          ))}
-        </Box>
-        {errors.targets && <FormHelperText>{errors.targets}</FormHelperText>}
-      </FormControl>
+      <FormText name="title" label="Title" hint="For your own list. YouTube shows it as the video title." />
+      <FormField<string[]> name="targets">
+        {({ value, onChange, error }) => (
+          <FormControl component="fieldset" error={Boolean(error)}>
+            <FormLabel component="legend">Where it goes</FormLabel>
+            <Box sx={row}>
+              {options.map(({ key, label }) => (
+                // A post that is there already goes to one place.
+                <FormControlLabel key={key} label={label} control={<Checkbox checked={value.includes(key)} onChange={(e) => onChange(e.target.checked ? [...(post ? [] : value), key] : value.filter((k) => k !== key))} />} />
+              ))}
+            </Box>
+            {error && <FormHelperText>{error}</FormHelperText>}
+          </FormControl>
+        )}
+      </FormField>
       <Writer
         networks={rules.map((r) => r.id)}
-        brief={start.brief ?? ''}
-        onWritten={(captions) => put({ captions: { ...form.captions, ...captions }, ...(form.text ? {} : { text: Object.values(captions)[0]! }) })}
+        brief={values.brief}
+        onWritten={(captions) => {
+          for (const [network, words] of Object.entries(captions)) form.setValue(`captions.${network}` as never, words as never, { shouldDirty: true });
+          if (!form.getValues('text')) set('text', Object.values(captions)[0]!);
+        }}
       />
-      <TextField label="Text" {...text('text')} multiline minRows={4} helperText={`${[...form.text].length} characters`} />
+      <FormText name="text" label="Text" multiline minRows={4} hint={`${[...values.text].length} characters`} />
       {planner.settings.hashtagGroups.length > 0 && (
         <Box sx={row} role="group" aria-label="Hashtag groups">
           <Typography variant="body2" color="text.secondary">Add hashtags:</Typography>
-          {planner.settings.hashtagGroups.map((g) => <Button key={g.name} onClick={() => put({ text: withTags(form.text, g.tags) })}>{g.name}</Button>)}
+          {planner.settings.hashtagGroups.map((g) => <Button key={g.name} onClick={() => set('text', withTags(values.text, g.tags))}>{g.name}</Button>)}
         </Box>
       )}
-      <Picture address={form.media} field={<TextField label="Image or video address" {...text('media')} helperText="A public address the network can read." />} onPicked={(media) => put({ media })} />
+      <Picture address={values.media} field={<FormText name="media" label="Image or video address" hint="A public address the network can read." />} onPicked={(address) => set('media', address)} />
       <Picture
         pick="Add one from the media library"
-        address={form.more}
-        field={<TextField label="More images and videos" {...text('more')} multiline minRows={2} helperText="One address a line. Several make a carousel where the network takes one." />}
-        onPicked={(address) => put({ more: address && [form.more.trimEnd(), address].filter(Boolean).join('\n') })}
+        address={values.more}
+        field={<FormText name="more" label="More images and videos" multiline minRows={2} hint="One address a line. Several make a carousel where the network takes one." />}
+        onPicked={(address) => set('more', address && [values.more.trimEnd(), address].filter(Boolean).join('\n'))}
       />
-      <TextField label="First comment" {...text('comment')} multiline helperText="Written under the post once it is out, for example with a link or hashtags." />
+      <FormText name="comment" label="First comment" multiline hint="Written under the post once it is out, for example with a link or hashtags." />
       <Box sx={two}>
-        <TextField label="Link" {...text('link')} />
-        <RecordSelect module="campaigns" label="Campaign" none="No campaign" value={form.campaign} onChange={(campaign) => put({ campaign })} />
+        <FormText name="link" label="Link" />
+        <FormRecord name="campaign" module="campaigns" label="Campaign" none="No campaign" />
       </Box>
-      <Autocomplete<string, true, false, true>
-        multiple
-        freeSolo
-        options={planner.settings.labels}
-        value={form.labels}
-        onChange={(_, labels) => put({ labels })}
-        renderInput={(params) => <TextField {...params} label="Labels" error={Boolean(errors.labels)} helperText={errors.labels ?? 'Pick one, or type a new one and press Enter.'} />}
-      />
+      <FormAutocomplete name="labels" label="Labels" multiple freeSolo options={planner.settings.labels.map((l) => ({ value: l, label: l }))} hint="Pick one, or type a new one and press Enter." />
       {rules.length > 0 && (
         <Box component="section" aria-label="How it looks on each network" sx={two}>
-          {rules.map((r) => (
-            <Preview
-              key={r.id}
-              rule={r}
-              form={form}
-              problem={['text', 'mediaUrl', 'mediaUrls', 'firstComment'].map((k) => errors[`${r.id}.${k}`]).find(Boolean)}
-              wrongFormat={errors[`${r.id}.format`]}
-              onFormat={(format) => put({ formats: { ...form.formats, [r.id]: format } })}
-              onWords={(words) => put({ captions: { ...form.captions, [r.id]: words } })}
-            />
-          ))}
+          {rules.map((r) => <Preview key={r.id} rule={r} values={values} />)}
         </Box>
       )}
       <Box sx={two}>
-        <TextField select label="What happens next" value={form.action} onChange={(e) => put({ action: e.target.value })} error={Boolean(errors.action)} helperText={errors.action ?? (direct ? undefined : 'Posts need approval here.')} fullWidth slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
-          {post && <MenuItem value="">Keep its status</MenuItem>}
-          <MenuItem value="draft">Keep it as a draft</MenuItem>
-          <MenuItem value="approval">Send it for approval</MenuItem>
-          {direct && <MenuItem value="schedule">Schedule it</MenuItem>}
-          {direct && <MenuItem value="now">Publish it now</MenuItem>}
-        </TextField>
-        {form.action !== 'now' && (
-          <TextField label="Day and time" type="datetime-local" value={form.at} onChange={(e) => put({ at: e.target.value })} error={Boolean(errors.at)} helperText={errors.at} fullWidth slotProps={{ inputLabel: { shrink: true } }} />
-        )}
+        <FormSelect
+          name="action"
+          label="What happens next"
+          none={post && 'Keep its status'}
+          options={choices({ draft: 'Keep it as a draft', approval: 'Send it for approval', ...(direct ? { schedule: 'Schedule it', now: 'Publish it now' } : {}) })}
+          hint={direct ? undefined : 'Posts need approval here.'}
+          onChange={(next) => next === 'now' && set('at', '')}
+        />
+        {values.action !== 'now' && <FormDateTime name="at" label="Day and time" />}
       </Box>
-      {form.action !== 'now' && <Times planner={planner} network={rules.length === 1 ? rules[0]!.id : ''} onPick={(at) => put({ at: localInput(at) })} />}
+      {values.action !== 'now' && <Times planner={planner} network={rules.length === 1 ? rules[0]!.id : ''} onPick={(at) => { set('at', localInput(at)); form.clearErrors('at'); }} />}
     </FormDialog>
   );
 }
 
 /** The AI writes a caption for each network that was picked. */
-function Writer({ networks, brief: first, onWritten }: Readonly<{ networks: string[]; brief: string; onWritten: (captions: Record<string, string>) => void }>) {
+function Writer({ networks, brief, onWritten }: Readonly<{ networks: string[]; brief: string; onWritten: (captions: Record<string, string>) => void }>) {
   const { org } = usePortal();
-  const [brief, setBrief] = useState(first);
   const [busy, run] = useRun();
   const write = () => run(async () => {
     const { captions } = await writeCaptions(org.slug, brief, networks);
@@ -177,7 +168,7 @@ function Writer({ networks, brief: first, onWritten }: Readonly<{ networks: stri
   return (
     <Paper variant="outlined" sx={{ p: 2 }}>
       <Stack spacing={1}>
-        <TextField label="What is the post about?" value={brief} onChange={(e) => setBrief(e.target.value)} multiline helperText="The AI writes a caption for every network you picked, in your own voice." fullWidth />
+        <FormText name="brief" label="What is the post about?" multiline hint="The AI writes a caption for every network you picked, in your own voice." />
         <div><Button variant="outlined" onClick={() => void write()} disabled={busy || networks.length === 0 || brief.trim() === ''}>{busy ? 'Writing…' : 'Write captions with AI'}</Button></div>
       </Stack>
     </Paper>
@@ -185,22 +176,14 @@ function Writer({ networks, brief: first, onWritten }: Readonly<{ networks: stri
 }
 
 /** The post as one network gets it, with room for that network's own words. */
-function Preview({ rule, form, problem, wrongFormat, onFormat, onWords }: Readonly<{
-  rule: NetworkRule;
-  form: Form;
-  problem?: string;
-  wrongFormat?: string;
-  onFormat: (format: string) => void;
-  onWords: (words: string) => void;
-}>) {
-  const own = form.captions[rule.id] ?? '';
-  const words = own.trim() || form.text.trim();
-  const format = form.formats[rule.id] ?? '';
-  const media = mediaOf(form.media, form.more);
-  const draft = { text: words, media, link: form.link.trim(), format, comment: form.comment.trim() };
+function Preview({ rule, values }: Readonly<{ rule: NetworkRule; values: Values }>) {
+  const words = values.captions[rule.id]?.trim() || values.text.trim();
+  const media = mediaOf(values.media, values.more);
+  const link = values.link.trim();
+  const comment = values.comment.trim();
+  const draft = { text: words, media, link, format: values.formats[rule.id] ?? '', comment };
   const needs = stillNeeds(rule, draft);
   const out = staysOut(rule, draft);
-  const automatic = formatOf(rule, { ...draft, format: '' });
   const length = [...words].length;
   return (
     <Paper variant="outlined" sx={{ p: 2, minWidth: 0 }}>
@@ -210,18 +193,20 @@ function Preview({ rule, form, problem, wrongFormat, onFormat, onWords }: Readon
           <Typography variant="body2" color={length > rule.max ? 'error' : 'text.secondary'}>{formatValue(length, 'number')} of {formatValue(rule.max, 'number')}</Typography>
         </Box>
         {rule.formats.length > 1 && (
-          <TextField select label={`Format on ${rule.name}`} value={format} onChange={(e) => onFormat(e.target.value)} error={Boolean(wrongFormat)} helperText={wrongFormat} fullWidth slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
-            <MenuItem value="">By itself: {FORMATS[automatic]}</MenuItem>
-            {rule.formats.map((f) => <MenuItem key={f} value={f}>{FORMATS[f]}</MenuItem>)}
-          </TextField>
+          <FormSelect
+            name={`formats.${rule.id}`}
+            label={`Format on ${rule.name}`}
+            none={`By itself: ${FORMATS[formatOf(rule, { ...draft, format: '' })]}`}
+            options={rule.formats.map((f) => ({ value: f, label: FORMATS[f]! }))}
+          />
         )}
         {media.map((m, n) => <Shown key={m} address={m} name={media.length > 1 ? `Picture or video ${n + 1}` : undefined} />)}
         <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{words || 'Nothing written yet.'}</Typography>
-        {form.link.trim() && <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{form.link.trim()}</Typography>}
-        {form.comment.trim() && !out.includes('the first comment') && <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>First comment: {form.comment.trim()}</Typography>}
+        {link && <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{link}</Typography>}
+        {comment && !out.includes('the first comment') && <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>First comment: {comment}</Typography>}
         {out.length > 0 && <Typography variant="body2" color="text.secondary">{rule.name} takes this without {out.join(' and ')}.</Typography>}
         {needs.length > 0 && <Typography variant="body2" color="error">Before it can go out: {needs.join(', ')}.</Typography>}
-        <TextField label={`Own text for ${rule.name}`} value={own} onChange={(e) => onWords(e.target.value)} error={Boolean(problem)} helperText={problem ?? 'Empty takes the text above.'} multiline fullWidth />
+        <FormText name={`captions.${rule.id}`} label={`Own text for ${rule.name}`} hint="Empty takes the text above." multiline />
       </Stack>
     </Paper>
   );

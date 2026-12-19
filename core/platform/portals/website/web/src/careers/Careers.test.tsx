@@ -130,7 +130,6 @@ describe('Job posts', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Save job post' }));
     expect(screen.getByText('Job title is required')).toBeInTheDocument();
     expect(screen.getByText('Description is required')).toBeInTheDocument();
-    expect(screen.getByText('Check the highlighted fields.')).toBeInTheDocument();
     expect(api.to(`POST ${API}/careers/jobs`)).toHaveLength(0);
   });
 

@@ -3,7 +3,7 @@
 //! reason; what visitors notice at once or what overwrites work also needs `confirm: true`.
 
 use crate::routes::{self, DraftBody, can_manage, design_module};
-use crate::{careers, fonts, live, preview, seo, serve, settings, uploads, usage};
+use crate::{careers, domains, fonts, links, live, preview, seo, serve, settings, uploads, usage};
 use portal_engine::mcp::{McpTool, ToolCall, schemars};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -447,6 +447,29 @@ pub fn all() -> Vec<McpTool> {
             "What a site's settings (name, domains, search words, collections) were before each change, newest first. Bring one back by saving its values with update_record.",
             |call: ToolCall, a: SiteArgs| async move {
                 routes::earlier_settings(&call.state.records, &call.org, &a.site).await
+            },
+        )
+        .for_members(),
+        McpTool::read(
+            "list_site_domains",
+            "A site's own domains: the DNS records to set for each, where it points now and whether the site answers there (state works).",
+            |call: ToolCall, a: SiteArgs| async move {
+                domains::overview(&call.state.records, &call.org, &a.site).await
+            },
+        )
+        .for_members(),
+        McpTool::write(
+            "check_site_domains",
+            "Looks the domains of a site up in DNS now and puts the site on those that are proven.",
+            |call: ToolCall, a: SiteArgs| async move {
+                domains::check_now(&call.state.records, &call.org, &a.site).await
+            },
+        ),
+        McpTool::read(
+            "list_submission_links",
+            "What became of a form submission: the support ticket and the CRM lead made from it.",
+            |call: ToolCall, a: SubmissionArgs| async move {
+                links::of(&call.state.records, &call.org, &a.submission).await
             },
         )
         .for_members(),

@@ -94,6 +94,10 @@ async fn switch(
             if let Some(why) = known.await? {
                 return Err(refuse(format!("Step {}: {why}.", i + 1)));
             }
+            let media = crate::whatsapp::media(&state.records, &org, &s.template, None);
+            if let Err(why) = media.await? {
+                return Err(refuse(format!("Step {}: {why}.", i + 1)));
+            }
         }
     }
     let mut set = Map::new();
@@ -799,6 +803,8 @@ async fn send_step(
             task.insert("status".into(), json!("queued"));
             task.insert("toPhone".into(), json!(phone));
             task.insert("subject".into(), json!(step.template));
+            let media = crate::whatsapp::media(records, org, &step.template, None);
+            task.insert("mediaUrl".into(), json!(media.await?.ok().flatten()));
             task.insert(
                 "body".into(),
                 json!(

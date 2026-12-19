@@ -28,7 +28,7 @@ Runs an organization's websites: sites with their pages, components and collecti
 
 | Section | Page |
 | --- | --- |
-| sites | Site cards with what each holds, search, settings and delete; a site's workspace (`?site=`, `?tab=`) with pages and components (search, settings, publish, versions, preview links, duplicate, delete; where a component is used), collections, design system (tokens, fonts, stylesheets, base CSS), code (head, body end, CSS, script) with earlier saves, and search engines (sitemap, robots.txt, what is left out and why); the design screen (`?doc=`). |
+| sites | Site cards with what each holds, search, settings and delete; a site's workspace (`?site=`, `?tab=`) with pages and components (search, settings, publish, versions, preview links, duplicate, delete; where a component is used), collections, design system (tokens, fonts, stylesheets, base CSS), code (head, body end, CSS, script) with earlier saves, search engines (sitemap, robots.txt, what is left out and why) and domains (the records to set, and whether they are found); the design screen (`?doc=`). |
 | blog, newsroom, solutions, products, entries | A list with search, filters, saved views, export and bulk publish, and the writing screen (`?item=new` or `?item=<id>`): text, picture from the library, schedule, SEO, preview. |
 | images | The picture library: upload, rename, move between folders, replace, delete. |
 | error-pages | The 404, 500 and 503 page of each site: create, then design. |
@@ -36,10 +36,10 @@ Runs an organization's websites: sites with their pages, components and collecti
 | careers | Job posts with search, filters, paging, totals and delete; the numbers of one post (views and applications by day); the job post editor (`?job=new` or `?job=<id>`) with its picture. |
 | applications | Applications with search, filters, paging, totals and delete; one with its resume, a status to move it on and the email about it. |
 | career-settings | Careers settings. |
-| submissions | Submissions by form and status, searched and exported; one with its attachments, who answers it, a note, a reply by email and delete (`?submission=<id>`); the files held back; the settings of the forms. |
+| submissions | Submissions by form and status, searched and exported; one with its attachments, the ticket and lead made from it, who answers it, a note, a reply by email and delete (`?submission=<id>`); the files held back; the settings of the forms. |
 | newsletter | Subscriber counts and list with export; add, unsubscribe and subscribe again by hand. |
 
-The design screen builds a page or component from blocks: heading, paragraph, image, button, list, quote, divider, spacer, video, HTML, a placed component, and the boxes section and columns that hold other blocks. Each block can have its own look (colours from the design system, alignment, spacing, corners, width, hidden on phones or computers). Blocks move with buttons or with Alt and the arrow keys: up, down, right (into the box above) and left (out of it).
+The design screen builds a page or component from blocks: heading, paragraph, image, button, list, quote, divider, spacer, video, HTML, a placed component, and the boxes section and columns that hold other blocks. Each block can have its own look (colours from the design system, alignment, spacing, corners, width, hidden on phones or computers). Blocks move by dragging them, with buttons or with Alt and the arrow keys: up, down, right (into the box above) and left (out of it).
 
 Live blocks fill themselves when a visitor opens the page: latest content, open jobs, offers, the plans kept in Admin (`pricing.rs`, from the event `admin.pricing.snapshot`), the video library, a form and, on a collection's own pages, its items, page links and the parts of one item. In the HTML of a page a live block is `<cms-live data-kind="posts" data-options="{&quot;count&quot;:3}"></cms-live>`; `live.rs` holds the kinds and their options, and the MCP tool `list_live_blocks` lists them.
 
@@ -58,6 +58,8 @@ The design screen saves the blocks and the HTML they make, previews them in a sa
 | Live blocks | `POST live-blocks` (`{site?, page?, blocks: [{kind, options}]}`, answers the HTML of each, for the preview) |
 | Fonts | `GET fonts`, `POST fonts?name=` (the file itself, at most 250 KB), `DELETE fonts/{id}` (owners and admins) |
 | Navigation | `POST navigation/reorder` (`{ids}`) |
+| Domains | `GET sites/{id}/domains`, `POST sites/{id}/domains/check` (looks DNS up now) |
+| Submissions | `GET submissions/{id}/links` (the ticket and the lead other portals made from it) |
 
 ## Rules on every write (`guards.rs`)
 
@@ -67,13 +69,15 @@ Every minute `website.publish-due` publishes the content whose `publishAt` has c
 
 ## MCP tools (`tools.rs`)
 
-Besides the record tools of every module: `website_overview`, `site_search_engines`, `list_component_uses`, `get_design`, `save_design`, `publish_design`, `unpublish_design`, `restore_design_version`, `create_preview_link`, `list_preview_links`, `revoke_preview_link`, `duplicate_page`, `reorder_navigation`, `render_page`, `list_live_blocks`, `site_settings_history`, `running_offers`, `list_fonts`, `delete_font`, `save_job`, `delete_job`, `job_stats`, `application_totals`, `set_application_status`, `get_form_settings`, `save_form_settings`, `list_held_files`. They follow the same rules and roles as the pages; saving, publishing, unpublishing, restoring and deleting ask for confirmation.
+Besides the record tools of every module: `website_overview`, `site_search_engines`, `list_component_uses`, `get_design`, `save_design`, `publish_design`, `unpublish_design`, `restore_design_version`, `create_preview_link`, `list_preview_links`, `revoke_preview_link`, `duplicate_page`, `reorder_navigation`, `render_page`, `list_live_blocks`, `site_settings_history`, `running_offers`, `list_fonts`, `delete_font`, `save_job`, `delete_job`, `job_stats`, `application_totals`, `set_application_status`, `get_form_settings`, `save_form_settings`, `list_held_files`, `list_site_domains`, `check_site_domains`, `list_submission_links`. They follow the same rules and roles as the pages; saving, publishing, unpublishing, restoring and deleting ask for confirmation.
 
 ## Public API (under `/api/public/o/{org}`, no sign-in)
 
 `GET jobs`, `GET jobs/{slug}`, `POST jobs/{slug}/view`, `POST jobs/{slug}/apply`, `POST newsletter`, `POST newsletter/unsubscribe`, `GET/POST newsletter/u/{token}` (the link in the welcome email: a page with one button), `POST contact`, `GET challenge`, `POST files`, `POST files/{upload}/{part}`, `GET offers?site=`, `GET videos?site=`, `GET sites/{key}/page?path=` (the published page, a collection's list or one of its items, with its header, footer, components and the site's design, live blocks filled in; `page` and `category` are for lists; a missing path answers the site's `/404` page with status 404), `GET sites/{key}/html?path=` (the same as a whole HTML document), `GET sites/{key}/navigation`, `GET content/{blog, newsroom, solutions or products}` and `GET content/{kind}/{slug}`, `GET sites/{key}/collections/{collection}` and `.../{slug}` (lists take `q`, `category`, `tag`, `page`, `pageSize`), `GET sites/{key}/sitemap.xml`, `GET sites/{key}/robots.txt`, `GET preview/{token}` (a whole page, never indexed). The site serves the sitemap and robots.txt at its own address from these.
 
-**A site without its own code.** A small proxy on the site's own domain can pass every address to `sites/{key}/html?path=`. That answer carries a `Content-Security-Policy: sandbox` header, because on the portal's address the site's scripts must not act as the portal; the proxy on the site's own domain removes it.
+**A site on its own domain (`domains.rs`).** A site's domain is served at `/site/...` by the request's `Host` once its owner proved it: a TXT record `_dashapp-site.<domain>` with the text the Domains tab shows, and an A record to this server. Proven domains are looked at again every 6 hours; one that moved away or was proven for another site stops, and DNS that does not answer changes nothing. Names under the platform's own domain are never served. The web server in front passes every address of an unknown host to `/site` with its `Host`, and may ask `GET /api/public/domains/{host}` (200 or 404) before it gets a certificate.
+
+**Another proxy.** A small proxy on the site's own domain can also pass every address to `sites/{key}/html?path=`. That answer carries a `Content-Security-Policy: sandbox` header, because on the portal's address the site's scripts must not act as the portal; the proxy on the site's own domain removes it.
 
 **Forms.** Every form takes a field `website` that the site hides from people: when it is filled, the answer is a thank you and nothing is kept. `GET challenge` says whether files may be attached (`files`) and whether a sum is asked (`ask`, `question`, `challenge`); send `challenge` and `answer` with the form. The form live block does all of this by itself.
 

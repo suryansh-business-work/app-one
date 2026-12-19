@@ -683,3 +683,127 @@ async fn over_mcp() {
         .unwrap();
     w.h.drop().await;
 }
+
+#[tokio::test]
+async fn a_visit_is_tried_before_anybody_sees_it() {
+    let w = world().await;
+    let day = |n: i64| instant(now_ms() + n * DAY_MS);
+    let top = w
+        .web_on(json!({ "name": "Top", "priority": 90, "trigger": "exit", "endsAt": day(1) }))
+        .await;
+    w.web_on(json!({ "name": "Low", "priority": 10 })).await;
+    w.web_on(json!({ "name": "Card", "kind": "card", "trigger": "delay", "triggerValue": 5 }))
+        .await;
+    let bar = json!({ "name": "Bar", "kind": "bar", "pages": ["/shop/*", "/"], "exceptPages": ["/shop/pay"], "device": "mobile", "trigger": "scroll", "triggerValue": 30 });
+    let bar = w.web_on(bar).await;
+    let late = json!({ "name": "Late", "kind": "bar", "startsAt": day(5), "endsAt": day(9) });
+    w.ok(
+        &w.owner,
+        Method::POST,
+        LIST,
+        Some(json!({ "campaign": popup(late) })),
+    )
+    .await;
+    let visit = |more: Value| {
+        let w = &w;
+        async move {
+            w.ok(&w.member, Method::POST, "/web-visit", Some(more))
+                .await
+        }
+    };
+    let names = |v: &Value| -> Vec<String> {
+        let all = v["shows"].as_array().unwrap().iter();
+        all.map(|s| s["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let why = |v: &Value, name: &str| -> String {
+        let mut all = v["away"].as_array().unwrap().iter();
+        let one = all.find(|a| a["name"] == name).unwrap();
+        one["why"].as_str().unwrap().to_owned()
+    };
+    // One pop-up or card a visit: the card comes first, as nobody leaves before five seconds.
+    let v = visit(json!({})).await;
+    assert_eq!(names(&v), ["Card"]);
+    assert!(why(&v, "Low").starts_with("Top takes this place"));
+    assert!(why(&v, "Top").starts_with("One visit gets 1"));
+    assert_eq!(why(&v, "Bar"), "It is for phones only");
+    assert_eq!(why(&v, "Late"), "It is a draft");
+    let v = visit(json!({ "page": "/shop/", "device": "mobile", "closed": [top] })).await;
+    assert_eq!(names(&v), ["Low", "Bar"]);
+    assert_eq!(v["shows"][1]["when"], "After 30% of the page was scrolled");
+    assert!(why(&v, "Top").contains("comes back after 168 hours"));
+    let v = visit(json!({ "page": "/shop/pay", "device": "mobile" })).await;
+    assert_eq!(why(&v, "Bar"), "It never shows on this page");
+    let v = visit(json!({ "page": "/other", "device": "mobile", "at": day(6) })).await;
+    assert_eq!(why(&v, "Bar"), "It shows on other pages");
+    assert_eq!(why(&v, "Top"), "Its last day is over");
+    for bad in [
+        json!({ "page": "x" }),
+        json!({ "device": "tv" }),
+        json!({ "at": "soon" }),
+    ] {
+        w.refused(
+            &w.member,
+            Method::POST,
+            "/web-visit",
+            Some(bad),
+            S::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+    }
+
+    // Starting a draft, with what it would meet.
+    let all = w.ok(&w.member, Method::GET, LIST, None).await;
+    let late = all["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "Late")
+        .unwrap();
+    assert_eq!(late["meets"][0]["name"], "Bar");
+    let tried = json!({ "device": "mobile", "at": day(6), "started": late["id"], "closed": [bar] });
+    assert!(names(&visit(tried).await).contains(&"Late".to_owned()));
+
+    // What to look at.
+    let twin = json!({ "name": "Twin", "kind": "bar", "pages": ["/"], "againHours": 0, "startsAt": day(-1), "variants": [{ "weight": 1, "title": "x", "buttonLabel": "Go", "buttonLink": "http://x.example.com" }] });
+    let twin = w.web(twin).await["id"].as_str().unwrap().to_owned();
+    let text = |v: &Value| v["items"].to_string();
+    let v = w.ok(&w.member, Method::GET, "/web-issues", None).await;
+    for part in [
+        "still a draft",
+        "without https",
+        "within three days",
+        "Top shows in its place",
+        "has not been seen",
+    ] {
+        assert!(text(&v).contains(part), "{part}: {v}");
+    }
+    w.web_do(&twin, "start").await;
+    let coll = w.h.records.db.collection::<Document>(super::CAMPAIGNS);
+    let old = doc! { "$set": { "at": now_ms() - 9 * DAY_MS } };
+    coll.update_one(doc! { "_id": &twin }, old).await.unwrap();
+    let v = w.ok(&w.member, Method::GET, "/web-issues", None).await;
+    assert!(text(&v).contains("the same priority"), "{v}");
+    let off = json!({ "off": true, "reason": "maintenance", "maxPerVisit": 1 });
+    w.ok(&w.owner, Method::PUT, "/web-safety", Some(off)).await;
+    let mut mcp = w.h.mcp().await;
+    let v = mcp.call(
+        "simulate_website_visit",
+        json!({ "org": ORG, "closed": [twin] }),
+    );
+    let v = v.await.unwrap();
+    assert!(names(&v).is_empty() && why(&v, "Card").starts_with("Everything is switched off"));
+    let v = visit(json!({ "closed": [twin], "device": "mobile" })).await;
+    assert!(why(&v, "Twin").ends_with("never comes back"));
+    let v = mcp
+        .call("list_website_issues", json!({ "org": ORG }))
+        .await
+        .unwrap();
+    assert!(
+        v["items"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("switched off")
+    );
+    w.h.drop().await;
+}

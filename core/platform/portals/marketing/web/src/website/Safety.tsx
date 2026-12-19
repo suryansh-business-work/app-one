@@ -1,32 +1,19 @@
 /** Everything off the website with one switch, how much one visit may get, and the script with its health. */
-import { canManage, Card, CodeBlock, formatDateTime, Stat, useApi, usePortal } from '@dashapp/platform-ui';
+import { canManage, Card, CodeBlock, Form, formatDateTime, FormNumber, FormSubmit, FormSwitch, FormText, notifySuccess, Stat, useApi, usePortal, useSchemaForm } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
-import Button from '@mui/material/Button';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { useState } from 'react';
-import { Loading, Problem, useRun } from '../common.tsx';
-import { safetyPath, saveSafety, type Health, type Safety as Values } from './api.ts';
+import { Loading, Problem } from '../common.tsx';
+import { safetySchema } from '../schemas.ts';
+import { safetyPath, saveSafety, type Health } from './api.ts';
 
 export function Safety() {
   const { org, session } = usePortal();
   const manager = canManage(session, org);
   const health = useApi<Health>(safetyPath(org.slug));
-  const [edit, setEdit] = useState<Partial<Values>>({});
-  const [busy, run] = useRun();
   if (!health.data) return health.error ? <Problem error={health.error} retry={health.reload} /> : <Loading />;
   const h = health.data;
-  const s = { off: h.off, reason: h.reason, maxPerVisit: h.maxPerVisit, ...edit };
-  const put = (more: Partial<Values>) => setEdit({ ...edit, ...more });
-  const save = async () => {
-    if (!(await run(() => saveSafety(org.slug, s), 'Saved. Visitors get it with the next page they open.'))) return;
-    setEdit({});
-    health.reload();
-  };
   return (
     <Stack spacing={2}>
       {h.off && <Alert severity="warning">Nothing shows on the website. {h.reason}</Alert>}
@@ -46,16 +33,29 @@ export function Safety() {
           <Typography variant="caption" color="text.secondary">A browser that asks not to be followed gets no number of its own and leaves no journey.</Typography>
         </Stack>
       </Card>
-      {manager && (
-        <Card title="Safety">
-          <Stack spacing={2}>
-            <FormControlLabel control={<Switch checked={s.off} onChange={(e) => put({ off: e.target.checked })} />} label="Take everything off the website" />
-            {s.off && <TextField label="Why" value={s.reason} onChange={(e) => put({ reason: e.target.value })} helperText="Your team sees it here" />}
-            <TextField type="number" size="small" label="Pop-ups and corner cards in one visit" value={s.maxPerVisit} onChange={(e) => put({ maxPerVisit: Math.trunc(Number(e.target.value)) })} helperText="From 1 to 5" sx={{ maxWidth: 320 }} />
-            <Box><Button variant="contained" disabled={busy} onClick={() => void save()}>Save safety</Button></Box>
-          </Stack>
-        </Card>
-      )}
+      {manager && <Switches health={h} onSaved={health.reload} />}
     </Stack>
+  );
+}
+
+function Switches({ health: h, onSaved }: Readonly<{ health: Health; onSaved: () => void }>) {
+  const { org } = usePortal();
+  const form = useSchemaForm(safetySchema, {
+    defaultValues: { off: h.off, reason: h.reason, maxPerVisit: String(h.maxPerVisit) },
+    onSubmit: async (v) => {
+      await saveSafety(org.slug, v);
+      notifySuccess('Saved. Visitors get it with the next page they open.');
+      onSaved();
+    },
+  });
+  return (
+    <Card title="Safety">
+      <Form form={form} label="Safety">
+        <FormSwitch name="off" label="Take everything off the website" />
+        {form.watch('off') && <FormText name="reason" label="Why" hint="Your team sees it here" />}
+        <FormNumber name="maxPerVisit" label="Pop-ups and corner cards in one visit" hint="From 1 to 5" sx={{ maxWidth: 320 }} />
+        <div><FormSubmit>Save safety</FormSubmit></div>
+      </Form>
+    </Card>
   );
 }

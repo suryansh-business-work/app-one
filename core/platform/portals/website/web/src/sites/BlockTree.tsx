@@ -1,5 +1,5 @@
 /**
- * The blocks of a design as a tree: choose one, move it with its buttons or the keyboard (Alt with the arrow keys),
+ * The blocks of a design as a tree: choose one, move it with the mouse, its buttons or the keyboard (Alt with the arrow keys),
  * take it out. Every move is said aloud, and the block that moved keeps the focus.
  */
 import Box from '@mui/material/Box';
@@ -9,11 +9,19 @@ import ListItemButton from '@mui/material/ListItemButton';
 import ListItemText from '@mui/material/ListItemText';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
-import { BLOCK_NAMES, canMove, isLive, kids, moveBlock, placeOf, remove, rowsOf, type Block, type Way } from './blocks.ts';
+import { useEffect, useId, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
+import { BLOCK_NAMES, canMove, dropBlock, holds, isLive, kids, moveBlock, placeOf, remove, rowsOf, type Block, type Spot, type Way } from './blocks.ts';
 import { LIVE_FIELDS } from './live.ts';
 
 const KEYS: Record<string, Way> = { ArrowUp: 'up', ArrowDown: 'down', ArrowRight: 'in', ArrowLeft: 'out' };
+/** Where in a row the pointer is: its upper part, its lower part, or the middle of a box. */
+const spotOf = (e: DragEvent, b: Block): Spot => {
+  const at = e.currentTarget.getBoundingClientRect();
+  const part = (e.clientY - at.top) / at.height;
+  if (holds(b) && part > 0.25 && part < 0.75) return 'inside';
+  return part < 0.5 ? 'before' : 'after';
+};
+const LINE: Record<Spot, string> = { before: 'inset 0 2px 0 currentColor', after: 'inset 0 -2px 0 currentColor', inside: 'inset 0 0 0 2px currentColor' };
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 export function blockSummary(b: Block): string {
@@ -47,10 +55,11 @@ export function BlockTree({ blocks, selected, onSelect, onChange }: Props) {
     if (moved.current) document.getElementById(`${base}${moved.current}`)?.focus();
     moved.current = null;
   }, [base, blocks]);
+  const [held, setHeld] = useState<string | null>(null);
+  const [over, setOver] = useState<{ id: string; spot: Spot } | null>(null);
   const numbers = new Map(rowsOf(blocks).map((r, i) => [r.block.id, i + 1]));
 
-  const move = (id: string, way: Way) => {
-    const next = moveBlock(blocks, id, way);
+  const settle = (id: string, next: Block[]) => {
     if (next === blocks) {
       setSaid('It cannot go further that way.');
       return;
@@ -58,6 +67,25 @@ export function BlockTree({ blocks, selected, onSelect, onChange }: Props) {
     onChange(next);
     setSaid(placeOf(next, id));
   };
+  const move = (id: string, way: Way) => settle(id, moveBlock(blocks, id, way));
+  const letGo = () => { setHeld(null); setOver(null); };
+  const dragging = (b: Block) => ({
+    draggable: true,
+    onDragStart: (e: DragEvent) => { setHeld(b.id); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', BLOCK_NAMES[b.type]); },
+    onDragEnd: letGo,
+    onDragOver: (e: DragEvent) => {
+      if (!held) return; // Something from outside the page.
+      const spot = spotOf(e, b);
+      const fits = dropBlock(blocks, held, b.id, spot) !== blocks;
+      if (fits) e.preventDefault();
+      setOver(fits ? { id: b.id, spot } : null);
+    },
+    onDrop: (e: DragEvent) => {
+      e.preventDefault();
+      if (held && over) settle(held, dropBlock(blocks, held, over.id, over.spot));
+      letGo();
+    },
+  });
   const keys = (id: string) => (e: KeyboardEvent) => {
     const way = KEYS[e.key];
     if (!way || !e.altKey) return;
@@ -77,7 +105,7 @@ export function BlockTree({ blocks, selected, onSelect, onChange }: Props) {
         const n = numbers.get(b.id)!;
         return (
           <Box key={b.id} component="li">
-            <Stack direction="row" sx={{ alignItems: 'center' }}>
+            <Stack direction="row" {...dragging(b)} sx={{ alignItems: 'center', borderRadius: 1, opacity: held === b.id ? 0.5 : 1, boxShadow: over?.id === b.id ? LINE[over.spot] : undefined }}>
               <ListItemButton id={`${base}${b.id}`} selected={b.id === selected} aria-current={b.id === selected || undefined} aria-describedby={`${base}help`} onClick={() => onSelect(b.id)} onKeyDown={keys(b.id)}
                 sx={{ borderRadius: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
                 <ListItemText primary={BLOCK_NAMES[b.type]} secondary={blockSummary(b)} />
@@ -97,7 +125,7 @@ export function BlockTree({ blocks, selected, onSelect, onChange }: Props) {
   return (
     <>
       {list(blocks, 'Blocks')}
-      <Typography id={`${base}help`} variant="caption" color="text.secondary">Alt with ↑ or ↓ moves the chosen block, Alt with → puts it into the box above it, Alt with ← takes it out.</Typography>
+      <Typography id={`${base}help`} variant="caption" color="text.secondary">Drag a block to its place. Alt with ↑ or ↓ moves the chosen block, Alt with → puts it into the box above it, Alt with ← takes it out.</Typography>
       <Box role="status" sx={{ position: 'absolute', width: '1px', height: '1px', overflow: 'hidden', clipPath: 'inset(50%)' }}>{said}</Box>
     </>
   );

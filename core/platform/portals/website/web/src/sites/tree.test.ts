@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blockHtml, canMove, copyOf, duplicate, insert, moveBlock, newBlock, parseBlocks, placeOf, previewDocument, remove, rowsOf, templateBlocks, toHtml, update, withColumns, type Block } from './blocks.ts';
+import { blockHtml, canMove, copyOf, dropBlock, duplicate, insert, moveBlock, newBlock, parseBlocks, placeOf, previewDocument, remove, rowsOf, templateBlocks, toHtml, update, withColumns, type Block } from './blocks.ts';
 import { keptOptions, LIVE_FIELDS, liveIn, liveTag, shownFields, type LiveKind } from './live.ts';
 
 const text = (id: string): Block => ({ id, type: 'text', text: id });
@@ -67,6 +67,16 @@ describe('moving through the tree', () => {
     for (const [id, way] of [['a', 'in'], ['b', 'in'], ['c2', 'in'], ['c2', 'out'], ['a', 'out']] as const) expect(canMove(page(), id, way)).toBe(false);
     expect(canMove([text('a'), text('b')], 'b', 'in')).toBe(false);
     expect(canMove([box('r', [], 'columns'), text('b')], 'b', 'in')).toBe(false);
+  });
+
+  it('drops a block before, after or into another', () => {
+    const drop = (id: string, on: string, spot: Parameters<typeof dropBlock>[3]) => shape(dropBlock(page(), id, on, spot));
+    expect(drop('e', 'b', 'before')).toBe('a s[e b r[c1[c] c2[]] d]');
+    expect(drop('a', 'd', 'after')).toBe('s[b r[c1[c] c2[]] d a] e');
+    expect(drop('d', 'c2', 'inside')).toBe('a s[b r[c1[c] c2[d]]] e');
+    expect(drop('c1', 'c2', 'after')).toBe('a s[b r[c2[] c1[c]] d] e');
+    const blocks = page();
+    for (const [id, on, spot] of [['s', 'c', 'after'], ['a', 'b', 'inside'], ['a', 'c1', 'before'], ['c1', 'a', 'after'], ['gone', 'a', 'after'], ['a', 'gone', 'after']] as const) expect(dropBlock(blocks, id, on, spot)).toBe(blocks);
   });
 
   it('puts a new block where the person is working', () => {

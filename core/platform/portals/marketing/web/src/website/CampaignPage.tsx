@@ -15,6 +15,7 @@ import { act, campaignPath, DEVICES, KINDS, TRIGGERS, type Detail, type Figures,
 import { CampaignDialog } from './CampaignDialog.tsx';
 import { Leads } from './Leads.tsx';
 import { Preview } from './Preview.tsx';
+import { TryIt } from './TryIt.tsx';
 
 const FIGURES: DataColumn<Figures>[] = [
   { field: 'views', header: 'Views', type: 'number', align: 'right' },
@@ -50,6 +51,12 @@ export function CampaignPage({ id, onOpen, onBack }: Readonly<{ id: string; onOp
   const go = async (action: string, done: string) => {
     if (await run(() => act(org.slug, id, action), done)) page.reload();
   };
+  const start = async () => {
+    const others = c.meets.map((m) => `${m.name} (priority ${m.priority})`).join(', ');
+    const sure = !others || await confirm({ title: `Start ${c.name}?`, message: `It shares pages and days with ${others}. Only the one with the highest priority shows; this one has ${c.priority}.`, confirmLabel: 'Start anyway' });
+    if (!sure) return;
+    await go('start', 'It is on.');
+  };
   const copy = () => run(async () => onOpen((await act(org.slug, id, 'copy')).id), 'Copied as a draft.');
   const remove = async () => {
     if (!(await confirm({ title: `Delete ${c.name}?`, message: 'Its figures, versions and leads go too. The contacts stay.', confirmLabel: 'Delete', destructive: true }))) return;
@@ -68,7 +75,7 @@ export function CampaignPage({ id, onOpen, onBack }: Readonly<{ id: string; onOp
         chips={<><Status value={c.state} /><StatusChip label={KINDS[c.kind]!} /></>}
         actions={manager && (
           <>
-            {!running && <Button variant="contained" disabled={busy} onClick={() => void go('start', 'It is on.')}>Start</Button>}
+            {!running && <Button variant="contained" disabled={busy} onClick={() => void start()}>Start</Button>}
             {running && button('Pause', () => void go('pause', 'Paused.'))}
             {(running || c.state === 'paused') && button('Stop', () => void go('stop', 'Stopped.'))}
             {button('Edit', () => setEditing(true))}
@@ -114,6 +121,7 @@ export function CampaignPage({ id, onOpen, onBack }: Readonly<{ id: string; onOp
           },
           { value: 'leads', label: 'Leads', content: <Leads campaign={id} /> },
           { value: 'setup', label: 'Setup', content: <Setup campaign={c} /> },
+          { value: 'try', label: 'Try it', content: <TryIt campaigns={[c]} started={c} onOpen={onOpen} /> },
           {
             value: 'versions', label: 'History', count: d.versions.length,
             content: (

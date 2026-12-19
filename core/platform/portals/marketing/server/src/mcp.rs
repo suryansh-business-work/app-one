@@ -102,7 +102,7 @@ struct ActionArgs {
 #[serde(deny_unknown_fields)]
 struct RecipientArgs {
     campaign_id: String,
-    /// all, waiting, reached, delivered, opened, not-opened, clicked, unsubscribed, failed, skipped or cancelled.
+    /// all, waiting, reached, delivered, opened, not-opened, clicked, converted (bought something or became a lead), unsubscribed, failed, skipped or cancelled.
     which: String,
     #[serde(default)]
     search: String,
@@ -253,6 +253,13 @@ fn reads() -> Vec<McpTool> {
                     a.page.unwrap_or(1),
                 )
                 .await
+            },
+        ),
+        McpTool::read(
+            "list_campaign_conversions",
+            "What a campaign brought: each order, payment or converted lead of somebody who clicked its email or read its WhatsApp message within the organization's days, with the total, the revenue and the revenue per person reached.",
+            |c: ToolCall, a: CampaignId| async move {
+                crate::conversions::list(&c.state.records, &c.org, &a.campaign_id).await
             },
         ),
         McpTool::read(

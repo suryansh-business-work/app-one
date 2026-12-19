@@ -8,13 +8,15 @@ import { newVariant } from './api.ts';
 import { datesText } from './CampaignPage.tsx';
 import { web, webDetail, webLead } from './fixtures.ts';
 import { ink } from './Preview.tsx';
-import { Website } from './Website.tsx';
+import { daysOf, Website } from './Website.tsx';
 
 vi.mock('react-chartjs-2', () => ({ Line: () => <div />, Bar: () => <div />, Doughnut: () => <div /> }));
 
 const API = '/api/o/acme/web-campaigns';
 const LEADS = '/api/o/acme/web-leads';
 const SAFETY = '/api/o/acme/web-safety';
+const VISIT = '/api/o/acme/web-visit';
+const ISSUES = '/api/o/acme/web-issues';
 const show = (session = owner, path = '/o/acme') => renderPage(<Website title="Website campaigns" />, { definition, session, path });
 const tab = async (name: RegExp) => userEvent.click(await screen.findByRole('tab', { name }));
 const press = async (name: string | RegExp) => userEvent.click(await screen.findByRole('button', { name }));
@@ -40,26 +42,30 @@ describe('the list', () => {
   }, 20_000);
 
   it('makes a new campaign and a new look', async () => {
-    const api = mockApi({ [`GET ${API}`]: { items: [] }, [`POST ${API}`]: { status: 422, body: { error: 'Check the highlighted fields.', fields: {
-      name: 'Give it a name', kind: 'Pick what it is', startsAt: 'Pick a day and time', pages: 'Write paths', triggerValue: 'Wait 1 to 600 seconds', variants: 'Each version needs a title or a text', form: 'Say what people agree to', yearly: 'A yearly one needs a start',
-    } } } });
+    const api = mockApi({ [`GET ${API}`]: { items: [] }, [`POST ${API}`]: { status: 422, body: { error: 'Check the highlighted fields.', fields: { pages: 'Too many pages' } } } });
     show();
     await press('New campaign');
     const box = await screen.findByRole('dialog', { name: 'New website campaign' });
     const type = (label: string | RegExp, value: string) => fireEvent.change(within(box).getByLabelText(label), { target: { value } });
     await choose('When it shows', 'After some seconds', box);
     await userEvent.click(within(box).getByLabelText('Ask for an email address'));
+    type('Seconds', '0');
+    type('What people agree to', '');
+    type('Show on these pages', 'sale');
+    type('Button', 'Go');
+    await userEvent.click(within(box).getByLabelText('The same days every year'));
     await press('Save');
-    for (const text of ['Give it a name', 'Pick what it is', 'Pick a day and time', 'Write paths', 'Wait 1 to 600 seconds', 'Each version needs a title or a text', 'Say what people agree to', 'A yearly one needs a start']) {
+    for (const text of ['Give it a name', 'A yearly one needs a start and an end within a year', /^Write up to 30 paths/, 'Enter a whole number from 1 to 600.', 'Each version needs a title or a text', 'Say what people agree to']) {
       expect(await within(box).findByText(text)).toBeInTheDocument();
     }
+    expect(api.to(`POST ${API}`)).toHaveLength(0);
+    type('Name', 'New one');
     type('Seconds', '9');
     await choose('When it shows', 'After some of the page was scrolled', box);
     type('Percent of the page', '40');
     await choose('Devices', 'Phones', box);
-    type('Ends', '2026-12-25T10:00');
-    type('Ends', '');
     type('Starts', '2026-12-20T10:00');
+    type('Ends', '2026-12-19T10:00');
     type('Show on these pages', '/shop/*\n/sale');
     type('Hours until it comes back', '24');
     type('What people agree to', 'Send me offers');
@@ -67,7 +73,6 @@ describe('the list', () => {
     await userEvent.click(within(box).getByLabelText('Ask for the name'));
     await userEvent.click(within(box).getByLabelText('Ask for the phone number'));
     await userEvent.click(within(box).getByLabelText('Offer a text box for a message'));
-    await userEvent.click(within(box).getByLabelText('The same days every year'));
     type('Title', 'Half price');
     type('Text', 'Until Sunday');
     expect(within(box).queryByLabelText('Button goes to')).not.toBeInTheDocument();
@@ -78,6 +83,13 @@ describe('the list', () => {
     fireEvent.change(within(box).getByLabelText('Background'), { target: { value: '#0b3d2e' } });
     fireEvent.change(within(box).getByLabelText('Text colour'), { target: { value: '#ffffff' } });
     fireEvent.change(within(box).getAllByLabelText('Picture address')[1]!, { target: { value: 'https://x.example/a.png' } });
+    await press('Save');
+    expect(await within(box).findByText('It has to end after it starts')).toBeInTheDocument();
+    expect(within(box).getByText('Each version needs a title or a text')).toBeInTheDocument();
+    type('Ends', '2026-12-25T10:00');
+    fireEvent.change(within(box).getAllByLabelText('Text')[1]!, { target: { value: 'Last days' } });
+    await press('Save');
+    expect(await within(box).findByText('Too many pages')).toBeInTheDocument();
     api.set(`POST ${API}`, web({ id: 'w9', state: 'draft' }));
     api.set(`GET ${API}/w9`, webDetail(web({ id: 'w9', state: 'draft', name: 'New one' })));
     await press('Save');
@@ -98,8 +110,20 @@ describe('the list', () => {
     await choose('What it is', 'Top bar', form);
     await userEvent.click(within(form).getByLabelText('Own colours'));
     await userEvent.click(within(form).getByLabelText('Own colours'));
+    fireEvent.change(within(form).getByLabelText('Button'), { target: { value: 'Go' } });
+    fireEvent.change(within(form).getByLabelText('Button goes to'), { target: { value: 'sale' } });
+    fireEvent.change(within(form).getByLabelText('Picture address'), { target: { value: 'x' } });
+    await press('Save');
+    expect(await within(form).findByText('Use an https:// address or a path like /sale')).toBeInTheDocument();
+    fireEvent.change(within(form).getByLabelText('Button goes to'), { target: { value: '' } });
+    expect(await within(form).findByText('A button needs a label and a link')).toBeInTheDocument();
+    fireEvent.change(within(form).getByLabelText('Button'), { target: { value: '' } });
     expect(within(form).getByLabelText('Name')).toHaveValue('Festival');
     expect(within(form).getByRole('img', { name: 'Preview: empty' })).toBeInTheDocument();
+    for (const [start, name] of [['Newsletter sign-up', 'Newsletter sign-up'], ['Offer before they leave', 'Offer before they leave'], ['Announcement bar', 'Announcement'], ['Call me back', 'Call me back'], ['Season of the year', 'Season'], ['Nothing', '']]) {
+      await choose('Start from', start!, form);
+      expect(within(form).getByLabelText('Name')).toHaveValue(name);
+    }
     await press('Cancel');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   }, 60_000);
@@ -208,6 +232,21 @@ describe('one campaign', () => {
     expect(await screen.findByRole('img', { name: 'Preview: Happy days' })).toHaveStyle({ color: 'rgb(17, 17, 17)' });
   }, 20_000);
 
+  it('asks before it starts one that meets another', async () => {
+    const c = web({ state: 'draft', meets: [{ id: 'w3', name: 'Other', priority: 70 }] });
+    const api = mockApi({ [`GET ${API}/w1`]: webDetail(c), [`POST ${API}/w1/start`]: c });
+    show(owner, '/o/acme?web=w1');
+    await press('Start');
+    const ask = await screen.findByRole('dialog', { name: 'Start Summer sale?' });
+    expect(ask).toHaveTextContent('Other (priority 70)');
+    await userEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(`POST ${API}/w1/start`)).toHaveLength(0);
+    await press('Start');
+    await press('Start anyway');
+    await waitFor(() => expect(api.to(`POST ${API}/w1/start`)).toHaveLength(1));
+  }, 20_000);
+
   it('writes its days in words', () => {
     const from = '2026-12-01T00:00:00Z';
     const until = '2026-12-05T00:00:00Z';
@@ -215,6 +254,63 @@ describe('one campaign', () => {
     expect(datesText(web({ from, until, yearly: true }))).toBe(`From ${formatDateTime(from)} to ${formatDateTime(until)}, every year`);
     expect([ink('#f9a825'), ink('#0b3d2e')]).toEqual(['#111111', '#ffffff']);
   });
+});
+
+describe('before anybody sees it', () => {
+  it('shows its days in a calendar', async () => {
+    const now = new Date().toISOString();
+    expect(daysOf([look, web({ from: null }), web({ from: '2026-12-01T00:00:00Z', until: '2026-12-02T00:00:00Z', state: 'ended' })]).map((e) => [e.title, e.done])).toEqual([['Festival starts', false], ['Summer sale starts', true], ['Summer sale ends', true]]);
+    mockApi({ [`GET ${API}`]: { items: [web({ from: now })] }, [`GET ${API}/w1`]: webDetail() });
+    show(owner, '/o/acme?selectedtab=calendar');
+    await press(/Summer sale starts/);
+    expect(await screen.findByRole('heading', { level: 1, name: 'Summer sale' })).toBeInTheDocument();
+  }, 20_000);
+
+  it('tries a visit', async () => {
+    const at = '2026-12-24T10:00:00Z';
+    const one = { id: 'w1', name: 'Summer sale', kind: 'popup', state: 'live', priority: 50, when: 'After 5 seconds', campaign: web({ variants: two, winner: 'b' }) };
+    const api = mockApi({
+      [`GET ${API}`]: { items: [web(), look] }, [`GET ${API}/w2`]: webDetail({ ...look, pages: ['/shop/*'] }),
+      [`POST ${VISIT}`]: { at, page: '/sale', device: 'mobile', off: false, shows: [one, { ...one, id: 'w4', name: 'Plain', campaign: web() }], away: [{ ...one, id: 'w2', name: 'Festival', why: 'It shows on other pages' }] },
+    });
+    show(member, '/o/acme?selectedtab=try');
+    const page = await screen.findByLabelText('Page');
+    await userEvent.clear(page);
+    await userEvent.type(page, 'sale');
+    await press('See what shows');
+    expect(await screen.findByText('Write a path like / or /sale')).toBeInTheDocument();
+    await userEvent.clear(page);
+    await userEvent.type(page, '/sale');
+    await press('See what shows');
+    expect(await screen.findByRole('img', { name: 'Preview: Last days' })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Preview: Half price' })).toBeInTheDocument();
+    expect(screen.getByText('It shows on other pages.')).toBeInTheDocument();
+    expect(api.to(`POST ${VISIT}`)[0]!.body).toEqual({ page: '/sale', device: 'mobile', at: '', closed: [], started: '' });
+    await press('Festival');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Festival' })).toBeInTheDocument();
+    api.set(`POST ${VISIT}`, { at, page: '/shop/', device: 'mobile', off: true, shows: [], away: [] });
+    await tab(/^Try it/);
+    expect(await screen.findByText(/^As if this campaign were started/)).toBeInTheDocument();
+    await press('See what shows');
+    expect(await screen.findByText('Nothing shows.')).toBeInTheDocument();
+    expect(screen.getByText(/^Everything is switched off/)).toBeInTheDocument();
+    expect(api.to(`POST ${VISIT}`).at(-1)!.body).toMatchObject({ page: '/shop/', started: 'w2' });
+  }, 30_000);
+
+  it('lists what needs a look', async () => {
+    const api = mockApi({ [`GET ${API}`]: { items: [] }, [`GET ${ISSUES}`]: { status: 500, body: { error: 'No list now' } }, [`GET ${API}/w1`]: webDetail() });
+    show(member, '/o/acme?selectedtab=fix');
+    expect(await screen.findByText('No list now')).toBeInTheDocument();
+    api.set(`GET ${ISSUES}`, { items: [] });
+    await press('Try again');
+    expect(await screen.findByText('Nothing needs a look.')).toBeInTheDocument();
+    api.set(`GET ${ISSUES}`, { items: [{ level: 'error', campaign: '', name: '', text: 'The script is away.' }, { level: 'warning', campaign: 'w1', name: 'Summer sale', text: 'Nobody has seen it.' }] });
+    await tab(/^Leads/);
+    await tab(/^To fix/);
+    expect(await screen.findByText('The script is away.')).toBeInTheDocument();
+    await press('Open Summer sale');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Summer sale' })).toBeInTheDocument();
+  }, 20_000);
 });
 
 describe('leads and safety', () => {
@@ -243,6 +339,9 @@ describe('leads and safety', () => {
     expect(await screen.findByText('shop.example.com')).toBeInTheDocument();
     expect(screen.getByText(/api\/p\/acme\/site\.js/)).toBeInTheDocument();
     await userEvent.click(screen.getByLabelText('Take everything off the website'));
+    await press('Save safety');
+    expect(await screen.findByText('Say why, so your team knows')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Why'), { target: { value: 'Because' } });
     await press('Save safety');
     expect(await screen.findByText('Say why')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Why'), { target: { value: 'It covers the menu' } });

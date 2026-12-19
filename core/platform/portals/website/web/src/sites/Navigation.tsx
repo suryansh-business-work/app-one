@@ -1,5 +1,5 @@
 /** Navigation menus: a site's header and footer links, grouped, in the order visitors see them. */
-import { check, errorMessage, FormDialog, SectionHeader, StatusChip } from '@dashapp/platform-ui';
+import { errorMessage, FormDialog, FormNumber, FormSelect, FormSwitch, FormText, SectionHeader, StatusChip, useSchemaForm } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import IconButton from '@mui/material/IconButton';
@@ -10,9 +10,9 @@ import Tabs from '@mui/material/Tabs';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { createRecord, deleteRecord, num, post, txt, updateRecord, type Rec } from '../api.ts';
-import { Choice, Field, Loaded, Nothing, Row, strings, Toggle, useAct, useParam, useRecords, useSite } from '../common.tsx';
+import { Choice, choices, Loaded, Nothing, Row, strings, useAct, useParam, useRecords, useSite } from '../common.tsx';
 import { move } from './blocks.ts';
-import { navSchema, type NavForm } from '../schemas.ts';
+import { navSchema } from '../schemas.ts';
 import { COLLECTIONS } from './SiteDialog.tsx';
 
 type Area = 'header' | 'footer';
@@ -105,37 +105,39 @@ function useTargets(sites: readonly Rec[], site: string | null): ReadonlyArray<r
 
 function NavDialog({ item, site, sites, area, onClose, onSaved }: Readonly<{ item: Rec | null; site: string | null; sites: readonly Rec[]; area: Area; onClose: () => void; onSaved: () => void }>) {
   const { org } = useSite();
-  const [form, setForm] = useState<NavForm>(() => ({
-    label: txt(item, 'label'), url: txt(item, 'url'), area: txt(item, 'area') || area, group: txt(item, 'group'), sortOrder: txt(item, 'sortOrder'),
-    newTab: item?.values.newTab === true, active: item ? item.values.active !== false : true,
-  }));
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(navSchema, {
+    defaultValues: {
+      label: txt(item, 'label'), url: txt(item, 'url'), area: txt(item, 'area') || area, group: txt(item, 'group'), sortOrder: txt(item, 'sortOrder'),
+      newTab: item?.values.newTab === true, active: item ? item.values.active !== false : true,
+    },
+    onSubmit: async (values) => {
+      if (item) await updateRecord(org, 'nav-items', item, values);
+      else await createRecord(org, 'nav-items', { ...values, ...(site ? { site } : {}) });
+      onSaved();
+    },
+  });
   const targets = useTargets(sites, txt(item, 'site') || site);
-  const set = <K extends keyof NavForm>(key: K) => (value: NavForm[K]) => setForm((f) => ({ ...f, [key]: value }));
+  const [label, url] = form.watch(['label', 'url']);
+  const goTo = (path: string) => {
+    const again = { shouldValidate: form.formState.isSubmitted };
+    form.setValue('url', path, again);
+    if (!label) form.setValue('label', new Map([['', ''], ...targets]).get(path)!, again);
+  };
   return (
-    <FormDialog title={item ? 'Edit link' : 'Add link'} onClose={onClose} onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(navSchema, form);
-        setErrors(checked.errors);
-        if (!checked.ok) return { fields: checked.errors };
-        if (item) await updateRecord(org, 'nav-items', item, checked.value);
-        else await createRecord(org, 'nav-items', { ...checked.value, ...(site ? { site } : {}) });
-        onSaved();
-      }}>
-      <Field label="Label" value={form.label} onChange={set('label')} error={errors.label} required />
+    <FormDialog title={item ? 'Edit link' : 'Add link'} onClose={onClose} form={form}>
+      <FormText name="label" label="Label" required />
       {targets.length > 0 && (
-        <Choice label="Page" value={targets.some(([path]) => path === form.url) ? form.url : ''} allowEmpty="Another address" options={targets.map(([path, title]) => [path, `${title} (${path})`] as const)}
-          onChange={(path) => setForm((f) => ({ ...f, url: path, label: f.label || new Map([['', ''], ...targets]).get(path)! }))} />
+        <Choice label="Page" value={targets.some(([path]) => path === url) ? url : ''} allowEmpty="Another address" options={targets.map(([path, title]) => [path, `${title} (${path})`] as const)} onChange={goTo} />
       )}
-      <Field label="Link" value={form.url} onChange={set('url')} error={errors.url} help="/about, https://…, mailto: or tel:" required />
+      <FormText name="url" label="Link" hint="/about, https://…, mailto: or tel:" required />
       <Row>
-        <Choice label="Where" value={form.area} onChange={set('area')} options={[['header', 'Header'], ['footer', 'Footer']]} error={errors.area} />
-        <Field label="Group" value={form.group} onChange={set('group')} error={errors.group} help="Footer column or menu heading" />
+        <FormSelect name="area" label="Where" options={choices([['header', 'Header'], ['footer', 'Footer']])} />
+        <FormText name="group" label="Group" hint="Footer column or menu heading" />
       </Row>
-      <Field label="Order" type="number" value={form.sortOrder} onChange={set('sortOrder')} error={errors.sortOrder} />
+      <FormNumber name="sortOrder" label="Order" />
       <Stack direction="row" spacing={2}>
-        <Toggle label="Open in a new tab" checked={form.newTab} onChange={set('newTab')} />
-        <Toggle label="Shown" checked={form.active} onChange={set('active')} />
+        <FormSwitch name="newTab" label="Open in a new tab" />
+        <FormSwitch name="active" label="Shown" />
       </Stack>
     </FormDialog>
   );

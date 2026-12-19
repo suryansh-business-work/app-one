@@ -31,7 +31,8 @@ describe('Push and pop-ups', () => {
       [`POST ${API}/notifications/n1/test`]: { sent: ['a@x.com', 'b@x.com'], leftOut: ['c@x.com'], withoutDevice: ['b@x.com'] },
     });
     await waitFor(() => expect(screen.queryByText('Make a push notification below first.')).toBeNull());
-    expect(screen.getByRole('button', { name: 'Send a test' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Send a test' }));
+    expect(await screen.findByText('Pick a push notification')).toBeInTheDocument();
     await choose('Push notification', 'Sale');
     await userEvent.type(screen.getByLabelText('Send it to'), 'a@x.com, b@x.com c@x.com');
     await userEvent.click(screen.getByRole('button', { name: 'Send a test' }));

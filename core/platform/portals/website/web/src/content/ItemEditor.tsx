@@ -1,5 +1,7 @@
 /** The writing screen of one content item: its text on the left; when it goes live, how it is filed and found on the right. */
-import { ApiError, errorMessage, FieldInput, notifySuccess, RichTextEditor, RichTextView, useConfirm, type Field, type Module } from '@dashapp/platform-ui';
+import {
+  ApiError, type Field, FormField, FormRecordInput, FormScope, FormSubmit, FormText, type Module, notifySuccess, RichTextEditor, RichTextView, useConfirm, useSchemaForm,
+} from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -12,10 +14,10 @@ import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { createRecord, deleteRecord, txt, updateRecord, type Rec } from '../api.ts';
-import { Field as TextBox, useAct, useSite } from '../common.tsx';
-import { ImageField } from '../images/Images.tsx';
+import { useAct, useSite } from '../common.tsx';
+import { FormImage } from '../images/Images.tsx';
 import { slugify } from '../schemas.ts';
-import { formOf, valuesOf, type Form, type Value } from './form.ts';
+import { formOf, itemSchema, type Form } from './form.ts';
 import { safeSrc } from '../sites/blocks.ts';
 
 const PICTURES = ['imageUrl', 'coverImageUrl', 'ogImageUrl'];
@@ -36,45 +38,32 @@ export function ItemEditor({ module, item, must, onClose, onCreated, onReload }:
   const act = useAct();
   const confirm = useConfirm();
   const [rec, setRec] = useState(item);
-  const [form, setForm] = useState<Form>(() => formOf(module, item));
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [problem, setProblem] = useState<{ text: string; stale: boolean } | null>(null);
-  const [dirty, setDirty] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [stale, setStale] = useState(false);
   const [preview, setPreview] = useState(false);
   const what = module.singular.toLowerCase();
   const fields = new Map(module.fields.map((f) => [f.key, f]));
-  const set = (key: string) => (value: Value) => { setDirty(true); setForm((f) => ({ ...f, [key]: value })); };
-  const title = String(form.title);
   const summary = SUMMARIES.find((key) => fields.has(key))!;
-
-  const save = async (over: Form = {}) => {
-    const next = { ...form, ...over };
-    const { values, errors: wrong } = valuesOf(module, next, must);
-    setErrors(wrong);
-    setProblem(null);
-    if (Object.keys(wrong).length) {
-      setProblem({ text: 'Correct the marked fields first.', stale: false });
-      return;
-    }
-    setBusy(true);
-    try {
-      const saved = rec ? await updateRecord(org, module.id, rec, values) : await createRecord(org, module.id, values);
-      notifySuccess(over.status === 'published' ? `${title} is live` : 'Saved');
-      if (rec) {
+  const form = useSchemaForm(itemSchema(module, must), {
+    defaultValues: formOf(module, item),
+    onSubmit: async (values, intent) => {
+      const body = intent === 'continue' ? { ...values, status: 'published' } : values;
+      setStale(false);
+      try {
+        const saved = rec ? await updateRecord(org, module.id, rec, body) : await createRecord(org, module.id, body);
+        notifySuccess(intent === 'continue' ? `${txt(saved, 'title')} is live` : 'Saved');
+        if (!rec) onCreated(saved);
         setRec(saved);
-        setForm(formOf(module, saved));
-        setDirty(false);
-      } else onCreated(saved);
-    } catch (error) {
-      if (error instanceof ApiError) setErrors(error.fields);
-      setProblem({ text: errorMessage(error), stale: error instanceof ApiError && error.status === 409 });
-    } finally {
-      setBusy(false);
-    }
-  };
+        form.reset(formOf(module, saved));
+      } catch (error) {
+        setStale(error instanceof ApiError && error.status === 409);
+        throw error;
+      }
+    },
+  });
+  const values = form.watch();
+  const title = String(values.title);
   const leave = async () => {
-    if (!dirty || await confirm({ title: 'Leave without saving?', message: 'Your changes since the last save are lost.', confirmLabel: 'Leave', destructive: true })) onClose();
+    if (!form.changed || await confirm({ title: 'Leave without saving?', message: 'Your changes since the last save are lost.', confirmLabel: 'Leave', destructive: true })) onClose();
   };
   const remove = async (gone: Rec) => {
     const ask = { title: `Delete ${txt(gone, 'title')}?`, message: 'It disappears from the website too.', confirmLabel: 'Delete', destructive: true };
@@ -82,48 +71,53 @@ export function ItemEditor({ module, item, must, onClose, onCreated, onReload }:
   };
 
   const input = (field: Field) => {
-    if (field.key === 'publishAt' && form.status !== 'scheduled') return null;
-    if (PICTURES.includes(field.key)) return <ImageField key={field.key} label={field.label} value={String(form[field.key])} onChange={set(field.key)} error={errors[field.key]} help={field.help} />;
-    return <FieldInput key={field.key} field={must?.includes(field.key) ? { ...field, required: true } : field} value={form[field.key]!} onChange={set(field.key)} error={errors[field.key]} module={module.id} link={rec?.refs?.[field.key]} />;
+    if (field.key === 'publishAt' && values.status !== 'scheduled') return null;
+    if (PICTURES.includes(field.key)) return <FormImage key={field.key} name={field.key} label={field.label} help={field.help} />;
+    return <FormRecordInput key={field.key} field={must?.includes(field.key) ? { ...field, required: true } : field} module={module.id} link={rec?.refs?.[field.key]} />;
   };
 
   return (
-    <Stack spacing={1.5}>
-      <Stack direction="row" sx={{ alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
-        <Button color="inherit" onClick={() => void leave()}>← Back</Button>
-        <Typography variant="h2" component="h1" sx={{ flex: '1 1 200px', minWidth: 0, overflowWrap: 'anywhere' }}>{title || `New ${what}`}</Typography>
-        {dirty && <Typography variant="caption" color="text.secondary">Unsaved changes</Typography>}
-        {rec && <Button color="error" disabled={busy} onClick={() => void remove(rec)}>Delete</Button>}
-        <Button onClick={() => setPreview(true)}>Preview</Button>
-        {form.status !== 'published' && <Button variant="outlined" disabled={busy} onClick={() => void save({ status: 'published' })}>Publish now</Button>}
-        <Button variant="contained" disabled={busy || (!dirty && !!rec)} onClick={() => void save()}>{busy ? 'Saving…' : 'Save'}</Button>
-      </Stack>
-      {problem && <Alert severity={problem.stale ? 'warning' : 'error'} action={problem.stale ? <Button color="inherit" size="small" onClick={onReload}>Load the latest</Button> : undefined}>{problem.text}</Alert>}
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(0, 1fr) 360px' }, gap: 1.5, alignItems: 'start' }}>
-        <Paper variant="outlined" sx={{ p: 2 }}>
-          <Stack spacing={2}>
-            <TextBox label="Title" value={title} error={errors.title} required
-              onChange={(v) => { if (!rec && (!form.slug || form.slug === slugify(title))) set('slug')(slugify(v)); set('title')(v); }} />
-            <TextBox label="Web address" value={String(form.slug)} onChange={set('slug')} error={errors.slug} help={rec ? 'Old links stop working when it changes' : 'The last part of its link; made from the title when blank'} />
-            {input(fields.get(summary)!)}
-            <RichTextEditor label="Text" value={String(form.body)} onChange={set('body')} minHeight={320} error={!!errors.body} helperText={errors.body} />
-          </Stack>
-        </Paper>
-        <Stack spacing={1.5}>
-          {GROUPS.map(([name, keys]) => {
-            const shown = keys.flatMap((key) => fields.get(key) ?? []);
-            if (!shown.length) return null;
-            return (
-              <Paper key={name} variant="outlined" component="section" aria-label={name} sx={{ p: 2 }}>
-                <Typography variant="subtitle2" component="h2" sx={{ mb: 1.5 }}>{name}</Typography>
-                <Stack spacing={2}>{shown.map(input)}</Stack>
-              </Paper>
-            );
-          })}
+    <FormScope value={form}>
+      <Stack spacing={1.5}>
+        <Stack direction="row" sx={{ alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
+          <Button color="inherit" onClick={() => void leave()}>← Back</Button>
+          <Typography variant="h2" component="h1" sx={{ flex: '1 1 200px', minWidth: 0, overflowWrap: 'anywhere' }}>{title || `New ${what}`}</Typography>
+          {form.changed && <Typography variant="caption" color="text.secondary">Unsaved changes</Typography>}
+          {rec && <Button color="error" disabled={form.busy} onClick={() => void remove(rec)}>Delete</Button>}
+          <Button onClick={() => setPreview(true)}>Preview</Button>
+          {values.status !== 'published' && <Button variant="outlined" disabled={form.busy} onClick={() => void form.submit(undefined, 'continue')}>Publish now</Button>}
+          <FormSubmit type="button" disabled={!form.changed && !!rec} onClick={() => void form.submit()} />
         </Stack>
-      </Box>
-      {preview && <Preview form={form} picture={String(form.imageUrl ?? form.coverImageUrl)} summary={String(form[summary])} onClose={() => setPreview(false)} />}
-    </Stack>
+        {form.problem && <Alert severity={stale ? 'warning' : 'error'} action={stale && <Button color="inherit" size="small" onClick={onReload}>Load the latest</Button>}>{form.problem}</Alert>}
+        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(0, 1fr) 360px' }, gap: 1.5, alignItems: 'start' }}>
+          <Paper variant="outlined" sx={{ p: 2 }}>
+            <Stack spacing={2}>
+              <FormText name="title" label="Title" required onChange={(v) => {
+                if (!rec && (!values.slug || values.slug === slugify(title))) form.setValue('slug', slugify(v), { shouldDirty: true });
+              }} />
+              <FormText name="slug" label="Web address" hint={rec ? 'Old links stop working when it changes' : 'The last part of its link; made from the title when blank'} />
+              {input(fields.get(summary)!)}
+              <FormField<string> name="body">
+                {({ value, onChange, error }) => <RichTextEditor label="Text" value={value} onChange={onChange} minHeight={320} error={!!error} helperText={error} />}
+              </FormField>
+            </Stack>
+          </Paper>
+          <Stack spacing={1.5}>
+            {GROUPS.map(([name, keys]) => {
+              const shown = keys.flatMap((key) => fields.get(key) ?? []);
+              if (!shown.length) return null;
+              return (
+                <Paper key={name} variant="outlined" component="section" aria-label={name} sx={{ p: 2 }}>
+                  <Typography variant="subtitle2" component="h2" sx={{ mb: 1.5 }}>{name}</Typography>
+                  <Stack spacing={2}>{shown.map(input)}</Stack>
+                </Paper>
+              );
+            })}
+          </Stack>
+        </Box>
+        {preview && <Preview form={values} picture={String(values.imageUrl ?? values.coverImageUrl)} summary={String(values[summary])} onClose={() => setPreview(false)} />}
+      </Stack>
+    </FormScope>
   );
 }
 

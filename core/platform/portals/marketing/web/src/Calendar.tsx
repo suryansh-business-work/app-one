@@ -1,6 +1,6 @@
 /** The publishing calendar by day, week or month: posts, content, campaigns and app messages, and moving a post. */
 import {
-  canManage, check, EventCalendar, formatDateTime, FormDialog, SectionHeader, sectionPath, useApi, usePortal, type CalEvent,
+  canManage, EventCalendar, formatDateTime, FormDateTime, FormDialog, FormNumber, FormRadio, FormSelect, SectionHeader, sectionPath, useApi, usePortal, useSchemaForm, type CalEvent,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -9,13 +9,11 @@ import MenuItem from '@mui/material/MenuItem';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
-import ToggleButton from '@mui/material/ToggleButton';
-import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
 import { useState, type DragEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { calendarPath, movePost, submitPost, type CalendarAnswer, type CalendarItem } from './api.ts';
-import { addDays, Empty, Loading, networkName, Problem, Status, today, useRun } from './common.tsx';
+import { addDays, choices, Empty, instant, Loading, networkName, Problem, Status, today, useRun } from './common.tsx';
 import { moveSchema } from './schemas.ts';
 
 const KINDS: Record<CalendarItem['module'], string> = { posts: 'Social posts', content: 'Content', campaigns: 'Campaigns', notifications: 'App messages' };
@@ -156,45 +154,21 @@ export function Calendar({ title }: Readonly<{ title: string }>) {
 
 export function MoveDialog({ post, onClose, onDone }: Readonly<{ post: CalendarItem; onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
-  const [how, setHow] = useState<'time' | 'shift'>('time');
-  const [to, setTo] = useState('');
-  const [amount, setAmount] = useState('1');
-  const [unit, setUnit] = useState('days');
-  const [errors, setErrors] = useState<Record<string, string>>({});
-
+  const form = useSchemaForm(moveSchema, {
+    defaultValues: { how: 'time', to: '', amount: '1', unit: 'days' },
+    onSubmit: async ({ how, to, amount, unit }) => {
+      await movePost(org.slug, post.id, how === 'time' ? { to: instant(to) } : { amount, unit });
+      onDone();
+    },
+  });
   return (
-    <FormDialog
-      title="Move post"
-      description={`${post.title ?? 'Untitled'}${post.at ? `, now ${formatDateTime(post.at)}` : ''}.`}
-      submitLabel="Move"
-      busyLabel="Moving…"
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const input = how === 'time' ? { how, to } : { how, amount: amount.trim() === '' ? Number.NaN : Number(amount), unit };
-        const checked = check(moveSchema, input);
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        const v = checked.value;
-        await movePost(org.slug, post.id, v.how === 'time' ? { to: new Date(v.to).toISOString() } : { amount: v.amount, unit: v.unit });
-        onDone();
-      }}
-    >
-      <ToggleButtonGroup exclusive value={how} onChange={(_, v: 'time' | 'shift' | null) => v && setHow(v)} aria-label="How to move">
-        <ToggleButton value="time">New time</ToggleButton>
-        <ToggleButton value="shift">Shift by</ToggleButton>
-      </ToggleButtonGroup>
-      {how === 'time' ? (
-        <TextField label="New time" type="datetime-local" value={to} onChange={(e) => setTo(e.target.value)} error={Boolean(errors.to)} helperText={errors.to} fullWidth slotProps={{ inputLabel: { shrink: true } }} />
-      ) : (
-        <Stack direction="row" spacing={1}>
-          <TextField label="Amount" type="number" value={amount} onChange={(e) => setAmount(e.target.value)} error={Boolean(errors.amount)} helperText={errors.amount ?? 'Negative moves it earlier.'} />
-          <TextField select label="Unit" value={unit} onChange={(e) => setUnit(e.target.value)} sx={{ minWidth: 120 }}>
-            <MenuItem value="days">Days</MenuItem>
-            <MenuItem value="hours">Hours</MenuItem>
-            <MenuItem value="minutes">Minutes</MenuItem>
-          </TextField>
-        </Stack>
+    <FormDialog title="Move post" description={`${post.title ?? 'Untitled'}${post.at ? `, now ${formatDateTime(post.at)}` : ''}.`} submitLabel="Move" busyLabel="Moving…" onClose={onClose} form={form}>
+      <FormRadio name="how" label="How to move" row options={[{ value: 'time', label: 'New time' }, { value: 'shift', label: 'Shift by' }]} />
+      {form.watch('how') === 'time' ? <FormDateTime name="to" label="Day and time" /> : (
+        <Box sx={{ display: 'grid', gap: 1, gridTemplateColumns: '1fr 1fr' }}>
+          <FormNumber name="amount" label="Amount" hint="Negative moves it earlier." />
+          <FormSelect name="unit" label="Unit" options={choices({ days: 'Days', hours: 'Hours', minutes: 'Minutes' })} />
+        </Box>
       )}
     </FormDialog>
   );

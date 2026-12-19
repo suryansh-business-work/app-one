@@ -101,6 +101,15 @@ export type SearchEngines = {
   leftOut: Array<{ path: string; title: string; reason: string }>;
 };
 
+/** Where one of a site's domains stands: served here, proven but pointing elsewhere, not proven, not looked at, or the platform's own. */
+export type DomainState = 'works' | 'elsewhere' | 'unproven' | 'unknown' | 'ours';
+type DnsRecord = { type: string; name: string; value: string };
+export type SiteDomain = { host: string; state: DomainState; found: string[]; checkedAt: string | null; records: [DnsRecord, DnsRecord] };
+/** `addresses`: this server's own, for a bare domain's A record. */
+export type Domains = { items: SiteDomain[]; addresses: string[]; active: boolean };
+/** The ticket or lead another portal made of a submission. */
+export type SubmissionLink = { kind: 'support.tickets' | 'crm.leads'; id: string; title: string; state: string };
+
 export type Token = { name: string; value: string; group: string };
 export type Font = { family: string; source: 'google' | 'custom'; weights: number[]; italic: boolean; role: string; fallback: string; url: string };
 /** A font file of the organization; `url` is public. */

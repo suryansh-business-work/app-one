@@ -1,5 +1,5 @@
 /** The campaign dashboard: the figures of a range next to the one before, what runs and what needs a look. */
-import { Card, Empty, formatDateTime, Stat, TrendChart, useApi, usePortal } from '@dashapp/platform-ui';
+import { Card, Empty, formatDateTime, formatMoney, Stat, TrendChart, useApi, usePortal } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
@@ -38,10 +38,12 @@ export function Dashboard({ onOpen }: Readonly<{ onOpen: (id: string) => void }>
       {!d && board.loading && <Loading />}
       {d && (
         <>
-          <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, 1fr)' } }}>
+          <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(3, 1fr)' } }}>
             <Stat label="People reached" value={d.totals.reached} hint={change(d.totals.reached, d.previous.reached)} />
             <Stat label="Open rate" value={percent(d.totals.openRate)} hint={change(d.totals.openRate, d.previous.openRate, ' points')} />
             <Stat label="Click rate" value={percent(d.totals.clickRate)} hint={change(d.totals.clickRate, d.previous.clickRate, ' points')} />
+            <Stat label="Results" value={d.totals.converted} hint="People who bought something or became a lead" />
+            <Stat label="Revenue" value={formatMoney(d.totals.revenue)} hint={`${formatMoney(d.previous.revenue)} in the days before`} />
             <Stat label="Unsubscribed" value={d.totals.unsubscribed} hint={`${d.totals.failed} messages failed`} />
           </Box>
           <Box sx={grid}>
@@ -67,7 +69,7 @@ export function Dashboard({ onOpen }: Readonly<{ onOpen: (id: string) => void }>
                     {d.best.map((b) => (
                       <ListItem key={b.id} disablePadding>
                         <ListItemButton onClick={() => onOpen(b.id)}>
-                          <ListItemText primary={b.name} secondary={`${channelName(b.channel)} · ${b.reached} reached · ${percent(b.openRate)} opened · ${percent(b.clickRate)} clicked`} />
+                          <ListItemText primary={b.name} secondary={`${channelName(b.channel)} · ${b.reached} reached · ${percent(b.openRate)} opened · ${percent(b.clickRate)} clicked${b.revenue > 0 ? ` · ${formatMoney(b.revenue)}` : ''}`} />
                         </ListItemButton>
                       </ListItem>
                     ))}

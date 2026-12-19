@@ -463,6 +463,10 @@ pub struct Settings {
     pub test_addresses: Vec<String>,
     /// Add utm tags to the links of campaign emails.
     pub utm: bool,
+    /// Days after a click (or a read WhatsApp message) in which an order, payment or lead counts for the campaign.
+    pub attribution_days: i64,
+    /// What counts as a result: orders, payments and leads.
+    pub conversion_sources: Vec<String>,
     pub version: i64,
 }
 
@@ -479,6 +483,9 @@ impl Default for Settings {
             cap_days: 7,
             test_addresses: Vec::new(),
             utm: true,
+            attribution_days: 7,
+            // An order is usually paid for as well: counting both would count it twice.
+            conversion_sources: vec!["orders".into(), "leads".into()],
             version: 0,
         }
     }
@@ -520,6 +527,13 @@ impl Settings {
         }
         if !(1..=90).contains(&self.cap_days) {
             out.push(("capDays", "Count over 1 to 90 days"));
+        }
+        if !(1..=90).contains(&self.attribution_days) {
+            out.push(("attributionDays", "Count results for 1 to 90 days"));
+        }
+        let known = |s: &String| crate::conversions::SOURCES.iter().any(|(k, _)| k == s);
+        if !self.conversion_sources.iter().all(known) {
+            out.push(("conversionSources", "Pick orders, payments or leads"));
         }
         if self.test_addresses.len() > MAX_TEST {
             out.push(("testAddresses", "Keep at most 10 test addresses"));
@@ -563,7 +577,7 @@ pub fn moves(from: &str, to: &str) -> bool {
 }
 
 /// Groups of a campaign's people, for lists and counts ("opened" and so on are people, not statuses).
-pub const GROUPS: [&str; 11] = [
+pub const GROUPS: [&str; 12] = [
     "all",
     "waiting",
     "reached",
@@ -571,6 +585,7 @@ pub const GROUPS: [&str; 11] = [
     "opened",
     "not-opened",
     "clicked",
+    "converted",
     "unsubscribed",
     "failed",
     "skipped",
@@ -588,6 +603,7 @@ pub fn in_group(values: &Map<String, Value>, which: &str) -> bool {
         "opened" => has("openedAt"),
         "not-opened" => reached && !has("openedAt"),
         "clicked" => has("clickedAt"),
+        "converted" => has("convertedAt"),
         "unsubscribed" => has("unsubscribedAt"),
         other => status == other,
     }
@@ -804,10 +820,12 @@ mod tests {
             whatsapp_per_minute: 601,
             cap: -1,
             cap_days: 0,
+            attribution_days: 0,
+            conversion_sources: vec!["visits".into()],
             test_addresses: vec!["nope".into()],
             ..Settings::default()
         };
-        assert_eq!(bad.problems().len(), 8);
+        assert_eq!(bad.problems().len(), 10);
         let many = Settings {
             test_addresses: vec!["a@example.com".into(); 11],
             ..Settings::default()

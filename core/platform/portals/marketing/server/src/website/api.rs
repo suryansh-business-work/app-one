@@ -2,6 +2,7 @@
 //! admins write campaigns, put them on the website and take everything off it.
 
 use super::results::{self, forget_lead, handle, health, leads, list};
+use super::simulate::{self, Visit};
 use super::{Safety, WebCampaign, act, copy, decide, forget, keep_safety, restore, save};
 use crate::common::{manager, viewer};
 use axum::extract::{Path, Query, State};
@@ -34,6 +35,8 @@ pub fn router() -> Router<AppState> {
             "/o/{org}/web-campaigns/{id}/versions/{version}",
             post(restore_route),
         )
+        .route("/o/{org}/web-visit", post(visit_route))
+        .route("/o/{org}/web-issues", get(issues_route))
         .route("/o/{org}/web-leads", get(leads_route))
         .route("/o/{org}/web-leads/{id}/{action}", post(lead_route))
         .route("/o/{org}/web-safety", get(health_route).put(safety_route))
@@ -123,6 +126,22 @@ async fn restore_route(
     let who = manager(&st, &h, &org).await?;
     let r = restore(&st.records, &org, &id, &version, &who.email);
     Ok(Json(r.await?))
+}
+
+/// What a visit would show; it changes and counts nothing.
+async fn visit_route(
+    State(st): State<AppState>,
+    h: HeaderMap,
+    Path(org): Path<String>,
+    Json(v): Json<Visit>,
+) -> Res {
+    viewer(&st, &h, &org).await?;
+    Ok(Json(simulate::visit(&st.records, &org, v).await?))
+}
+
+async fn issues_route(State(st): State<AppState>, h: HeaderMap, Path(org): Path<String>) -> Res {
+    viewer(&st, &h, &org).await?;
+    Ok(Json(simulate::to_fix(&st.records, &org).await?))
 }
 
 async fn leads_route(
@@ -251,6 +270,16 @@ pub fn tools() -> Vec<McpTool> {
                 let days = a.days.unwrap_or(30);
                 results::detail(&c.state.records, &c.org, &a.web_campaign_id, days).await
             },
+        ),
+        McpTool::read(
+            "simulate_website_visit",
+            "What a visitor would see on a page of the website at a moment on a phone or computer, in the order it appears, and why the other campaigns stay away. Nothing is counted.",
+            |c: ToolCall, v: Visit| async move { simulate::visit(&c.state.records, &c.org, v).await },
+        ),
+        McpTool::read(
+            "list_website_issues",
+            "What to look at on the website: campaigns in each other's way, ones nobody sees, drafts whose day has come, script errors and leads nobody answered.",
+            |c: ToolCall, _: Nothing| async move { simulate::to_fix(&c.state.records, &c.org).await },
         ),
         McpTool::read(
             "list_web_leads",

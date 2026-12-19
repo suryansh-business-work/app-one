@@ -15,6 +15,7 @@ import { useState } from 'react';
 import { num, str } from '../api.ts';
 import { Loading, plural, Problem, Status } from '../common.tsx';
 import { CostCard } from '../WhatsApp.tsx';
+import { Brought } from './Brought.tsx';
 import { act, detailPath, duplicate, peoplePath, previewPath, sends, type Action, type AudienceCheck as Check, type Detail, type Preview, type Reason } from './api.ts';
 import { AudienceCheck } from './AudienceCheck.tsx';
 import { SubmitDialog, TestDialog } from './dialogs.tsx';
@@ -123,6 +124,7 @@ export function CampaignPage({ id, onBack, onEdit, onOpen }: Props) {
           items={[
             ...(launched ? [
               { value: 'results', label: 'Results', content: <Results detail={detail.data} /> },
+              { value: 'brought', label: 'What it brought', count: counts.converted, content: <Brought campaign={id} /> },
               { value: 'people', label: 'People', count: counts.all, content: <Recipients campaign={id} name={str(v.name)} counts={counts} onOpen={onOpen} /> },
             ] : []),
             { value: 'message', label: 'Message', content: <Message id={id} email={v.channel === 'email'} /> },
@@ -179,7 +181,7 @@ function Results({ detail }: Readonly<{ detail: Detail }>) {
         <Stat label="Opened by machines" value={machineOpens} hint="Mail apps that load pictures by themselves; not counted as people" />
       </Box>
       <Paper variant="outlined" sx={{ p: 2 }}>
-        <FunnelChart title="From sent to clicked" unit="people" stages={[stage('reached', 'Sent'), stage('delivered', 'Delivered'), stage('opened', 'Opened'), stage('clicked', 'Clicked')]} />
+        <FunnelChart title="From sent to a result" unit="people" stages={[stage('reached', 'Sent'), stage('delivered', 'Delivered'), stage('opened', 'Opened'), stage('clicked', 'Clicked'), stage('converted', 'Brought a result')]} />
       </Paper>
       <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' } }}>
         <Card title="Links people pressed">
@@ -228,7 +230,7 @@ function Message({ id, email }: Readonly<{ id: string; email: boolean }>) {
         </>
       ) : (
         <>
-          <KeyValues items={[['Template', p.subject]]} />
+          <KeyValues items={[['Template', p.subject], ['Starts with', p.mediaUrl]]} />
           <Card title="Values for the template"><Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{p.body || 'None'}</Typography></Card>
         </>
       )}

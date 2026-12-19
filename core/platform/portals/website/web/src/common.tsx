@@ -1,5 +1,5 @@
 /** Pieces the Website pages share: who may act, loading and error states, form fields and in-section addresses. */
-import { asError, canManage, errorMessage, notifyError, notifySuccess, Problem, StatusChip, useConfirm, usePortal, type ConfirmOptions } from '@dashapp/platform-ui';
+import { ApiError, asError, canManage, type ConfirmOptions, errorMessage, notifyError, notifySuccess, Problem, StatusChip, useConfirm, usePortal } from '@dashapp/platform-ui';
 import ContentCopy from '@mui/icons-material/ContentCopy';
 import MoreVert from '@mui/icons-material/MoreVert';
 import Box from '@mui/material/Box';
@@ -12,7 +12,7 @@ import Paper from '@mui/material/Paper';
 import Switch from '@mui/material/Switch';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type FocusEvent, type ReactNode, type Ref } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
 import { Loading } from '@dashapp/platform-ui';
@@ -137,19 +137,15 @@ export function useParam(name: string): [string | null, (value: string | null) =
 
 type FieldProps = Readonly<{
   label: string; value: string; onChange: (value: string) => void; error?: string; help?: string; type?: string;
-  required?: boolean; multiline?: boolean; rows?: number; maxLength?: number; disabled?: boolean; mono?: boolean;
+  multiline?: boolean; rows?: number; name?: string; onBlur?: (event: FocusEvent) => void; inputRef?: Ref<HTMLInputElement>;
 }>;
 
 /** A labelled text box with its error under it. */
-export function Field({ label, value, onChange, error, help, type = 'text', required, multiline, rows, maxLength, disabled, mono }: FieldProps) {
+export function Field({ value, onChange, error, help, multiline, rows = 2, ...input }: FieldProps) {
   return (
     <TextField
-      label={label} value={value} onChange={(e) => onChange(e.target.value)} error={!!error} helperText={error ?? help}
-      type={type} required={required} multiline={multiline} minRows={multiline ? rows ?? 2 : undefined} size="small" fullWidth disabled={disabled}
-      slotProps={{
-        inputLabel: type === 'date' || type === 'datetime-local' ? { shrink: true } : undefined,
-        htmlInput: { ...(maxLength ? { maxLength } : {}), ...(mono ? { style: { fontFamily: 'monospace', fontSize: 13 } } : {}) },
-      }}
+      {...input} value={value} onChange={(e) => onChange(e.target.value)} error={!!error} helperText={error ?? help}
+      multiline={multiline} minRows={multiline ? rows : undefined} fullWidth
     />
   );
 }
@@ -169,6 +165,21 @@ export function Choice({ label, value, onChange, options, error, help, allowEmpt
 
 export function Toggle({ label, checked, onChange, disabled }: Readonly<{ label: string; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }>) {
   return <FormControlLabel control={<Switch checked={checked} onChange={(e) => onChange(e.target.checked)} disabled={disabled} />} label={label} />;
+}
+
+/** `[value, label]` pairs as the options of a `FormSelect`. */
+export const choices = (pairs: ReadonlyArray<readonly [string, string]>) => pairs.map(([value, label]) => ({ value, label }));
+
+/** An input for code. */
+export const MONO = { htmlInput: { style: { fontFamily: 'monospace', fontSize: 13 } } };
+
+/** Waits for a save; `stale` is said when someone else saved first. */
+export async function saving<T>(work: Promise<T>, stale = 'Someone else changed the settings. Reload to see their changes.'): Promise<T> {
+  try {
+    return await work;
+  } catch (error) {
+    throw error instanceof ApiError && error.status === 409 ? new ApiError(409, stale) : error;
+  }
 }
 
 /** Two fields side by side on wide screens. */

@@ -13,7 +13,8 @@ const demo = record({
 }, { id: 's1', version: 2 });
 const spam = record({ name: 'Bot', email: 'bot@spam.io', formType: 'contact', status: 'spam' }, { id: 's2' });
 const HELD = (id: string) => `GET ${API}/submissions/${id}/held`;
-const one = (rec: typeof demo) => ({ [`GET ${M('submissions')}`]: page([rec]), [`GET ${R('submissions', rec.id)}`]: rec, [HELD(rec.id)]: { files: [], canOpen: true } });
+const LINKS = (id: string) => `GET ${API}/submissions/${id}/links`;
+const one = (rec: typeof demo) => ({ [LINKS(rec.id)]: { items: [] }, [`GET ${M('submissions')}`]: page([rec]), [`GET ${R('submissions', rec.id)}`]: rec, [HELD(rec.id)]: { files: [], canOpen: true } });
 const open = (path = '/o/acme') => renderPage(<Submissions title="Contact submissions" />, { ...admin, path });
 const choose = async (box: HTMLElement, option: string) => {
   await userEvent.click(box);
@@ -93,6 +94,22 @@ describe('Contact submissions', () => {
     await userEvent.click(within(ask).getByRole('button', { name: 'Delete' }));
     await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(api.to(`DELETE ${R('submissions', 's1')}`)[0]!.query.get('version')).toBe('2');
+  });
+
+  it.each([
+    ['support', 'https://support.dashapp.cloud/o/acme/tickets?ticket=t1', 'Lead: Kiran'],
+    ['crm', 'https://crm.dashapp.cloud/o/acme/leads/l1', 'Ticket: Demo please'],
+  ])('leads to what %s made from it, and only names what another portal made', async (portal, href, plain) => {
+    const items = [{ kind: 'support.tickets', id: 't1', title: 'Demo please', state: 'waiting-on-customer' }, { kind: 'crm.leads', id: 'l1', title: 'Kiran', state: 'new' }];
+    mockApi({ ...one(demo), [LINKS('s1')]: { items } });
+    const { session } = admin;
+    const apps = ['support', 'crm'].map((id) => ({ ...session.apps[0]!, id, url: `https://${id}.dashapp.cloud/` }));
+    const orgs = [{ ...session.orgs[0]!, portals: ['website', portal] }];
+    renderPage(<Submissions title="Contact submissions" />, { ...admin, session: { ...session, apps, orgs }, path: '/o/acme?submission=s1' });
+    const part = within(await screen.findByRole('region', { name: 'What became of it' }));
+    expect(part.getByRole('link')).toHaveAttribute('href', href);
+    expect(part.getByText('waiting on customer')).toBeInTheDocument();
+    expect(part.getByText(plain)).not.toHaveAttribute('href');
   });
 
   it('lists files that were held back, which admins download or delete', async () => {

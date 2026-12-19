@@ -1,16 +1,13 @@
 /** Newsletter subscribers: how many there are, who they are, adding one by hand, and turning one off or on again. */
-import { check, FormDialog, ModuleDataTable, SectionHeader, Stat, StatusChip, useApi, usePortal, z, type DataColumn } from '@dashapp/platform-ui';
+import { type DataColumn, FormDialog, FormText, ModuleDataTable, rules, SectionHeader, Stat, StatusChip, useApi, usePortal, useSchemaForm, y } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
 import { useCallback, useRef, useState } from 'react';
 import { createRecord, listPath, txt, updateRecord, type Page, type Rec } from '../api.ts';
-import { day, Field, useAct, useSite } from '../common.tsx';
+import { day, useAct, useSite } from '../common.tsx';
 
-const subscriberSchema = z.object({
-  email: z.string().trim().toLowerCase().regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/, 'Enter a valid email'),
-  name: z.string().trim().max(120, 'Use 120 characters or fewer'),
-});
+const SUBSCRIBER = y.object({ email: rules.email().lowercase().required('Enter a valid email address'), name: rules.textOrNull(120) });
 
 export function Newsletter({ title }: Readonly<{ title: string }>) {
   const { org } = useSite();
@@ -68,19 +65,17 @@ export function Newsletter({ title }: Readonly<{ title: string }>) {
 
 function AddDialog({ onClose, onSaved }: Readonly<{ onClose: () => void; onSaved: () => void }>) {
   const { org } = useSite();
-  const [form, setForm] = useState({ email: '', name: '' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(SUBSCRIBER, {
+    defaultValues: { email: '', name: '' },
+    onSubmit: async (values) => {
+      await createRecord(org, 'subscribers', { ...values, signupSource: 'admin', status: 'subscribed' });
+      onSaved();
+    },
+  });
   return (
-    <FormDialog title="Add subscriber" description="Add someone who asked you for the newsletter in person or by message." submitLabel="Add" onClose={onClose} onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(subscriberSchema, form);
-        setErrors(checked.errors);
-        if (!checked.ok) return { fields: checked.errors };
-        await createRecord(org, 'subscribers', { email: checked.value.email, name: checked.value.name || null, signupSource: 'admin', status: 'subscribed' });
-        onSaved();
-      }}>
-      <Field label="Email" type="email" value={form.email} onChange={(email) => setForm((f) => ({ ...f, email }))} error={errors.email} required />
-      <Field label="Name" value={form.name} onChange={(name) => setForm((f) => ({ ...f, name }))} error={errors.name} />
+    <FormDialog title="Add subscriber" description="Add someone who asked you for the newsletter in person or by message." submitLabel="Add" onClose={onClose} form={form}>
+      <FormText name="email" label="Email" type="email" required />
+      <FormText name="name" label="Name" />
     </FormDialog>
   );
 }

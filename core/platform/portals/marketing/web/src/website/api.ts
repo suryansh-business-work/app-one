@@ -26,6 +26,11 @@ export type Lead = {
 export type Safety = { off: boolean; reason: string; maxPerVisit: number };
 export type Health = Safety & { errors: number; seenAt: string | null; seenOn: string | null; live: number };
 
+/** One campaign in a visit that was only tried. */
+export type Tried = { id: string; name: string; kind: string; state: string; priority: number };
+export type Visit = { at: string; page: string; device: string; off: boolean; shows: Array<Tried & { when: string; campaign: CampaignInput }>; away: Array<Tried & { why: string }> };
+export type Issue = { level: 'error' | 'warning' | 'info'; campaign: string; name: string; text: string };
+
 export const KINDS: Record<string, string> = { popup: 'Pop-up', card: 'Corner card', bar: 'Top bar', look: 'Seasonal look' };
 export const DEVICES: Record<string, string> = { any: 'Every device', mobile: 'Phones', desktop: 'Computers' };
 export const TRIGGERS: Record<string, string> = {
@@ -36,6 +41,10 @@ export const campaignsPath = (org: string) => `${orgApi(org)}/web-campaigns`;
 export const campaignPath = (org: string, id: string) => `${campaignsPath(org)}/${encodeURIComponent(id)}`;
 export const leadsPath = (org: string, campaign = '') => `${orgApi(org)}/web-leads?campaign=${encodeURIComponent(campaign)}`;
 export const safetyPath = (org: string) => `${orgApi(org)}/web-safety`;
+
+export const issuesPath = (org: string) => `${orgApi(org)}/web-issues`;
+/** What a visitor of one page would see; nothing is shown or counted. */
+export const tryVisit = (org: string, body: object) => request<Visit>(`${orgApi(org)}/web-visit`, { method: 'POST', body });
 
 const post = (path: string) => request<WebCampaign>(path, { method: 'POST', body: {} });
 export const saveCampaign = (org: string, old: WebCampaign | null, campaign: CampaignInput) =>

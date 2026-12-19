@@ -60,7 +60,7 @@ describe('Coupons', () => {
     await userEvent.type(screen.getByLabelText('Coupon code'), 'TEN');
     await userEvent.click(screen.getByRole('button', { name: 'Check' }));
     expect(await screen.findByText('Enter the order amount.')).toBeInTheDocument();
-    await userEvent.type(screen.getByLabelText('Order amount (₹)'), '500');
+    await userEvent.type(screen.getByLabelText('Order amount'), '500');
     await userEvent.click(screen.getByRole('button', { name: 'Check' }));
     expect(await screen.findByText('Coupon has expired')).toBeInTheDocument();
   });
@@ -104,7 +104,7 @@ describe('Coupons, more', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Edit' }));
     dialog = screen.getByRole('dialog');
     expect(within(dialog).getByText('Edit FULL')).toBeInTheDocument();
-    expect(within(dialog).getByLabelText('Minimum order (₹)')).toHaveValue(500);
+    expect(within(dialog).getByLabelText('Minimum order')).toHaveValue('500');
     expect(within(dialog).getByLabelText('Valid until')).toHaveValue('2026-12-31');
     const pct = within(dialog).getByLabelText('Discount (%)');
     await userEvent.clear(pct);
@@ -181,11 +181,11 @@ describe('Coupons, more', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Check' }));
     expect(await screen.findByText('Enter a code.')).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText('Coupon code'), 'TEN');
-    await userEvent.type(screen.getByLabelText('Order amount (₹)'), '-5');
+    await userEvent.type(screen.getByLabelText('Order amount'), '-5');
     await userEvent.click(screen.getByRole('button', { name: 'Check' }));
-    expect(await screen.findByText('Enter the order amount.')).toBeInTheDocument();
-    await userEvent.clear(screen.getByLabelText('Order amount (₹)'));
-    await userEvent.type(screen.getByLabelText('Order amount (₹)'), '500');
+    expect(await screen.findByText('Amounts cannot be negative')).toBeInTheDocument();
+    await userEvent.clear(screen.getByLabelText('Order amount'));
+    await userEvent.type(screen.getByLabelText('Order amount'), '500');
     await userEvent.click(screen.getByRole('button', { name: 'Check' }));
     expect(await screen.findByText(`TEN: ${formatMoney(50)} off, ${formatMoney(450)} to pay.`)).toBeInTheDocument();
     expect(api.to(`POST ${API}/coupons/quote`)[0]?.body).toMatchObject({ code: 'TEN', amount: 500 });

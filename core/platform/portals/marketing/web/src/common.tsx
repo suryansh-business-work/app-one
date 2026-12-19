@@ -1,5 +1,5 @@
 /** Pieces every Marketing page shares: loading and error states, empty text, labels and status chips. */
-import { errorMessage, formatValue, listQuery, moduleApi, notifyError, notifySuccess, StatusChip, useApi, usePortal, withQuery, type Module, type Tone } from '@dashapp/platform-ui';
+import { errorMessage, FormField, formatValue, listQuery, moduleApi, notifyError, notifySuccess, StatusChip, useApi, usePortal, withQuery, type FormOption, type Module, type Tone } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -87,6 +87,10 @@ export function Status({ value }: Readonly<{ value: unknown }>) {
 /** "3 people", "1 person". */
 export const plural = (n: number, one: string, many: string): string => `${formatValue(n, 'number')} ${n === 1 ? one : many}`;
 
+/** Choices for a select, from names by value. */
+export const choices = (all: Record<string, string> | ReadonlyArray<readonly [string, string]>): FormOption[] =>
+  (Array.isArray(all) ? all as ReadonlyArray<readonly [string, string]> : Object.entries(all)).map(([value, label]) => ({ value, label }));
+
 /** Today as YYYY-MM-DD on the viewer's clock. */
 export function today(now = new Date()): string {
   const d = new Date(now.getTime() - now.getTimezoneOffset() * 60_000);
@@ -104,6 +108,9 @@ export function localInput(iso: string): string {
   const at = new Date(iso).getTime();
   return Number.isNaN(at) ? '' : new Date(at - new Date(at).getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
+
+/** What a `datetime-local` input holds, as an instant; '' stays ''. */
+export const instant = (local: string): string => (local ? new Date(local).toISOString() : '');
 
 /** A pick list of a module's records: a campaign, an audience, a sequence. */
 export function RecordSelect({ module, value, onChange, label, none, error, helperText }: Readonly<{
@@ -127,6 +134,11 @@ export function RecordSelect({ module, value, onChange, label, none, error, help
       {items.map((i) => <MenuItem key={i.id} value={i.id}>{String(i.values[titleField])}</MenuItem>)}
     </TextField>
   );
+}
+
+/** `RecordSelect` as a field of the form around it. */
+export function FormRecord({ name, hint, ...props }: Readonly<{ name: string; hint?: string; module: string; label: string; none?: string }>) {
+  return <FormField<string> name={name}>{({ value, onChange, error }) => <RecordSelect {...props} value={value} onChange={onChange} error={error} helperText={hint} />}</FormField>;
 }
 
 /** Runs one piece of work at a time: says it worked, or why not, and answers whether it did. */

@@ -22,6 +22,7 @@ mod campaigns;
 mod common;
 mod competitors;
 mod contacts;
+mod conversions;
 mod coupons;
 mod drafts;
 mod engagement;
@@ -74,7 +75,7 @@ pub struct Marketing {
 
 pub async fn ensure_indexes(db: &mongodb::Database) -> Result<(), mongodb::error::Error> {
     let index = |keys: Document| IndexModel::builder().keys(keys).build();
-    let plan: [(&str, Vec<Document>); 29] = [
+    let plan: [(&str, Vec<Document>); 30] = [
         (
             CLICKS,
             vec![
@@ -112,6 +113,15 @@ pub async fn ensure_indexes(db: &mongodb::Database) -> Result<(), mongodb::error
             vec![
                 doc! { "orgId": 1, "values.campaign": 1, "values.status": 1, "createdAt": 1 },
                 doc! { "orgId": 1, "values.queuedAt": 1 },
+                doc! { "orgId": 1, "values.email": 1 },
+                doc! { "orgId": 1, "values.phone": 1 },
+            ],
+        ),
+        (
+            conversions::CONVERSIONS,
+            vec![
+                doc! { "orgId": 1, "campaign": 1, "at": -1 },
+                doc! { "orgId": 1, "recipient": 1 },
             ],
         ),
         (
@@ -278,6 +288,7 @@ impl Extension for Marketing {
             takedown::ANSWER.into(),
         ];
         bindings.extend(whatsapp::bindings());
+        bindings.extend(conversions::bindings());
         bindings
     }
 
@@ -382,6 +393,9 @@ impl Extension for Marketing {
             if ev.kind.starts_with("integrations.") {
                 return whatsapp::on_event(records, ev).await.map_err(|e| e.message);
             }
+            conversions::on_event(records, ev)
+                .await
+                .map_err(|e| e.message)?;
             if ev.kind.starts_with("communications.messages.") {
                 campaign_engine::on_message(records, ev)
                     .await

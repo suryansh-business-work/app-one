@@ -18,6 +18,7 @@ import { Posts } from './planner/Posts.tsx';
 import { Preferences } from './Preferences.tsx';
 import { PushDevices } from './PushDevices.tsx';
 import { Sequences } from './Sequences.tsx';
+import { Tasks } from './Tasks.tsx';
 import { Website } from './website/Website.tsx';
 
 /** Pages for the `custom` sections in portal.json, and the bell in the header. */
@@ -27,6 +28,7 @@ export const custom: CustomSections = {
   campaigns: Campaigns,
   calendar: Calendar,
   approvals: Approvals,
+  tasks: Tasks,
   audiences: Audiences,
   preferences: Preferences,
   sequences: Sequences,
