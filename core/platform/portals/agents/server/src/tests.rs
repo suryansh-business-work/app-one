@@ -927,6 +927,170 @@ async fn the_model_answers_sorts_and_may_fail() {
 }
 
 #[tokio::test]
+async fn nothing_goes_out_to_who_opted_out_while_the_model_wrote() {
+    let w = world().await;
+    let one = graph(
+        &[(
+            "a",
+            "ai_answer",
+            json!({ "instruction": "Help", "send": true }),
+        )],
+        &[("start", "next", "a")],
+    );
+    w.bot("Ai", json!({}), one).await;
+    w.says_with("m1", "how much?", json!({})).await;
+    for _ in 0..100 {
+        if !w.runs("running").await.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    w.h.records
+        .coll("contacts")
+        .update_one(
+            doc! { "orgId": ORG, "values.phone": ASHA },
+            doc! { "$set": { "values.optedOut": true } },
+        )
+        .await
+        .unwrap();
+    w.h.ai_reply(ORG, Ok("It is 500 rupees."), 10).await;
+    w.settle().await;
+    assert!(w.sent().await.is_empty());
+    let run = &w.runs("failed").await[0];
+    assert_eq!(run["error"], "The person opted out of messages.");
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn templates_are_known_and_a_refused_one_keeps_a_bot_from_going_live() {
+    let w = world().await;
+    let tell = async |what: &str, id: &str, more: Value| {
+        let mut values = json!({ "name": "welcome_back", "language": "en", "category": "utility", "status": "approved",
+            "header": "image", "body": "Hello {{1}}", "variables": 1.0, "variableNames": "name, city", "connection": "c1" });
+        for (k, v) in more.as_object().unwrap() {
+            values[k] = v.clone();
+        }
+        w.tell(
+            &format!("integrations.templates.{what}"),
+            json!({ "id": id, "values": values }),
+        )
+        .await;
+    };
+    tell("created", "t1", json!({})).await;
+    tell(
+        "created",
+        "t2",
+        json!({ "name": "a_promo", "status": "rejected", "reason": "Promises", "body": "Win!" }),
+    )
+    .await;
+    tell("created", "t3", json!({ "name": "old" })).await;
+    tell("deleted", "t3", json!({ "name": "old" })).await;
+    tell("created", "", json!({})).await;
+    let all = w.get("/templates").await;
+    let names = |v: &Value| -> Vec<String> {
+        v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    // Those that may be sent come first.
+    assert_eq!(names(&all), ["welcome_back", "a_promo"]);
+    let first = &all["items"][0];
+    assert_eq!(
+        (&first["id"], &first["variables"]),
+        (&json!("t1"), &json!(1))
+    );
+    assert_eq!(
+        (&first["file"], &first["sendable"]),
+        (&json!(true), &json!(true))
+    );
+    assert_eq!(first["variableNames"], json!(["name", "city"]));
+    assert_eq!(all["items"][1]["sendable"], false);
+    assert_eq!(names(&w.get("/templates?q=win").await), ["a_promo"]);
+    let (s, _) = w.call(&w.stranger, Method::GET, "/templates", None).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+
+    let step = |config: Value| graph(&[("t", "template", config)], &[("start", "next", "t")]);
+    let good = json!({ "template": "welcome_back", "params": "{{ contact.name }}", "url": "https://x.test/a.png" });
+    let bot = w.bot("Opener", json!({}), step(good.clone())).await;
+    w.says("m1", "hello").await;
+    let out = w.events("agents.messages.created").await;
+    assert_eq!(out[0]["mediaUrl"], "https://x.test/a.png");
+    assert_eq!(out[0]["kind"], "template");
+    // WhatsApp refuses it from now on: the next save pauses the bot, and it stays off.
+    tell("updated", "t1", json!({ "status": "disabled" })).await;
+    assert_eq!(w.get("/bots").await["items"][0]["issues"], 1);
+    let read = w.get(&format!("/bots/{bot}")).await;
+    assert_eq!(
+        read["issues"],
+        json!([{ "node": "t", "message": "WhatsApp does not send the template \"welcome_back\": it is disabled" }])
+    );
+    let saved = w
+        .put(
+            Method::PUT,
+            &format!("/bots/{bot}"),
+            json!({ "version": read["bot"]["version"], "graph": step(good.clone()) }),
+        )
+        .await;
+    assert_eq!(saved["paused"], true);
+    let (s, _) = w
+        .call(
+            &w.owner,
+            Method::POST,
+            &format!("/bots/{bot}/status"),
+            Some(json!({ "status": "live" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    let check = w
+        .put(
+            Method::POST,
+            "/bots/check",
+            json!({ "values": { "numbers": [NUMBER] }, "graph": step(good) }),
+        )
+        .await;
+    assert_eq!(check["issues"].as_array().unwrap().len(), 1);
+    // A template's file must be an address.
+    let (s, e) = w
+        .call(
+            &w.member,
+            Method::POST,
+            &format!("/chats/{CHAT}/reply"),
+            Some(json!({ "template": "x", "mediaUrl": "ftp://x" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{e}");
+    let (s, e) = w
+        .call(
+            &w.member,
+            Method::POST,
+            &format!("/chats/{CHAT}/reply"),
+            Some(json!({ "template": "a_promo" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        e["error"]
+            .as_str()
+            .unwrap()
+            .contains("rejected (Promises)."),
+        "{e}"
+    );
+    let mut mcp = w.h.mcp().await;
+    let found = mcp
+        .call(
+            "list_whatsapp_templates",
+            json!({ "org": ORG, "q": "PROMO" }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(names(&found), ["a_promo"]);
+    w.h.drop().await;
+}
+
+#[tokio::test]
 async fn messages_that_come_together_are_taken_one_by_one() {
     let w = world().await;
     let steps = graph(

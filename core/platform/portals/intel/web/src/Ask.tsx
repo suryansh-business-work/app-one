@@ -13,7 +13,7 @@ import Typography from '@mui/material/Typography';
 import { useEffect, useRef, useState } from 'react';
 import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import { Answer } from './Answer.tsx';
-import { ask, chatPath, chatsPath, homePath, type Chat, type Home, type Message, type OpenChat, type RecordAt } from './api.ts';
+import { ask, chatPath, chatsPath, homePath, type Chat, type FileInput, type Home, type Message, type OpenChat, type RecordAt } from './api.ts';
 import { Chats } from './Chats.tsx';
 import { AiNotice, count, RecordDrawer, useAct, useParam } from './common.tsx';
 import { Composer, type Choice } from './Composer.tsx';
@@ -84,6 +84,7 @@ function Conversation({ home, onSettled, onAsked }: Readonly<{ home: Home; onSet
   const chat = params.get('chat') ?? '';
   const [text, setText] = useState(params.get('ask') ?? '');
   const [choice, setChoice] = useState<Choice>({ depth: home.depth, portals: [] });
+  const [files, setFiles] = useState<FileInput[]>([]);
   const [record, setRecord] = useState<RecordAt | null>(null);
   const { busy, act } = useAct();
   const talk = useConversation(org.slug, chat, onSettled);
@@ -92,9 +93,10 @@ function Conversation({ home, onSettled, onAsked }: Readonly<{ home: Home; onSet
 
   const send = async (question: string) => {
     await act(async () => {
-      const message = await ask(org.slug, { question, chat: chat || undefined, ...choice });
+      const message = await ask(org.slug, { question, chat: chat || undefined, ...choice, files });
       talk.put(message);
       setText('');
+      setFiles([]);
       if (message.chat !== chat) setParams({ chat: message.chat });
       onAsked();
     });
@@ -109,11 +111,11 @@ function Conversation({ home, onSettled, onAsked }: Readonly<{ home: Home; onSet
       {chat && talk.loading && talk.messages.length === 0 && <Loading />}
       <Stack spacing={3} role="log" aria-label="Conversation">
         {talk.messages.map((m) => (
-          <Answer key={m.id} message={m} mayAsk={mayAsk} onOpen={setRecord} onAsk={(q) => void send(q)} onChange={talk.put} />
+          <Answer key={m.id} message={m} mayAsk={mayAsk} mayPublish={home.mayPublish} onOpen={setRecord} onAsk={(q) => void send(q)} onChange={talk.put} />
         ))}
         <div ref={end} />
       </Stack>
-      <Composer home={home} text={text} onText={setText} choice={choice} onChoice={setChoice} busy={talk.busy || busy} onSend={(q) => void send(q)} />
+      <Composer home={home} text={text} onText={setText} files={files} onFiles={setFiles} choice={choice} onChoice={setChoice} busy={talk.busy || busy} onSend={(q) => void send(q)} />
       <Typography variant="caption" color="text.secondary">
         Answers are written by an AI from the records found, not from all records. Open the source before you rely on one.
       </Typography>

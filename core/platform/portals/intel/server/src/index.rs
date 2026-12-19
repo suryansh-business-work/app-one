@@ -4,7 +4,7 @@
 //! it. `_passages` holds the same text cut into searchable pieces. `_sources` remembers when each module last sent
 //! something. A deleted record stays as an empty marker for a month, so that a late event cannot bring it back.
 
-use crate::known::{INTEL, Kind, Known, NOTE_POLICY, NOTES, known};
+use crate::known::{FILE_POLICY, FILES, INTEL, Kind, Known, NOTE_POLICY, NOTES, known};
 use crate::rules;
 use futures::TryStreamExt;
 use mongodb::bson::{Bson, DateTime, Document, doc};
@@ -421,6 +421,8 @@ pub async fn forget_org(db: &Database, org: &str) -> Db<()> {
         crate::chats::CHATS,
         crate::chats::MESSAGES,
         crate::notes::STORE,
+        crate::audit::AUDIT,
+        crate::suggestions::STORE,
     ] {
         db.collection::<Document>(coll)
             .delete_many(doc! { "org": org })
@@ -470,6 +472,10 @@ fn renewed(known: &Known, d: &Document) -> Option<Entry> {
         fields: stored,
         at: d.get_i64("eventAt").unwrap_or_default(),
     };
+    if e.portal == INTEL && e.module == FILES {
+        FILE_POLICY.clone_into(&mut e.policy);
+        return Some(e);
+    }
     if e.portal == INTEL && e.module == NOTES {
         return Some(e);
     }

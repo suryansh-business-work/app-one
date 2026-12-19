@@ -7,6 +7,7 @@ import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import ButtonBase from '@mui/material/ButtonBase';
+import Chip from '@mui/material/Chip';
 import LinearProgress from '@mui/material/LinearProgress';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
@@ -15,6 +16,7 @@ import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { askAgain, rate, save, stop, type Message, type RecordAt, type Source } from './api.ts';
 import { count, useAct, when } from './common.tsx';
+import { NoteForm } from './NoteForm.tsx';
 
 /** A record that was found or quoted: its number, where it is from, its title and the words that matched. */
 export function SourceCard({ source, number, onOpen }: Readonly<{ source: Omit<Source, 'n' | 'cited'>; number?: number; onOpen: (at: RecordAt) => void }>) {
@@ -81,6 +83,23 @@ function Sources({ message, onOpen }: Readonly<{ message: Message; onOpen: (at: 
   );
 }
 
+const listed = (names: string[]) => new Intl.ListFormat('en').format(names);
+const isFile = (s: Source) => s.portal === 'intel' && s.module === 'files';
+
+/** What was done to find the answer: where was looked, what was read and how much of it is quoted. */
+function Steps({ message }: Readonly<{ message: Message }>) {
+  const { sources, portals } = message;
+  const records = sources.filter((s) => !isFile(s));
+  const read: string[] = [];
+  if (records.length) read.push(`${count(records.length, 'record', 'records')} from ${listed([...new Set(records.map((s) => s.portalName))])}`);
+  if (records.length < sources.length) read.push(count(sources.length - records.length, 'file', 'files'));
+  return (
+    <Typography variant="caption" color="text.secondary">
+      Looked in {portals.length ? count(portals.length, 'chosen source', 'chosen sources') : 'all your sources'}, read {listed(read)}, quoted {sources.filter((s) => s.cited).length}.
+    </Typography>
+  );
+}
+
 /** What happened, in words, when there is no answer to show. */
 function Outcome({ message }: Readonly<{ message: Message }>) {
   if (message.hidden) return <Alert severity="info">{HIDDEN[message.hidden]}</Alert>;
@@ -105,12 +124,15 @@ type Props = Readonly<{
   onOpen: (at: RecordAt) => void;
   /** Asks a follow-up question. */
   onAsk?: (question: string) => void;
+  /** May the person write notes for everyone without approval? */
+  mayPublish?: boolean;
 }>;
 
-export function Answer({ message, mayAsk, onChange, onOpen, onAsk }: Props) {
+export function Answer({ message, mayAsk, onChange, onOpen, onAsk, mayPublish = false }: Props) {
   const { org } = usePortal();
   const { busy, act } = useAct();
   const [edit, setEdit] = useState<string | null>(null);
+  const [noting, setNoting] = useState(false);
   const change = (run: () => Promise<Message>, done?: string) => act(async () => onChange(await run()), done);
   const thinking = message.status === 'thinking';
   const answered = message.status === 'answered' && !message.hidden;
@@ -148,6 +170,13 @@ export function Answer({ message, mayAsk, onChange, onOpen, onAsk }: Props) {
             </Stack>
           </Stack>
         )}
+      {message.files.length > 0 && (
+        <Stack direction="row" role="group" aria-label="Files of this question" sx={{ flexWrap: 'wrap', gap: 0.5, justifyContent: 'flex-end' }}>
+          {message.files.map((f) => (
+            <Chip key={f.record} size="small" variant="outlined" label={f.name} onClick={() => onOpen({ portal: 'intel', module: 'files', record: f.record, title: f.name })} />
+          ))}
+        </Stack>
+      )}
       {thinking
         ? (
           <Box role="status">
@@ -162,6 +191,7 @@ export function Answer({ message, mayAsk, onChange, onOpen, onAsk }: Props) {
           <>
             <Outcome message={message} />
             {answered && <Claims message={message} onOpen={onOpen} />}
+            {answered && <Steps message={message} />}
             {message.leftOut > 0 && <Typography variant="caption" color="text.secondary">{count(message.leftOut, 'record was', 'records were')} left out: the text reads like orders to an AI.</Typography>}
             {message.dropped > 0 && <Typography variant="caption" color="text.secondary">{count(message.dropped, 'statement', 'statements')} without a source removed.</Typography>}
             <Sources message={message} onOpen={onOpen} />
@@ -176,6 +206,7 @@ export function Answer({ message, mayAsk, onChange, onOpen, onAsk }: Props) {
                   <Button size="small" color="inherit" disabled={busy} aria-pressed={message.saved} onClick={() => void change(() => save(org.slug, message.id, !message.saved), message.saved ? 'Removed from saved answers.' : 'Answer saved.')}>
                     {message.saved ? 'Saved' : 'Save'}
                   </Button>
+                  <Button size="small" color="inherit" onClick={() => setNoting(true)}>Add to library</Button>
                   {(['helpful', 'not-helpful'] as const).map((r) => (
                     <Button key={r} size="small" color="inherit" variant={message.rating === r ? 'outlined' : 'text'} disabled={busy} aria-pressed={message.rating === r} onClick={() => void change(() => rate(org.slug, message.id, message.rating === r ? '' : r))}>
                       {r === 'helpful' ? 'Helpful' : 'Not helpful'}
@@ -191,6 +222,12 @@ export function Answer({ message, mayAsk, onChange, onOpen, onAsk }: Props) {
               <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 0.75 }} role="group" aria-label="Ask next">
                 {message.followUps.map((q) => <Button key={q} size="small" variant="outlined" color="inherit" onClick={() => onAsk(q)}>{q}</Button>)}
               </Stack>
+            )}
+            {noting && (
+              <NoteForm
+                note={null} draft={{ title: message.question.slice(0, 160), body: message.claims.map((c) => c.text).join('\n') }} mayPublish={mayPublish}
+                onClose={() => setNoting(false)} onSaved={() => setNoting(false)}
+              />
             )}
           </>
         )}

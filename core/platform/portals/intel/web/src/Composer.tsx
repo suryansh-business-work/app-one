@@ -1,14 +1,16 @@
-/** Where a question is written: the text (typed or spoken), how deep to look and which portals to look in. */
+/** Where a question is written: the text (typed or spoken), files it is about, how deep to look and in which portals. */
 import { notifyError } from '@dashapp/platform-ui';
 import MicNoneOutlined from '@mui/icons-material/MicNoneOutlined';
 import SendOutlined from '@mui/icons-material/SendOutlined';
+import Chip from '@mui/material/Chip';
 import IconButton from '@mui/material/IconButton';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState, type KeyboardEvent } from 'react';
-import type { Depth, Home } from './api.ts';
+import type { Depth, FileInput, Home } from './api.ts';
+import { Attach } from './Attach.tsx';
 import { count, DEPTHS, PickMany, SelectField } from './common.tsx';
 
 export const MAX_QUESTION = 2000;
@@ -48,10 +50,12 @@ function Mic({ disabled, onText }: Readonly<{ disabled: boolean; onText: (said: 
 
 export type Choice = { depth: Depth; portals: string[] };
 
-export function Composer({ home, text, onText, choice, onChoice, busy, onSend }: Readonly<{
+export function Composer({ home, text, onText, files, onFiles, choice, onChoice, busy, onSend }: Readonly<{
   home: Home;
   text: string;
   onText: (change: (now: string) => string) => void;
+  files: FileInput[];
+  onFiles: (files: FileInput[]) => void;
   choice: Choice;
   onChoice: (choice: Choice) => void;
   /** An answer is being written: one question at a time. */
@@ -77,6 +81,11 @@ export function Composer({ home, text, onText, choice, onChoice, busy, onSend }:
         fullWidth multiline maxRows={8} size="small" label={`Ask ${home.assistantName}`} value={text} disabled={locked}
         onChange={(e) => onText(() => e.target.value)} onKeyDown={onKey} slotProps={{ htmlInput: { maxLength: MAX_QUESTION } }}
       />
+      {files.length > 0 && (
+        <Stack direction="row" role="group" aria-label="Files for this question" sx={{ mt: 1, flexWrap: 'wrap', gap: 0.5 }}>
+          {files.map((f, i) => <Chip key={`${i} ${f.name}`} size="small" label={f.name} onDelete={() => onFiles(files.filter((x) => x !== f))} />)}
+        </Stack>
+      )}
       <Stack direction="row" sx={{ mt: 1, flexWrap: 'wrap', gap: 1, alignItems: 'center' }}>
         <SelectField label="Depth" value={choice.depth} onChange={(v) => onChoice({ ...choice, depth: v as Depth })} options={DEPTHS} width={120} />
         <PickMany
@@ -84,6 +93,7 @@ export function Composer({ home, text, onText, choice, onChoice, busy, onSend }:
           options={home.sources.map((s) => ({ value: s.id, label: `${s.name} (${s.records.toLocaleString()})` }))}
         />
         <Typography variant="caption" color="text.secondary" sx={{ flexGrow: 1 }}>{hint}</Typography>
+        <Attach disabled={locked} files={files} onFiles={onFiles} />
         <Mic disabled={locked} onText={(said) => onText((now) => `${now}${now ? ' ' : ''}${said}`.slice(0, MAX_QUESTION))} />
         <IconButton aria-label="Ask" disabled={!ready} onClick={send}><SendOutlined /></IconButton>
       </Stack>

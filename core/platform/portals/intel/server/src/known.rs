@@ -15,6 +15,9 @@ pub const INTEL: &str = "intel";
 pub const NOTES: &str = "notes";
 /// The policy of a note: it has no definition that could change.
 pub const NOTE_POLICY: &str = "notes-1";
+/// The files people gave with a question, and their policy.
+pub const FILES: &str = "files";
+pub const FILE_POLICY: &str = "files-1";
 /// Raise it when `rules::scrub` or `rules::sensitive` learns something: the index is then written again.
 const RULES: u32 = 1;
 
@@ -28,6 +31,7 @@ const SKIP_MODULES: &[&str] = &[
     "admin/upload-settings",
     "agents/messages",
     "agents/numbers",
+    "ai/assistant-handovers",
     "ai/checks",
     "ai/flow-runs",
     "ai/limit-alerts",
@@ -238,14 +242,14 @@ impl Known {
             .iter()
             .flat_map(|s| &s.kinds)
             .map(|k| k.policy.clone())
-            .chain([NOTE_POLICY.to_owned()])
+            .chain([NOTE_POLICY.to_owned(), FILE_POLICY.to_owned()])
             .collect()
     }
 
     /// "Deal" for a record of `crm/deals`.
     pub fn singular(&self, portal: &str, module: &str) -> String {
         if portal == INTEL {
-            return "Note".into();
+            return if module == FILES { "File" } else { "Note" }.into();
         }
         self.kind(portal, module)
             .map_or_else(|| module.to_owned(), |k| k.singular.clone())
@@ -284,6 +288,14 @@ pub fn portal_name(id: &str) -> String {
     }
     let app = catalog().app(id);
     app.map_or_else(|| id.to_owned(), |a| a.name.clone())
+}
+
+/// Where a record is, for a person: its portal, or the chat a file was given in.
+pub fn place(portal: &str, module: &str) -> String {
+    if portal == INTEL && module == FILES {
+        return "this chat".into();
+    }
+    portal_name(portal)
 }
 
 #[cfg(test)]

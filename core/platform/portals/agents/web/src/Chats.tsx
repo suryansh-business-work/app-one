@@ -24,6 +24,7 @@ import {
 } from './api.ts';
 import { count, numberName, RunChip, str, Transcript, when } from './common.tsx';
 import { MEDIA } from './flowKinds.tsx';
+import { TemplateFields, type TemplateChoice } from './TemplateFields.tsx';
 
 const VIEWS: Array<[string, string]> = [['all', 'All'], ['waiting', 'Waiting for a person'], ['quiet', 'With a person'], ['bot', 'With a bot']];
 const WHY: Record<string, string> = {
@@ -40,6 +41,8 @@ export function quietLine(c: Chat): string {
 
 const PAUSES: Array<[number, string]> = [[1, '1 hour'], [4, '4 hours'], [24, '1 day'], [72, '3 days'], [0, 'Until it is given back']];
 
+const NO_TEMPLATE: TemplateChoice = { template: '', params: '', url: '' };
+
 type Act = (what: () => Promise<ChatDetail>) => Promise<boolean>;
 
 /** Where a person writes: free text, a file, or (when WhatsApp allows nothing else) an approved template. */
@@ -48,14 +51,18 @@ function Composer({ chat, quietHours, busy, act }: Readonly<{ chat: Chat; quietH
   const open = chat.freeTextUntil !== null;
   const [wanted, setWanted] = useState('text');
   const [text, setText] = useState('');
-  const [template, setTemplate] = useState('');
+  const [template, setTemplate] = useState(NO_TEMPLATE);
   const [file, setFile] = useState({ mediaUrl: '', mediaType: 'image' });
   const kind = open ? wanted : 'template';
-  const ready = kind === 'text' ? text.trim() : kind === 'media' ? file.mediaUrl.trim() : template.trim();
+  const ready = kind === 'text' ? text.trim() : kind === 'media' ? file.mediaUrl.trim() : template.template.trim();
+  const quiet = quietHours > 0 ? `Bots stay quiet here for ${quietHours} h after you answer.` : 'Bots stay quiet here until you give the chat back.';
   const send = async () => {
-    const reply: Reply = { text, ...(kind === 'media' && file), ...(kind === 'template' && { template }) };
+    const reply: Reply = kind === 'template'
+      ? { text: template.params, template: template.template.trim(), ...(template.url.trim() && { mediaUrl: template.url.trim() }) }
+      : { text, ...(kind === 'media' && file) };
     if (await act(() => replyInChat(org.slug, chat.id, reply))) {
       setText('');
+      setTemplate(NO_TEMPLATE);
       setFile({ ...file, mediaUrl: '' });
     }
   };
@@ -68,7 +75,7 @@ function Composer({ chat, quietHours, busy, act }: Readonly<{ chat: Chat; quietH
           <MenuItem value="media">A file</MenuItem>
           <MenuItem value="template">A template</MenuItem>
         </TextField>
-        {kind === 'template' && <TextField size="small" label="Template name" value={template} onChange={(e) => setTemplate(e.target.value)} sx={{ flexGrow: 1 }} />}
+        {kind === 'template' && <TemplateFields value={template} onChange={setTemplate} help={quiet} />}
         {kind === 'media' && (
           <>
             <TextField select size="small" label="Kind of file" value={file.mediaType} onChange={(e) => setFile({ ...file, mediaType: e.target.value })} sx={{ minWidth: 120 }}>
@@ -78,11 +85,12 @@ function Composer({ chat, quietHours, busy, act }: Readonly<{ chat: Chat; quietH
           </>
         )}
       </Stack>
-      <TextField
-        size="small" multiline minRows={2} maxRows={8} value={text} onChange={(e) => setText(e.target.value)}
-        label={kind === 'template' ? 'Values of its parameters, one a line' : kind === 'media' ? 'Text under it' : 'Message'}
-        helperText={quietHours > 0 ? `Bots stay quiet here for ${quietHours} h after you answer.` : 'Bots stay quiet here until you give the chat back.'}
-      />
+      {kind !== 'template' && (
+        <TextField
+          size="small" multiline minRows={2} maxRows={8} value={text} onChange={(e) => setText(e.target.value)}
+          label={kind === 'media' ? 'Text under it' : 'Message'} helperText={quiet}
+        />
+      )}
       <Button type="submit" size="small" variant="contained" disabled={busy || !ready} sx={{ alignSelf: 'flex-end' }}>Send</Button>
     </Stack>
   );

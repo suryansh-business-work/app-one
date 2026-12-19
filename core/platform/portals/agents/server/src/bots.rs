@@ -4,6 +4,7 @@
 use crate::engine::stop_bot;
 use crate::flow::{self, Graph, Issue};
 use crate::store::{self, iso, text, yes};
+use crate::templates::{self, Template};
 use futures::TryStreamExt;
 use mongodb::bson::{Bson, Document, doc};
 use portal_engine::error::{ApiError, ApiResult};
@@ -43,8 +44,17 @@ fn wrong(field: &str, message: impl Into<String>) -> ApiError {
     ApiError::invalid(errors)
 }
 
-/// What keeps a bot from going live: its drawing and its settings.
-pub fn issues(values: &Map<String, Value>, graph: &Graph) -> Vec<Issue> {
+/// What keeps a bot from going live: its drawing, its settings and the templates it sends.
+pub async fn problems(
+    records: &Records,
+    org: &str,
+    values: &Map<String, Value>,
+    graph: &Graph,
+) -> ApiResult<Vec<Issue>> {
+    Ok(issues(values, graph, &templates::all(records, org).await?))
+}
+
+fn issues(values: &Map<String, Value>, graph: &Graph, known: &[Template]) -> Vec<Issue> {
     let whole = |message: &str| Issue {
         node: None,
         message: message.into(),
@@ -57,6 +67,7 @@ pub fn issues(values: &Map<String, Value>, graph: &Graph) -> Vec<Issue> {
         out.push(whole("Add a test contact, or turn test mode off"));
     }
     out.extend(flow::validate(graph));
+    out.extend(templates::issues(known, graph));
     out
 }
 
@@ -155,6 +166,7 @@ pub async fn list(records: &Records, org: &str) -> ApiResult<Vec<Value>> {
         .iter()
         .filter_map(|d| Some((d.get_str("_id").ok()?, d)))
         .collect();
+    let known = templates::all(records, org).await?;
     let mut out = Vec::new();
     for b in &bots {
         let graph = store::graph(records, org, &b.id).await?;
@@ -165,7 +177,7 @@ pub async fn list(records: &Records, org: &str) -> ApiResult<Vec<Value>> {
             "runs": count("runs"), "active": count("active"), "failed": count("failed"),
             "lastAt": s.and_then(|d| d.get_i64("last").ok()).and_then(iso),
         });
-        row["issues"] = json!(issues(&b.values, &graph).len());
+        row["issues"] = json!(issues(&b.values, &graph, &known).len());
         out.push(row);
     }
     Ok(out)
@@ -175,7 +187,8 @@ pub async fn list(records: &Records, org: &str) -> ApiResult<Vec<Value>> {
 pub async fn read(records: &Records, org: &str, id: &str) -> ApiResult<Value> {
     let bot = one(records, org, id).await?;
     let graph = store::graph(records, org, id).await?;
-    Ok(json!({ "bot": bot.json(), "graph": graph, "issues": issues(&bot.values, &graph) }))
+    let found = problems(records, org, &bot.values, &graph).await?;
+    Ok(json!({ "bot": bot.json(), "graph": graph, "issues": found }))
 }
 
 /// A drawing with problems may be saved, one that is too large may not.
@@ -241,7 +254,7 @@ pub async fn save(
         None => store::graph(records, org, id).await?,
     };
     sized(&graph)?;
-    let found = issues(&values, &graph);
+    let found = problems(records, org, &values, &graph).await?;
     let paused = !found.is_empty() && text(&bot.values, "status") == "live";
     if paused {
         values.insert("status".into(), json!("paused"));
@@ -287,7 +300,8 @@ pub async fn set_status(
     }
     let bot = one(records, org, id).await?;
     if status == "live" {
-        let found = issues(&bot.values, &store::graph(records, org, id).await?);
+        let graph = store::graph(records, org, id).await?;
+        let found = problems(records, org, &bot.values, &graph).await?;
         if !found.is_empty() {
             let mut e = ApiError::new(
                 axum::http::StatusCode::UNPROCESSABLE_ENTITY,

@@ -1,12 +1,15 @@
 //! Intel for AI clients. Every tool finds, quotes and changes exactly what one member could, never more: the signed-in
 //! person the client works for, or, with the operator's token, the member it names in `person`.
 
+use crate::audit;
 use crate::chats::{self, Again, Ask, ChatEdit};
+use crate::files::FileInput;
 use crate::notes::{self, Filter, NoteInput};
 use crate::reach::{Reach, managers_only, member};
 use crate::search;
 use crate::settings::{self, Settings};
 use crate::sources::{self, Browse};
+use crate::suggestions::{self, Decision, Suggest};
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::mcp::{McpTool, ToolCall};
 use serde::Deserialize;
@@ -36,6 +39,9 @@ struct AskArgs {
     /// Only these sources (portal ids such as crm); all the person has without them.
     #[serde(default)]
     portals: Vec<String>,
+    /// Files the question is about, as text: at most 5. They stay with the question.
+    #[serde(default)]
+    files: Vec<FileInput>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -181,6 +187,50 @@ struct SettingsArgs {
     settings: Settings,
 }
 
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SuggestArgs {
+    /// Only for the platform's operator: the email of the member to work for. A signed-in person is always themselves.
+    person: Option<String>,
+    suggestion: Suggest,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SuggestionsArgs {
+    /// Only for the platform's operator: the email of the member to work for. A signed-in person is always themselves.
+    person: Option<String>,
+    /// waiting, approved, declined, withdrawn or expired; all without it.
+    #[serde(default)]
+    status: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct DecideArgs {
+    /// Only for the platform's operator: the email of the owner or admin to work for.
+    person: Option<String>,
+    /// The suggestion's id.
+    id: String,
+    decision: Decision,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct AuditArgs {
+    /// Only for the platform's operator: the email of the owner or admin to work for.
+    person: Option<String>,
+    /// Only this action, such as asked, settings, source-off, rebuilt, note-changed or suggestion-approved.
+    #[serde(default)]
+    action: String,
+    /// Part of a person's email or of what is written about it.
+    #[serde(default)]
+    q: String,
+    /// 0 for the last 50.
+    #[serde(default)]
+    page: u64,
+}
+
 async fn who(call: &ToolCall, named: Option<&str>) -> ApiResult<Reach> {
     let named = named.map(str::trim).filter(|p| !p.is_empty());
     let email = match (&call.person, named) {
@@ -214,6 +264,7 @@ async fn ask(call: ToolCall, a: AskArgs) -> ApiResult<Value> {
         chat: a.chat,
         depth: a.depth,
         portals: a.portals,
+        files: a.files,
     };
     let started = chats::start(&call.state.records, &reach, &ask, "mcp").await?;
     answered(&call, &reach, started).await
@@ -258,8 +309,7 @@ async fn save_note(call: ToolCall, a: NoteArgs) -> ApiResult<Value> {
 
 async fn save_settings(call: ToolCall, a: SettingsArgs) -> ApiResult<Value> {
     let reach = who(&call, a.person.as_deref()).await?;
-    managers_only(&reach)?;
-    let saved = settings::save(&call.state.records.db, &call.org, &reach.email, a.settings).await?;
+    let saved = settings::change(&call.state.records.db, &reach, a.settings).await?;
     Ok(json!(saved))
 }
 
@@ -440,6 +490,60 @@ fn all() -> Vec<McpTool> {
             async |call: ToolCall, a: IdArgs| {
                 let reach = who(&call, a.person.as_deref()).await?;
                 notes::trash(&call.state.records.db, &reach, &a.id, false).await
+            },
+        ),
+        McpTool::write(
+            "suggest_library_note",
+            "Suggests a new note for everyone, or other words for one (give its id and the version you read). An owner or admin who did not suggest it decides within 14 days.",
+            async |call: ToolCall, a: SuggestArgs| {
+                let reach = who(&call, a.person.as_deref()).await?;
+                suggestions::make(&call.state.records.db, &reach, a.suggestion).await
+            },
+        ),
+        McpTool::read(
+            "list_note_suggestions",
+            &format!("The suggested notes: all of them for owners and admins, their own for the others. Those that wait come first. {DATA}"),
+            async |call: ToolCall, a: SuggestionsArgs| {
+                let reach = who(&call, a.person.as_deref()).await?;
+                suggestions::list(&call.state.records.db, &reach, &a.status).await
+            },
+        ),
+        McpTool::write(
+            "decide_note_suggestion",
+            "Approves a suggested note, which writes it for everyone it is for, or declines it. Owners and admins only, never for their own.",
+            async |call: ToolCall, a: DecideArgs| {
+                let reach = who(&call, a.person.as_deref()).await?;
+                suggestions::decide(&call.state.records.db, &reach, &a.id, &a.decision).await
+            },
+        )
+        .confirmed(),
+        McpTool::write(
+            "withdraw_note_suggestion",
+            "Takes back a suggestion of the person that still waits.",
+            async |call: ToolCall, a: IdArgs| {
+                let reach = who(&call, a.person.as_deref()).await?;
+                suggestions::withdraw(&call.state.records.db, &reach, &a.id).await
+            },
+        ),
+        McpTool::read(
+            "list_intel_audit",
+            "What people did with Intel, the last first, 50 to a page: questions (never their words), settings, sources, rebuilds, notes and suggestions. Owners and admins only.",
+            async |call: ToolCall, a: AuditArgs| {
+                let reach = who(&call, a.person.as_deref()).await?;
+                let f = audit::Filter {
+                    action: a.action,
+                    q: a.q,
+                    page: a.page,
+                };
+                audit::list(&call.state.records.db, &reach, &f).await
+            },
+        ),
+        McpTool::read(
+            "check_intel_audit",
+            "Checks that no line of the audit was changed or taken out since it was written; brokenAt names the first that does not fit. Owners and admins only.",
+            async |call: ToolCall, a: Who| {
+                let reach = who(&call, a.person.as_deref()).await?;
+                audit::check(&call.state.records.db, &reach).await
             },
         ),
         McpTool::read(

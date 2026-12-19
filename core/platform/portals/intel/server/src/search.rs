@@ -3,7 +3,7 @@
 //! ("acm" finds Acme).
 
 use crate::index::{docs, passages};
-use crate::known::{Known, portal_name};
+use crate::known::{Known, place, portal_name};
 use crate::reach::{Reach, viewer};
 use crate::rules;
 use axum::extract::{Path, Query, State};
@@ -43,7 +43,7 @@ impl Hit {
     /// As a search result or a source under an answer.
     pub fn json(&self, known: &Known, wanted: &[String]) -> Value {
         json!({
-            "id": self.doc, "portal": self.portal, "portalName": portal_name(&self.portal), "module": self.module,
+            "id": self.doc, "portal": self.portal, "portalName": place(&self.portal, &self.module), "module": self.module,
             "kind": known.singular(&self.portal, &self.module), "record": self.record, "title": self.title,
             "snippet": rules::snippet(self.passages.first().map_or("", String::as_str), wanted, 260),
             "at": self.at, "flagged": self.flagged,
@@ -60,12 +60,12 @@ struct Found {
     best: f64,
 }
 
-/// The documents of these records the person may see.
+/// The documents of these records the person may see, files of their questions included.
 pub async fn by_ids(db: &Database, reach: &Reach, ids: &[String]) -> ApiResult<Vec<Document>> {
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    let mut filter = reach.docs_filter();
+    let mut filter = reach.seen_filter();
     filter.insert("_id", doc! { "$in": ids });
     Ok(docs(db).find(filter).await?.try_collect().await?)
 }
@@ -186,6 +186,10 @@ pub fn keys_of(d: &Document) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+pub fn title_of(d: &Document) -> &str {
+    d.get_str("title").unwrap_or_default()
 }
 
 /// A document's fields as lines of "Label: text".

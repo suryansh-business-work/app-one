@@ -39,9 +39,10 @@ describe('Ask', () => {
     expect(screen.getByText('Your chats appear here. Only you see them.')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Which deals are open?' }));
     expect(await screen.findByText('Deal 1 is won.')).toBeInTheDocument();
-    expect(calls.to(`POST ${API}/ask`)[0]?.body).toEqual({ question: 'Which deals are open?', depth: 'quick', portals: [] });
+    expect(calls.to(`POST ${API}/ask`)[0]?.body).toEqual({ question: 'Which deals are open?', depth: 'quick', portals: [], files: [] });
     expect(screen.getByText('2 records were left out: the text reads like orders to an AI.')).toBeInTheDocument();
     expect(screen.getByText('1 statement without a source removed.')).toBeInTheDocument();
+    expect(screen.getByText('Looked in all your sources, read 2 records from CRM, quoted 1.')).toBeInTheDocument();
     // The quoted record first; the other opens on demand.
     const sources = screen.getByRole('region', { name: 'Sources' });
     expect(within(sources).queryByText('[2] Deal 2')).not.toBeInTheDocument();
@@ -75,7 +76,7 @@ describe('Ask', () => {
     await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument());
     await userEvent.type(field, '{Shift>}{Enter}{/Shift}x{Enter}');
     expect(await screen.findByText('Wait for the answer.')).toBeInTheDocument();
-    expect(calls.to(`POST ${API}/ask`)[0]?.body).toEqual({ question: 'open deals\nx', depth: 'thorough', portals: ['crm'] });
+    expect(calls.to(`POST ${API}/ask`)[0]?.body).toEqual({ question: 'open deals\nx', depth: 'thorough', portals: ['crm'], files: [] });
     expect(field).toHaveValue('open deals\nx');
     await userEvent.clear(field);
     expect(screen.getByRole('button', { name: 'Ask' })).toBeDisabled();

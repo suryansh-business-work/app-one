@@ -11,6 +11,7 @@ import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { linkNumber, paths, type Bot, type BusinessNumber } from './api.ts';
+import { BotSwitch } from './BotSwitch.tsx';
 import { BotChip, count, numberName, str, useIsAdmin } from './common.tsx';
 
 function LinkDialog({ number, all, onDone, onClose }: Readonly<{ number: BusinessNumber; all: BusinessNumber[]; onDone: () => void; onClose: () => void }>) {
@@ -74,6 +75,7 @@ export function Numbers({ title }: Readonly<{ title: string }>) {
                     {b.testMode && <StatusChip label="Test" tone="info" />}
                     {n.values.defaultBot === b.id && <StatusChip label="Default" />}
                     <Typography variant="caption" color="text.secondary">{b.keywords.length ? `Words: ${b.keywords.join(', ')}` : 'No trigger words'}</Typography>
+                    {admin && <BotSwitch bot={b} onDone={reload} />}
                   </Stack>
                 ))}
               </Stack>

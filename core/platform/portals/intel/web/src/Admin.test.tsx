@@ -125,7 +125,7 @@ describe('Usage', () => {
 });
 
 describe('Settings', () => {
-  const values: Values = { assistantName: 'Intel', instructions: '', suggestions: ['Open deals?'], depth: 'quick', leaveOutSuspicious: true, membersAsk: true, memberPortals: [], dailyQuestions: 0, sourcesOff: [], version: 3 };
+  const values: Values = { assistantName: 'Intel', instructions: '', suggestions: ['Open deals?'], depth: 'quick', leaveOutSuspicious: true, membersAsk: true, memberPortals: [], dailyQuestions: 0, sourcesOff: [], membersPublish: true, version: 3 };
   const prompt = (depth: string, model: string | null) => ({ key: `intel.answer.${depth}`, name: depth, description: `About ${depth}`, content: 'Text', model, enabled: true, version: 1 });
   const AI = '/api/o/acme/ai';
   const routes = () => ({
@@ -152,10 +152,11 @@ describe('Settings', () => {
     await userEvent.click(await screen.findByRole('option', { name: 'Thorough' }));
     await userEvent.click(screen.getByRole('switch', { name: /Members may ask/ }));
     await userEvent.click(screen.getByRole('switch', { name: /Leave records out/ }));
+    await userEvent.click(screen.getByRole('switch', { name: /Members may write library notes/ }));
     await userEvent.click(screen.getByRole('combobox', { name: /Sources for members/ }));
     await userEvent.click(await screen.findByRole('option', { name: 'CRM' }));
     await userEvent.keyboard('{Escape}');
-    const wanted = { ...values, assistantName: 'Guru', instructions: 'Be short.', suggestions: ['A?', 'B?'], depth: 'thorough', membersAsk: false, leaveOutSuspicious: false, memberPortals: ['old', 'crm'], dailyQuestions: 20 };
+    const wanted = { ...values, assistantName: 'Guru', instructions: 'Be short.', suggestions: ['A?', 'B?'], depth: 'thorough', membersAsk: false, leaveOutSuspicious: false, membersPublish: false, memberPortals: ['old', 'crm'], dailyQuestions: 20 };
     calls.set(`PUT ${API}/settings`, { ...wanted, version: 4 });
     await userEvent.click(await screen.findByRole('button', { name: 'Save' }));
     await waitFor(() => expect(said).toContain('Settings saved.'));

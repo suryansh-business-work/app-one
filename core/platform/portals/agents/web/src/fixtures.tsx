@@ -3,7 +3,7 @@ import type { FlowGraph } from '@dashapp/platform-ui';
 import { record, renderPage, sessionAs } from '@dashapp/platform-ui/testing';
 import type { ReactElement } from 'react';
 import { useLocation } from 'react-router-dom';
-import type { Bot, BusinessNumber, Chat, ChatDetail, Line, LogRow, Run, Values } from './api.ts';
+import type { Bot, BusinessNumber, Chat, ChatDetail, Line, LogRow, Run, Template, Values } from './api.ts';
 
 export const admin = sessionAs('agents', 'admin', 'asha@acme.com');
 export const member = sessionAs('agents', 'member', 'max@acme.com');
@@ -28,6 +28,11 @@ export const bot = (values: Values = {}, over: Partial<Bot> = {}): Bot => ({ ...
 export const number = (values: Values = {}, over: Partial<BusinessNumber> = {}): BusinessNumber => ({
   ...record({ number: NUMBER, label: 'Shop', provider: 'meta', connection: 'c1', active: true, defaultBot: null, ...values } as Parameters<typeof record>[0], { id: 'n1' }),
   bots: [{ id: 'b1', name: 'Front desk', status: 'live', testMode: false, keywords: ['hi'] }], chats: 3, ...over,
+});
+
+export const template = (over: Partial<Template> = {}): Template => ({
+  id: 't1', name: 'welcome_back', templateId: '77', language: 'en', category: 'utility', status: 'approved', reason: '', header: 'image', headerText: '', body: 'Hello {{1}} from {{2}}',
+  footer: '', buttons: '', variables: 2, variableNames: ['name'], connection: 'c1', connectionName: 'Shop', file: true, sendable: true, ...over,
 });
 
 export const chat = (over: Partial<Chat> = {}): Chat => ({

@@ -4,11 +4,12 @@
 //!   (and, for members, minus those outside the organization's choice for members);
 //! - in a module with an owner, a member finds only the records that name them; owners and admins find all;
 //! - a private note is for its writer alone, a note for admins for owners and admins;
+//! - a file given with a question is for who gave it, and only where its question is;
 //! - only passages written under today's definitions: after a definition changed, nothing older is shown until it
 //!   has been written again, and nothing of a portal that did not say what it is made of.
 
 use crate::index::docs;
-use crate::known::{INTEL, Known, NOTE_POLICY, known};
+use crate::known::{FILE_POLICY, INTEL, Known, NOTE_POLICY, known};
 use crate::settings::{Settings, load};
 use axum::http::HeaderMap;
 use futures::TryStreamExt;
@@ -111,6 +112,15 @@ impl Reach {
         f.insert("deleted", false);
         f
     }
+
+    /// [`Reach::docs_filter`] and the files the person gave with a question. Only for records named by their id: no
+    /// list and no search shows those files.
+    pub fn seen_filter(&self) -> Document {
+        let files = doc! {
+            "org": &self.org, "portal": INTEL, "policy": FILE_POLICY, "only": &self.email, "deleted": false,
+        };
+        doc! { "$or": [self.docs_filter(), files] }
+    }
 }
 
 /// The signed-in person's reach in the organization.
@@ -172,7 +182,7 @@ pub async fn check(
             .filter_map(|d| d.get_str("_id").ok().map(str::to_owned))
             .collect())
     };
-    let seen = find(reach.docs_filter()).await?;
+    let seen = find(reach.seen_filter()).await?;
     let alive = find(doc! { "org": &reach.org, "deleted": false }).await?;
     let gone = ids
         .iter()

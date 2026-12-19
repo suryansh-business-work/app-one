@@ -10,7 +10,7 @@ const note = (id: string, more: Partial<Note> = {}): Note => ({
   id, title: `Note ${id}`, body: `Body of ${id}`, folder: 'Policies', tags: ['refund'], visibility: 'everyone', version: 2,
   by: 'asha@acme.com', updatedBy: 'ravi@acme.com', updatedAt: AT, deletedAt: null, mayChange: true, ...more,
 });
-const list = (items: Note[]) => ({ items, folders: ['Policies'], tags: ['refund'] });
+const list = (items: Note[], mayPublish = true) => ({ items, folders: ['Policies'], tags: ['refund'], mayPublish });
 const show = (path = '/o/acme/library', role: 'admin' | 'member' = 'admin') => renderPage(<Library title="Library" />, { definition, session: sessionAs('intel', role), path });
 const file = (name: string, text: string) => new File([text], name, { type: 'text/plain' });
 
@@ -43,10 +43,10 @@ describe('Library', () => {
     const ui = within(dialog);
     await userEvent.click(ui.getByRole('button', { name: 'Save' }));
     for (const text of ['Use 1 to 160 characters.', 'Too short.', 'Too long.', 'Too many.', 'Choose one.']) expect(await ui.findByText(text)).toBeInTheDocument();
-    const input = ui.getByLabelText('Text file');
+    const input = ui.getByLabelText('File to read');
     fireEvent.change(input, { target: { files: [] } });
     await userEvent.upload(input, file('photo.txt', 'a\u0000b'));
-    expect(await ui.findByText(/photo.txt is not a text file/)).toBeInTheDocument();
+    expect(await ui.findByText(/photo.txt is not a file Intel can read/)).toBeInTheDocument();
     await userEvent.upload(input, file('refunds.txt', 'Refunds take five days.'));
     await waitFor(() => expect(ui.getByRole('textbox', { name: 'Text' })).toHaveValue('Refunds take five days.'));
     expect(ui.getByRole('textbox', { name: 'Title' })).toHaveValue('refunds');
@@ -64,6 +64,39 @@ describe('Library', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New note' })).not.toBeInTheDocument());
     expect(calls.to(`POST ${API}/notes`).at(-1)?.body).toEqual({ title: 'Refunds', body: 'Five days.', folder: 'Policies', tags: ['refund', 'money'], visibility: 'admins', version: 0 });
     expect(await screen.findByText('Body of n9')).toBeInTheDocument();
+  }, 20_000);
+
+  it('lets an owner or admin decide first, when the writer wants it or must', async () => {
+    const calls = mockApi({
+      [`GET ${API}/notes`]: list([note('n1', { mayChange: false })], false), [`GET ${API}/notes/n1`]: note('n1', { mayChange: false }),
+      [`POST ${API}/suggestions`]: { status: 409, body: { error: 'Withdraw one first.' } }, [`POST ${API}/notes`]: note('n9', { visibility: 'me' }), [`GET ${API}/notes/n9`]: note('n9'),
+    });
+    const said = toasts();
+    show('/o/acme/library?note=n1', 'member');
+    // Somebody else's note: only a suggestion, and never for oneself.
+    await userEvent.click(await screen.findByRole('button', { name: 'Suggest a change' }));
+    let ui = within(await screen.findByRole('dialog', { name: 'Change note' }));
+    expect(ui.getByRole('switch', { name: /approves it first/ })).toBeDisabled();
+    await userEvent.click(ui.getByRole('combobox', { name: 'Who finds it' }));
+    expect(await screen.findAllByRole('option')).toHaveLength(1);
+    await userEvent.click(screen.getByRole('option'));
+    fireEvent.change(ui.getByRole('textbox', { name: 'Why' }), { target: { value: 'Outdated' } });
+    await userEvent.click(ui.getByRole('button', { name: 'Suggest' }));
+    expect(await ui.findByText('Withdraw one first.')).toBeInTheDocument();
+    calls.set(`POST ${API}/suggestions`, {});
+    await userEvent.click(ui.getByRole('button', { name: 'Suggest' }));
+    await waitFor(() => expect(said).toContain('Suggested. An owner or admin decides about it.'));
+    expect(calls.to(`POST ${API}/suggestions`).at(-1)?.body).toMatchObject({ id: 'n1', why: 'Outdated', note: { title: 'Note n1', version: 2 } });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    // A note for oneself needs nobody.
+    await userEvent.click(screen.getByRole('button', { name: 'New note' }));
+    ui = within(await screen.findByRole('dialog', { name: 'New note' }));
+    expect(ui.getByRole('switch', { name: /approves it first/ })).toBeChecked();
+    await userEvent.click(ui.getByRole('combobox', { name: 'Who finds it' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Only me' }));
+    expect(ui.queryByRole('switch')).not.toBeInTheDocument();
+    await userEvent.click(ui.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(calls.to(`POST ${API}/notes`)).toHaveLength(1));
   }, 20_000);
 
   it('changes a note', async () => {

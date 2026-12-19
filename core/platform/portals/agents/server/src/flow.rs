@@ -896,6 +896,7 @@ pub fn enter(node: &Node, vars: &mut Vars, keep: bool) -> (Vec<Effect>, Next) {
                     kind: "template",
                     template: s(c, "template"),
                     body: params.join("\n"),
+                    media_url: render(&s(c, "url"), vars, keep),
                     ..Out::default()
                 })],
                 next(),

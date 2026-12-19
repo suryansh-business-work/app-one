@@ -10,6 +10,7 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import type { ReactNode } from 'react';
 import { str } from './common.tsx';
+import { TemplateFields } from './TemplateFields.tsx';
 
 export const KINDS: FlowKind[] = [
   { kind: 'trigger', label: 'Start', description: 'The message that starts the bot.', single: true },
@@ -106,10 +107,8 @@ const FIELDS: Record<string, Field[]> = {
   ],
   question: [{ key: 'text', label: 'Question', rows: 3 }, { key: 'answer', label: 'The answer is', select: ANSWERS }, SAVE, ...WAITS],
   media: [{ key: 'mediaType', label: 'Kind of file', select: MEDIA }, { key: 'url', label: 'Address of the file', help: 'A public https:// address.' }, { key: 'caption', label: 'Text under it', rows: 2 }],
-  template: [
-    { key: 'template', label: 'Template name', help: 'As it is approved at the WhatsApp provider.' },
-    { key: 'params', label: 'Values of its parameters', rows: 3, help: 'One a line, in the order of {{1}}, {{2}}… in the template.' },
-  ],
+  // It has its own fields: the templates Integrations knows.
+  template: [],
   keywords: [{ key: 'routes', label: 'Words', rows: 4, help: 'One way a line; its words separated by commas.' }],
   condition: [{ key: 'variable', label: 'Variable', help: 'An answer you kept, or message, contact.name …' }, { key: 'operator', label: 'Compare', select: OPERATORS }, { key: 'value', label: 'With' }],
   set_variable: [{ key: 'name', label: 'Variable' }, { key: 'value', label: 'Value', rows: 2 }],
@@ -135,6 +134,9 @@ export function Inspector({ node, variables, update, readOnly }: InspectorProps)
   const c = node.config ?? {};
   return (
     <Stack spacing={1.25}>
+      {node.kind === 'template' && (
+        <TemplateFields value={{ template: str(c.template), params: str(c.params), url: str(c.url) }} onChange={(v) => update({ ...c, ...v })} disabled={readOnly} />
+      )}
       {fields.map((f) => (f.toggle ? (
         <FormControlLabel
           key={f.key} label={f.label} disabled={readOnly}

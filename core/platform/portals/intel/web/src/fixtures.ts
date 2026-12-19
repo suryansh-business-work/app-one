@@ -15,7 +15,7 @@ export const source = (n: number, more: Partial<Source> = {}): Source => ({
 export const message = (id: string, more: Partial<Message> = {}): Message => ({
   id, chat: 'c1', question: `Question ${id}`, depth: 'quick', portals: [], status: 'answered', hidden: '',
   claims: [{ text: `Claim of ${id}.`, refs: [1] }], followUps: [], sources: [source(1)], dropped: 0, leftOut: 0,
-  model: 'gpt-x', tokens: 120, seconds: 3, errorKind: '', error: '', askedAt: AT, saved: false, rating: '', ...more,
+  model: 'gpt-x', tokens: 120, seconds: 3, errorKind: '', error: '', files: [], askedAt: AT, saved: false, rating: '', ...more,
 });
 
 export const chat = (id: string, more: Partial<Chat> = {}): Chat => ({ id, title: `Chat ${id}`, pinned: false, archived: false, createdAt: AT, updatedAt: AT, ...more });
@@ -23,7 +23,7 @@ export const chat = (id: string, more: Partial<Chat> = {}): Chat => ({ id, title
 export const home = (more: Partial<Home> = {}): Home => ({
   assistantName: 'Intel', depth: 'quick', suggestions: ['Which deals are open?'], ai: { state: 'ok', message: 'gpt-x', at: AT },
   integrationsUrl: 'https://integrations.example.com', sources: [{ id: 'crm', name: 'CRM', records: 12 }, { id: 'hr', name: 'HR', records: 0 }],
-  records: 12, manager: true, mayAsk: true, leftToday: null, ...more,
+  records: 12, manager: true, mayAsk: true, mayPublish: true, leftToday: null, ...more,
 });
 
 export const knownRecord = (more: Record<string, unknown> = {}) => ({

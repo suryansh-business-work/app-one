@@ -13,6 +13,9 @@ use portal_engine::testing::{Harness, McpClient, definition_event, member_event,
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+mod files;
+mod suggestions;
+
 const DEFINITION: &str = include_str!("../../portal.json");
 const ORG: &str = "acme";
 const AMY: &str = "amy@acme.com";
@@ -1704,6 +1707,8 @@ async fn a_deleted_organization_is_forgotten() {
         json!({ "title": "x", "body": "x", "visibility": "me" }),
     )
     .await;
+    let s = json!({ "note": { "title": "x", "body": "x", "visibility": "everyone" } });
+    w.send(&w.sam, Method::POST, "suggestions", s).await;
     w.h.send(event(
         "other",
         "crm/deals",
@@ -1724,7 +1729,13 @@ async fn a_deleted_organization_is_forgotten() {
     .await;
     assert_eq!(w.all(DOCS).await.len(), 1);
     assert_eq!(w.all(PASSAGES).await.len(), 1);
-    assert!(w.all(crate::notes::STORE).await.is_empty());
+    for coll in [
+        crate::notes::STORE,
+        crate::suggestions::STORE,
+        crate::audit::AUDIT,
+    ] {
+        assert!(w.all(coll).await.is_empty(), "{coll}");
+    }
     w.h.drop().await;
 }
 

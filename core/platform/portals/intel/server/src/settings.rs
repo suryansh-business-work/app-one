@@ -1,6 +1,7 @@
 //! What an organization decided about Intel (`_intel_settings`), how its AI last answered (`_intel_state`) and how
 //! many questions each person asked today (`_intel_days`).
 
+use crate::audit;
 use crate::known::is_source;
 use crate::reach::{Reach, managers_only, viewer};
 use axum::extract::{Path, State};
@@ -42,8 +43,16 @@ pub struct Settings {
     pub daily_questions: u32,
     /// Portals nobody finds or is quoted records of.
     pub sources_off: Vec<String>,
+    /// May members write notes for everyone? If not, theirs wait as suggestions for an owner or admin.
+    #[serde(default = "yes")]
+    pub members_publish: bool,
     /// The version read: saving an older one is refused.
     pub version: i64,
+}
+
+/// Settings saved before there was a choice let members write for everyone.
+const fn yes() -> bool {
+    true
 }
 
 impl Default for Settings {
@@ -58,6 +67,7 @@ impl Default for Settings {
             member_portals: Vec::new(),
             daily_questions: 0,
             sources_off: Vec::new(),
+            members_publish: true,
             version: 0,
         }
     }
@@ -174,6 +184,22 @@ pub async fn save(db: &Database, org: &str, by: &str, input: Settings) -> ApiRes
     }
 }
 
+/// [`save`] by an owner or admin, with a line in the audit that names what changed.
+pub async fn change(db: &Database, reach: &Reach, input: Settings) -> ApiResult<Settings> {
+    managers_only(reach)?;
+    let saved = save(db, &reach.org, &reach.email, input).await?;
+    let (old, new) = (json!(reach.settings), json!(saved));
+    let changed: Vec<&str> = new
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(key, value)| *key != "version" && old[key.as_str()] != **value)
+        .map(|(key, _)| key.as_str())
+        .collect();
+    audit::note(db, reach, "settings", &changed.join(", ")).await;
+    Ok(saved)
+}
+
 /// How the organization's AI last answered Intel: `{ state, message, at }`; state `unknown` before the first call.
 pub async fn ai_state(db: &Database, org: &str) -> ApiResult<Value> {
     let row = db
@@ -280,6 +306,5 @@ async fn store(
     Json(body): Json<Settings>,
 ) -> ApiResult<Json<Settings>> {
     let reach = viewer(&s, &headers, &org).await?;
-    managers_only(&reach)?;
-    Ok(Json(save(&s.records.db, &org, &reach.email, body).await?))
+    Ok(Json(change(&s.records.db, &reach, body).await?))
 }

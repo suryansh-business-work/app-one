@@ -45,6 +45,8 @@ export type Message = {
   seconds: number;
   errorKind: string;
   error: string;
+  /** Files given with the question; each opens like a record. */
+  files: Array<{ name: string; record: string }>;
   askedAt: number;
   saved: boolean;
   rating: '' | 'helpful' | 'not-helpful';
@@ -63,6 +65,8 @@ export type Home = {
   records: number;
   manager: boolean;
   mayAsk: boolean;
+  /** May the person write notes for everyone without somebody's approval? */
+  mayPublish: boolean;
   /** Questions the person may still ask today; null without a limit. */
   leftToday: number | null;
 };
@@ -100,13 +104,44 @@ export type Settings = {
   memberPortals: string[];
   dailyQuestions: number;
   sourcesOff: string[];
+  membersPublish: boolean;
   version: number;
 };
 
 export type Visibility = 'everyone' | 'admins' | 'me';
 export type NoteInput = { title: string; body: string; folder: string; tags: string[]; visibility: Visibility; version: number };
 export type Note = NoteInput & { id: string; by: string; updatedBy: string; updatedAt: number; deletedAt: number | null; mayChange: boolean };
-export type NoteList = { items: Note[]; folders: string[]; tags: string[] };
+export type NoteList = { items: Note[]; folders: string[]; tags: string[]; mayPublish: boolean };
+
+export type SuggestionStatus = 'waiting' | 'approved' | 'declined' | 'withdrawn' | 'expired';
+/** A note somebody wants in the library, or other words for one, that a second person decides. */
+export type Suggestion = {
+  id: string;
+  /** The note it changes, or the one it became; empty for a new one that waits. */
+  note: string;
+  title: string;
+  body: string;
+  folder: string;
+  tags: string[];
+  visibility: Visibility;
+  /** The text of the note when it was suggested. */
+  was: string;
+  why: string;
+  by: string;
+  at: number;
+  expiresAt: number;
+  status: SuggestionStatus;
+  decidedBy: string;
+  decidedAt: number | null;
+  reason: string;
+  mayDecide: boolean;
+  mayWithdraw: boolean;
+};
+export type SuggestionList = { items: Suggestion[]; waiting: number; manager: boolean };
+
+export type AuditLine = { seq: number; at: number; by: string; action: string; detail: string };
+export type AuditPage = { total: number; page: number; pageSize: number; items: AuditLine[] };
+export type AuditCheck = { ok: boolean; lines: number; brokenAt: number | null };
 
 /** A prompt of this portal as the organization has it (the engine's `/ai/prompts`). */
 export type Prompt = { key: string; name: string; description: string; content: string; model: string | null; enabled: boolean; version: number };
@@ -132,12 +167,15 @@ export const healthPath = (org: string) => `${intelApi(org)}/health`;
 export const settingsPath = (org: string) => `${intelApi(org)}/settings`;
 export const notesPath = (org: string, query: Record<string, string>) => withValues(`${intelApi(org)}/notes`, query);
 export const notePath = (org: string, note: string) => `${intelApi(org)}/notes/${id(note)}`;
+export const suggestionsPath = (org: string, status: string) => withValues(`${intelApi(org)}/suggestions`, { status });
+export const auditPath = (org: string, query: Record<string, string>) => withValues(`${intelApi(org)}/audit`, query);
 export const aiUsePath = (org: string) => `${orgApi(org)}/ai/settings`;
 export const promptPath = (org: string, key: string) => `${orgApi(org)}/ai/prompts/${id(key)}`;
 
 const messagePath = (org: string, message: string) => `${intelApi(org)}/messages/${id(message)}`;
 
-export type Ask = { question: string; chat?: string; depth: Depth; portals: string[] };
+export type FileInput = { name: string; text: string };
+export type Ask = { question: string; chat?: string; depth: Depth; portals: string[]; files: FileInput[] };
 export const ask = (org: string, body: Ask) => request<Message>(`${intelApi(org)}/ask`, { method: 'POST', body });
 /** Asks again, with other words (`question`, which drops what came after) or another depth. */
 export const askAgain = (org: string, message: string, body: { question?: string; depth?: Depth }) =>
@@ -163,3 +201,9 @@ export const saveNote = (org: string, note: string | null, body: NoteInput) =>
   request<Note>(note ? notePath(org, note) : `${intelApi(org)}/notes`, { method: note ? 'PUT' : 'POST', body });
 export const deleteNote = (org: string, note: string) => request<unknown>(notePath(org, note), { method: 'DELETE' });
 export const restoreNote = (org: string, note: string) => request<Note>(`${notePath(org, note)}/restore`, { method: 'POST', body: {} });
+
+export const suggestNote = (org: string, body: { id?: string; note: NoteInput; why: string }) => request<Suggestion>(suggestionsPath(org, ''), { method: 'POST', body });
+export const decideSuggestion = (org: string, suggestion: string, body: { approve: boolean; reason: string }) =>
+  request<Suggestion>(`${suggestionsPath(org, '')}/${id(suggestion)}/decide`, { method: 'POST', body });
+export const withdrawSuggestion = (org: string, suggestion: string) => request<Suggestion>(`${suggestionsPath(org, '')}/${id(suggestion)}/withdraw`, { method: 'POST', body: {} });
+export const checkAudit = (org: string) => request<AuditCheck>(`${intelApi(org)}/audit/check`);

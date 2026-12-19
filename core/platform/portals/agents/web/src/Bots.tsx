@@ -9,6 +9,7 @@ import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { createBot, deleteBot, duplicateBot, paths, type Bot, type BusinessNumber } from './api.ts';
+import { BotSwitch } from './BotSwitch.tsx';
 import { BotBuilder } from './Builder.tsx';
 import { BotChip, numberName, NumbersInput, str, tags, useIsAdmin } from './common.tsx';
 import { StartDialog } from './StartDialog.tsx';
@@ -92,6 +93,7 @@ function BotList({ title, onOpen }: Readonly<{ title: string; onOpen: (id: strin
       render: (b) => (
         <Stack direction="row" sx={{ justifyContent: 'flex-end' }}>
           {b.values.status === 'live' && <Button size="small" color="inherit" onClick={() => setStarting(b)}>Start for a contact</Button>}
+          {admin && <BotSwitch bot={{ id: b.id, name: str(b.values.name), status: str(b.values.status) }} onDone={reload} />}
           {admin && <Button size="small" color="inherit" onClick={() => void act(() => duplicateBot(org.slug, b.id), 'A copy is made as a draft.')}>Duplicate</Button>}
           {admin && <Button size="small" color="error" onClick={() => void remove(b)}>Delete</Button>}
         </Stack>

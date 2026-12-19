@@ -2,6 +2,7 @@
 //! price list). Each note is for everyone with Intel, for owners and admins, or for its writer alone, and can be taken
 //! back from the trash for 30 days.
 
+use crate::audit;
 use crate::index::{self, Entry};
 use crate::known::{INTEL, NOTE_POLICY, NOTES};
 use crate::reach::{Reach, viewer};
@@ -24,7 +25,7 @@ const BODY_MAX: usize = 40_000;
 const TRASH_MS: i64 = 30 * 86_400_000;
 const EVERYONE: &str = "everyone";
 const ADMINS: &str = "admins";
-const ME: &str = "me";
+pub const ME: &str = "me";
 
 fn store(db: &Database) -> Collection<Document> {
     db.collection(STORE)
@@ -69,7 +70,7 @@ pub struct NoteInput {
     pub version: i64,
 }
 
-fn checked(reach: &Reach, mut n: NoteInput) -> ApiResult<NoteInput> {
+pub fn checked(reach: &Reach, mut n: NoteInput) -> ApiResult<NoteInput> {
     let mut wrong = FieldErrors::new();
     n.title = n.title.split_whitespace().collect::<Vec<_>>().join(" ");
     n.body = n.body.trim().to_owned();
@@ -118,6 +119,22 @@ fn checked(reach: &Reach, mut n: NoteInput) -> ApiResult<NoteInput> {
     }
 }
 
+/// May the person write for everyone, or do their notes wait for an owner or admin?
+pub fn may_publish(reach: &Reach) -> bool {
+    reach.manager || reach.settings.members_publish
+}
+
+/// [`checked`], for a note that is written at once.
+fn publishable(reach: &Reach, n: NoteInput) -> ApiResult<NoteInput> {
+    let n = checked(reach, n)?;
+    if n.visibility == EVERYONE && !may_publish(reach) {
+        return Err(ApiError::forbidden(
+            "In this organization an owner or admin approves notes for everyone: suggest it instead.",
+        ));
+    }
+    Ok(n)
+}
+
 /// The notes the person may read.
 fn readable(reach: &Reach) -> Document {
     let mut open = vec![EVERYONE];
@@ -135,11 +152,21 @@ fn editable(reach: &Reach, d: &Document) -> bool {
     reach.manager || text(d, "by") == reach.email
 }
 
-fn json_of(reach: &Reach, d: &Document, whole: bool) -> Value {
+pub fn tags_of(d: &Document) -> Vec<String> {
+    d.get_array("tags")
+        .map(|a| {
+            a.iter()
+                .filter_map(|t| t.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn json_of(reach: &Reach, d: &Document, whole: bool) -> Value {
     let body = text(d, "body");
     json!({
         "id": text(d, "_id"), "title": text(d, "title"), "folder": text(d, "folder"),
-        "tags": d.get_array("tags").map(|a| a.iter().filter_map(Bson::as_str).collect::<Vec<_>>()).unwrap_or_default(),
+        "tags": tags_of(d),
         "visibility": text(d, "visibility"), "by": text(d, "by"), "updatedBy": text(d, "updatedBy"),
         "updatedAt": d.get_i64("updatedAt").ok(), "deletedAt": d.get_i64("deletedAt").ok(),
         "version": d.get_i64("version").unwrap_or(0), "mayChange": editable(reach, d),
@@ -158,13 +185,9 @@ async fn into_index(db: &Database, d: &Document) -> ApiResult<()> {
         "Note".to_owned(),
         rules::scrub(&rules::plain(text(d, "body"))),
     )];
-    let tags: Vec<&str> = d
-        .get_array("tags")
-        .map(|a| a.iter().filter_map(Bson::as_str).collect())
-        .unwrap_or_default();
     for (key, label, value) in [
         ("folder", "Folder", text(d, "folder").to_owned()),
-        ("tags", "Tags", tags.join(", ")),
+        ("tags", "Tags", tags_of(d).join(", ")),
     ] {
         if !value.is_empty() {
             fields.push((key.into(), label.into(), rules::scrub(&value)));
@@ -189,7 +212,7 @@ async fn into_index(db: &Database, d: &Document) -> ApiResult<()> {
     Ok(())
 }
 
-async fn note_of(db: &Database, reach: &Reach, id: &str) -> ApiResult<Document> {
+pub async fn note_of(db: &Database, reach: &Reach, id: &str) -> ApiResult<Document> {
     let mut filter = readable(reach);
     filter.insert("_id", id);
     store(db)
@@ -210,11 +233,28 @@ async fn own(db: &Database, reach: &Reach, id: &str) -> ApiResult<Document> {
     }
 }
 
+/// A line in the audit. The title of a private note stays its writer's.
+async fn log(db: &Database, reach: &Reach, action: &str, note: &Value) {
+    let what = if note["visibility"] == ME {
+        "A private note"
+    } else {
+        note["title"].as_str().unwrap_or_default()
+    };
+    audit::note(db, reach, action, what).await;
+}
+
 pub async fn create(db: &Database, reach: &Reach, input: NoteInput) -> ApiResult<Value> {
+    let note = write(db, reach, publishable(reach, input)?, &reach.email).await?;
+    log(db, reach, "note-created", &note).await;
+    Ok(note)
+}
+
+/// Writes a new note in the name of `by`.
+pub async fn write(db: &Database, reach: &Reach, input: NoteInput, by: &str) -> ApiResult<Value> {
     let n = checked(reach, input)?;
     let d = doc! {
         "_id": uuid::Uuid::new_v4().simple().to_string(), "org": &reach.org, "title": n.title, "body": n.body,
-        "folder": n.folder, "tags": n.tags, "visibility": n.visibility, "by": &reach.email, "updatedBy": &reach.email,
+        "folder": n.folder, "tags": n.tags, "visibility": n.visibility, "by": by, "updatedBy": &reach.email,
         "createdAt": now(), "updatedAt": now(), "deletedAt": Bson::Null, "version": 1_i64,
     };
     store(db).insert_one(&d).await?;
@@ -251,7 +291,7 @@ pub async fn update(db: &Database, reach: &Reach, id: &str, input: NoteInput) ->
             "This note is in the trash. Restore it first.",
         ));
     }
-    let n = checked(reach, input)?;
+    let n = publishable(reach, input)?;
     if n.visibility == ME && text(&d, "by") != reach.email {
         let mut wrong = FieldErrors::new();
         wrong.insert(
@@ -263,7 +303,9 @@ pub async fn update(db: &Database, reach: &Reach, id: &str, input: NoteInput) ->
     let set = doc! {
         "title": n.title, "body": n.body, "folder": n.folder, "tags": n.tags, "visibility": n.visibility,
     };
-    save(db, reach, &d, n.version, set).await
+    let note = save(db, reach, &d, n.version, set).await?;
+    log(db, reach, "note-changed", &note).await;
+    Ok(note)
 }
 
 /// Puts a note in the trash, or takes it back.
@@ -278,7 +320,14 @@ pub async fn trash(db: &Database, reach: &Reach, id: &str, deleted: bool) -> Api
         Bson::Null
     };
     let version = d.get_i64("version").unwrap_or(0);
-    save(db, reach, &d, version, doc! { "deletedAt": at }).await
+    let note = save(db, reach, &d, version, doc! { "deletedAt": at }).await?;
+    let action = if deleted {
+        "note-deleted"
+    } else {
+        "note-restored"
+    };
+    log(db, reach, action, &note).await;
+    Ok(note)
 }
 
 /// Deletes what has been in the trash for 30 days.
@@ -343,7 +392,7 @@ pub async fn list(db: &Database, reach: &Reach, f: &Filter) -> ApiResult<Value> 
     };
     Ok(json!({
         "items": rows.iter().map(|d| json_of(reach, d, false)).collect::<Vec<_>>(),
-        "folders": names(folders), "tags": names(tags),
+        "folders": names(folders), "tags": names(tags), "mayPublish": may_publish(reach),
     }))
 }
 

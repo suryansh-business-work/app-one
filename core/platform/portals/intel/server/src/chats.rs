@@ -2,8 +2,10 @@
 //! rate). A chat belongs to one person; nobody else reads it, an admin only sees in `questions` that something was
 //! asked. Whether an answer may still be shown is decided every time it is read, not when it was written.
 
-use crate::answer::{self, Outcome, Turn};
-use crate::known::{INTEL, Known, portal_name};
+use crate::answer::{self, Given, Outcome, Turn};
+use crate::audit;
+use crate::files::{self, FileInput};
+use crate::known::{FILES, INTEL, Known, portal_name};
 use crate::reach::{Reach, check, viewer};
 use crate::rules;
 use crate::search::{Hit, by_ids, keys_of, stored_text};
@@ -291,7 +293,7 @@ fn view(
         "leftOut": result["leftOut"].as_u64().unwrap_or(0), "model": result["model"].as_str().unwrap_or_default(),
         "tokens": result["tokens"].as_u64().unwrap_or(0), "seconds": result["seconds"].as_f64().unwrap_or(0.0),
         "errorKind": result["errorKind"].as_str().unwrap_or_default(), "error": result["error"].as_str().unwrap_or_default(),
-        "askedAt": d.get_i64("askedAt").ok(), "saved": d.get_i64("savedAt").is_ok(), "rating": text(d, "rating"),
+        "files": files::json_of(d), "askedAt": d.get_i64("askedAt").ok(), "saved": d.get_i64("savedAt").is_ok(), "rating": text(d, "rating"),
     })
 }
 
@@ -372,11 +374,30 @@ pub async fn change(db: &Database, reach: &Reach, id: &str, edit: &ChatEdit) -> 
     Ok(chat_json(&chat_of(db, reach, id).await?))
 }
 
+/// The ids of the files given with these questions.
+async fn files_of(db: &Database, which: Document) -> ApiResult<Vec<String>> {
+    let rows: Vec<Document> = messages(db)
+        .find(which)
+        .projection(doc! { "files": 1 })
+        .await?
+        .try_collect()
+        .await?;
+    Ok(rows.iter().flat_map(files::ids).collect())
+}
+
+/// Deletes questions with their answers and the files given with them.
+async fn forget_messages(db: &Database, which: Document) -> ApiResult<()> {
+    let gone = files_of(db, which.clone()).await?;
+    messages(db).delete_many(which).await?;
+    files::forget(db, &gone).await
+}
+
 /// Deletes a chat with its questions and answers, the saved ones too. It cannot be undone.
 pub async fn delete(db: &Database, reach: &Reach, id: &str) -> ApiResult<Value> {
     chat_of(db, reach, id).await?;
-    messages(db).delete_many(doc! { "chat": id }).await?;
+    forget_messages(db, doc! { "chat": id }).await?;
     chats(db).delete_one(doc! { "_id": id }).await?;
+    audit::note(db, reach, "chat-deleted", "").await;
     Ok(json!({ "ok": true }))
 }
 
@@ -399,6 +420,9 @@ pub struct Ask {
     /// Only these sources; all the person has without them.
     #[serde(default)]
     pub portals: Vec<String>,
+    /// Files this question is about, as text.
+    #[serde(default)]
+    pub files: Vec<FileInput>,
 }
 
 /// Work that was accepted and stored, to be done by [`work`].
@@ -409,6 +433,7 @@ pub struct Started {
     thorough: bool,
     portals: Vec<String>,
     history: Vec<Turn>,
+    given: Given,
     channel: &'static str,
 }
 
@@ -497,6 +522,7 @@ pub async fn start(
     let question = question_of(&ask.question)?;
     let depth = depth_of(reach, ask.depth.as_deref())?;
     let portals = portals_of(reach, &ask.portals)?;
+    let given = files::checked(&ask.files)?;
     give_up_stuck(db, reach).await?;
     if let Some(id) = &ask.chat {
         chat_of(db, reach, id).await?;
@@ -536,23 +562,34 @@ pub async fn start(
             .await?;
         id
     };
+    let kept = files::add(db, reach, given).await?;
+    let now_given: Vec<String> = kept.iter().map(|f| text(f, "id").to_owned()).collect();
+    let before = files_of(db, doc! { "chat": &chat, "askedAt": { "$lt": at } }).await?;
     let started = Started {
         message: new_id(),
         run: new_id(),
         thorough: depth == "thorough",
         history: history(db, reach, &chat, at).await?,
+        given: Given {
+            now: now_given.clone(),
+            before,
+        },
         portals,
         question,
         channel,
     };
-    messages(db)
+    let stored = messages(db)
         .insert_one(doc! {
             "_id": &started.message, "org": &reach.org, "person": &reach.email, "chat": &chat,
             "question": &started.question, "depth": depth, "portals": &started.portals, "status": THINKING,
             "run": &started.run, "askedAt": at, "expiresAt": expires, "rating": "", "used": [],
+            "files": kept,
         })
-        .await
-        .map_err(|e| if is_duplicate(&e) { busy() } else { e.into() })?;
+        .await;
+    if let Err(e) = stored {
+        files::forget(db, &now_given).await?;
+        return Err(if is_duplicate(&e) { busy() } else { e.into() });
+    }
     Ok(started)
 }
 
@@ -618,9 +655,7 @@ pub async fn again(
         .await
         .map_err(|e| if is_duplicate(&e) { busy() } else { e.into() })?;
     if input.question.is_some() {
-        messages(db)
-            .delete_many(doc! { "chat": &chat, "askedAt": { "$gt": at } })
-            .await?;
+        forget_messages(db, doc! { "chat": &chat, "askedAt": { "$gt": at } }).await?;
     }
     chats(db)
         .update_one(
@@ -633,6 +668,10 @@ pub async fn again(
         run,
         thorough: depth == "thorough",
         history: history(db, reach, &chat, at).await?,
+        given: Given {
+            now: files::ids(&row),
+            before: files_of(db, doc! { "chat": &chat, "askedAt": { "$lt": at } }).await?,
+        },
         portals,
         question,
         channel,
@@ -655,17 +694,24 @@ async fn tell(records: &Records, reach: &Reach, message: &str, chat: &str, statu
 pub async fn work(records: &Records, reach: &Reach, s: Started) -> ApiResult<()> {
     let began = std::time::Instant::now();
     let narrow = reach.only(&s.portals);
-    let out = answer::run(records, &narrow, &s.question, s.thorough, &s.history)
-        .await
-        .unwrap_or_else(|e| {
-            tracing::error!(error = %e.message, "answering a question failed");
-            Outcome {
-                status: "failed",
-                error_kind: "failed",
-                error: "Something went wrong. Ask again.".into(),
-                ..Outcome::default()
-            }
-        });
+    let out = answer::run(
+        records,
+        &narrow,
+        &s.question,
+        s.thorough,
+        &s.history,
+        &s.given,
+    )
+    .await
+    .unwrap_or_else(|e| {
+        tracing::error!(error = %e.message, "answering a question failed");
+        Outcome {
+            status: "failed",
+            error_kind: "failed",
+            error: "Something went wrong. Ask again.".into(),
+            ..Outcome::default()
+        }
+    });
     let seconds = (began.elapsed().as_secs_f64() * 10.0).round() / 10.0;
     let db = &records.db;
     if out.status == "answered" || !out.model.is_empty() {
@@ -707,6 +753,7 @@ pub async fn work(records: &Records, reach: &Reach, s: Started) -> ApiResult<()>
 fn summary(out: &Outcome, portals: &[String]) -> String {
     let names: Vec<String> = portals.iter().map(|p| portal_name(p)).collect();
     match (out.status, out.error_kind) {
+        ("answered", _) if names.is_empty() => "Answered from the files given".into(),
         ("answered", _) => format!("Answered from {}", names.join(", ")),
         ("no-match", _) => "No record answers it".into(),
         ("stopped", _) => "Stopped".into(),
@@ -724,7 +771,12 @@ async fn log(
     seconds: f64,
     channel: &str,
 ) {
-    let mut portals: Vec<String> = out.sources.iter().map(|h| h.portal.clone()).collect();
+    let mut portals: Vec<String> = out
+        .sources
+        .iter()
+        .filter(|h| h.module != FILES)
+        .map(|h| h.portal.clone())
+        .collect();
     portals.sort();
     portals.dedup();
     let cited = used(row).iter().filter(|u| u.cited).count();
@@ -737,6 +789,8 @@ async fn log(
         .try_to_rfc3339_string()
         .map_or(Value::Null, Value::String);
     let values = line.as_object().cloned().unwrap_or_default();
+    let what = summary(out, &portals);
+    audit::note(&records.db, reach, "asked", &what).await;
     let made = records
         .create(
             &reach.org,
@@ -895,7 +949,7 @@ pub async fn home(s: &AppState, reach: &Reach) -> ApiResult<Value> {
         "assistantName": set.assistant_name, "depth": set.depth, "suggestions": suggestions(reach, &per),
         "ai": ai, "integrationsUrl": s.cfg.app_url("integrations"), "sources": sources,
         "records": per.values().sum::<u64>(), "manager": reach.manager,
-        "mayAsk": reach.manager || set.members_ask, "leftToday": settings::left_today(db, reach).await?,
+        "mayPublish": crate::notes::may_publish(reach), "mayAsk": reach.manager || set.members_ask, "leftToday": settings::left_today(db, reach).await?,
     }))
 }
 

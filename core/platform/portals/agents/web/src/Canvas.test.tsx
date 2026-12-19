@@ -1,5 +1,5 @@
 import type { FlowGraph, FlowNode } from '@dashapp/platform-ui';
-import { renderPage } from '@dashapp/platform-ui/testing';
+import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
@@ -41,6 +41,7 @@ describe('steps', () => {
   });
 
   it('have a form each, but the start and the end', async () => {
+    mockApi({ 'GET /api/o/acme/templates': { items: [] } });
     const changes: unknown[] = [];
     for (const k of KINDS) {
       const { unmount, container } = renderPage(<Inspector node={node(k.kind)} variables={['message']} update={(c) => changes.push(c)} readOnly={false} />);
@@ -52,6 +53,9 @@ describe('steps', () => {
     await userEvent.click(screen.getByRole('switch', { name: 'Send the answer to the person' }));
     fireEvent.change(screen.getByLabelText('Keep the answer as'), { target: { value: 'reply' } });
     expect(changes).toEqual([{ instruction: 'Help', send: false }, { instruction: 'Help', saveAs: 'reply' }]);
+    renderPage(<Inspector node={node('template', { template: 'x', more: 1 })} variables={[]} update={(c) => changes.push(c)} readOnly={false} />);
+    fireEvent.change(screen.getByLabelText('Values of its parameters, one a line'), { target: { value: 'a' } });
+    expect(changes.at(-1)).toEqual({ template: 'x', more: 1, params: 'a', url: '' });
   });
 });
 

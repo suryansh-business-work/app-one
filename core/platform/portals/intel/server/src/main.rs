@@ -4,7 +4,9 @@
 //! found (`answer`).
 
 mod answer;
+mod audit;
 mod chats;
+mod files;
 mod index;
 mod known;
 mod mcp;
@@ -14,6 +16,7 @@ mod rules;
 mod search;
 mod settings;
 mod sources;
+mod suggestions;
 #[cfg(test)]
 mod tests;
 
@@ -52,6 +55,8 @@ impl Extension for Intel {
             chats::ensure_indexes(db).await.map_err(fail)?;
             notes::ensure_indexes(db).await.map_err(fail)?;
             settings::ensure_indexes(db).await.map_err(fail)?;
+            audit::ensure_indexes(db).await.map_err(fail)?;
+            suggestions::ensure_indexes(db).await.map_err(fail)?;
             renew(records);
             Ok(())
         })
@@ -94,6 +99,8 @@ impl Extension for Intel {
             .merge(sources::router())
             .merge(notes::router())
             .merge(settings::router())
+            .merge(audit::router())
+            .merge(suggestions::router())
     }
 
     fn mcp_tools(self: Arc<Self>) -> Vec<McpTool> {

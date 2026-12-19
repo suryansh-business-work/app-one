@@ -9,6 +9,7 @@ mod flow;
 mod mcp;
 mod routes;
 mod store;
+mod templates;
 #[cfg(test)]
 mod tests;
 
@@ -31,13 +32,17 @@ pub struct Agents;
 
 impl Extension for Agents {
     fn init<'a>(&'a self, records: &'a Records) -> BoxFuture<'a, Result<(), String>> {
-        Box::pin(async move { store::ensure(records).await.map_err(|e| e.to_string()) })
+        Box::pin(async move {
+            store::ensure(records).await.map_err(|e| e.to_string())?;
+            templates::ensure(records).await.map_err(|e| e.to_string())
+        })
     }
 
     fn bindings(&self) -> Vec<String> {
         vec![
             "integrations.inbound-messages.created".into(),
             "integrations.numbers.*".into(),
+            "integrations.templates.*".into(),
         ]
     }
 
@@ -52,6 +57,9 @@ impl Extension for Agents {
             let done = match ev.kind.as_str() {
                 "integrations.inbound-messages.created" => chats::on_message(records, ev).await,
                 k if k.starts_with("integrations.numbers.") => bots::on_number(records, ev).await,
+                k if k.starts_with("integrations.templates.") => {
+                    templates::on_template(records, ev).await
+                }
                 _ => Ok(()),
             };
             done.map_err(|e| format!("{}: {:?}", e.message, e.extra))

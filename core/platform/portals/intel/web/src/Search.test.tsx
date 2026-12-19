@@ -18,7 +18,7 @@ describe('Search', () => {
     const calls = mockApi({
       [`GET ${API}/search`]: { total: 2, results: [source(1), note], sources: [{ id: 'crm', name: 'CRM', count: 1 }, { id: 'intel', name: 'Library', count: 1 }] },
       [RECORD]: { status: 404, body: { error: 'Intel does not know this record.' } },
-      [`GET ${API}/records/intel/notes/n1`]: knownRecord({ portal: 'intel', portalName: 'Library', kind: 'Note', record: 'n1', title: 'Refunds', url: '', flagged: true }),
+      [`GET ${API}/records/intel/notes/n1`]: knownRecord({ portal: 'intel', module: 'notes', portalName: 'Library', kind: 'Note', record: 'n1', title: 'Refunds', url: '', flagged: true }),
     });
     show();
     expect(calls.calls).toHaveLength(0);

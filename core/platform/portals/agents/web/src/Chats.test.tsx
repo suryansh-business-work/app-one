@@ -3,7 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Chats, quietLine } from './Chats.tsx';
-import { API, chat, detail, line, number, renderAt, run } from './fixtures.tsx';
+import { API, chat, detail, line, number, renderAt, run, template } from './fixtures.tsx';
 
 /** A stand-in for the browser's EventSource (jsdom has none). */
 class FakeStream extends EventTarget {
@@ -106,7 +106,7 @@ describe('a chat', () => {
   });
 
   it('takes an answer, a file and a template', async () => {
-    const api = mockApi({ ...base, [`POST ${API}/chats/c1/reply`]: detail() });
+    const api = mockApi({ ...base, [`GET ${API}/templates`]: { items: [template({ variables: 1 })] }, [`POST ${API}/chats/c1/reply`]: detail() });
     renderAt(<Chats title="Live chats" />, AT);
     const form = within(await screen.findByRole('form', { name: 'Answer' }));
     const send = form.getByRole('button', { name: 'Send' });
@@ -136,6 +136,13 @@ describe('a chat', () => {
     expect(api.to(`POST ${API}/chats/c1/reply`).map((c) => c.body)).toEqual([
       { text: 'Hello' }, { text: 'Menu', mediaUrl: 'https://x.test/a.pdf', mediaType: 'document' }, { text: 'Ravi', template: 'welcome' },
     ]);
+    api.set(`POST ${API}/chats/c1/reply`, detail());
+    await userEvent.clear(form.getByLabelText('Template name'));
+    await userEvent.type(form.getByLabelText('Template name'), 'welcome_back');
+    await userEvent.type(form.getByLabelText('Address of the file it opens with'), 'https://x.test/a.png');
+    await userEvent.click(send);
+    await waitFor(() => expect(form.getByLabelText('Template name')).toHaveValue(''));
+    expect(api.to(`POST ${API}/chats/c1/reply`).at(-1)!.body).toEqual({ text: 'Ravi', template: 'welcome_back', mediaUrl: 'https://x.test/a.png' });
   });
 
   it('takes only a template after a day, and nothing from who opted out', async () => {

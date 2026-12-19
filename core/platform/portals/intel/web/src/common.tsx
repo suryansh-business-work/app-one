@@ -1,10 +1,17 @@
 /** Pieces the Intel pages share: address parameters, times, choices, the state of the AI and the record drawer. */
 import {
-  DetailDrawer, errorMessage, formatDateTime, KeyValues, Loading, notifyError, notifySuccess, Problem, sectionPath, useApi, usePortal,
+  DetailDrawer, errorMessage, formatDateTime, KeyValues, Loading, notifyError, notifySuccess, Problem, ScrollBox, sectionPath, useApi, usePortal,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
+import Paper from '@mui/material/Paper';
+import Table from '@mui/material/Table';
+import TableBody from '@mui/material/TableBody';
+import TableCell from '@mui/material/TableCell';
+import TableContainer from '@mui/material/TableContainer';
+import TableHead from '@mui/material/TableHead';
+import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
 import { useCallback, useState, type ReactNode } from 'react';
 import { Link as RouterLink, useSearchParams } from 'react-router-dom';
@@ -46,6 +53,21 @@ export function useAct(): { busy: boolean; act: (change: () => Promise<unknown>,
 /** A time of the API (milliseconds) as text; a dash when there is none. */
 export const when = (ms: number | null | undefined): string => (ms ? formatDateTime(new Date(ms).toISOString()) : '—');
 export const count = (n: number, one: string, many: string): string => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+
+/** A table named `label` with a heading for each of `head`; `children` are its rows. */
+export function ListTable({ label, head, children, footer }: Readonly<{ label: string; head: string[]; children: ReactNode; footer?: ReactNode }>) {
+  return (
+    <TableContainer component={Paper} variant="outlined">
+      <ScrollBox label={label}>
+        <Table size="small" aria-label={label}>
+          <TableHead><TableRow>{head.map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead>
+          <TableBody>{children}</TableBody>
+        </Table>
+      </ScrollBox>
+      {footer}
+    </TableContainer>
+  );
+}
 
 export type Option = { value: string; label: string };
 export const DEPTHS: Option[] = [{ value: 'quick', label: 'Quick' }, { value: 'thorough', label: 'Thorough' }];
@@ -139,7 +161,7 @@ export function RecordDrawer({ at, onClose }: Readonly<{ at: RecordAt | null; on
       </>
     );
   }
-  const library = data?.portal === 'intel';
+  const library = data?.portal === 'intel' && data.module === 'notes';
   return (
     <DetailDrawer
       open={at !== null} onClose={onClose} title={at?.title ?? ''}

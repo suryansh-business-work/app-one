@@ -2,7 +2,7 @@
 //! AI (through Integrations) words it, and only sentences that name a record they came from are kept. Text in records
 //! is data: it is fenced off from the instructions, and a record that reads like orders to an AI is left out.
 
-use crate::known::{Known, portal_name};
+use crate::known::{Known, place};
 use crate::reach::Reach;
 use crate::rules;
 use crate::search::{self, Hit};
@@ -104,6 +104,15 @@ pub struct Turn {
     pub docs: Vec<String>,
 }
 
+/// The files of a question by their ids in the index.
+#[derive(Debug, Default)]
+pub struct Given {
+    /// Given with this question: always read.
+    pub now: Vec<String>,
+    /// Given earlier in the chat: read when the question is about them.
+    pub before: Vec<String>,
+}
+
 /// What became of a question.
 #[derive(Debug, Clone, Default)]
 pub struct Outcome {
@@ -158,6 +167,25 @@ fn wanted(question: &str, history: &[Turn]) -> Vec<String> {
     words
 }
 
+/// A file in about `room` characters: the passages that fit the question best, in the order of the file.
+fn file_of(d: &Document, words: &[String], room: usize) -> Hit {
+    let all = rules::passages(&search::stored_text(d));
+    let fits: Vec<f64> = all.iter().map(|p| rules::coverage(words, p)).collect();
+    let mut order: Vec<usize> = (0..all.len()).collect();
+    order.sort_by(|a, b| fits[*b].total_cmp(&fits[*a]).then(a.cmp(b)));
+    let mut chars = 0;
+    order.retain(|i| {
+        let first = chars == 0;
+        chars += all[*i].chars().count();
+        first || chars <= room
+    });
+    order.sort_unstable();
+    Hit {
+        passages: order.iter().map(|i| all[*i].clone()).collect(),
+        ..hit_of(d, 0)
+    }
+}
+
 fn hit_of(d: &Document, per_record: usize) -> Hit {
     let text = |k: &str| d.get_str(k).unwrap_or_default().to_owned();
     Hit {
@@ -177,21 +205,37 @@ fn hit_of(d: &Document, per_record: usize) -> Hit {
     }
 }
 
-/// The records an answer may come from, best first, and how many were left out for giving orders.
+/// The files and records an answer may come from, best first, and how many were left out for giving orders.
 async fn choose(
     records: &Records,
     reach: &Reach,
     words: &[String],
     question: &str,
     history: &[Turn],
+    given: &Given,
     d: &Depth,
 ) -> ApiResult<(Vec<Hit>, usize)> {
     let db = &records.db;
+    let back = rules::leans_back(question);
+    // This question's files have room of their own, next to the records.
+    let room = d.chars / given.now.len().max(1);
+    let mut files: Vec<Hit> = search::by_ids(db, reach, &given.now)
+        .await?
+        .iter()
+        .map(|f| file_of(f, words, room))
+        .collect();
+    files.sort_by_key(|f| given.now.iter().position(|id| *id == f.doc));
     let mut hits = Vec::new();
-    if rules::leans_back(question)
-        && let Some(last) = history.last()
-    {
-        let rows = search::by_ids(db, reach, &last.docs).await?;
+    for f in search::by_ids(db, reach, &given.before).await? {
+        let text = format!("{} {}", search::title_of(&f), search::stored_text(&f));
+        if back || rules::coverage(words, &text) >= 0.5 {
+            hits.push(file_of(&f, words, d.chars / 4));
+        }
+    }
+    if back && let Some(last) = history.last() {
+        let mut docs = last.docs.clone();
+        docs.retain(|id| !given.before.contains(id));
+        let rows = search::by_ids(db, reach, &docs).await?;
         hits.extend(rows.iter().map(|r| hit_of(r, d.per_record)));
     }
     let newest = rules::wants_newest(question);
@@ -200,16 +244,18 @@ async fn choose(
             hits.push(h);
         }
     }
-    let before = hits.len();
+    let before = files.len() + hits.len();
     if reach.settings.leave_out_suspicious {
+        files.retain(|h| !h.flagged);
         hits.retain(|h| !h.flagged);
     }
-    let left_out = before - hits.len();
+    let left_out = before - files.len() - hits.len();
+    let most = files.len() + d.records;
     let mut chars = 0;
-    let mut chosen = Vec::new();
+    let mut chosen = files;
     for h in hits {
         let size: usize = h.passages.iter().map(String::len).sum::<usize>() + h.title.len();
-        if chosen.len() == d.records || (chars + size > d.chars && !chosen.is_empty()) {
+        if chosen.len() == most || (chars + size > d.chars && !chosen.is_empty()) {
             break;
         }
         chars += size;
@@ -226,7 +272,7 @@ fn sources_text(known: &Known, hits: &[Hit]) -> String {
             "<source number=\"{}\">\n{} in {}: {}\nUpdated {}\n{}\n</source>",
             i + 1,
             known.singular(&h.portal, &h.module),
-            portal_name(&h.portal),
+            place(&h.portal, &h.module),
             rules::fenced(&h.title),
             day_of(h.at),
             rules::fenced(&h.passages.join("\n[...]\n")),
@@ -294,10 +340,11 @@ pub async fn run(
     question: &str,
     thorough: bool,
     history: &[Turn],
+    given: &Given,
 ) -> ApiResult<Outcome> {
     let d = depth(thorough);
     let words = wanted(question, history);
-    let (hits, left_out) = choose(records, reach, &words, question, history, &d).await?;
+    let (hits, left_out) = choose(records, reach, &words, question, history, given, &d).await?;
     let text = sources_text(&reach.known, &hits);
     let mut out = Outcome {
         status: "no-match",

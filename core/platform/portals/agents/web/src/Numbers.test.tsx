@@ -2,7 +2,7 @@ import { mockApi } from '@dashapp/platform-ui/testing';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { API, bot, member, number, renderAt } from './fixtures.tsx';
+import { API, bot, botRecord, member, number, renderAt } from './fixtures.tsx';
 import { Numbers } from './Numbers.tsx';
 
 const LIST = `GET ${API}/numbers`;
@@ -66,6 +66,37 @@ describe('the numbers', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Choose bots' }));
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('switch their bots on and off', async () => {
+    const STATUS = `POST ${API}/bots/b1/status`;
+    const linked = (status: string) => ({ items: [number({}, { bots: [{ id: 'b1', name: 'Front desk', status, testMode: false, keywords: [] }] })] });
+    const api = mockApi({ [LIST]: linked('live'), [STATUS]: botRecord({ status: 'paused' }) });
+    renderAt(<Numbers title="Numbers" />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Pause' }));
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Pause Front desk?' })).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(api.to(STATUS)).toHaveLength(0);
+    api.set(LIST, linked('paused'));
+    await userEvent.click(screen.getByRole('button', { name: 'Pause' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Pause' }));
+    expect(await screen.findByText('The bot is paused and its runs have ended.')).toBeInTheDocument();
+    const on = async () => {
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await userEvent.click(await screen.findByRole('button', { name: 'Go live' }));
+      await userEvent.click(within(screen.getByRole('dialog', { name: 'Switch Front desk on?' })).getByRole('button', { name: 'Go live' }));
+    };
+    api.set(STATUS, { status: 422, body: { error: 'Fix the bot\'s problems before it goes live.', issues: [{ node: 'hi', message: 'Write the message' }] } });
+    await on();
+    expect(await screen.findByText(/before it goes live\. Write the message\./, undefined, { timeout: 10_000 })).toBeInTheDocument();
+    api.set(STATUS, { status: 409, body: null });
+    await on();
+    await waitFor(() => expect(api.to(STATUS)).toHaveLength(3));
+    api.set(STATUS, botRecord({ status: 'live' }));
+    api.set(LIST, linked('live'));
+    await on();
+    expect(await screen.findByText('Pause')).toBeInTheDocument();
+    expect(api.to(STATUS).map((c) => c.body)).toEqual([{ status: 'paused' }, { status: 'live' }, { status: 'live' }, { status: 'live' }]);
   });
 
   it('name their bots from the link while the bots load', async () => {

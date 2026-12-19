@@ -6,6 +6,7 @@ use crate::bots::{self, LinkInput, SaveInput};
 use crate::chats::{self, Query as Filter, SayInput, StartInput};
 use crate::flow::{self, Graph, TestInput, Vars};
 use crate::store::{self, Settings, text};
+use crate::templates;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post, put};
@@ -34,6 +35,7 @@ pub fn router() -> Router<AppState> {
         .route("/o/{org}/bots/{id}/start", post(bot_start))
         .route("/o/{org}/numbers", get(number_list))
         .route("/o/{org}/numbers/{id}", put(number_link))
+        .route("/o/{org}/templates", get(template_list))
         .route("/o/{org}/chats", get(chat_list))
         .route("/o/{org}/chats/{id}", get(chat_read))
         .route("/o/{org}/chats/{id}/reply", post(chat_reply))
@@ -106,9 +108,8 @@ async fn bot_check(
 ) -> Answer {
     member(&s, &headers, &org).await?;
     let graph = input.graph.unwrap_or_default();
-    Ok(Json(
-        json!({ "issues": bots::issues(&input.values, &graph) }),
-    ))
+    let found = bots::problems(&s.records, &org, &input.values, &graph).await?;
+    Ok(Json(json!({ "issues": found })))
 }
 
 async fn bot_read(State(s): State<AppState>, headers: HeaderMap, Path((org, id)): At) -> Answer {
@@ -249,6 +250,17 @@ async fn number_link(
     Ok(Json(
         bots::link(&s.records, &org, &id, &input, &actor).await?,
     ))
+}
+
+async fn template_list(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Query(q): Query<Filter>,
+) -> Answer {
+    member(&s, &headers, &org).await?;
+    let words = q.get("q").map_or("", String::as_str);
+    Ok(Json(templates::list(&s.records, &org, words).await?))
 }
 
 // ---- Chats ----

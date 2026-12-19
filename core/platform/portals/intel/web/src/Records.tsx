@@ -1,21 +1,16 @@
 /** What Intel knows: every record in the index the person may see, by portal and kind, with the text answers may quote. */
-import { Empty, Loading, Problem, ScrollBox, SectionHeader, StatusChip, useApi, useDebounced, usePortal } from '@dashapp/platform-ui';
+import { Empty, Loading, Problem, SectionHeader, StatusChip, useApi, useDebounced, usePortal } from '@dashapp/platform-ui';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import Link from '@mui/material/Link';
-import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import Switch from '@mui/material/Switch';
-import Table from '@mui/material/Table';
-import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
-import TableContainer from '@mui/material/TableContainer';
-import TableHead from '@mui/material/TableHead';
 import TablePagination from '@mui/material/TablePagination';
 import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
 import { useState } from 'react';
 import { recordsPath, sourcesPath, type RecordAt, type RecordPage, type SourceList } from './api.ts';
-import { RecordDrawer, SelectField, useParam, when } from './common.tsx';
+import { ListTable, RecordDrawer, SelectField, useParam, when } from './common.tsx';
 
 export function Records({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
@@ -49,26 +44,21 @@ export function Records({ title }: Readonly<{ title: string }>) {
       {!data && rows.loading && <Loading />}
       {data?.items.length === 0 && <Empty>{q || portal || flagged ? 'No record fits.' : 'Nothing yet. Records arrive as people work in the portals.'}</Empty>}
       {data && data.items.length > 0 && (
-        <TableContainer component={Paper} variant="outlined">
-          <ScrollBox label="Records">
-            <Table size="small" aria-label="Records">
-              <TableHead><TableRow><TableCell>Record</TableCell><TableCell>From</TableCell><TableCell>Last changed</TableCell></TableRow></TableHead>
-              <TableBody>
-                {data.items.map((r) => (
-                  <TableRow key={r.id} hover>
-                    <TableCell>
-                      <Link component="button" type="button" onClick={() => setRecord(r)} sx={{ textAlign: 'left', mr: 1 }}>{r.title}</Link>
-                      {r.flagged && <StatusChip label="Suspicious text" tone="warn" />}
-                    </TableCell>
-                    <TableCell>{r.portalName} · {r.kind}</TableCell>
-                    <TableCell>{when(r.at)}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </ScrollBox>
-          <TablePagination component="div" count={data.total} page={data.page} rowsPerPage={data.pageSize} rowsPerPageOptions={[data.pageSize]} onPageChange={(_, next) => setPage(next)} />
-        </TableContainer>
+        <ListTable
+          label="Records" head={['Record', 'From', 'Last changed']}
+          footer={<TablePagination component="div" count={data.total} page={data.page} rowsPerPage={data.pageSize} rowsPerPageOptions={[data.pageSize]} onPageChange={(_, next) => setPage(next)} />}
+        >
+          {data.items.map((r) => (
+            <TableRow key={r.id} hover>
+              <TableCell>
+                <Link component="button" type="button" onClick={() => setRecord(r)} sx={{ textAlign: 'left', mr: 1 }}>{r.title}</Link>
+                {r.flagged && <StatusChip label="Suspicious text" tone="warn" />}
+              </TableCell>
+              <TableCell>{r.portalName} · {r.kind}</TableCell>
+              <TableCell>{when(r.at)}</TableCell>
+            </TableRow>
+          ))}
+        </ListTable>
       )}
       <RecordDrawer at={record} onClose={() => setRecord(null)} />
     </Stack>

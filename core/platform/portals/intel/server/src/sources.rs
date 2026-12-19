@@ -1,8 +1,9 @@
 //! Where answers come from: which portals send records, how many Intel has, how fresh they are, switching a source
 //! off, asking the portals to send what existed before Intel listened, and writing the index again.
 
+use crate::audit;
 use crate::index::{self, PASSAGES, SOURCES, docs};
-use crate::known::{INTEL, Known, NOTES, is_source, portal_name};
+use crate::known::{FILES, INTEL, Known, NOTES, is_source, place, portal_name};
 use crate::reach::{Reach, managers_only, viewer};
 use crate::settings;
 use axum::extract::{Path, Query, State};
@@ -156,6 +157,8 @@ pub async fn switch(db: &Database, reach: &Reach, portal: &str, on: bool) -> Api
         s.sources_off.push(portal.to_owned());
     }
     settings::save(db, &reach.org, &reach.email, s).await?;
+    let action = if on { "source-on" } else { "source-off" };
+    audit::note(db, reach, action, &portal_name(portal)).await;
     Ok(json!({ "id": portal, "on": on }))
 }
 
@@ -193,6 +196,7 @@ pub async fn ask_portals(s: &AppState, reach: &Reach) -> ApiResult<Value> {
         .await?;
     records.outbox_ready.notify_one();
     settings::remember(&records.db, &reach.org, doc! { "askedAt": now }).await?;
+    audit::note(&records.db, reach, "asked-portals", "").await;
     Ok(json!({ "askedAt": now }))
 }
 
@@ -204,7 +208,8 @@ pub async fn rebuild(s: &AppState, reach: &Reach) -> ApiResult<Job> {
             "org": &reach.org, "deleted": false, "portal": { "$nin": reach.known.all_unheard() },
         })
         .await?;
-    s.records
+    let job = s
+        .records
         .jobs()
         .start(
             &reach.org,
@@ -216,7 +221,10 @@ pub async fn rebuild(s: &AppState, reach: &Reach) -> ApiResult<Job> {
             .url("/sources")
             .total(total),
         )
-        .await
+        .await?;
+    let what = format!("{total} records");
+    audit::note(&s.records.db, reach, "rebuilt", &what).await;
+    Ok(job)
 }
 
 /// Is everything an answer needs working?
@@ -240,7 +248,7 @@ pub async fn health(s: &AppState, reach: &Reach) -> ApiResult<Value> {
     }
     Ok(json!({
         "events": if s.records.events { s.status.get() } else { "off" }, "ai": ai, "lastEventAt": newest,
-        "records": count(doc! { "org": org, "deleted": false }).await?,
+        "records": count(doc! { "org": org, "deleted": false, "module": { "$ne": FILES } }).await?,
         "passages": db.collection::<Document>(PASSAGES).count_documents(doc! { "org": org }).await?,
         "suspicious": count(doc! { "org": org, "deleted": false, "flagged": true }).await?,
         "outdated": outdated,
@@ -300,7 +308,7 @@ pub async fn browse(db: &Database, reach: &Reach, b: &Browse) -> ApiResult<Value
 fn row_json(known: &Known, d: &Document) -> Value {
     let (portal, module) = (text(d, "portal"), text(d, "module"));
     json!({
-        "id": text(d, "_id"), "portal": portal, "portalName": portal_name(&portal), "module": module,
+        "id": text(d, "_id"), "portal": portal, "portalName": place(&portal, &module), "module": module,
         "kind": known.singular(&portal, &module), "record": text(d, "record"), "title": text(d, "title"),
         "at": number(d, "eventAt"), "flagged": d.get_bool("flagged").unwrap_or(false),
     })
@@ -315,7 +323,7 @@ pub async fn record(
     record: &str,
 ) -> ApiResult<Value> {
     let id = index::doc_id(&reach.org, portal, module, record);
-    let mut filter = reach.docs_filter();
+    let mut filter = reach.seen_filter();
     filter.insert("_id", id);
     let d = docs(&s.records.db).find_one(filter).await?.ok_or_else(|| {
         ApiError::not_found("Intel does not know this record, or you cannot open it.")
@@ -427,6 +435,7 @@ pub async fn check_ai(s: &AppState, reach: &Reach) -> ApiResult<Value> {
         Err(e) => (crate::answer::failure(&e), e.message),
     };
     settings::remember_ai(&s.records.db, &reach.org, state, &message).await?;
+    audit::note(&s.records.db, reach, "ai-checked", state).await;
     settings::ai_state(&s.records.db, &reach.org).await
 }
 

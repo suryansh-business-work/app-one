@@ -44,6 +44,15 @@ export type TestRun = {
   vars: Record<string, string>;
   error: string | null;
 };
+/** A WhatsApp template as Integrations tells it. */
+export type Template = {
+  id: string; name: string; templateId: string; language: string; category: string; status: string; reason: string; header: string; headerText: string; body: string;
+  footer: string; buttons: string; variables: number; variableNames: string[]; connection: string; connectionName: string;
+  /** It opens with a picture, video or document, whose address goes with it. */
+  file: boolean;
+  /** WhatsApp sends it. */
+  sendable: boolean;
+};
 export type Reply = { text: string; template?: string; mediaUrl?: string; mediaType?: string; hours?: number };
 export type Values = Record<string, unknown>;
 
@@ -55,6 +64,7 @@ export const paths = {
   bots,
   bot,
   numbers: (org: string) => `${orgApi(org)}/numbers`,
+  templates: (org: string) => `${orgApi(org)}/templates`,
   chats: (org: string, q: Record<string, string>) => withQuery(`${orgApi(org)}/chats`, query(q)),
   chat: (org: string, c: string) => `${orgApi(org)}/chats/${id(c)}`,
   runs: (org: string, q: Record<string, string>) => withQuery(`${orgApi(org)}/runs`, query(q)),

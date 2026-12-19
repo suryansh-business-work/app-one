@@ -60,6 +60,10 @@ function AssistantForm({ saved, portals }: Readonly<{ saved: Values; portals: So
           size="small" type="number" label="Questions per person and day" value={String(values.dailyQuestions)} slotProps={{ htmlInput: { min: 0, max: 10_000 } }}
           onChange={(e) => set({ dailyQuestions: Math.max(0, Math.trunc(Number(e.target.value))) })} {...field('dailyQuestions', '0: no limit.')}
         />
+        <FormControlLabel
+          control={<Switch checked={values.membersPublish} onChange={(e) => set({ membersPublish: e.target.checked })} />}
+          label="Members may write library notes for everyone (if not, an owner or admin approves them)"
+        />
         <Typography variant="subtitle2">Safety</Typography>
         <FormControlLabel
           control={<Switch checked={values.leaveOutSuspicious} onChange={(e) => set({ leaveOutSuspicious: e.target.checked })} />}

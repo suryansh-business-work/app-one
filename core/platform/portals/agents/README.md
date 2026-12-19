@@ -22,7 +22,8 @@ people wrote, and sends what it queues.
 Rules that always hold:
 
 - Free text goes out only within 24 hours of the person's last message. Outside it only an approved template is
-  queued; anything else is refused (to a person) or fails the run (to a bot), and the event log says why.
+  queued (a known template is checked first: its status, its number of values, its file); anything else is refused (to a person) or fails the run (to a bot), and the event log says why.
+- A person who opted out gets nothing from a bot, also when they opted out while the model was writing its answer.
 - 40 bot messages in 5 minutes to one chat stop its bots for an hour, so two bots cannot talk to each other for ever.
 - Answering as a person pauses the bots of the chat for the takeover hours: the bot's own, else the organization's
   (4 by default; 0 = until the chat is given back).
@@ -36,7 +37,7 @@ over to a person, end. Texts may use `{{message}}`, `{{contact.name}}`, `{{conta
 `{{business}}` and every saved answer. AI steps ask the model through the engine (`records.ai()`), never directly.
 
 A bot is a draft, live or paused. It goes live only without problems (no number, a step nothing leads to, an endless
-circle, a text WhatsApp would refuse, …); a live bot that is saved with problems is paused. In test mode it answers only
+circle, a text WhatsApp would refuse, a template it rejected or one with the wrong number of values, …); a live bot that is saved with problems is paused. In test mode it answers only
 its test contacts. Deleting a bot ends its runs.
 
 ## What it holds (`portal.json`)
@@ -50,7 +51,8 @@ its test contacts. Deleting a bot ends its runs.
 | `handovers` | Chats a bot gave to a person, with what the bot learned first. |
 
 Beside them the server keeps `bot_flows` (the drawn steps), `bot_chats`, `bot_transcript`, `bot_runs`, `bot_inbox`
-(30 days), `bot_log` (180 days) and `bot_settings`.
+(30 days), `bot_log` (180 days), `bot_settings` and `bot_templates` (what Integrations tells about the WhatsApp
+templates).
 
 ## API (`server/`, under `/api/o/{org}`)
 
@@ -61,6 +63,7 @@ Every member may use these unless marked (A): owners and admins only.
 - `POST bots/check {values, graph}` (the problems of unsaved steps), `POST bots/{id}/test {graph, input}` (walks the steps,
   sends nothing), `POST bots/{id}/start {phone, number, name}`.
 - `GET numbers`; (A) `PUT numbers/{id} {bots, defaultBot}`.
+- `GET templates?q=` (the WhatsApp templates Integrations knows, those that may be sent first).
 - `GET chats?view=all|waiting|quiet|bot&q=&number=&page=&pageSize=`, `GET chats/{id}?before=`,
   `POST chats/{id}/reply {text, mediaUrl, mediaType, template}`, `POST chats/{id}/pause {hours}`,
   `POST chats/{id}/release`.
@@ -73,7 +76,7 @@ Open pages hear `agents.chat {chat, waiting}` on the live stream when a chat mov
 ## Events
 
 In: `integrations.inbound-messages.created`, `integrations.numbers.created|updated|deleted`,
-`integrations.deliveries.created|updated` (source `agents.messages:<id>`).
+`integrations.templates.created|updated|deleted`, `integrations.deliveries.created|updated` (source `agents.messages:<id>`).
 
 Out: `agents.messages.created` (Integrations sends it; buttons and lists go as objects), `agents.handovers.created` (a
 chat needs a person), and the usual record events of the modules.
@@ -81,7 +84,7 @@ chat needs a person), and the usual record events of the modules.
 ## MCP tools
 
 `list_bots`, `get_bot`, `create_bot`, `save_bot`, `set_bot_status`*, `duplicate_bot`, `delete_bot`*, `test_bot`,
-`start_bot_for_contact`*, `list_bot_numbers`, `link_number_bots`, `list_chats`, `get_chat`, `reply_in_chat`*,
+`start_bot_for_contact`*, `list_bot_numbers`, `link_number_bots`, `list_whatsapp_templates`, `list_chats`, `get_chat`, `reply_in_chat`*,
 `pause_bots_in_chat`, `release_chat`, `list_bot_runs`, `get_bot_run`, `cancel_bot_run`, `list_bot_events`,
 `get_bot_settings`, `save_bot_settings`. Those with * ask for confirmation. The permissions are those of the API.
 

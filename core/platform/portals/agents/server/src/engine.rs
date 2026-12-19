@@ -618,10 +618,14 @@ impl Turn {
         who: &str,
         run: Option<&Run>,
     ) -> ApiResult<Result<(), String>> {
+        // They may have opted out while the model wrote its answer.
+        if by == "bot" && self.opted_out() {
+            return Ok(Err("The person opted out of messages.".into()));
+        }
         if out.kind != "template" && !self.window_open() {
             return Ok(Err(OUTSIDE.into()));
         }
-        if out.kind == "media" && !flow::is_https(&out.media_url) {
+        if (out.kind == "media" || !out.media_url.is_empty()) && !flow::is_https(&out.media_url) {
             return Ok(Err(format!(
                 "\"{}\" is not an https:// address of a file.",
                 flow::cut(&out.media_url, 100)

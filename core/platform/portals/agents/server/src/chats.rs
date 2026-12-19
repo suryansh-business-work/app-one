@@ -5,6 +5,7 @@ use crate::bots;
 use crate::engine::{self, OUTSIDE, Turn, admits, chat_id, chat_key, open_chat, post};
 use crate::flow::{self, Out};
 use crate::store::{self, Item, Line, Run, iso, now_ms, text, yes};
+use crate::templates;
 use futures::TryStreamExt;
 use mongodb::Collection;
 use mongodb::bson::{Bson, DateTime, Document, doc};
@@ -285,7 +286,7 @@ pub struct SayInput {
     pub text: String,
     /// An approved template's name; needed when the person's last message is more than 24 hours old.
     pub template: String,
-    /// The https address of a file to send.
+    /// The https address of a file to send, or of the file a template opens with.
     pub media_url: String,
     /// image, video, audio or document (with mediaUrl).
     pub media_type: String,
@@ -314,6 +315,7 @@ impl SayInput {
                 kind: "template",
                 template: template.to_owned(),
                 body: params.join("\n"),
+                media_url: url.to_owned(),
                 ..Out::default()
             });
         }
@@ -355,6 +357,13 @@ pub async fn say(
 ) -> ApiResult<Value> {
     let out = input.out()?;
     hours_ok(input.hours)?;
+    if out.kind == "template" {
+        let known = templates::all(records, org).await?;
+        let values = out.body.lines().count();
+        if let Some(why) = templates::refusal(&known, &out.template, values, &out.media_url) {
+            return Err(refused(format!("{why}.")));
+        }
+    }
     for _ in 0..TRIES {
         let mut t = turn(records, org, id).await?;
         may_write(&t).map_err(refused)?;

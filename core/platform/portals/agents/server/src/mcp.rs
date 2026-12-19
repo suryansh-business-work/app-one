@@ -6,6 +6,7 @@ use crate::chats::{self, Query, SayInput, StartInput};
 use crate::flow::{Graph, TestInput};
 use crate::routes::try_out;
 use crate::store::{self, Settings};
+use crate::templates;
 use portal_engine::mcp::McpTool;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -67,6 +68,14 @@ struct StartArgs {
     bot: String,
     #[serde(flatten)]
     start: StartInput,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct TemplateArgs {
+    /// Part of a template's name or text; left out, all of them.
+    #[serde(default)]
+    q: String,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -259,6 +268,14 @@ pub fn tools() -> Vec<McpTool> {
             "Set which bots answer on a number (the whole list) and which one answers by default.",
             |c, a: LinkArgs| async move {
                 bots::link(&c.state.records, &c.org, &a.number, &a.link, &c.actor).await
+            },
+        ),
+        McpTool::read(
+            "list_whatsapp_templates",
+            "The WhatsApp templates Integrations knows: name, language, status, text, how many values each needs and \
+             whether it opens with a file. Use one in a template step or in reply_in_chat.",
+            |c, a: TemplateArgs| async move {
+                templates::list(&c.state.records, &c.org, &a.q).await
             },
         ),
         McpTool::read(
