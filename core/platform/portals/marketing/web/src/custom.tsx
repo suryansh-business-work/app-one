@@ -1,11 +1,13 @@
 import type { CustomSections } from '@dashapp/platform-ui';
 import { Activity } from './Activity.tsx';
+import { Alerts } from './Alerts.tsx';
 import { Analytics } from './Analytics.tsx';
 import { Approvals } from './Approvals.tsx';
 import { Audiences } from './Audiences.tsx';
 import { Banners } from './Banners.tsx';
 import { Calendar } from './Calendar.tsx';
 import { Campaigns } from './campaigns/Campaigns.tsx';
+import { Competitors } from './competitors/Competitors.tsx';
 import { Coupons } from './Coupons.tsx';
 import { CustomerInbox } from './CustomerInbox.tsx';
 import { Enrollments } from './Enrollments.tsx';
@@ -16,9 +18,11 @@ import { Posts } from './planner/Posts.tsx';
 import { Preferences } from './Preferences.tsx';
 import { PushDevices } from './PushDevices.tsx';
 import { Sequences } from './Sequences.tsx';
+import { Website } from './website/Website.tsx';
 
 /** Pages for the `custom` sections in portal.json. */
 export const custom: CustomSections = {
+  alerts: Alerts,
   campaigns: Campaigns,
   calendar: Calendar,
   approvals: Approvals,
@@ -34,6 +38,8 @@ export const custom: CustomSections = {
   'customer-notifications': CustomerInbox,
   'push-devices': PushDevices,
   banners: Banners,
+  website: Website,
+  competitors: Competitors,
   analytics: Analytics,
   activity: Activity,
 };

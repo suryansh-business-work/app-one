@@ -35,6 +35,8 @@ in development).
 - `crm.leads` created or updated → a contact (matched by email, then phone), keeping its stage; stage moves are
   recorded for the funnel.
 - `website.subscribers` created → a contact.
+- `integrations.templates` and `integrations.message-rates` → the WhatsApp templates and prices kept here for picking and
+  estimates (`_whatsapp_mirror`; the newest word wins).
 - `communications.messages` created or updated → the campaign recipient the message belongs to (sent, delivered, read,
   failed, skipped).
 
@@ -77,6 +79,15 @@ portal's own origin. Public routes (`/r/...`, `/p/...`) need no session.
 | `GET /p/:org/popups?platform&visitor`, `POST /p/:org/popups/:id/seen`, `GET /p/:org/popups/:id/image` | Pop-ups for an app or site, shown once per visitor. The first two are public routes (engine `Extension::public_routes`): any site's browser may call them (CORS, no `x-portal-request`); "seen" is limited to 60 a minute per address. |
 | `GET /p/:org/unsubscribe` | The signed preference page linked from every marketing message; changes only on confirm, with undo. |
 | `GET preferences/summary?days`, `POST preferences/set`, `GET preferences/link?email` | Opt-outs and returns by category and source; change one by hand (managers); a person's preference link. |
+| `GET/POST competitors`, `GET/PUT competitors/:id`, `POST competitors/:id/{remove,figures,refresh,analyse}`, `GET/PUT competitor-settings`, `competitor-candidates`, `competitor-suggestions` | Competitors: figures by day, pages a search found, AI's analysis, found businesses to add or dismiss, suggestions to accept, finish or dismiss. |
+| `GET/POST web-campaigns`, `GET/PUT web-campaigns/:id`, `POST web-campaigns/:id/{start,pause,stop,copy,remove,test}`, `.../winner/:variant`, `.../versions/:version` | Website campaigns: their figures, versions and the A/B test. |
+| `GET web-leads?campaign`, `POST web-leads/:id/{done,open,remove}`, `GET/PUT web-safety` | Leads of website forms; the switch that hides every website campaign at once, and whether the script reports. |
+| `GET /p/:org/site.js`, `GET /p/:org/web-campaigns`, `POST /p/:org/web-events`, `POST /p/:org/web-leads` | For the organization's website (CORS, limited per address), see "Website campaigns". |
+| `GET links/:id/journeys?days`, `POST /p/:org/journeys` | What people did after a click; the website or its server reports a step with the click's id. |
+| `GET/PUT alerts` | What needs attention; PUT notes what the person has seen and which kinds they do not want. |
+| `GET whatsapp/templates`, `GET/PUT whatsapp/price`, `GET campaigns/:id/cost` | The provider's templates; the organization's own price of a message; what a WhatsApp campaign costs, per country code. |
+| `GET/POST campaigns/:id/series`, `POST campaigns/:id/series/stop` | Repeat a campaign every few days, weeks or months (changes: managers). |
+| `POST sequences/draft` | AI writes one email or direct message of a sequence; nothing is saved (managers). |
 | `GET analytics?from&to&networks&tz`, `GET insights`, `GET runs?status&page` | Analytics (overview, funnel, content, social, contacts, automation, links), insights for the overview, automation runs. |
 
 ## Campaigns
@@ -98,6 +109,29 @@ raise the counters.
 After a campaign, up to 10 steps run once each, when their hours are over and every message is out: the people it reached, who
 opened it, did not open it, clicked, or were not reached are put in a sequence, kept as an audience or sent an app
 notification. Each run is written to the activity log.
+
+A campaign can repeat. Every time is a copy of it, made at that moment, to whoever is in the audience then, with its own
+people and figures; people an earlier time reached can be left out. Nobody new is no failure; three failures in a row end the
+series. A WhatsApp message goes out only with a template the provider approved and as many values as it needs, as far as
+Integrations told this portal. The cost of a WhatsApp campaign uses the prices of Integrations (the longest fitting country code, then the
+newest in force) and the organization's own price for the rest; messages without a price are counted, never guessed.
+
+## Website campaigns
+
+One script tag on the organization's website shows what is live: a bar at the top, a pop-up, a corner card or a seasonal look,
+by page, device, trigger and time, once a year again if wanted. `Website` in the portal shows the tag. Visitors are told
+apart by a salted hash that is forgotten after 180 days; only counters stay. A form asks for consent, then makes a lead and a
+contact. The script draws text, never HTML of a campaign. Versions of a message run side by side until one is picked, by hand.
+
+## Link journeys
+
+The address behind a short link gets the click's id as `dlc`. The website sends it back with `POST /p/:org/journeys`:
+`{ "click", "kind": "visit|lead|signup|order", "page", "value" }`. Erasing or sweeping a link's clicks deletes their journeys.
+
+## Competitors
+
+Figures are entered by hand or come from the web searches and AI of the organization (through Integrations and AI); numbers
+are counted here, AI only words them. A refresh runs by itself as often as the settings say.
 
 ## Post planner
 
@@ -127,17 +161,22 @@ Integrations, every device is told again as `marketing.push-devices.updated`.
 Next to the generic tools of every module: `check_campaign_audience`, `preview_campaign_message`, `get_campaign_results`,
 `list_campaign_people`, `get_contact_campaigns`, `get_campaign_dashboard`, `get_campaign_settings`, `get_audience_size` and
 `get_engagement_summary`, `get_post_planner`, `find_posting_times`, `get_post_detail`, `estimate_push_reach`, `compare_campaigns` and
-`list_campaign_followups` read; `write_captions`, `suggest_content_ideas`, `check_post_quality`, `analyse_post_results`,
-`ask_to_publish_by_hand`, `mark_post_published`, `get_media_address`, `remove_campaign_followup`, `set_campaign_people`, `submit_campaign_for_approval`, `duplicate_campaign` and
-`save_campaign_audience` write with a reason; `send_campaign_test`, `launch_campaign`, `change_campaign_run`,
+`list_campaign_followups`, `list_competitors`, `get_competitor`, `list_competitor_suggestions`, `get_competitor_settings`,
+`list_web_campaigns`, `get_web_campaign`, `list_web_leads`, `get_website_safety`, `get_link_journeys`, `list_marketing_alerts`,
+`list_whatsapp_templates`, `estimate_campaign_cost` and `get_campaign_series` read; `write_captions`, `suggest_content_ideas`, `check_post_quality`, `analyse_post_results`,
+`ask_to_publish_by_hand`, `mark_post_published`, `get_media_address`, `remove_campaign_followup`, `set_campaign_people`, `submit_campaign_for_approval`, `duplicate_campaign`,
+`save_campaign_audience`, `save_competitor`, `record_competitor_figures`, `refresh_competitor`, `analyse_competitor`, `find_competitors`,
+`decide_found_competitor`, `update_competitor_suggestion`, `save_web_campaign`, `handle_web_lead`,
+`mark_marketing_alerts_seen`, `set_whatsapp_price` and `draft_sequence_step` write with a reason; `send_campaign_test`, `launch_campaign`, `change_campaign_run`,
 `update_campaign_settings`, `decide_approval`, `send_customer_notification`, `compose_social_post`, `change_social_posts`,
-`stop_publishing`, `update_post_planner`, `send_push_test` and `add_campaign_followup` also ask for a confirmation.
+`stop_publishing`, `update_post_planner`, `send_push_test`, `add_campaign_followup`, `remove_competitor`, `update_competitor_settings`, `change_web_campaign`,
+`pick_web_campaign_version`, `update_website_safety`, `repeat_campaign` and `stop_campaign_series` also ask for a confirmation.
 
 ## Background jobs
 
-Every 30 seconds campaigns go on; every minute due push notifications are written to customers' inboxes. Every five minutes, for every organization: due posts move from scheduled to publishing (not while publishing is stopped); steps after campaigns run; app messages start and end;
+Every 30 seconds campaigns go on; every minute due push notifications are written to customers' inboxes. Every five minutes, for every organization: due posts move from scheduled to publishing (not while publishing is stopped); steps after campaigns run; campaigns that repeat go out; app messages start and end;
 sequences send what is due (each sequence's own quiet hours, on its clock, and daily limit, skipping people who opted
-out of marketing); follower counts are snapshotted. Every hour, live audience lists are refreshed. Every day,
+out of marketing); follower counts are snapshotted. Every hour, live audience lists and competitors that are due are refreshed. Every day,
 clicks past the retention period are deleted. Each run is written to the activity log.
 
 ## Sequence steps and sending

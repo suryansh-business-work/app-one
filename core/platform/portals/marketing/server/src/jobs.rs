@@ -46,7 +46,7 @@ pub async fn orgs(records: &Records) -> ApiResult<Vec<String>> {
 
 pub async fn tick(records: &Records, origin: &str, now: i64) -> ApiResult<()> {
     for org in orgs(records).await? {
-        let jobs: [(&str, ApiResult<()>); 7] = [
+        let jobs: [(&str, ApiResult<()>); 8] = [
             ("publishing", publish_due(records, &org, now).await),
             ("messages", app_messages(records, &org, now).await),
             (
@@ -59,6 +59,10 @@ pub async fn tick(records: &Records, origin: &str, now: i64) -> ApiResult<()> {
             ("audiences", refresh_audiences(records, &org, now).await),
             ("links", sweep_clicks(records, &org, now).await),
             ("followups", crate::followups::run(records, &org, now).await),
+            (
+                "series",
+                crate::series::run(records, &org, origin, now).await,
+            ),
         ];
         for (job, result) in jobs {
             if let Err(e) = result {

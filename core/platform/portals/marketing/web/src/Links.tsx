@@ -29,6 +29,7 @@ import {
   type LinkDetail, type LinkPolicy, type Page,
 } from './api.ts';
 import { Empty, Loading, Problem, RecordSelect, Status } from './common.tsx';
+import { Journeys } from './Journeys.tsx';
 import { qrSvg } from './qr.ts';
 import { linkSchema, MEDIUMS, policySchema, SOURCES } from './schemas.ts';
 
@@ -283,6 +284,7 @@ function LinkDetailView({ id, onBack }: Readonly<{ id: string; onBack: () => voi
               );
             })}
           </Box>
+          <Journeys link={id} days={days} />
         </>
       )}
       {dialog === 'qr' && <QrDialog address={shortUrl} name={str(v.code)} onClose={() => setDialog(null)} />}

@@ -1,0 +1,659 @@
+//! Website campaigns end to end: writing them, what a visitor's browser gets and reports, the leads, the test of
+//! versions, the switch for everything, and what people did after a click on a short link.
+
+use super::{LEADS, PEOPLE, STATS, VERSIONS, WebCampaign};
+use crate::common::CLICKS;
+use crate::journeys::JOURNEYS;
+use crate::store;
+use crate::tests::{BROWSER, ORG, World, world};
+use crate::util::{DAY_MS, HOUR_MS, instant, now_ms, parse_instant};
+use axum::http::{Method, StatusCode as S};
+use mongodb::bson::{Document, doc};
+use serde_json::{Value, json};
+
+const LIST: &str = "/web-campaigns";
+
+fn popup(more: Value) -> Value {
+    let mut v = json!({ "name": "Summer sale", "kind": "popup", "variants": [{ "weight": 50, "title": "Sale", "text": "Half price", "buttonLabel": "Shop", "buttonLink": "/sale" }] });
+    for (k, x) in more.as_object().unwrap() {
+        v[k] = x.clone();
+    }
+    v
+}
+
+impl World {
+    async fn web(&self, more: Value) -> Value {
+        let body = json!({ "campaign": popup(more) });
+        self.ok(&self.owner, Method::POST, LIST, Some(body)).await
+    }
+
+    /// A campaign that is on the website; its id.
+    async fn web_on(&self, more: Value) -> String {
+        let id = self.web(more).await["id"].as_str().unwrap().to_owned();
+        let v = self.web_do(&id, "start").await;
+        assert_eq!(v["state"], "live", "{v}");
+        id
+    }
+
+    async fn web_do(&self, id: &str, action: &str) -> Value {
+        self.ok(
+            &self.owner,
+            Method::POST,
+            &format!("{LIST}/{id}/{action}"),
+            None,
+        )
+        .await
+    }
+
+    async fn shown(&self) -> Value {
+        let path = format!("/api/p/{ORG}/web-campaigns");
+        let from = [("origin", "https://shop.example.com")];
+        let (s, _, b) = self.public(&path, &from).await;
+        assert_eq!(s, S::OK, "{b}");
+        serde_json::from_str(&b).unwrap()
+    }
+
+    async fn docs(&self, coll: &str, f: Document) -> u64 {
+        let coll = self.h.records.db.collection::<Document>(coll);
+        coll.count_documents(f).await.unwrap()
+    }
+}
+
+#[test]
+fn dates_decide_the_state() {
+    let at = |s: &str| parse_instant(s).unwrap();
+    let mut c = WebCampaign {
+        status: "on".into(),
+        starts_at: "2024-12-20T00:00:00Z".into(),
+        ends_at: "2025-01-02T00:00:00Z".into(),
+        ..WebCampaign::default()
+    };
+    assert_eq!(c.state(at("2024-12-01T00:00:00Z")), "scheduled");
+    assert_eq!(c.state(at("2025-01-01T00:00:00Z")), "live");
+    assert_eq!(c.state(at("2025-02-01T00:00:00Z")), "ended");
+    c.yearly = true;
+    assert_eq!(c.state(at("2026-01-01T00:00:00Z")), "live");
+    assert_eq!(c.state(at("2026-06-01T00:00:00Z")), "scheduled");
+    assert_eq!(
+        c.days(at("2026-06-01T00:00:00Z")).0,
+        Some(at("2026-12-20T00:00:00Z"))
+    );
+    assert_eq!(c.state(at("2024-06-01T00:00:00Z")), "scheduled");
+}
+
+#[tokio::test]
+async fn campaigns_are_checked_kept_and_put_on() {
+    let w = world().await;
+    let body = json!({ "campaign": popup(json!({})) });
+    w.refused(
+        &w.member,
+        Method::POST,
+        LIST,
+        Some(body.clone()),
+        S::FORBIDDEN,
+    )
+    .await;
+    let bad = json!({ "campaign": {
+        "name": "", "kind": "nope", "startsAt": "soon", "endsAt": "", "yearly": true, "pages": ["shop"], "exceptPages": ["/a b"], "device": "tv",
+        "trigger": "scroll", "triggerValue": 101, "againHours": -1, "priority": 101, "variants": [],
+    } });
+    let e = w
+        .refused(
+            &w.owner,
+            Method::POST,
+            LIST,
+            Some(bad),
+            S::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+    for k in [
+        "name",
+        "kind",
+        "startsAt",
+        "yearly",
+        "pages",
+        "exceptPages",
+        "device",
+        "triggerValue",
+        "againHours",
+        "priority",
+        "variants",
+    ] {
+        assert!(e["fields"][k].is_string(), "{k}: {e}");
+    }
+    let one = |v: Value| json!([v]);
+    for (field, more) in [
+        (
+            "variants",
+            json!({ "variants": one(json!({ "weight": 0, "title": "A" })) }),
+        ),
+        (
+            "variants",
+            json!({ "variants": one(json!({ "weight": 1 })) }),
+        ),
+        (
+            "variants",
+            json!({ "variants": one(json!({ "weight": 1, "title": "x".repeat(121) })) }),
+        ),
+        (
+            "variants",
+            json!({ "variants": one(json!({ "weight": 1, "title": "A", "buttonLabel": "Go" })) }),
+        ),
+        (
+            "variants",
+            json!({ "variants": one(json!({ "weight": 1, "title": "A", "buttonLabel": "Go", "buttonLink": "javascript:alert(1)" })) }),
+        ),
+        (
+            "variants",
+            json!({ "variants": one(json!({ "weight": 1, "title": "A", "image": "http://x.example/a.png" })) }),
+        ),
+        (
+            "variants",
+            json!({ "variants": one(json!({ "weight": 1, "title": "A", "color": "red" })) }),
+        ),
+        ("trigger", json!({ "trigger": "magic" })),
+        ("form", json!({ "form": { "on": true } })),
+        ("accent", json!({ "kind": "look" })),
+        (
+            "endsAt",
+            json!({ "startsAt": instant(now_ms()), "endsAt": instant(now_ms() - DAY_MS) }),
+        ),
+    ] {
+        let body = json!({ "campaign": popup(more.clone()) });
+        let e = w
+            .refused(
+                &w.owner,
+                Method::POST,
+                LIST,
+                Some(body),
+                S::UNPROCESSABLE_ENTITY,
+            )
+            .await;
+        assert!(e["fields"][field].is_string(), "{field} {more}: {e}");
+    }
+
+    let more = json!({ "status": "on", "pages": [" /shop/* ", "/shop/*", ""], "variants": [
+        { "id": "b", "weight": 1, "title": "One" }, { "weight": 1, "title": "Two" },
+    ] });
+    let c = w.web(more).await;
+    assert_eq!(
+        (&c["state"], &c["pages"]),
+        (&json!("draft"), &json!(["/shop/*"]))
+    );
+    assert_eq!(
+        (&c["variants"][0]["id"], &c["variants"][1]["id"]),
+        (&json!("b"), &json!("a"))
+    );
+    let id = c["id"].as_str().unwrap();
+    let path = format!("{LIST}/{id}");
+    for (action, why) in [("pause", S::CONFLICT), ("odd", S::UNPROCESSABLE_ENTITY)] {
+        w.refused(
+            &w.owner,
+            Method::POST,
+            &format!("{path}/{action}"),
+            None,
+            why,
+        )
+        .await;
+    }
+    assert_eq!(w.web_do(id, "start").await["state"], "live");
+    w.refused(
+        &w.owner,
+        Method::POST,
+        &format!("{path}/start"),
+        None,
+        S::CONFLICT,
+    )
+    .await;
+    w.refused(
+        &w.owner,
+        Method::POST,
+        &format!("{path}/remove"),
+        None,
+        S::CONFLICT,
+    )
+    .await;
+
+    // A change keeps what it was; a stale one is refused; what it was comes back.
+    let rev = w.ok(&w.member, Method::GET, &path, None).await["campaign"]["rev"].clone();
+    let next = json!({ "campaign": popup(json!({ "name": "Winter sale" })), "rev": rev });
+    let c = w.ok(&w.owner, Method::PUT, &path, Some(next.clone())).await;
+    assert_eq!(
+        (&c["name"], &c["state"]),
+        (&json!("Winter sale"), &json!("live"))
+    );
+    w.refused(&w.owner, Method::PUT, &path, Some(next), S::CONFLICT)
+        .await;
+    let d = w.ok(&w.owner, Method::GET, &path, None).await;
+    let version = d["versions"][0]["id"].as_str().unwrap();
+    assert_eq!(d["versions"][0]["name"], "Summer sale");
+    let other = w.web(json!({ "name": "Other" })).await;
+    let other = other["id"].as_str().unwrap();
+    w.refused(
+        &w.owner,
+        Method::POST,
+        &format!("{LIST}/{other}/versions/{version}"),
+        None,
+        S::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+    let c = w.web_do(id, &format!("versions/{version}")).await;
+    assert_eq!(
+        (&c["name"], &c["state"]),
+        (&json!("Summer sale"), &json!("live"))
+    );
+    for n in 0..12 {
+        let body = json!({ "campaign": popup(json!({ "name": format!("N{n}") })) });
+        w.ok(&w.owner, Method::PUT, &path, Some(body)).await;
+    }
+    assert_eq!(w.docs(VERSIONS, doc! { "data.campaign": id }).await, 10);
+
+    // Two at one place are named, until one of them moves away.
+    let both = w
+        .web_on(json!({ "name": "Second", "pages": ["/shop/cart"] }))
+        .await;
+    let v = w
+        .ok(&w.owner, Method::GET, &format!("{LIST}/{both}"), None)
+        .await;
+    assert_eq!(v["campaign"]["meets"][0]["id"], id);
+
+    let copy = w.web_do(id, "copy").await;
+    assert_eq!(
+        (&copy["name"], &copy["state"]),
+        (&json!("N11 (copy)"), &json!("draft"))
+    );
+    assert_eq!(w.web_do(id, "pause").await["state"], "paused");
+    assert_eq!(w.web_do(id, "stop").await["state"], "ended");
+    w.refused(
+        &w.owner,
+        Method::POST,
+        &format!("{path}/stop"),
+        None,
+        S::CONFLICT,
+    )
+    .await;
+    w.refused(
+        &w.member,
+        Method::POST,
+        &format!("{path}/remove"),
+        None,
+        S::FORBIDDEN,
+    )
+    .await;
+    w.web_do(id, "remove").await;
+    w.refused(&w.owner, Method::GET, &path, None, S::NOT_FOUND)
+        .await;
+    assert_eq!(w.docs(VERSIONS, doc! { "data.campaign": id }).await, 0);
+
+    let past =
+        json!({ "startsAt": instant(now_ms() - 3 * DAY_MS), "endsAt": instant(now_ms() - DAY_MS) });
+    let old = w.web(past).await;
+    let path = format!("{LIST}/{}/start", old["id"].as_str().unwrap());
+    w.refused(&w.owner, Method::POST, &path, None, S::UNPROCESSABLE_ENTITY)
+        .await;
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn a_visitor_sees_what_is_live_and_it_is_counted() {
+    let w = world().await;
+    let (s, h, js) = w.public(&format!("/api/p/{ORG}/site.js"), &[]).await;
+    assert_eq!(s, S::OK);
+    assert!(
+        h["content-type"]
+            .to_str()
+            .unwrap()
+            .starts_with("text/javascript")
+    );
+    assert_eq!(h["access-control-allow-origin"], "*");
+    assert!(js.contains("dashMarketing"));
+
+    let two = json!([{ "weight": 1, "title": "One" }, { "weight": 1, "title": "Two" }]);
+    let id = w.web_on(json!({ "variants": two, "priority": 10 })).await;
+    let bar = w
+        .web_on(json!({ "kind": "bar", "name": "Bar", "priority": 90 }))
+        .await;
+    w.web(json!({ "name": "Only a draft" })).await;
+    let later = json!({ "startsAt": instant(now_ms() + DAY_MS) });
+    let later = w.web(later).await;
+    let v = w.web_do(later["id"].as_str().unwrap(), "start").await;
+    assert_eq!(v["state"], "scheduled");
+    let v = w.shown().await;
+    assert_eq!(v["maxPerVisit"], 1);
+    assert_eq!(v["items"].as_array().unwrap().len(), 2, "{v}");
+    assert_eq!(v["items"][0]["id"], json!(bar));
+    assert!(v["items"][0]["name"].is_null());
+    w.shown().await;
+
+    let ev =
+        |variant: &str, kind: &str| json!({ "campaign": id, "variant": variant, "kind": kind });
+    let path = format!("{ORG}/web-events");
+    let say = |visitor: &str, events: Value| json!({ "visitor": visitor, "page": "/shop?x=1", "events": events });
+    let (s, v) = w
+        .app(&path, say("v1", json!([ev("a", "view"), ev("a", "click"), ev("z", "view"), ev("a", "odd"), { "kind": "error" }])))
+        .await;
+    assert_eq!((s, &v["kept"]), (S::OK, &json!(3)));
+    w.app(&path, say("v1", json!([ev("a", "view"), ev("a", "close")])))
+        .await;
+    w.app(&path, say("", json!([ev("b", "view")]))).await;
+    assert_eq!(w.docs(PEOPLE, doc! { "campaign": &id }).await, 1);
+    let d = w
+        .ok(&w.member, Method::GET, &format!("{LIST}/{id}?days=7"), None)
+        .await;
+    let t = &d["total"];
+    assert_eq!(
+        (&t["views"], &t["people"], &t["clicks"], &t["closes"]),
+        (&json!(3), &json!(1), &json!(1), &json!(1))
+    );
+    assert_eq!(
+        (&d["pages"][0]["page"], &d["pages"][0]["views"]),
+        (&json!("/shop"), &json!(3))
+    );
+    assert_eq!(d["days"].as_array().unwrap().len(), 7);
+    assert_eq!(d["viewsByDay"][6], 3);
+    assert_eq!((&d["leader"], &d["sure"]), (&json!("a"), &json!(false)));
+    let l = w.ok(&w.member, Method::GET, LIST, None).await;
+    let mine = l["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == json!(id));
+    assert_eq!(mine.unwrap()["figures"]["views"], 3);
+
+    // One version wins: everybody gets it, until the test goes on.
+    let win = format!("{LIST}/{id}/winner");
+    w.refused(
+        &w.owner,
+        Method::POST,
+        &format!("{win}/d"),
+        None,
+        S::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+    w.ok(&w.owner, Method::POST, &format!("{win}/b"), None)
+        .await;
+    let v = w.shown().await;
+    assert_eq!(v["items"][1]["variants"].as_array().unwrap().len(), 1);
+    assert_eq!(v["items"][1]["variants"][0]["id"], "b");
+    assert_eq!(w.web_do(&id, "test").await["winner"], "");
+
+    // The switch for everything.
+    let safety = "/web-safety";
+    let v = w.ok(&w.member, Method::GET, safety, None).await;
+    assert_eq!(
+        (&v["live"], &v["errors"], &v["seenOn"]),
+        (&json!(2), &json!(1), &json!("shop.example.com"))
+    );
+    let e = json!({ "off": true, "reason": "", "maxPerVisit": 9 });
+    let e = w.refused(
+        &w.owner,
+        Method::PUT,
+        safety,
+        Some(e),
+        S::UNPROCESSABLE_ENTITY,
+    );
+    let e = e.await;
+    assert!(e["fields"]["reason"].is_string() && e["fields"]["maxPerVisit"].is_string());
+    let off = json!({ "off": true, "reason": "It covers the menu", "maxPerVisit": 2 });
+    w.refused(
+        &w.member,
+        Method::PUT,
+        safety,
+        Some(off.clone()),
+        S::FORBIDDEN,
+    )
+    .await;
+    let v = w.ok(&w.owner, Method::PUT, safety, Some(off)).await;
+    assert_eq!((&v["off"], &v["maxPerVisit"]), (&json!(true), &json!(2)));
+    assert_eq!(w.shown().await["items"], json!([]));
+    let (_, v) = w.app(&path, say("v2", json!([ev("a", "view")]))).await;
+    assert_eq!(v["kept"], 0);
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn a_form_becomes_a_lead_and_a_contact() {
+    let w = world().await;
+    let form = json!({ "on": true, "askName": true, "askPhone": true, "consent": "Send me offers", "thanks": "See you soon" });
+    let id = w.web_on(json!({ "form": form })).await;
+    let path = format!("{ORG}/web-leads");
+    let sent = |more: Value| {
+        let mut v = json!({ "campaign": id, "variant": "a", "name": "Asha", "email": " Asha@Example.com", "phone": "+91 98765 43210", "consent": true, "page": "/shop#top" });
+        for (k, x) in more.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        v
+    };
+    let (s, e) = w
+        .app(
+            &path,
+            sent(json!({ "name": "", "email": "x", "phone": "1", "consent": false })),
+        )
+        .await;
+    assert_eq!(s, S::UNPROCESSABLE_ENTITY);
+    for k in ["name", "email", "phone", "consent"] {
+        assert!(e["fields"][k].is_string(), "{k}: {e}");
+    }
+    assert_eq!(
+        w.app(&path, sent(json!({ "campaign": "x" }))).await.0,
+        S::NOT_FOUND
+    );
+    // A machine that fills the hidden field hears thanks, and nothing is kept.
+    let (s, v) = w.app(&path, sent(json!({ "website": "spam" }))).await;
+    assert_eq!((s, &v["thanks"]), (S::OK, &json!("See you soon")));
+    assert_eq!(w.docs(LEADS, doc! {}).await, 0);
+
+    assert_eq!(w.app(&path, sent(json!({}))).await.0, S::OK);
+    let people = w.rows("contacts").await;
+    assert_eq!(people.len(), 1);
+    assert_eq!(
+        (&people[0]["email"], &people[0]["origin"]),
+        (&json!("asha@example.com"), &json!("website"))
+    );
+    let leads = w
+        .ok(
+            &w.member,
+            Method::GET,
+            &format!("/web-leads?campaign={id}"),
+            None,
+        )
+        .await;
+    let lead = &leads["items"][0];
+    assert_eq!(
+        (&lead["page"], &lead["consent"], &lead["times"]),
+        (&json!("/shop"), &json!("Send me offers"), &json!(1))
+    );
+    let one = format!("/web-leads/{}", lead["id"].as_str().unwrap());
+    let v = w
+        .ok(&w.member, Method::POST, &format!("{one}/done"), None)
+        .await;
+    assert_eq!(v["handled"], true);
+
+    // Again: one lead, back on the list, still one contact.
+    w.app(&path, sent(json!({ "name": "Asha R", "variant": "zz" })))
+        .await;
+    let v = w.ok(&w.member, Method::GET, "/web-leads", None).await;
+    assert_eq!(v["items"].as_array().unwrap().len(), 1);
+    let lead = &v["items"][0];
+    assert_eq!(
+        (&lead["times"], &lead["handled"], &lead["name"]),
+        (&json!(2), &json!(false), &json!("Asha R"))
+    );
+    assert_eq!(w.rows("contacts").await.len(), 1);
+    let d = w
+        .ok(&w.owner, Method::GET, &format!("{LIST}/{id}"), None)
+        .await;
+    assert_eq!(d["total"]["leads"], 1);
+    let fresh = super::new_leads(&w.h.records, ORG, now_ms() - HOUR_MS).await;
+    assert_eq!(fresh.unwrap().len(), 1);
+
+    let gone = format!("{one}/remove");
+    w.refused(&w.member, Method::POST, &gone, None, S::FORBIDDEN)
+        .await;
+    w.ok(&w.owner, Method::POST, &gone, None).await;
+    w.refused(&w.owner, Method::POST, &gone, None, S::NOT_FOUND)
+        .await;
+    // Stopping closes the form; deleting takes the figures along.
+    w.web_do(&id, "stop").await;
+    assert_eq!(w.app(&path, sent(json!({}))).await.0, S::NOT_FOUND);
+    w.web_do(&id, "remove").await;
+    assert_eq!(w.docs(STATS, doc! { "campaign": &id }).await, 0);
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn what_followed_a_click() {
+    let w = world().await;
+    let link = json!({ "label": "Bio", "destination": "https://shop.example.com/", "code": "bio", "kind": "short", "channel": "direct", "medium": "social", "active": true, "utmSource": "x", "utmMedium": "y", "clicks": 0 });
+    let link = w.seed("links", link).await;
+    let path = format!("/api/r/{ORG}/bio");
+    let agent = ("user-agent", BROWSER);
+    let click = async |more: &[(&str, &str)]| -> String {
+        let mut all = vec![agent];
+        all.extend_from_slice(more);
+        let (s, h, b) = w.public(&path, &all).await;
+        assert!(s.is_redirection(), "{s} {b}");
+        let to = h["location"].to_str().unwrap();
+        to.split("dlc=").nth(1).unwrap_or_default().to_owned()
+    };
+    let one = click(&[]).await;
+    assert_eq!(one.len(), 32);
+    click(&[]).await;
+    let private = click(&[("sec-gpc", "1")]).await;
+    let to = format!("{ORG}/journeys");
+    let say = async |click: &str, kind: &str, value: Value| {
+        w.app(
+            &to,
+            json!({ "click": click, "kind": kind, "page": "/done?a=1", "value": value }),
+        )
+        .await
+    };
+    assert_eq!(say(&one, "odd", Value::Null).await.0, S::BAD_REQUEST);
+    assert_eq!(say(&one, "order", json!(-1)).await.0, S::BAD_REQUEST);
+    for unknown in ["nope", &private] {
+        assert_eq!(say(unknown, "visit", Value::Null).await.1["kept"], false);
+    }
+    for (kind, value) in [
+        ("visit", Value::Null),
+        ("visit", Value::Null),
+        ("order", json!(1200.5)),
+        ("order", json!(99.5)),
+    ] {
+        assert_eq!(say(&one, kind, value).await.1["kept"], true);
+    }
+    let of = format!("/links/{link}/journeys");
+    let v = w.ok(&w.member, Method::GET, &of, None).await;
+    assert_eq!((&v["clicks"], &v["value"]), (&json!(3), &json!(1300.0)));
+    assert_eq!(
+        v["funnel"][0],
+        json!({ "kind": "visit", "clicks": 1, "share": 33.3 })
+    );
+    assert_eq!(
+        (&v["funnel"][1]["clicks"], &v["funnel"][3]["clicks"]),
+        (&json!(0), &json!(1))
+    );
+    let rows = v["rows"].as_array().unwrap();
+    let mine = rows.iter().find(|r| r["id"] == json!(one)).unwrap();
+    assert_eq!(mine["steps"].as_array().unwrap().len(), 4);
+    assert_eq!(mine["steps"][0]["page"], "/done");
+    assert!(rows.iter().any(|r| r["private"] == true));
+    let v = w
+        .ok(&w.member, Method::GET, &format!("{of}?days=1"), None)
+        .await;
+    assert_eq!(v["clicks"], 3);
+
+    // A click has room for 50 things; one of long ago for nothing; erasing the clicks erases what followed.
+    for _ in 0..46 {
+        say(&one, "visit", Value::Null).await;
+    }
+    assert_eq!(say(&one, "visit", Value::Null).await.1["kept"], false);
+    let clicks = w.h.records.db.collection::<Document>(CLICKS);
+    let long_ago = doc! { "$set": { "at": now_ms() - 31 * DAY_MS } };
+    clicks
+        .update_one(doc! { "_id": &one }, long_ago)
+        .await
+        .unwrap();
+    assert_eq!(say(&one, "visit", Value::Null).await.1["kept"], false);
+    w.ok(
+        &w.owner,
+        Method::POST,
+        &format!("/links/{link}/erase"),
+        None,
+    )
+    .await;
+    assert_eq!(w.docs(JOURNEYS, doc! { "orgId": ORG }).await, 0);
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn over_mcp() {
+    let w = world().await;
+    let mut mcp = w.h.mcp().await;
+    let why = "asked by the owner";
+    let c = mcp
+        .call(
+            "save_web_campaign",
+            json!({ "org": ORG, "reason": why, "campaign": popup(json!({})) }),
+        )
+        .await
+        .unwrap();
+    let id = c["id"].as_str().unwrap().to_owned();
+    let edit = json!({ "org": ORG, "reason": why, "web_campaign_id": id, "campaign": popup(json!({ "name": "Big sale" })) });
+    assert_eq!(
+        mcp.call("save_web_campaign", edit).await.unwrap()["name"],
+        "Big sale"
+    );
+    let act = |action: &str| json!({ "org": ORG, "reason": why, "confirm": true, "web_campaign_id": id, "action": action });
+    let blind = json!({ "org": ORG, "reason": why, "web_campaign_id": id, "action": "start" });
+    assert!(mcp.call("change_web_campaign", blind).await.is_err());
+    assert_eq!(
+        mcp.call("change_web_campaign", act("start")).await.unwrap()["state"],
+        "live"
+    );
+    let pick = json!({ "org": ORG, "reason": why, "confirm": true, "web_campaign_id": id, "version": "a" });
+    assert_eq!(
+        mcp.call("pick_web_campaign_version", pick).await.unwrap()["winner"],
+        "a"
+    );
+    let org = json!({ "org": ORG });
+    let l = mcp.call("list_web_campaigns", org.clone()).await.unwrap();
+    assert_eq!(l["items"].as_array().unwrap().len(), 1);
+    let d = mcp
+        .call(
+            "get_web_campaign",
+            json!({ "org": ORG, "web_campaign_id": id }),
+        )
+        .await;
+    assert_eq!(d.unwrap()["campaign"]["name"], "Big sale");
+    let lead = super::results::Lead {
+        campaign: id.clone(),
+        email: "a@example.com".into(),
+        ..Default::default()
+    };
+    let lead = store::add(&w.h.records, ORG, lead, "t").await.unwrap();
+    let l = mcp.call("list_web_leads", org.clone()).await.unwrap();
+    assert_eq!(l["items"][0]["email"], "a@example.com");
+    let done = json!({ "org": ORG, "reason": why, "lead_id": lead.id, "handled": true });
+    assert_eq!(
+        mcp.call("handle_web_lead", done).await.unwrap()["handled"],
+        true
+    );
+    let set = |off: bool| json!({ "org": ORG, "reason": why, "confirm": true, "off": off, "max_per_visit": 1 });
+    let v = mcp.call("update_website_safety", set(true)).await.unwrap();
+    assert_eq!(v["reason"], why);
+    let v = mcp.call("update_website_safety", set(false)).await.unwrap();
+    assert_eq!(v["reason"], "");
+    assert_eq!(
+        mcp.call("get_website_safety", org).await.unwrap()["off"],
+        false
+    );
+    assert_eq!(
+        mcp.call("change_web_campaign", act("copy")).await.unwrap()["state"],
+        "draft"
+    );
+    mcp.call("change_web_campaign", act("stop")).await.unwrap();
+    mcp.call("change_web_campaign", act("remove"))
+        .await
+        .unwrap();
+    w.h.drop().await;
+}

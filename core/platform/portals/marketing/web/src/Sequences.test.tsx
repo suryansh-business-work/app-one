@@ -277,6 +277,52 @@ describe('Sequences, more', () => {
   });
 });
 
+describe('Sequences, writing the steps', () => {
+  const open = async (list: object[]) => {
+    const api = mockApi({
+      [`GET ${API}/m/sequences`]: page([record({ name: 'Welcome', steps: JSON.stringify(list) }, { id: 's1' })]), [`GET ${API}/sequences/overview`]: overview, [`PUT ${API}/m/sequences/s1`]: welcome,
+      [`POST ${API}/sequences/draft`]: { status: 503, body: { error: 'AI is away' } },
+    });
+    renderPage(<Sequences title="Sequences" />, { definition, session: owner });
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    return { api, dialog: screen.getByRole('dialog') };
+  };
+  const press = (dialog: HTMLElement, name: string) => userEvent.click(within(dialog).getByRole('button', { name }));
+
+  it('moves steps up and down', async () => {
+    const { api, dialog } = await open([{ kind: 'email', subject: 'One', body: 'a' }, { kind: 'task', body: 'b' }, { kind: 'task', body: 'c' }]);
+    expect(within(dialog).getByRole('button', { name: 'Move step 1 up' })).toBeDisabled();
+    expect(within(dialog).getByRole('button', { name: 'Move step 3 down' })).toBeDisabled();
+    await press(dialog, 'Move step 3 up');
+    await press(dialog, 'Move step 1 down');
+    await press(dialog, 'Save');
+    await waitFor(() => expect(api.to(`PUT ${API}/m/sequences/s1`)).toHaveLength(1));
+    const { values } = api.to(`PUT ${API}/m/sequences/s1`)[0]!.body as { values: { steps: string } };
+    expect((JSON.parse(values.steps) as Array<{ body: string }>).map((s) => s.body)).toEqual(['c', 'a', 'b']);
+  });
+
+  it('lets AI write an email and a direct message', async () => {
+    const { api, dialog } = await open([{ kind: 'email', subject: 'One', body: 'a' }, { kind: 'wait', waitDays: 2 }, { kind: 'task', body: 'b' }]);
+    await press(dialog, 'Write with AI: step 3');
+    await press(dialog, 'Close AI for step 3');
+    await press(dialog, 'Write with AI: step 3');
+    expect(within(dialog).getByRole('button', { name: 'Write it' })).toBeDisabled();
+    await userEvent.type(within(dialog).getByLabelText('What step 3 is about'), 'The menu');
+    await press(dialog, 'Write it');
+    expect(await within(dialog).findByText('AI is away')).toBeInTheDocument();
+    api.set(`POST ${API}/sequences/draft`, { subject: '', body: 'Hello {name}' });
+    await press(dialog, 'Write it');
+    await waitFor(() => expect(within(dialog).getByLabelText('Step 3 message')).toHaveValue('Hello {name}'));
+    expect(api.to(`POST ${API}/sequences/draft`)[0]?.body).toEqual({ kind: 'task', about: 'The menu', sequence: 'Welcome', before: ['One\na'] });
+    api.set(`POST ${API}/sequences/draft`, { subject: 'New menu', body: 'Have a look' });
+    await press(dialog, 'Write with AI: step 1');
+    await userEvent.type(within(dialog).getByLabelText('What step 1 is about'), 'The menu');
+    await press(dialog, 'Write it');
+    await waitFor(() => expect(within(dialog).getByLabelText('Step 1 subject')).toHaveValue('New menu'));
+    expect(within(dialog).getByLabelText('Step 1 message')).toHaveValue('Have a look');
+  });
+});
+
 describe('Sequences, saved steps missing parts', () => {
   it('opens steps saved without their fields as empty fields', async () => {
     const partial = record({ name: 'Partial', steps: JSON.stringify([{ kind: 'email' }, { kind: 'whatsapp' }, { kind: 'wait' }]) }, { id: 's5' });

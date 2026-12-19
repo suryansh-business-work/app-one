@@ -14,6 +14,7 @@ import Typography from '@mui/material/Typography';
 import { useRef, useState } from 'react';
 import { createRecord, num, str, updateRecord, type Page } from '../api.ts';
 import { Loading, localInput, plural, Problem } from '../common.tsx';
+import { TemplateField } from '../WhatsApp.tsx';
 import { peoplePath, saveHand, sends, type AudienceCheck, type Hand } from './api.ts';
 
 /** The contact's values a message can use, as `{{field|text when empty}}`. */
@@ -68,7 +69,7 @@ function Form({ campaign, hand, lists, onCancel, onDone }: FormProps) {
     setErrors(result.ok ? {} : result.errors);
     return result.ok;
   };
-  const line = (k: 'name' | 'goal' | 'subject' | 'preheader' | 'template', label: string, helper?: string) => (
+  const line = (k: 'name' | 'goal' | 'subject' | 'preheader', label: string, helper?: string) => (
     <TextField label={label} value={form[k]} onChange={(e) => set({ [k]: e.target.value })} error={Boolean(errors[k])} helperText={errors[k] ?? helper} size="small" fullWidth />
   );
 
@@ -149,7 +150,7 @@ function Form({ campaign, hand, lists, onCancel, onDone }: FormProps) {
         </Stack>
       ) : (
         <Stack spacing={2}>
-          {line('template', 'Approved template', 'Its name, exactly as the WhatsApp provider shows it.')}
+          <TemplateField label="Approved template" value={form.template} given={form.params.split('\n').filter((l) => l.trim()).length} onChange={(template) => set({ template })} error={errors.template} helperText="Pick one, or type its name exactly as the WhatsApp provider shows it." />
           <TextField label="Values for the template (optional)" value={form.params} onChange={(e) => set({ params: e.target.value })} helperText="One a line, in the order of the template's placeholders." multiline minRows={4} size="small" fullWidth />
           <Personal onPick={(f) => set({ params: form.params + f })} />
         </Stack>

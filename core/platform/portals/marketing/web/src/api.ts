@@ -60,6 +60,13 @@ export const linksPath = (org: string) => `${orgApi(org)}/links`;
 export const createLink = (org: string, body: NewLink) => request<{ link: PortalRecord; shortUrl: string }>(`${linksPath(org)}/new`, { method: 'POST', body });
 export const updateLink = (org: string, id: string, body: NewLink) => request<{ link: PortalRecord }>(`${linksPath(org)}/${enc(id)}`, { method: 'PUT', body });
 export const linkStatsPath = (org: string, id: string, days: number) => `${linksPath(org)}/${enc(id)}/stats?days=${days}`;
+/** What people did after a click, through the script on the destination's website. */
+export type JourneyStep = { kind: string; page: string; value: number | null; at: string };
+export type JourneyClick = {
+  id: string; at: string; platform: string | null; device: string | null; browser: string | null; country: string | null; city: string | null; private: boolean; steps: JourneyStep[];
+};
+export type LinkJourneys = { clicks: number; value: number; funnel: Array<{ kind: string; clicks: number; share: number }>; rows: JourneyClick[] };
+export const journeysPath = (org: string, id: string, days: number) => `${linksPath(org)}/${enc(id)}/journeys?days=${days}`;
 export const eraseClicks = (org: string, id: string) => request<{ erased: number }>(`${linksPath(org)}/${enc(id)}/erase`, { method: 'POST', body: {} });
 export const policyPath = (org: string) => `${linksPath(org)}/policy`;
 export const savePolicy = (org: string, body: { retentionDays: number; honourConsent: boolean; blockedDomains: string; ownDomains: string }) =>

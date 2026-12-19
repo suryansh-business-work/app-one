@@ -14,11 +14,13 @@ import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { num, str } from '../api.ts';
 import { Loading, plural, Problem, Status } from '../common.tsx';
+import { CostCard } from '../WhatsApp.tsx';
 import { act, detailPath, duplicate, peoplePath, previewPath, sends, type Action, type AudienceCheck as Check, type Detail, type Preview, type Reason } from './api.ts';
 import { AudienceCheck } from './AudienceCheck.tsx';
 import { SubmitDialog, TestDialog } from './dialogs.tsx';
 import { FollowUps } from './FollowUps.tsx';
 import { Recipients } from './Recipients.tsx';
+import { Series } from './Series.tsx';
 
 type Props = Readonly<{ id: string; onBack: () => void; onEdit: () => void; onOpen: (id: string) => void }>;
 
@@ -113,6 +115,7 @@ export function CampaignPage({ id, onBack, onEdit, onOpen }: Props) {
       {quietNow && <Alert severity="info">These are quiet hours, so messages wait until they are over.</Alert>}
       {status === 'scheduled' && <Alert severity="info">Goes out {formatDateTime(str(v.scheduledAt))}.</Alert>}
       {!launched && problems.length > 0 && <Alert severity="warning">Before it can go out: {problems.join('. ')}.</Alert>}
+      {v.channel === 'whatsapp' && <CostCard key={status} campaign={id} />}
       {ours ? (
         <UrlTabs
           param="view"
@@ -124,7 +127,7 @@ export function CampaignPage({ id, onBack, onEdit, onOpen }: Props) {
             ] : []),
             { value: 'message', label: 'Message', content: <Message id={id} email={v.channel === 'email'} /> },
             ...(launched ? [] : [{ value: 'audience', label: 'Who gets it', content: <AudienceCheck campaign={id} editable={draft} /> }]),
-            { value: 'next', label: 'What happens next', content: <FollowUps campaign={id} /> },
+            { value: 'next', label: 'What happens next', content: <Stack spacing={2}><FollowUps campaign={id} /><Series campaign={id} onOpen={onOpen} /></Stack> },
           ]}
         />
       ) : <Facts detail={detail.data} />}

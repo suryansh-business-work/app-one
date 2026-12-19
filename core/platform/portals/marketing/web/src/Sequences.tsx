@@ -12,6 +12,8 @@ import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
+import ArrowDownward from '@mui/icons-material/ArrowDownward';
+import ArrowUpward from '@mui/icons-material/ArrowUpward';
 import DeleteOutline from '@mui/icons-material/DeleteOutlined';
 import { useState } from 'react';
 import {
@@ -19,7 +21,9 @@ import {
   type EnrollInput, type EnrollResult, type Page, type SequenceOverview, type Step,
 } from './api.ts';
 import { Empty, Loading, Problem, RecordSelect, Status } from './common.tsx';
+import { DraftStep } from './DraftStep.tsx';
 import { MAX_STEPS, noteSchema, sequenceSchema } from './schemas.ts';
+import { TemplateField } from './WhatsApp.tsx';
 
 const STEP_KINDS: Array<[Step['kind'], string]> = [['email', 'Email'], ['whatsapp', 'WhatsApp'], ['task', 'DM by hand'], ['wait', 'Wait']];
 const STAGES: Array<[string, string]> = [['new', 'New'], ['contacted', 'Contacted'], ['replied', 'Replied'], ['qualified', 'Qualified']];
@@ -144,6 +148,11 @@ export function SequenceDialog({ sequence, onClose, onDone }: Readonly<{ sequenc
   const [stopOnReply, setStopOnReply] = useState(v.stopOnReply !== false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const put = (i: number, patch: Partial<Step>) => setSteps(steps.map((s, j) => (j === i ? { ...s, ...patch } : s)));
+  /** Swaps a step with the one after it. The messages about what is wrong no longer stand beside the right step. */
+  const swap = (i: number) => {
+    setSteps(steps.map((s, j) => (j === i ? steps[i + 1]! : j === i + 1 ? steps[i]! : s)));
+    setErrors({});
+  };
   const hours = Array.from({ length: 24 }, (_, h) => h);
 
   return (
@@ -172,11 +181,13 @@ export function SequenceDialog({ sequence, onClose, onDone }: Readonly<{ sequenc
       {steps.map((s, i) => (
         <Paper key={i} variant="outlined" sx={{ p: 1.5 }}>
           <Stack spacing={1}>
-            <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+            <Stack direction="row" sx={{ gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
               <Typography variant="body2" sx={{ fontWeight: 600 }}>Step {i + 1}</Typography>
               <TextField select label={`Step ${i + 1} kind`} value={s.kind} onChange={(e) => setSteps(steps.map((x, j) => (j === i ? blank(e.target.value as Step['kind']) : x)))} size="small" sx={{ minWidth: 160 }}>
                 {STEP_KINDS.map(([k, l]) => <MenuItem key={k} value={k}>{l}</MenuItem>)}
               </TextField>
+              <IconButton aria-label={`Move step ${i + 1} up`} disabled={i === 0} onClick={() => swap(i - 1)}><ArrowUpward fontSize="small" /></IconButton>
+              <IconButton aria-label={`Move step ${i + 1} down`} disabled={i === steps.length - 1} onClick={() => swap(i)}><ArrowDownward fontSize="small" /></IconButton>
               <IconButton aria-label={`Remove step ${i + 1}`} onClick={() => setSteps(steps.filter((_, j) => j !== i))}><DeleteOutline fontSize="small" /></IconButton>
             </Stack>
             {s.kind === 'email' && (
@@ -185,9 +196,12 @@ export function SequenceDialog({ sequence, onClose, onDone }: Readonly<{ sequenc
             {(s.kind === 'email' || s.kind === 'task') && (
               <TextField label={`Step ${i + 1} message`} value={s.body ?? ''} onChange={(e) => put(i, { body: e.target.value })} error={Boolean(errors[`steps.${i}.body`])} helperText={errors[`steps.${i}.body`]} size="small" fullWidth multiline minRows={2} />
             )}
+            {(s.kind === 'email' || s.kind === 'task') && (
+              <DraftStep n={i + 1} kind={s.kind} sequence={name} before={steps.slice(0, i).flatMap((x) => (x.body ? [`${x.subject ?? ''}\n${x.body}`.trim()] : []))} onWritten={(w) => put(i, s.kind === 'email' ? w : { body: w.body })} />
+            )}
             {s.kind === 'whatsapp' && (
               <>
-                <TextField label={`Step ${i + 1} template`} value={s.template ?? ''} onChange={(e) => put(i, { template: e.target.value })} error={Boolean(errors[`steps.${i}.template`])} helperText={errors[`steps.${i}.template`] ?? 'The approved WhatsApp template name.'} size="small" fullWidth />
+                <TemplateField label={`Step ${i + 1} template`} value={s.template ?? ''} given={(s.params ?? []).length} onChange={(template) => put(i, { template })} error={errors[`steps.${i}.template`]} helperText="Pick an approved WhatsApp template, or type its name." />
                 <TextField label={`Step ${i + 1} values`} value={(s.params ?? []).join('\n')} onChange={(e) => put(i, { params: e.target.value ? e.target.value.split('\n') : [] })} helperText="One value per line, in the template's order." size="small" fullWidth multiline minRows={2} />
               </>
             )}

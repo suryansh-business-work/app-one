@@ -258,7 +258,7 @@ struct PopupQuery {
     visitor: Option<String>,
 }
 
-fn visitor_key(v: Option<&str>) -> Option<String> {
+pub fn visitor_key(v: Option<&str>) -> Option<String> {
     v.map(str::trim)
         .filter(|v| {
             (1..=100).contains(&v.len())

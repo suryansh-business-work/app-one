@@ -539,6 +539,7 @@
   ],
   "sections": [
     { "id": "overview", "label": "Overview", "kind": "overview" },
+    { "id": "alerts", "label": "Alerts", "kind": "custom" },
     { "id": "campaigns", "label": "Campaigns", "kind": "custom", "module": "campaigns", "group": "Plan" },
     { "id": "campaign-recipients", "label": "Campaign recipients", "kind": "module", "module": "campaign-recipients", "group": "Plan" },
     { "id": "calendar", "label": "Calendar", "kind": "custom", "group": "Plan" },
@@ -558,9 +559,11 @@
     { "id": "notifications", "label": "Push and pop-ups", "kind": "custom", "module": "notifications", "group": "Engagement" },
     { "id": "customer-notifications", "label": "Customer inbox", "kind": "custom", "module": "customer-notifications", "group": "Engagement" },
     { "id": "push-devices", "label": "Push devices", "kind": "custom", "module": "push-devices", "group": "Engagement" },
+    { "id": "website", "label": "Website campaigns", "kind": "custom", "group": "Engagement" },
     { "id": "banners", "label": "Banners", "kind": "custom", "module": "banners", "group": "Studio" },
     { "id": "media", "label": "Media library", "kind": "module", "module": "media", "group": "Studio" },
     { "id": "analytics", "label": "Analytics", "kind": "custom", "group": "Insights" },
+    { "id": "competitors", "label": "Competitors", "kind": "custom", "group": "Insights" },
     { "id": "activity", "label": "Activity", "kind": "custom", "group": "Insights" },
     { "id": "lists", "label": "Lists", "kind": "lists", "group": "Settings" }
   ],

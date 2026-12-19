@@ -82,6 +82,14 @@ async fn check_ready(
     if !problems.is_empty() {
         return Err(fields(&problems));
     }
+    if text(&c.values, "channel").as_deref() == Some("whatsapp") {
+        let name = text(&c.values, "template").unwrap_or_default();
+        let params = text(&c.values, "params").unwrap_or_default();
+        let given = params.lines().filter(|l| !l.trim().is_empty()).count();
+        if let Some(why) = crate::whatsapp::problem(records, org, &name, given).await? {
+            return Err(fields(&[("template", why)]));
+        }
+    }
     let all = people(records, org, c, now).await?;
     let reached: Vec<&RecordView> = all
         .iter()

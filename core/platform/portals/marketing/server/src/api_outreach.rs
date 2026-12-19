@@ -84,7 +84,17 @@ async fn switch(
     let who = manager(&state, &headers, &org).await?;
     let seq = live(&state.records, &org, "sequences", &id).await?;
     if input.active {
-        checked(&seq).map_err(refuse)?;
+        let steps = checked(&seq).map_err(refuse)?;
+        for (i, s) in steps
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.kind == "whatsapp")
+        {
+            let known = crate::whatsapp::problem(&state.records, &org, &s.template, s.params.len());
+            if let Some(why) = known.await? {
+                return Err(refuse(format!("Step {}: {why}.", i + 1)));
+            }
+        }
     }
     let mut set = Map::new();
     set.insert("active".into(), json!(input.active));

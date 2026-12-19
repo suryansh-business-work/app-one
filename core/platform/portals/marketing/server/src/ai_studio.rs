@@ -88,6 +88,17 @@ pub fn prompts() -> Vec<PromptDef> {
 }
 
 async fn ask(records: &Records, org: &str, key: &str, by: &str) -> ApiResult<AiAsk> {
+    ask_as(records, org, "social-rules", key, by).await
+}
+
+/// A question under the rules of the prompt `system`, with the organization's name and voice filled in.
+pub async fn ask_as(
+    records: &Records,
+    org: &str,
+    system: &str,
+    key: &str,
+    by: &str,
+) -> ApiResult<AiAsk> {
     let business = records
         .db
         .collection::<Document>(ORGS)
@@ -102,7 +113,7 @@ async fn ask(records: &Records, org: &str, key: &str, by: &str) -> ApiResult<AiA
         voice
     };
     let ask = AiAsk::new(key)
-        .system("social-rules")
+        .system(system)
         .var("business", business)
         .var("voice", voice);
     // A limit counts for a person; the operator's tools have none.
@@ -113,7 +124,7 @@ async fn ask(records: &Records, org: &str, key: &str, by: &str) -> ApiResult<AiA
     })
 }
 
-fn brief(s: &str, field: &'static str) -> ApiResult<String> {
+pub fn brief(s: &str, field: &'static str) -> ApiResult<String> {
     let s = s.trim();
     if s.is_empty() || s.chars().count() > MAX_BRIEF {
         return Err(fields(&[(

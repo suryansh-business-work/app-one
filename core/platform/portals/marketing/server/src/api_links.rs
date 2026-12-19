@@ -2,6 +2,7 @@
 //! organization's link privacy settings (retention, privacy signals, blocked and own domains).
 
 use crate::common::{CLICKS, POLICY, every, fields, live, manager, opt, refuse, s, save, viewer};
+use crate::journeys::JOURNEYS;
 use crate::links::{self, Click, Utm};
 use crate::util::{DAY_MS, now_ms, text};
 use axum::extract::{Path, Query, State};
@@ -400,6 +401,8 @@ async fn erase(
         .collection::<Document>(CLICKS)
         .delete_many(doc! { "orgId": &org, "link": &id })
         .await?;
+    let after = doc! { "link": &id };
+    crate::store::remove(&state.records, &org, JOURNEYS, after).await?;
     Ok(Json(json!({ "erased": r.deleted_count })))
 }
 
@@ -510,6 +513,8 @@ pub async fn sweep(records: &Records, org: &str, now: i64) -> ApiResult<u64> {
         .collection::<Document>(CLICKS)
         .delete_many(doc! { "orgId": org, "at": { "$lt": cutoff } })
         .await?;
+    let old = doc! { "at": { "$lt": cutoff } };
+    crate::store::remove(records, org, JOURNEYS, old).await?;
     records
         .db
         .collection::<Document>(POLICY)

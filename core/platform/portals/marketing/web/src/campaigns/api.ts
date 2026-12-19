@@ -118,6 +118,12 @@ export const followupsPath = (org: string, id: string) => `${one(org, id)}/follo
 export const addFollowup = (org: string, id: string, step: StepInput) => post<{ items: FollowUp[] }>(followupsPath(org, id), step);
 export const removeFollowup = (org: string, id: string, step: string) => post<{ items: FollowUp[] }>(`${followupsPath(org, id)}/${enc(step)}/remove`, {});
 
+// ---- Going out again by itself ----
+export type Plan = { every: number; unit: string; first: string; until: string; newOnly: boolean };
+export type Series = { campaign: string; plan: Plan; next: string | null; ended: string; by: string; runs: Array<{ at: string; campaign: string; note: string; ok: boolean }> };
+export type SeriesAnswer = { series: Series | null };
+export const seriesPath = (org: string, id: string) => `${one(org, id)}/series`;
+
 export type Compared = Figures & { id: string; name: string; channel: string; status: string; sentAt: string | null; delivered: number; deliveredRate: number; unsubscribeRate: number; failedRate: number };
 export type Comparison = { items: Compared[]; best: Record<string, string> };
 export const comparePath = (org: string, ids: string[]) => `${orgApi(org)}/campaign-compare?ids=${ids.map(enc).join(',')}`;
