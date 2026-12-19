@@ -1,5 +1,6 @@
 import type { CustomSections } from '@dashapp/platform-ui';
 import { CollectionsPage } from './CollectionsPage.tsx';
+import { CouponsPage } from './CouponsPage.tsx';
 import { CustomersPage } from './CustomersPage.tsx';
 import { Dashboard } from './Dashboard.tsx';
 import { LoyaltyPage } from './LoyaltyPage.tsx';
@@ -13,13 +14,17 @@ import { ReferralsPage } from './programs/ReferralsPage.tsx';
 import { ReturnsPage } from './returns/ReturnsPage.tsx';
 import { ReviewsPage } from './ReviewsPage.tsx';
 import { SettingsPage } from './SettingsPage.tsx';
+import { CodPage } from './shipping/CodPage.tsx';
+import { ShippingPage } from './shipping/ShippingPage.tsx';
 import { StockAlertsPage } from './StockAlertsPage.tsx';
 import { StockPage } from './StockPage.tsx';
 
-/** The shop's own pages, by section id of portal.json. Payments, coupons, categories, brands, filters, shop pages, occasions, gift card designs, emails and the rates use the engine's record pages. */
+/** The shop's own pages, by section id of portal.json. Payments, categories, brands, filters, shop pages, occasions, gift card designs, emails and the rates use the engine's record pages. */
 export const custom: CustomSections = {
   overview: Dashboard,
   orders: OrdersPage,
+  shipping: ShippingPage,
+  cod: CodPage,
   returns: ReturnsPage,
   customers: CustomersPage,
   loyalty: LoyaltyPage,
@@ -27,6 +32,7 @@ export const custom: CustomSections = {
   'gift-cards': GiftCardsPage,
   referrals: ReferralsPage,
   carts: CartsPage,
+  coupons: CouponsPage,
   postcodes: PostcodesPage,
   products: ProductsPage,
   stock: StockPage,

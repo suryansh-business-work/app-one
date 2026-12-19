@@ -12,7 +12,7 @@ use crate::returns;
 use crate::reviews;
 use crate::settings::Settings;
 use crate::tx::Stored;
-use crate::util::{Values, bad_field, conflict, opt, s, yes};
+use crate::util::{bad_field, conflict, opt, s, yes};
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
@@ -98,10 +98,6 @@ fn covered(email: &str) -> String {
     }
 }
 
-fn may_cancel(v: &Values, settings: &Settings) -> bool {
-    settings.page.may_cancel && matches!(s(v, "status"), "pending" | "paid")
-}
-
 async fn live(
     records: &Records,
     org: &str,
@@ -185,7 +181,7 @@ async fn view(
         .collect();
     let couriers = records.choices(org, orders::MODULE, "courier");
     let courier = couriers.iter().find(|(k, _)| k == s(v, "courier"));
-    let (parcel, free) = parcels::for_shopper(records, org, o.id()).await?;
+    let (parcel, free) = parcels::for_shopper(records, org, &o).await?;
     let due = d.due(status == "cancelled");
     let cod = yes(v, "payOnDelivery");
     let note = (due > 0 && !cod && settings.page.pay_later).then_some(&settings.page.pay_note);
@@ -208,7 +204,7 @@ async fn view(
         "courier": courier.map(|(_, label)| label), "parcel": parcel,
         "trackingNumber": v["trackingNumber"], "trackingUrl": v["trackingUrl"],
         "email": covered(email), "city": d.delivery.city,
-        "canCancel": full && free && may_cancel(v, settings), "canReturn": full && back,
+        "canCancel": full && free && settings.page.may_cancel, "canReturn": full && back,
         "returns": returns,
     });
     if full {
@@ -253,8 +249,8 @@ pub async fn cancel(
     let records = &st.records;
     let who = accounts::signed_in(records, &org, &settings, &h).await?;
     let (o, _) = owned(records, &org, &f.proof, who.as_ref()).await?;
-    let (_, free) = parcels::for_shopper(records, &org, o.id()).await?;
-    if !free || !may_cancel(o.values(), &settings) {
+    let (_, free) = parcels::for_shopper(records, &org, &o).await?;
+    if !free || !settings.page.may_cancel {
         return Err(conflict(
             "This order can no longer be cancelled here. Please write to the shop.",
         ));

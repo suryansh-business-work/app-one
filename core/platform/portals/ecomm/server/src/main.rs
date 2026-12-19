@@ -5,6 +5,7 @@
 //! cannot sell the same last piece.
 
 mod accounts;
+mod activity;
 mod ai;
 mod alerts;
 mod bulk;
@@ -27,6 +28,7 @@ mod postcodes;
 mod pricing;
 mod products;
 mod referrals;
+mod remittances;
 mod returns;
 mod reviews;
 mod routes;
@@ -119,7 +121,20 @@ async fn indexes(records: &Records) -> Result<(), mongodb::error::Error> {
         (carts::COLL, doc! { "orgId": 1, "email": 1 }, true),
         (carts::COLL, doc! { "orgId": 1, "touchedAt": -1 }, false),
         (postcodes::COLL, doc! { "orgId": 1, "plain": 1 }, true),
+        (
+            activity::VIEWS,
+            doc! { "orgId": 1, "product": 1, "day": 1 },
+            true,
+        ),
+        (
+            activity::CHANGES,
+            doc! { "orgId": 1, "product": 1, "at": -1 },
+            false,
+        ),
         (parcels::COLL, doc! { "orgId": 1, "number": 1 }, true),
+        (parcels::COLL, doc! { "orgId": 1, "status": 1 }, false),
+        (remittances::COLL, doc! { "orgId": 1, "at": -1 }, false),
+        (remittances::COLL, doc! { "orders.id": 1 }, false),
     ] {
         let index = IndexModel::builder()
             .keys(key)
@@ -150,6 +165,7 @@ async fn indexes(records: &Records) -> Result<(), mongodb::error::Error> {
         (accounts::SESSIONS, "expiresAt", 0),
         (carts::COLL, "expiresAt", 0),
         (giftcards::WRONG, "until", 0),
+        (activity::VIEWS, "at", 100 * 86_400),
     ] {
         let index = IndexModel::builder()
             .keys(doc! { key: 1 })

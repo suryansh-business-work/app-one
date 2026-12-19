@@ -1,5 +1,5 @@
 /** The Customers section: who buys, at `/o/:org/customers`, and one customer with their orders, returns, reviews, points and store credit at `…/:id`. */
-import { ActionButton, Card, DetailHero, DetailPage, Empty, FieldInput, FormDialog, formatDate, formatDateTime, formatMoney, ModuleDataTable, notifySuccess, request, ScrollBox, SectionHeader, StatTile, useApi, useConfirm, usePortal, type Module, type PortalRecord } from '@dashapp/platform-ui';
+import { ActionButton, Card, DetailHero, DetailPage, Empty, FormDialog, formatDate, formatDateTime, formatMoney, FormRecordInput, ModuleDataTable, notifySuccess, recordSchema, request, ScrollBox, SectionHeader, StatTile, useApi, useConfirm, usePortal, useSchemaForm, type Module, type PortalRecord } from '@dashapp/platform-ui';
 import Add from '@mui/icons-material/Add';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
@@ -11,11 +11,11 @@ import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { NO_ADDRESS, num, text, yes, type CreditEntry, type Customer, type SavedAddress } from './api.ts';
-import { act, AddressText, ChoiceChip, Facts, Missing, RecordLink, Row, useSection, useShop, type Errors } from './common.tsx';
+import { act, AddressText, ChoiceChip, Facts, Missing, RecordLink, Row, useSection, useShop } from './common.tsx';
 import { CREDIT_LABELS } from './labels.ts';
 import { Chip } from './programs/Answers.tsx';
 import { CreditDialog } from './programs/CreditPage.tsx';
-import { formValues, recordValues, type Values } from './values.ts';
+import { formValues } from './values.ts';
 
 const FIELDS = ['name', 'email', 'phone', 'line1', 'line2', 'city', 'region', 'postalCode', 'country', 'tags', 'note', 'marketing'];
 
@@ -23,24 +23,18 @@ const FIELDS = ['name', 'email', 'phone', 'line1', 'line2', 'city', 'region', 'p
 export function CustomerDialog({ module, record, onSaved, onClose }: Readonly<{ module: Module; record?: PortalRecord; onSaved: (saved: Customer) => void; onClose: () => void }>) {
   const { api } = useShop();
   const fields = module.fields.filter((f) => FIELDS.includes(f.key));
-  const [values, setValues] = useState<Values>(() => formValues(fields, record));
-  const [errors, setErrors] = useState<Errors>({});
-  const submit = async () => {
-    const checked = recordValues(fields, values);
-    setErrors(checked.errors);
-    if (Object.keys(checked.errors).length) return;
-    const saved = await request<Customer>(`${api}/customers${record ? `/${record.id}` : ''}`, {
-      method: record ? 'PUT' : 'POST', body: { ...(record ? { version: record.version } : {}), values: checked.values },
-    });
-    notifySuccess(record ? 'The customer was changed.' : 'The customer was added.');
-    onSaved(saved);
-    onClose();
-  };
+  const form = useSchemaForm(recordSchema(fields), {
+    defaultValues: formValues(fields, record),
+    onSubmit: async (values) => {
+      const saved = await request<Customer>(`${api}/customers${record ? `/${record.id}` : ''}`, { method: record ? 'PUT' : 'POST', body: { ...(record ? { version: record.version } : {}), values } });
+      notifySuccess(record ? 'The customer was changed.' : 'The customer was added.');
+      onSaved(saved);
+      onClose();
+    },
+  });
   return (
-    <FormDialog title={record ? `Edit ${text(record, 'name')}` : 'New customer'} maxWidth="md" onSubmit={submit} onFieldErrors={setErrors} onClose={onClose}>
-      <Row>
-        {fields.map((f) => <FieldInput key={f.key} field={f} module={module.id} value={values[f.key]!} error={errors[f.key]} onChange={(value) => setValues((now) => ({ ...now, [f.key]: value }))} />)}
-      </Row>
+    <FormDialog title={record ? `Edit ${text(record, 'name')}` : 'New customer'} maxWidth="md" form={form} onClose={onClose}>
+      <Row>{fields.map((f) => <FormRecordInput key={f.key} field={f} module={module.id} />)}</Row>
     </FormDialog>
   );
 }

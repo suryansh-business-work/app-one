@@ -16,17 +16,9 @@ export function formValues(fields: readonly Field[], record?: PortalRecord): Val
   }));
 }
 
-/** The values to send, empty ones as null, and what the browser can already tell is wrong. */
-export function recordValues(fields: readonly Field[], form: Values): { values: Record<string, unknown>; errors: Record<string, string> } {
-  const values: Record<string, unknown> = {};
-  const errors: Record<string, string> = {};
-  for (const f of fields) {
-    const raw = form[f.key]!;
-    const value = typeof raw === 'string' ? raw.trim() || null : raw;
-    if (f.required && value === null) errors[f.key] = `${f.label} is required`;
-    const number = (f.type === 'number' || f.type === 'currency') && value !== null;
-    if (number && !Number.isFinite(Number(value))) errors[f.key] = 'Enter a number';
-    values[f.key] = number ? Number(value) : value;
-  }
-  return { values, errors };
-}
+/** What was typed so far, as the server takes it: empty ones as null. Whether it is right is another question. */
+export const valuesOf = (fields: readonly Field[], form: Values): Record<string, unknown> => Object.fromEntries(fields.map((f) => {
+  const raw = form[f.key]!;
+  const value = typeof raw === 'string' ? raw.trim() || null : raw;
+  return [f.key, (f.type === 'number' || f.type === 'currency') && value !== null ? Number(value) : value];
+}));

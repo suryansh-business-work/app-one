@@ -3,6 +3,7 @@
 
 mod accounts;
 mod catalogue;
+mod desk;
 mod giftcards;
 mod orders;
 mod parcels;

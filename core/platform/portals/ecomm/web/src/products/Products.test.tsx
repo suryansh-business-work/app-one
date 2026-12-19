@@ -1,7 +1,10 @@
+import { formatDate } from '@dashapp/platform-ui';
 import { mockApi, record } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { address, click, dialog, M, open, page, pick, product, SHOP, type, variant } from '../test/fixtures.tsx';
 import { ProductsPage } from './ProductsPage.tsx';
+
+vi.mock('react-chartjs-2', () => import('../test/charts.tsx'));
 
 const ONE = `${SHOP}/products/p1`;
 const STATUS = `POST ${SHOP}/products/status`;
@@ -104,7 +107,8 @@ describe('many products at once', () => {
     click('Parcel sizes');
     const box = await dialog();
     expect(within(box).getByRole('link', { name: 'Download the file' })).toHaveAttribute('href', `${SHOP}/parcels`);
-    expect(within(box).getByRole('button', { name: 'Read the file' })).toBeDisabled();
+    click('Read the file', box);
+    expect(await within(box).findByText('Choose a file first.')).toBeInTheDocument();
     const choose = (files: File[]) => fireEvent.change(within(box).getByLabelText('CSV file'), { target: { files } });
     choose([new File(['Code\nA'], 'wrong.csv')]);
     click('Read the file', box);
@@ -121,7 +125,7 @@ describe('many products at once', () => {
     expect(await within(box).findByText('Changed: 3. Already so: 0. Left out: 0.')).toBeInTheDocument();
     expect(within(box).queryByText('No product has this SKU.')).not.toBeInTheDocument();
     choose([]);
-    expect(within(box).getByRole('button', { name: 'Read the file' })).toBeDisabled();
+    expect(within(box).queryByText('parcels.csv')).not.toBeInTheDocument();
     click('Cancel', box);
     await gone();
   });
@@ -149,6 +153,35 @@ describe('a product', () => {
     tab(/Stock movements/);
     expect(await screen.findByText('Nothing moved yet.')).toBeInTheDocument();
     expect(api.to(`GET ${M('stock-movements')}`)[0]!.query.get('f.product')).toBe('p1');
+  });
+
+  test('what happened with it, and labels for its variants', async () => {
+    const days = [{ day: '2026-12-17', views: 4, units: 1, sales: 100, in: 0, out: 1 }, { day: '2026-12-18', views: 6, units: 2, sales: 200, in: 5, out: 2 }];
+    const ACTIVITY = `GET ${ONE}/activity`;
+    const shelf = variant({ batch: 'B7', madeOn: '2026-01-01', expiresOn: '2026-12-01', expired: true, least: 2, most: 12 });
+    const api = mockApi({
+      [`GET ${ONE}`]: product({ variants: [shelf, variant({ id: 'v2', expiresOn: '2027-03-01' })] }),
+      [ACTIVITY]: { days, changes: [{ at: '2026-12-18T10:00:00Z', by: 'asha@acme.com', what: ['Price', 'Texts'] }], views: 10, units: 3, sales: 300, in: 5, out: 3, rate: 30 },
+    });
+    show();
+    expect(await screen.findByText(`Batch B7 · made ${formatDate('2026-01-01')} · past its date since ${formatDate('2026-12-01')} · at least 2 in an order · at most 12 in an order`)).toBeInTheDocument();
+    expect(screen.getByText(`keeps until ${formatDate('2027-03-01')}`)).toBeInTheDocument();
+    click('Print labels');
+    const box = await dialog();
+    expect(within(box).getAllByRole('img', { name: 'Barcode of 890' })).toHaveLength(2);
+    click('Close', box);
+    await gone();
+    fireEvent.click(screen.getByRole('tab', { name: 'Activity' }));
+    expect(await screen.findByText('30 for every 100 times it was opened')).toBeInTheDocument();
+    expect(screen.getByText('Price, Texts')).toBeInTheDocument();
+    expect(await screen.findByText(JSON.stringify([[formatDate('2026-12-17'), formatDate('2026-12-18')], [4, 6]]))).toBeInTheDocument();
+    expect(api.to(ACTIVITY)).toHaveLength(1);
+  });
+
+  test('nothing was changed lately', async () => {
+    mockApi({ [`GET ${ONE}`]: product(), [`GET ${ONE}/activity`]: { days: [], changes: [], views: 0, units: 0, sales: 0, in: 0, out: 0, rate: 0 } });
+    show('/o/acme/products/p1?selectedtab=activity');
+    expect(await screen.findByText('Nothing was changed lately.')).toBeInTheDocument();
   });
 
   test('one with nothing yet', async () => {

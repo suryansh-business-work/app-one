@@ -23,7 +23,7 @@ test('lists customers and adds one', async () => {
   api.set(`POST ${SHOP}/customers`, customer());
   click('Save', box);
   await waitFor(() => expect(address()).toBe('/o/acme/customers/c1'));
-  expect(api.to(`POST ${SHOP}/customers`)[1]!.body).toMatchObject({ values: { name: 'Ravi', email: 'asha@acme.com', phone: null, tags: [], marketing: false } });
+  expect(api.to(`POST ${SHOP}/customers`)[1]!.body).toMatchObject({ values: { name: 'Ravi', email: 'asha@acme.com', phone: null, tags: null, marketing: false } });
 });
 
 test('shows everything about a customer', async () => {

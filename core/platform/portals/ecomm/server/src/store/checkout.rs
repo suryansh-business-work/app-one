@@ -130,13 +130,17 @@ async fn line(tx: &mut Tx<'_>, want: &Want, settings: &Settings) -> ApiResult<(V
     };
     let free = !yes(p.values(), "trackStock") || yes(p.values(), "allowBackorder");
     let left = if free { i64::MAX } else { v.stock.max(0) };
-    let most = left.min(settings.max_per_line);
-    let problem = if left == 0 {
+    let left = if v.expired() { 0 } else { left };
+    let (least, most) = v.per_order(settings.max_per_line);
+    let most = most.min(left);
+    let problem = if left < least {
         Some("Sold out.".to_owned())
     } else if want.quantity > most {
         Some(format!("Only {most} can be ordered."))
     } else if want.quantity < 1 {
         Some("Choose how many.".to_owned())
+    } else if want.quantity < least {
+        Some(format!("Order at least {least}."))
     } else {
         None
     };
@@ -145,7 +149,7 @@ async fn line(tx: &mut Tx<'_>, want: &Want, settings: &Settings) -> ApiResult<(V
         "variant": v.id, "slug": s(p.values(), "slug"), "name": s(p.values(), "name"), "options": v.label(),
         "title": called(p.values(), &v), "image": products::photo(p.values(), &v), "quantity": want.quantity,
         "price": money::major(v.price), "compareAtPrice": money::major_opt(v.compare_at_price),
-        "total": money::major(total), "most": most, "gone": false, "problem": problem,
+        "total": money::major(total), "least": least, "most": most, "gone": false, "problem": problem,
     });
     Ok((out, problem.is_none(), total))
 }

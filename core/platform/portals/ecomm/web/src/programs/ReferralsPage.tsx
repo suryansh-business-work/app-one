@@ -1,5 +1,5 @@
 /** The Referrals section: who sends friends to the shop, what those buy, and what the shop gave for it. */
-import { Card, Empty, formatDateTime, formatMoney, ScrollBox, SectionHeader, type DataColumn } from '@dashapp/platform-ui';
+import { Card, dates, Empty, formatDateTime, formatMoney, ScrollBox, SectionHeader, SpecChart, type DataColumn } from '@dashapp/platform-ui';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
@@ -63,8 +63,16 @@ export function ReferralsPage({ title }: Readonly<{ title: string }>) {
             { label: 'Friends who bought', value: report.bought, hint: `${report.conversion}% of them` },
             { label: 'Their first orders', value: formatMoney(report.value) },
             { label: 'Given as store credit', value: formatMoney(report.given) },
+            { label: 'Waiting for their first order', value: report.waiting, hint: 'Friends who signed up and did not buy yet' },
             { label: 'Not counted', value: report.refused, hint: 'Such as the same phone number' },
+            { label: 'Customers with a code', value: report.codes, hint: `${report.idle} sent nobody yet` },
           ]} />
+          <Card>
+            <SpecChart spec={{
+              id: 'friends', title: 'Friends by month', description: 'Signed up and bought in the last 12 months', type: 'bar', axis: 'category', format: 'number', labels: report.months.map((m) => dates.formatMonth(m.month)),
+              series: [{ key: 'joined', label: 'Signed up', data: report.months.map((m) => m.joined) }, { key: 'bought', label: 'Bought', data: report.months.map((m) => m.bought) }],
+            }} />
+          </Card>
           <Top top={report.top} />
         </>
       )}

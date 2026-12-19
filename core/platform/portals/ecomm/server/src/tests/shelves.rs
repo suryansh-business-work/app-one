@@ -546,3 +546,116 @@ async fn tools_run_the_shelves() {
     assert_eq!(call("send_stock_alerts", json!({})).await["sent"], 0);
     w.h.drop().await;
 }
+
+#[tokio::test]
+async fn coupons_count_only_for_what_is_chosen() {
+    let w = shop().await;
+    let mug = w.product("Mug", "MUG", "100", 50).await;
+    w.product("Cup", "CUP", "40", 50).await;
+    w.coupon(json!({ "minOrder": 100 })).await;
+    let all = w.h.records.all(ORG, "coupons", &Map::new()).await.unwrap();
+    let path = format!("/coupons/{}", all[0].id);
+    let rules = async |who: &str, body: Value| w.call(who, Method::PUT, &path, Some(body)).await;
+    let (s, _) = rules(&w.member, json!({})).await;
+    assert_eq!(s, FORBIDDEN);
+    let (s, _) = w.call(&w.other, Method::GET, &path, None).await;
+    assert_ne!(s, OK);
+    for bad in [
+        json!({ "products": ["none"] }),
+        json!({ "brands": ["none"] }),
+    ] {
+        assert_eq!(rules(&w.owner, bad).await.0, INVALID);
+    }
+    let many: Vec<String> = (0..201).map(|n| n.to_string()).collect();
+    assert_eq!(
+        rules(&w.owner, json!({ "products": many })).await.0,
+        INVALID
+    );
+    let (s, v) = rules(&w.owner, json!({ "products": [mug], "mostOff": "15" })).await;
+    assert_eq!(
+        (s, &v["forAll"], &v["mostOff"]),
+        (OK, &json!(false), &json!(15)),
+        "{v}"
+    );
+    assert_eq!(v["rules"]["products"][0]["name"], "Mug");
+
+    let body = |email: &str, mugs: i64, cups: i64| {
+        let mut lines = vec![];
+        for (sku, n) in [("MUG", mugs), ("CUP", cups)] {
+            if n > 0 {
+                lines.push(json!({ "variant": sku, "quantity": n }));
+            }
+        }
+        json!({ "name": "Asha", "email": email, "coupon": "ten", "lines": lines })
+    };
+    // Ten percent of the mug only; the cup costs what it costs.
+    let q = w.done("/orders/quote", body("a@example.com", 1, 5)).await;
+    assert_eq!((&q["discount"], &q["total"]), (&json!(10), &json!(290)));
+    assert_eq!(q["lines"][1]["off"], 0, "{q}");
+    let q = w.done("/orders/quote", body("a@example.com", 2, 1)).await;
+    assert_eq!(q["discount"], 15, "at most 15");
+    let why = w
+        .refused(
+            "/orders/quote",
+            body("a@example.com", 0, 9),
+            INVALID,
+            "coupon",
+        )
+        .await;
+    assert!(why.contains("not for these products"), "{why}");
+    w.done("/orders", body("a@example.com", 1, 1)).await;
+    let v = w.get(&path).await;
+    assert_eq!(
+        (&v["orders"], &v["sales"], &v["given"]),
+        (&json!(1), &json!(130), &json!(10))
+    );
+
+    // By category with everything inside it, by collection, and only for a first order.
+    let kitchen = w.made("categories", json!({ "name": "Kitchen" })).await;
+    let inner = json!({ "name": "Drinking", "parent": kitchen });
+    let inner = w.made("categories", inner).await;
+    let set = json!({ "values": { "category": inner } });
+    let (s, v) = w
+        .call(
+            &w.member,
+            Method::PUT,
+            &format!("/products/{mug}"),
+            Some(set),
+        )
+        .await;
+    assert_eq!(s, OK, "{v}");
+    let (s, _) = rules(
+        &w.owner,
+        json!({ "categories": [kitchen], "firstOrder": true }),
+    )
+    .await;
+    assert_eq!(s, OK);
+    let q = w.done("/orders/quote", body("new@example.com", 2, 1)).await;
+    assert_eq!(q["discount"], 20);
+    let why = w
+        .refused(
+            "/orders/quote",
+            body("a@example.com", 2, 1),
+            INVALID,
+            "coupon",
+        )
+        .await;
+    assert!(why.contains("first order"), "{why}");
+    let collection = json!({ "values": { "name": "Gifts", "active": true }, "products": [mug] });
+    let (s, c) = w.post("/collections", collection).await;
+    assert_eq!(s, OK, "{c}");
+    let (s, _) = rules(&w.owner, json!({ "collections": [id_of(&c)] })).await;
+    assert_eq!(s, OK);
+    let q = w.done("/orders/quote", body("a@example.com", 2, 1)).await;
+    assert_eq!(q["discount"], 20);
+
+    let mut t = super::tools::Tools(w.h.mcp().await);
+    let id = json!({ "id": all[0].id });
+    assert_eq!(t.read("get_coupon", id).await["forAll"], json!(false));
+    let free = json!({ "id": all[0].id, "rules": {} });
+    assert_eq!(
+        t.confirmed("set_coupon_rules", free).await["forAll"],
+        json!(true)
+    );
+    w.h.drop().await;
+}

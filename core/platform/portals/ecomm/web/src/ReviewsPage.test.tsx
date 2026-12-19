@@ -79,15 +79,17 @@ test('turns pages', async () => {
 });
 
 test('adds a review that came another way', async () => {
-  const api = mockApi({ [LIST]: page([]), [`GET ${M('products')}`]: page([product().record]), [`POST ${SHOP}/reviews`]: { status: 422, body: { error: 'Look again.', fields: { reviewer: 'Reviewer is required' } } } });
+  const api = mockApi({ [LIST]: page([]), [`GET ${M('products')}`]: page([product().record]), [`POST ${SHOP}/reviews`]: { status: 422, body: { error: 'Look again.', fields: { email: 'This person reviewed it.' } } } });
   show();
   click('Add a review');
   const box = await dialog();
   await pick(/Product/, 'shirt', 'Cotton shirt', box);
   click('Add the review', box);
-  expect(await within(box).findByText('Reviewer is required')).toBeInTheDocument();
+  expect(await within(box).findByText('Enter a name.')).toBeInTheDocument();
   type(/name/, 'Ravi', box);
   type('Email', 'ravi@acme.com', box);
+  click('Add the review', box);
+  expect(await within(box).findByText('This person reviewed it.')).toBeInTheDocument();
   type('What they say', 'Good', box);
   await choose('Rating', '3 of 5', box);
   fireEvent.click(within(box).getByLabelText('Show it at once'));

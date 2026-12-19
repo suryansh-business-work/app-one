@@ -203,8 +203,27 @@ async fn products_go_on_sale_when_they_are_ready() {
             .contains("a price on every variant")
     );
     assert_eq!(r["results"][1]["error"], "No such product.");
+    w.settings(json!({ "publishNeeds": ["taxCode", "parcel"] }))
+        .await;
+    let variant = &p["variants"][0]["id"];
+    let needs = |r: &Value, what: &str| r["results"][0]["error"].as_str().unwrap().contains(what);
+    let r = w.done("/products/status", status("active")).await;
+    assert!(needs(
+        &r,
+        "a tax code, the weight and size of every variant"
+    ));
+    let sized = json!({ "values": { "taxCode": "6912" }, "variants": [{ "id": variant, "weight": 300, "length": 12, "width": 9, "height": 10 }] });
+    w.call(
+        &w.member,
+        Method::PUT,
+        &format!("/products/{id}"),
+        Some(sized),
+    )
+    .await;
+    let r = w.done("/products/status", status("active")).await;
+    assert!(needs(&r, "needs a price on every variant."));
     w.settings(json!({ "publishNeeds": [] })).await;
-    let price = json!({ "variants": [{ "id": p["variants"][0]["id"], "price": 99 }] });
+    let price = json!({ "variants": [{ "id": variant, "price": 99 }] });
     w.call(
         &w.member,
         Method::PUT,
@@ -675,5 +694,148 @@ async fn other_organizations_see_nothing() {
         )
         .await;
     assert_eq!(s, OK, "{v}");
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn goods_past_their_date_are_not_sold() {
+    let w = super::store::open_shop().await;
+    let day = crate::util::day_in;
+    let make = |more: Value| {
+        let mut v = json!({ "sku": "JAM", "price": 10, "stock": 40 });
+        v.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        json!({ "values": { "name": "Jam", "status": "active" }, "variants": [v] })
+    };
+    for (bad, field) in [
+        (json!({ "expiresOn": "soon" }), "expiresOn"),
+        (
+            json!({ "madeOn": "2026-02-02", "expiresOn": "2026-02-01" }),
+            "expiresOn",
+        ),
+        (json!({ "least": -1 }), "least"),
+        (json!({ "least": 5, "most": 4 }), "most"),
+    ] {
+        let field = format!("variants.0.{field}");
+        w.refused("/products", make(bad), INVALID, &field).await;
+    }
+    let jam = make(
+        json!({ "batch": "B-7", "madeOn": "2026-01-01", "expiresOn": day(5), "least": 2, "most": 6 }),
+    );
+    let v = w.done("/products", jam).await;
+    let path = format!("/products/{}", id_of(&v));
+    let one = &v["variants"][0];
+    assert_eq!(
+        (&one["batch"], &one["expired"]),
+        (&json!("B-7"), &json!(false))
+    );
+    // It is told in time.
+    let soon = w.get("/stock?only=expiring").await;
+    assert_eq!(
+        (&soon["total"], &soon["items"][0]["batch"]),
+        (&json!(1), &json!("B-7"))
+    );
+    assert_eq!(w.get("/dashboard").await["todo"]["expiring"], 1);
+
+    let order = |n: i64| json!({ "lines": [{ "variant": "JAM", "quantity": n }] });
+    for n in [1, 7] {
+        let why = w
+            .refused("/orders/quote", order(n), INVALID, "lines.0")
+            .await;
+        assert_eq!(why, "Order 2 to 6 of one variant.");
+    }
+    let line = async |n: i64| w.sent("/cart", order(n)).await["lines"][0].clone();
+    assert_eq!(line(1).await["problem"], "Order at least 2.");
+    assert_eq!(line(7).await["problem"], "Only 6 can be ordered.");
+    assert!(line(2).await["problem"].is_null());
+    let shown = w.seen("/products/jam").await["variants"][0].clone();
+    assert_eq!(
+        (&shown["least"], &shown["most"], &shown["soldOut"]),
+        (&json!(2), &json!(6), &json!(false))
+    );
+    // The day passes: nobody can order it any more, on the page or at the desk.
+    let mut old = v["variants"][0].clone();
+    for k in ["label", "stock", "expired"] {
+        old.as_object_mut().unwrap().remove(k);
+    }
+    old["expiresOn"] = json!(day(-1));
+    let (s, v) = w
+        .call(
+            &w.member,
+            Method::PUT,
+            &path,
+            Some(json!({ "variants": [old] })),
+        )
+        .await;
+    assert_eq!((s, &v["variants"][0]["expired"]), (OK, &json!(true)), "{v}");
+    assert_eq!(line(2).await["problem"], "Sold out.");
+    assert_eq!(
+        w.seen("/products/jam").await["variants"][0]["soldOut"],
+        json!(true)
+    );
+    let why = w.refused("/orders", order(2), INVALID, "lines.0").await;
+    assert!(why.contains("past its date"), "{why}");
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn a_product_remembers_what_happened() {
+    let w = super::store::open_shop().await;
+    let id = w.product("Mug", "MUG", "100", 10).await;
+    let path = format!("/products/{id}/activity");
+    for _ in 0..4 {
+        w.seen("/products/mug").await;
+    }
+    w.order(&[("MUG", 2)], true).await;
+    let change = json!({ "values": { "name": "Big mug", "featured": true, "tags": ["new"] } });
+    let product = format!("/products/{id}");
+    let (s, _) = w
+        .call(&w.member, Method::PUT, &product, Some(change.clone()))
+        .await;
+    assert_eq!(s, OK);
+    let (s, _) = w.call(&w.member, Method::PUT, &product, Some(change)).await;
+    assert_eq!(s, OK, "nothing new is not written down");
+    w.done(
+        "/products/status",
+        json!({ "ids": [id], "status": "draft" }),
+    )
+    .await;
+    let v = w.get(&path).await;
+    let days = v["days"].as_array().unwrap();
+    assert_eq!(days.len(), 30);
+    let today = &days[29];
+    assert_eq!(
+        (
+            &today["views"],
+            &today["units"],
+            &today["sales"],
+            &today["in"],
+            &today["out"]
+        ),
+        (&json!(4), &json!(2), &json!(200), &json!(10), &json!(2))
+    );
+    assert_eq!((&v["views"], &v["rate"]), (&json!(4), &json!(50)));
+    let said: Vec<&Value> = v["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| &c["what"])
+        .collect();
+    assert_eq!(said.len(), 2, "{v}");
+    assert!(said[1].to_string().contains("Name: Mug to Big mug"), "{v}");
+    assert!(said[0].to_string().contains("active to draft"), "{v}");
+    assert_eq!(v["changes"][0]["by"], "mina@acme.com");
+    let (s, _) = w.call(&w.other, Method::GET, &path, None).await;
+    assert_ne!(s, OK);
+    let (s, _) = w
+        .call(&w.member, Method::GET, "/products/none/activity", None)
+        .await;
+    assert_eq!(s, NOT_FOUND);
+    let mut t = super::tools::Tools(w.h.mcp().await);
+    assert_eq!(
+        t.read("get_product_activity", json!({ "id": id })).await["views"],
+        4
+    );
     w.h.drop().await;
 }

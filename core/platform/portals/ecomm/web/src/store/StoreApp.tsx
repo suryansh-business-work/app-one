@@ -14,6 +14,7 @@ import { GiftCardPage } from './GiftCardPage.tsx';
 import { HomePage, SavedPage, TextPage } from './HomePage.tsx';
 import { ItemPage } from './ItemPage.tsx';
 import { ListPage } from './ListPage.tsx';
+import { Nudge } from './Nudge.tsx';
 import { Effect } from './Occasion.tsx';
 import { Nothing } from './parts.tsx';
 import { useStored } from './stored.ts';
@@ -78,6 +79,7 @@ function Open({ org, api, facts }: Readonly<{ org: string; api: string; facts: F
             </Routes>
           </Box>
           <Footer />
+          <Nudge />
         </Box>
       </BrowserRouter>
     </ShopContext.Provider>

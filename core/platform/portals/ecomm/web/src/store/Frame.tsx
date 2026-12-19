@@ -17,13 +17,13 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState, type ReactNode } from 'react';
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
-import { useStore, type Suggestions } from './api.ts';
+import { listOf, useStore, type Suggestions } from './api.ts';
+import { MegaMenu } from './MegaMenu.tsx';
 import { onColour } from './Occasion.tsx';
 import { To } from './parts.tsx';
 
 type Hit = { key: string; label: string; kind: string; to: string };
 const KINDS = { category: 'Category', brand: 'Brand' } as const;
-const listOf = (key: string, slug: string) => `/shop?${new URLSearchParams({ [key]: slug }).toString()}`;
 
 /** Finds products, categories and brands while somebody types; Enter searches for the words. */
 function Search() {
@@ -104,7 +104,6 @@ export function Header({ toggle }: Readonly<{ toggle: ReactNode }>) {
     { to: '/saved', label: `Saved products (${saved.length})`, icon: <Badge badgeContent={saved.length} color="primary"><FavoriteBorder /></Badge> },
     { to: '/cart', label: `Cart (${pieces})`, icon: <Badge badgeContent={pieces} color="primary"><ShoppingCartOutlined /></Badge> },
   ];
-  const menu = facts.categories.filter((c) => c.menu).slice(0, 8);
   return (
     <Box component="header" sx={{ bgcolor: 'background.paper', borderBottom: 1, borderColor: 'divider' }}>
       <Link href="#main" sx={{ position: 'absolute', left: -9999, '&:focus': { left: 8, top: 8, zIndex: 10, p: 1, bgcolor: 'background.paper' } }}>Skip to the content</Link>
@@ -119,11 +118,7 @@ export function Header({ toggle }: Readonly<{ toggle: ReactNode }>) {
         {icons.map((i) => <IconButton key={i.to} component={RouterLink} to={i.to} aria-label={i.label}>{i.icon}</IconButton>)}
         {toggle}
       </Stack>
-      {menu.length > 0 && (
-        <Stack component="nav" aria-label="Main categories" direction="row" sx={{ display: { xs: 'none', md: 'flex' }, maxWidth: 1240, mx: 'auto', px: 1, pb: 0.5, flexWrap: 'wrap' }}>
-          {menu.map((c) => <Button key={c.id} component={RouterLink} to={listOf('category', c.slug)}>{c.name}</Button>)}
-        </Stack>
-      )}
+      <MegaMenu />
       {browsing && <Browse onClose={() => setBrowsing(false)} />}
     </Box>
   );

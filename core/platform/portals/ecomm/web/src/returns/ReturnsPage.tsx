@@ -1,5 +1,5 @@
 /** The Returns section: the desk at `/o/:org/returns` and one return at `…/:id`, from the request to the refund. */
-import { ActionButton, Card, DetailHero, DetailPage, formatDateTime, formatMoney, FormDialog, ModuleDataTable, notifySuccess, request, ScrollBox, SectionHeader, StatTile, UrlTabs, useApi, useChoices, usePortal, type ColumnFilter } from '@dashapp/platform-ui';
+import { ActionButton, Card, DetailHero, DetailPage, formatDateTime, formatMoney, FormDialog, FormText, ModuleDataTable, notifySuccess, request, rules, ScrollBox, SectionHeader, StatTile, UrlTabs, useApi, useChoices, usePortal, useSchemaForm, y, type ColumnFilter } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
@@ -10,7 +10,8 @@ import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { isCount, text, type Return } from '../api.ts';
-import { AskDialog, ChoiceChip, Facts, Field, Missing, Photo, RecordLink, Timeline, useSection, useShop, type Ask, type Errors } from '../common.tsx';
+import { fitted, linesAt } from '../checks.ts';
+import { AskDialog, ChoiceChip, Facts, Missing, Photo, RecordLink, Timeline, useSection, useShop, type Ask } from '../common.tsx';
 import { useMoneyAsks } from '../orders/OrderDialogs.tsx';
 import { useMethods } from '../programs/Answers.tsx';
 
@@ -35,31 +36,33 @@ function ReturnList({ title, onOpen }: Readonly<{ title: string; onOpen: (id: st
 type Step = 'approve' | 'reject' | 'receive' | 'refund' | 'close';
 type DialogProps = Readonly<{ data: Return; onSaved: (next: Return) => void; onClose: () => void }>;
 
+/** Of each line no more than came back. */
+const receiveSchema = (data: Return) => y.object({
+  restock: y.array(rules.text().test('range', '', (value, { path, createError }) => {
+    const { quantity } = data.lines[Number(/\d+/.exec(path)![0])]!;
+    return (isCount(value) && Number(value) <= quantity) || createError({ message: `Enter 0 to ${quantity}.` });
+  })).defined(),
+  note: rules.text(1000),
+});
+
 /** Goods are here: how many of each piece can be sold again. */
 function Receive({ data, onSaved, onClose }: DialogProps) {
   const { api } = useShop();
-  const [again, setAgain] = useState<Record<string, string>>(() => Object.fromEntries(data.lines.map((l) => [l.variant, String(l.quantity)])));
-  const [note, setNote] = useState('');
-  const [errors, setErrors] = useState<Errors>({});
-  const submit = async () => {
-    const found = Object.fromEntries(data.lines.flatMap((l, i) => {
-      const typed = again[l.variant]!;
-      return isCount(typed) && Number(typed) <= l.quantity ? [] : [[`restock.${i}`, `Enter 0 to ${l.quantity}.`]];
-    }));
-    setErrors(found);
-    if (Object.keys(found).length) return;
-    const restock = data.lines.map((l) => ({ variant: l.variant, quantity: Number(again[l.variant]) })).filter((l) => l.quantity > 0);
-    onSaved(await request<Return>(`${api}/returns/${data.record.id}/status`, { method: 'POST', body: { version: data.record.version, status: 'received', restock, note } }));
-    notifySuccess('The goods are in.');
-    onClose();
-  };
+  const form = useSchemaForm(receiveSchema(data), {
+    defaultValues: { restock: data.lines.map((l) => String(l.quantity)), note: '' },
+    onSubmit: async ({ restock: again, note }) => {
+      const at = again.flatMap((n, i) => (Number(n) ? [i] : []));
+      const restock = at.map((i) => ({ variant: data.lines[i]!.variant, quantity: Number(again[i]) }));
+      const body = { version: data.record.version, status: 'received', restock, note };
+      onSaved(await fitted(request<Return>(`${api}/returns/${data.record.id}/status`, { method: 'POST', body }), linesAt('restock', at)));
+      notifySuccess('The goods are in.');
+      onClose();
+    },
+  });
   return (
-    <FormDialog title="The goods are here" description="Enter how many pieces can be sold again; they go back in stock." submitLabel="Take them in" onSubmit={submit} onFieldErrors={setErrors} onClose={onClose}>
-      {data.lines.map((l, i) => (
-        <Field key={l.variant} label={`${l.title}: back in stock`} value={again[l.variant]!} onChange={(value) => setAgain((now) => ({ ...now, [l.variant]: value }))}
-          error={errors[`restock.${i}`]} help={`${l.quantity} came back.`} />
-      ))}
-      <Field label="Note" value={note} onChange={setNote} error={errors.note} multiline />
+    <FormDialog title="The goods are here" description="Enter how many pieces can be sold again; they go back in stock." submitLabel="Take them in" form={form} onClose={onClose}>
+      {data.lines.map((l, i) => <FormText key={l.variant} name={`restock.${i}`} label={`${l.title}: back in stock`} size="small" hint={`${l.quantity} came back.`} />)}
+      <FormText name="note" label="Note" size="small" multiline minRows={2} />
     </FormDialog>
   );
 }

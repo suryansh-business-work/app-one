@@ -2,6 +2,7 @@
 //! on sale are ever found.
 
 use super::{Answer, READS, active, opened, shown_collections};
+use crate::activity;
 use crate::collections::{self, cheaper_by, in_stock, matching, with_below};
 use crate::money;
 use crate::products::{self, Detail, Variant, low_at};
@@ -543,11 +544,12 @@ pub async fn by_slug(records: &Records, org: &str, slug: &str) -> ApiResult<Stor
 /// A variant as shoppers see it: whether it can be bought, and how many are left when it is nearly gone.
 fn variant(v: &Variant, p: &Values, settings: &Settings) -> Value {
     let free = !yes(p, "trackStock") || yes(p, "allowBackorder");
+    let (least, most) = v.per_order(settings.max_per_line);
     let few = !free && v.stock > 0 && v.stock <= low_at(p, settings);
     json!({
         "id": v.id, "sku": v.sku, "options": v.options, "label": v.label(), "image": v.image,
         "price": money::major(v.price), "compareAtPrice": money::major_opt(v.compare_at_price),
-        "soldOut": !free && v.stock <= 0, "left": few.then_some(v.stock),
+        "soldOut": v.expired() || (!free && v.stock < least), "least": least, "most": most, "expiresOn": v.expires_on, "left": few.then_some(v.stock),
     })
 }
 
@@ -561,6 +563,7 @@ pub async fn product(
     let p = by_slug(records, &org, &slug).await?;
     let v = p.values();
     let d: Detail = p.detail()?;
+    activity::seen(records, &org, p.id()).await?;
     let brands = active(records, &org, "brands").await?;
     let called = names(&brands);
     let categories = active(records, &org, "categories").await?;

@@ -1,5 +1,5 @@
 /** The Reviews section: what customers say, shown only after someone checked it, with the shop's answer. */
-import { Card, Empty, FieldInput, formatDate, FormDialog, listQuery, moduleApi, notifySuccess, request, SectionHeader, StatusChip, UrlTabs, useApi, useConfirm, useDebounced, usePortal, withQuery, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
+import { Card, Empty, formatDate, FormDialog, FormRecordInput, FormSelect, FormSwitch, FormText, listQuery, moduleApi, notifySuccess, request, rules, SectionHeader, StatusChip, UrlTabs, useApi, useConfirm, useDebounced, usePortal, useSchemaForm, withQuery, y, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
 import Add from '@mui/icons-material/Add';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -9,7 +9,7 @@ import TablePagination from '@mui/material/TablePagination';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { num, text, yes } from './api.ts';
-import { act, AskDialog, Choice, ChoiceChip, Field, Loaded, RecordLink, Toggle, useShop, type Errors } from './common.tsx';
+import { act, AskDialog, ChoiceChip, Field, Loaded, RecordLink, useShop } from './common.tsx';
 
 const VIEWS = [{ value: 'pending', label: 'To check' }, { value: 'published', label: 'Shown' }, { value: 'hidden', label: 'Hidden' }, { value: 'all', label: 'All' }];
 const PAGE = 25;
@@ -80,29 +80,31 @@ function ReviewList({ status, search, changes, onChanged }: Readonly<{ status: s
   );
 }
 
+const reviewSchema = y.object({
+  product: rules.text().required('Choose a product.'), reviewer: rules.text().required('Enter a name.'), email: rules.email(), rating: y.string().defined(), comment: rules.text(5000), show: y.boolean().defined(),
+});
+
 /** A review that came another way: by email, at the counter, from a marketplace. */
 function AddReview({ onSaved, onClose }: Readonly<{ onSaved: () => void; onClose: () => void }>) {
   const { api } = useShop();
   const product = usePortal().definition.modules.find((m) => m.id === 'reviews')!.fields.find((f) => f.key === 'product')!;
-  const [values, setValues] = useState({ product: '', reviewer: '', email: '', rating: '5', comment: '' });
-  const [show, setShow] = useState(false);
-  const [errors, setErrors] = useState<Errors>({});
-  const part = (key: keyof typeof values) => ({ value: values[key], onChange: (value: string) => setValues((now) => ({ ...now, [key]: value })), error: errors[key] });
-  const submit = async () => {
-    setErrors({});
-    await request(`${api}/reviews`, { method: 'POST', body: { ...values, rating: Number(values.rating), show } });
-    notifySuccess('The review was added.');
-    onSaved();
-    onClose();
-  };
+  const form = useSchemaForm(reviewSchema, {
+    defaultValues: { product: '', reviewer: '', email: '', rating: '5', comment: '', show: false },
+    onSubmit: async (values) => {
+      await request(`${api}/reviews`, { method: 'POST', body: { ...values, rating: Number(values.rating) } });
+      notifySuccess('The review was added.');
+      onSaved();
+      onClose();
+    },
+  });
   return (
-    <FormDialog title="Add a review" submitLabel="Add the review" onSubmit={submit} onFieldErrors={setErrors} onClose={onClose}>
-      <FieldInput field={{ ...product, required: true }} value={values.product} onChange={(id) => setValues((now) => ({ ...now, product: String(id) }))} error={errors.product} />
-      <Field label="Customer’s name" required {...part('reviewer')} />
-      <Field label="Email" type="email" {...part('email')} help="With an order of this product it is marked as bought." />
-      <Choice label="Rating" {...part('rating')} options={['5', '4', '3', '2', '1'].map((n) => ({ value: n, label: `${n} of 5` }))} />
-      <Field label="What they say" multiline {...part('comment')} />
-      <Toggle label="Show it at once" value={show} onChange={setShow} />
+    <FormDialog title="Add a review" submitLabel="Add the review" form={form} onClose={onClose}>
+      <FormRecordInput field={{ ...product, required: true }} />
+      <FormText name="reviewer" label="Customer’s name" size="small" required />
+      <FormText name="email" label="Email" size="small" type="email" hint="With an order of this product it is marked as bought." />
+      <FormSelect name="rating" label="Rating" size="small" options={['5', '4', '3', '2', '1'].map((n) => ({ value: n, label: `${n} of 5` }))} />
+      <FormText name="comment" label="What they say" size="small" multiline minRows={2} />
+      <FormSwitch name="show" label="Show it at once" />
     </FormDialog>
   );
 }

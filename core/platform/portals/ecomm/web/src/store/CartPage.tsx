@@ -25,7 +25,7 @@ function Line({ line, quantity }: Readonly<{ line: CartLine; quantity: number }>
         {line.price !== undefined && <Typography variant="body2" color="text.secondary">{money(line.price)} each</Typography>}
         {line.problem && <Typography variant="body2" color="error">{line.problem}</Typography>}
         <Stack direction="row" sx={{ gap: 1, alignItems: 'center', flexWrap: 'wrap', mt: 0.5 }}>
-          {!!line.most && <Quantity label={`Quantity of ${name}`} value={quantity} most={line.most} onChange={(n) => setQuantity(line.variant, n)} />}
+          {!!line.most && <Quantity label={`Quantity of ${name}`} value={quantity} least={line.least} most={line.most} onChange={(n) => setQuantity(line.variant, n)} />}
           <Button size="small" onClick={() => setQuantity(line.variant, 0)} aria-label={`Remove ${name}`}>Remove</Button>
         </Stack>
       </Box>

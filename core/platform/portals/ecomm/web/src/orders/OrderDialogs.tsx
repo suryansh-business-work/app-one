@@ -1,9 +1,8 @@
 /** What can be done with an order: each action is one small dialog. */
-import { formatMoney, FormDialog, moneyLabel, notifySuccess, request, useChoices } from '@dashapp/platform-ui';
+import { formatMoney, FormDialog, FormSwitch, FormText, moneyLabel, notifySuccess, request, rules, useChoices, useSchemaForm, y } from '@dashapp/platform-ui';
 import Typography from '@mui/material/Typography';
-import { useState } from 'react';
-import { NO_ADDRESS, num, text, yes, type Address, type Order } from '../api.ts';
-import { AddressFields, AskDialog, Field, isEmptyAddress, Row, Toggle, useShop, type Answers, type Ask, type Errors } from '../common.tsx';
+import { NO_ADDRESS, num, text, yes, type Order } from '../api.ts';
+import { addressSchema, AskDialog, FormAddress, isEmptyAddress, Row, useShop, type Answers, type Ask } from '../common.tsx';
 import { useMethods } from '../programs/Answers.tsx';
 
 export type Open = 'ship' | 'track' | 'pack' | 'deliver' | 'pay' | 'refund' | 'cancel' | 'note' | 'contact';
@@ -16,7 +15,7 @@ function useStep({ order, onSaved }: Pick<Props, 'order' | 'onSaved'>) {
   const { api } = useShop();
   return async (path: string, body: Record<string, unknown>, done: string) => {
     const next = await request<Order>(`${api}/orders/${order.record.id}/${path}`, { method: 'POST', body });
-    notifySuccess(done);
+    notifySuccess(next.parcel.cancelling ? 'The courier is asked to keep the parcel. The order is cancelled as soon as it answers.' : done);
     onSaved(next);
   };
 }
@@ -108,36 +107,41 @@ function CancelDialog({ order, onSaved, onClose }: Props) {
       description={[
         paid > 0 && !manager ? `${formatMoney(paid)} was paid. Ask an owner or admin to give it back.` : 'This cannot be undone.',
         ...(credit > 0 ? [`${formatMoney(credit)} store credit goes back to the customer by itself.`] : []),
+        ...(order.parcel.can.cancel ? ['The courier is told to keep the parcel first.'] : []),
       ].join(' ')} />
   );
 }
+
+const contactSchema = y.object({
+  name: rules.text(), email: rules.email(), phone: rules.text(), note: rules.text(5000), delivery: addressSchema(), billing: addressSchema(), same: y.boolean().defined(),
+});
 
 /** Name, contact, addresses and note: these may change until the order is sent. */
 function ContactDialog({ order, onSaved, onClose }: Props) {
   const step = useStep({ order, onSaved });
   const { record } = order;
-  const [who, setWho] = useState({ name: text(record, 'customerName'), email: text(record, 'email'), phone: text(record, 'phone'), note: text(record, 'note') });
-  const [delivery, setDelivery] = useState<Address>({ ...NO_ADDRESS, ...order.delivery });
-  const [billing, setBilling] = useState<Address>({ ...NO_ADDRESS, ...order.billing });
-  const [same, setSame] = useState(!order.billing || isEmptyAddress({ ...NO_ADDRESS, ...order.billing }));
-  const [errors, setErrors] = useState<Errors>({});
-  const part = (key: keyof typeof who) => ({ value: who[key], onChange: (value: string) => setWho((now) => ({ ...now, [key]: value })), error: errors[key] });
-  const submit = async () => {
-    await step('contact', { version: record.version, ...who, delivery, billing: same ? NO_ADDRESS : billing }, 'The details were changed.');
-    onClose();
-  };
+  const billing = { ...NO_ADDRESS, ...order.billing };
+  const form = useSchemaForm(contactSchema, {
+    defaultValues: {
+      name: text(record, 'customerName'), email: text(record, 'email'), phone: text(record, 'phone'), note: text(record, 'note'), delivery: { ...NO_ADDRESS, ...order.delivery }, billing, same: isEmptyAddress(billing),
+    },
+    onSubmit: async ({ same, ...values }) => {
+      await step('contact', { version: record.version, ...values, ...(same ? { billing: NO_ADDRESS } : {}) }, 'The details were changed.');
+      onClose();
+    },
+  });
   return (
-    <FormDialog title="Customer and addresses" maxWidth="md" onSubmit={submit} onFieldErrors={setErrors} onClose={onClose}>
+    <FormDialog title="Customer and addresses" maxWidth="md" form={form} onClose={onClose}>
       <Row columns={3}>
-        <Field label="Name" {...part('name')} />
-        <Field label="Email" type="email" {...part('email')} />
-        <Field label="Phone" {...part('phone')} />
+        <FormText name="name" label="Name" size="small" />
+        <FormText name="email" label="Email" size="small" type="email" />
+        <FormText name="phone" label="Phone" size="small" />
       </Row>
       <Typography variant="subtitle2">Delivery address</Typography>
-      <AddressFields group="Delivery address" value={delivery} onChange={setDelivery} />
-      <Toggle label="Bill to the same address" value={same} onChange={setSame} />
-      {!same && <AddressFields group="Billing address" value={billing} onChange={setBilling} />}
-      <Field label="Note" multiline {...part('note')} />
+      <FormAddress name="delivery" group="Delivery address" />
+      <FormSwitch name="same" label="Bill to the same address" />
+      {!form.watch('same') && <FormAddress name="billing" group="Billing address" />}
+      <FormText name="note" label="Note" size="small" multiline minRows={2} />
     </FormDialog>
   );
 }

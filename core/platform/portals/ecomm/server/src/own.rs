@@ -104,6 +104,12 @@ pub fn whole(d: &Document, k: &str) -> i64 {
         .unwrap_or(0)
 }
 
+/// The documents of a list inside a row, none when it is not there.
+pub fn list(d: Option<&Document>, k: &str) -> Vec<Document> {
+    let all = d.and_then(|d| d.get_array(k).ok()).into_iter().flatten();
+    all.filter_map(|b| b.as_document().cloned()).collect()
+}
+
 /// Up to `limit` documents that match, always in the same order.
 pub async fn some(
     records: &Records,

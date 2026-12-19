@@ -1,3 +1,4 @@
+import { formatDate } from '@dashapp/platform-ui';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { choose, click, type } from '../test/fixtures.tsx';
 import { percentOff } from './parts.tsx';
@@ -259,6 +260,16 @@ describe('a product', () => {
     click('Buy now');
     expect(here()).toBe('/cart');
     expect(kept('cart')).toEqual([{ variant: 'mb', quantity: 4 }]);
+  });
+
+  test('goods sold from some pieces on, with the day they keep until', async () => {
+    const tin = item({ variants: [variant({ least: 6, most: 24, expiresOn: '2030-03-01' })] });
+    visit('/item/mug', { [GET('/products/mug')]: tin, [GET('/products/mug/reviews')]: { items: [], stars: {}, total: 0, pages: 0 }, [POST('/cart')]: { status: 500, body: {} } });
+    expect(await screen.findByText('Sold from 6 pieces.')).toBeInTheDocument();
+    expect(screen.getByText(`Best before ${formatDate('2030-03-01')}.`)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Fewer: Quantity' })).toBeDisabled();
+    click('Add to cart');
+    expect(kept('cart')).toEqual([{ variant: 'v1', quantity: 6 }]);
   });
 
   test('something sold out can be waited for', async () => {

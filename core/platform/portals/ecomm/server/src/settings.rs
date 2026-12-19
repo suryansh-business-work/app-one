@@ -12,7 +12,14 @@ use serde_json::{Value, json};
 
 pub const COLL: &str = "_shop_settings";
 /// What a product can be asked to have before it goes on sale (a price always).
-pub const NEEDS: [&str; 4] = ["photo", "category", "description", "stock"];
+pub const NEEDS: [&str; 6] = [
+    "photo",
+    "category",
+    "description",
+    "stock",
+    "taxCode",
+    "parcel",
+];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -216,10 +223,17 @@ impl Default for Referrals {
 pub struct Carts {
     /// Keep the carts of shoppers who gave their email.
     pub on: bool,
-    /// Hours until one email about it; 0 is only by hand.
+    /// Hours until the first email about it; 0 is only by hand.
     pub hours: i64,
+    /// Hours from one email to the next, and the most emails about the same cart.
+    pub again: i64,
+    pub most: i64,
     /// A coupon code in that email; empty for none.
     pub coupon: String,
+    /// Remind on the shop page of a cart nobody touched for `nudge_minutes`, for `nudge_seconds`.
+    pub nudge: bool,
+    pub nudge_minutes: i64,
+    pub nudge_seconds: i64,
 }
 
 impl Default for Carts {
@@ -227,7 +241,12 @@ impl Default for Carts {
         Self {
             on: false,
             hours: 4,
+            again: 24,
+            most: 1,
             coupon: String::new(),
+            nudge: false,
+            nudge_minutes: 10,
+            nudge_seconds: 8,
         }
     }
 }
@@ -465,8 +484,17 @@ pub struct Patch {
     pub referral_message: Option<String>,
     /// Keep the carts of shoppers who gave their email.
     pub carts_on: Option<bool>,
-    /// Hours until one email about a cart nobody ordered; 0 is only by hand.
+    /// Hours until the first email about a cart nobody ordered; 0 is only by hand.
     pub cart_hours: Option<i64>,
+    /// Hours from one email about a cart to the next.
+    pub cart_again_hours: Option<i64>,
+    /// The most emails about the same cart.
+    pub cart_most: Option<i64>,
+    /// Remind on the shop page of what is in the cart.
+    pub cart_nudge_on: Option<bool>,
+    /// Minutes the cart is left alone before that, and the seconds it is shown.
+    pub cart_nudge_minutes: Option<i64>,
+    pub cart_nudge_seconds: Option<i64>,
     /// A coupon code in that email.
     pub cart_coupon: Option<String>,
     /// Give orders to a courier from the order page. Integrations needs a courier account for it.
@@ -535,7 +563,9 @@ impl Settings {
             "referralsOn": r.on, "referralReward": r.reward, "referralAmount": money::major(r.amount),
             "referralCoupon": r.coupon, "referralFriendCoupon": r.friend_coupon,
             "referralMinOrder": money::major(r.min_order), "referralMessage": r.message,
-            "cartsOn": self.carts.on, "cartHours": self.carts.hours, "cartCoupon": self.carts.coupon,
+            "cartsOn": self.carts.on, "cartHours": self.carts.hours, "cartAgainHours": self.carts.again,
+            "cartMost": self.carts.most, "cartCoupon": self.carts.coupon, "cartNudgeOn": self.carts.nudge,
+            "cartNudgeMinutes": self.carts.nudge_minutes, "cartNudgeSeconds": self.carts.nudge_seconds,
         });
         let s = &self.shipping;
         let shipping = json!({
@@ -561,6 +591,7 @@ impl Settings {
             (&mut self.gifts.on, p.gift_cards_on),
             (&mut self.referrals.on, p.referrals_on),
             (&mut self.carts.on, p.carts_on),
+            (&mut self.carts.nudge, p.cart_nudge_on),
             (&mut self.shipping.on, p.shipping_on),
             (&mut self.page.test, p.test_on),
             (&mut self.page.postcodes_only, p.postcodes_only),
@@ -592,7 +623,8 @@ impl Settings {
         }
         let of = |m: Option<Money>| m.map(|m| m.0);
         let parcel = &mut self.shipping;
-        let numbers: [Number<'_>; 12] = [
+        let c = &mut self.carts;
+        let numbers: [Number<'_>; 16] = [
             (
                 "parcelWeight",
                 &mut parcel.weight,
@@ -634,7 +666,23 @@ impl Settings {
                 0,
                 money::MAX,
             ),
-            ("cartHours", &mut self.carts.hours, p.cart_hours, 0, 720),
+            ("cartHours", &mut c.hours, p.cart_hours, 0, 720),
+            ("cartAgainHours", &mut c.again, p.cart_again_hours, 1, 720),
+            ("cartMost", &mut c.most, p.cart_most, 1, 20),
+            (
+                "cartNudgeMinutes",
+                &mut c.nudge_minutes,
+                p.cart_nudge_minutes,
+                1,
+                1440,
+            ),
+            (
+                "cartNudgeSeconds",
+                &mut c.nudge_seconds,
+                p.cart_nudge_seconds,
+                3,
+                60,
+            ),
         ];
         for (key, to, from, min, max) in numbers {
             let Some(v) = from else { continue };
@@ -978,7 +1026,7 @@ mod tests {
         let s = Settings::default()
             .with(patch(json!({
                 "shopName": " Mitra ", "orderPrefix": "web/", "shippingTax": 12.5, "minOrder": 99.5,
-                "publishNeeds": ["stock", "photo"], "loyaltyOn": true, "pointValue": 0.5
+                "publishNeeds": ["parcel", "stock", "photo"], "loyaltyOn": true, "pointValue": 0.5
             })))
             .unwrap();
         assert_eq!(
@@ -986,7 +1034,7 @@ mod tests {
             ("Mitra", "WEB/")
         );
         assert_eq!((s.shipping_tax, s.min_order), (1250, 9950));
-        assert_eq!(s.publish_needs, ["photo", "stock"]);
+        assert_eq!(s.publish_needs, ["photo", "stock", "parcel"]);
         assert!(s.loyalty.on && s.open);
         assert_eq!(s.loyalty.point_value, 50);
         assert_eq!(s.json()["shippingTax"], json!(12.5));

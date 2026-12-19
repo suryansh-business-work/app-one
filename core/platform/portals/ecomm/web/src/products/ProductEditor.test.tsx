@@ -1,11 +1,10 @@
 import { mockApi, record } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { address, choose, click, definition, dialog, M, open, page, product, SHOP, type, variant } from '../test/fixtures.tsx';
-import { NEW_VARIANT, productForm, withOptions, withTexts } from './productForm.ts';
+import { address, choose, click, dialog, M, open, page, product, SHOP, type, variant } from '../test/fixtures.tsx';
+import { NEW_VARIANT, withOptions, writtenTexts } from './productForm.ts';
 import { ProductsPage } from './ProductsPage.tsx';
 
 const ONE = `${SHOP}/products/p1`;
-const module = definition.modules.find((m) => m.id === 'products')!;
 const show = (path: string) => open(<ProductsPage title="Products" />, path);
 /** Types a value of an option and presses Enter. */
 function add(value: string, inside: HTMLElement) {
@@ -23,8 +22,14 @@ test('adds a product with sizes', async () => {
   type('Weight (g)', '1.5', single);
   type('In stock', 'x', single);
   type('Width (cm)', '2.5', single);
+  type('Fewest in an order', '4', single);
+  type('Most in an order', '2', single);
+  type('Made on', '2026-12-10', single);
+  type('Keeps until', '2026-12-01', single);
   click('Add the product');
-  expect(screen.getByText('Name is required')).toBeInTheDocument();
+  expect(await screen.findByText('Name is required')).toBeInTheDocument();
+  expect(within(single).getByText('Not below the fewest.')).toBeInTheDocument();
+  expect(within(single).getByText('Not before the day it was made.')).toBeInTheDocument();
   expect(within(single).getByText('Enter a price such as 120 or 99.50.')).toBeInTheDocument();
   expect(within(single).getByText('Enter whole grams.')).toBeInTheDocument();
   expect(within(single).getByText('Enter whole centimetres.')).toBeInTheDocument();
@@ -35,7 +40,13 @@ test('adds a product with sizes', async () => {
   type('Weight (g)', '200', single);
   type('In stock', '5', single);
   type('Width (cm)', '20', single);
+  type('Most in an order', '8', single);
+  type('Batch number', 'B7', single);
+  type('Keeps until', '2027-03-01', single);
   click('Add an option');
+  click('Add the product');
+  expect(await screen.findByText('Name the option.')).toBeInTheDocument();
+  expect(screen.getByText('Add at least one value.')).toBeInTheDocument();
   const option = screen.getByRole('group', { name: 'Option 1' });
   type('Name', 'Size', option);
   add('S', option);
@@ -62,12 +73,13 @@ test('adds a product with sizes', async () => {
   type('Answer', 'No', screen.getByRole('group', { name: 'Question 1' }));
   click('Add the product');
   expect(await screen.findByText('Another product uses this SKU.')).toBeInTheDocument();
-  expect(screen.getByText('Keep at least one variant on sale.')).toBeInTheDocument();
+  // It belongs to no field, so it stands under the form.
+  expect(screen.getByText(/Keep at least one variant on sale\./)).toBeInTheDocument();
   expect(api.to(`POST ${SHOP}/products`)[0]!.body).toMatchObject({
-    values: { name: 'Cotton shirt', status: 'draft', category: null, images: [] }, options: [{ name: 'Size', values: ['S', 'M'] }],
+    values: { name: 'Cotton shirt', status: 'draft', category: null, images: null }, options: [{ name: 'Size', values: ['S', 'M'] }],
     variants: [
-      { options: ['S'], price: '100', compareAtPrice: null, weight: 200, length: null, width: 20, height: null, stock: 5, image: null, active: true },
-      { options: ['M'], price: '100', compareAtPrice: '120', cost: '60', width: 20, sku: 'S-M', barcode: '890', stock: 0, active: false },
+      { options: ['S'], price: '100', compareAtPrice: null, weight: 200, length: null, width: 20, height: null, stock: 5, image: null, active: true, batch: 'B7', madeOn: '2026-12-10', expiresOn: '2027-03-01', least: 4, most: 8 },
+      { options: ['M'], price: '100', compareAtPrice: '120', cost: '60', width: 20, sku: 'S-M', barcode: '890', stock: 0, active: false, batch: '', madeOn: null, least: null },
     ],
     content: { highlights: ['Soft', 'Light'], specifications: [{ name: 'Material', value: 'Cotton' }], questions: [{ name: 'Does it shrink?', value: 'No' }], howToUse: 'Wear it', care: 'Wash cold' },
   });
@@ -102,7 +114,7 @@ test('edits a product: stock is read only, photos are chosen, the AI fills in th
   const body = api.to(`PUT ${ONE}`)[0]!.body as { version: number; values: Record<string, unknown>; variants: unknown[]; content: unknown };
   expect(body.version).toBe(6);
   expect(body.values).toMatchObject({ shortDescription: 'A light shirt', category: 'cat1', trackStock: true });
-  expect(body.variants).toEqual([{ id: 'v1', options: ['M'], sku: 'SKU-1', barcode: '890', price: '100', compareAtPrice: '120', cost: '60', weight: 200, length: null, width: null, height: null, image: null, active: true }]);
+  expect(body.variants).toEqual([{ id: 'v1', options: ['M'], sku: 'SKU-1', barcode: '890', price: '100', compareAtPrice: '120', cost: '60', weight: 200, length: null, width: null, height: null, image: null, active: true, batch: '', madeOn: null, expiresOn: null, least: null, most: null }]);
   // The filters could not be read here: the product keeps what it has of them.
   expect(body).not.toHaveProperty('facets');
   expect(body.content).toMatchObject({ highlights: ['Cool'], care: 'Wash cold', specifications: [{ name: 'Material', value: 'Cotton' }] });
@@ -126,7 +138,7 @@ test('has values of the shop’s filters; one that left its filter goes with the
   fireEvent.mouseDown(input);
   fireEvent.click(await screen.findByRole('option', { name: 'Linen' }));
   click('Save the product');
-  expect(await screen.findByText('Choose from the shop’s filters.')).toBeInTheDocument();
+  expect(await screen.findByText(/Choose from the shop’s filters\./)).toBeInTheDocument();
   expect(api.to(`PUT ${ONE}`)[0]!.body).toMatchObject({ facets: [{ filter: 'f-m', values: ['Linen'] }] });
 });
 
@@ -158,9 +170,8 @@ describe('variants follow the options', () => {
 });
 
 test('the AI replaces only what it wrote', () => {
-  const form = productForm(module, product());
   const pairs = [{ name: 'Fit', value: 'Loose' }];
-  const next = withTexts(form, { shortDescription: '', description: 'New', seoTitle: 'T', seoDescription: 'D', highlights: [], specifications: pairs, questions: pairs, howToUse: 'Use', care: 'Care' });
-  expect(next.values).toMatchObject({ shortDescription: 'Soft and light', description: 'New', seoTitle: 'T', seoDescription: 'D' });
-  expect(next.content).toEqual({ highlights: 'Soft', specifications: pairs, questions: pairs, howToUse: 'Use', care: 'Care' });
+  const written = { shortDescription: '', description: 'New', seoTitle: 'T', seoDescription: 'D', highlights: [], specifications: pairs, questions: [], howToUse: 'Use', care: '' };
+  expect(Object.fromEntries(writtenTexts(written))).toEqual({ description: 'New', seoTitle: 'T', seoDescription: 'D', specifications: pairs, howToUse: 'Use' });
+  expect(writtenTexts({ ...written, highlights: ['Soft', 'Light'] })).toContainEqual(['highlights', 'Soft\nLight']);
 });

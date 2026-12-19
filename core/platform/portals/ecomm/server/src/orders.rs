@@ -53,12 +53,17 @@ async fn line(
             .find(|l| l.variant == input.variant || l.sku == input.variant)
     });
     let found = products::by_variant(tx, &input.variant).await?;
+    let (mut least, mut most) = (1, settings.max_per_line);
     let now = match found {
         Some((p, v)) => {
             let what = stock::called(p.values(), &v);
             if ordered.is_none() && (s(p.values(), "status") != "active" || !v.active) {
                 return Err(problem(format!("{what} is not on sale.")));
             }
+            if ordered.is_none() && v.expired() {
+                return Err(problem(format!("{what} is past its date.")));
+            }
+            (least, most) = v.per_order(settings.max_per_line);
             let (tax_name, tax_rate) = products::tax_of(tx, p.values()).await?;
             let free = !yes(p.values(), "trackStock") || yes(p.values(), "allowBackorder");
             let line = Line {
@@ -93,11 +98,8 @@ async fn line(
             )));
         }
     };
-    if !(1..=settings.max_per_line).contains(&input.quantity) {
-        return Err(problem(format!(
-            "Order 1 to {} of one variant.",
-            settings.max_per_line
-        )));
+    if !(least..=most).contains(&input.quantity) {
+        return Err(problem(format!("Order {least} to {most} of one variant.")));
     }
     line.quantity = input.quantity;
     if let Some(p) = input.price {
@@ -205,12 +207,13 @@ async fn work_out(
         lines.push(line);
         left.push((stock, free));
     }
-    let items: Vec<Item> = lines
+    let mut items: Vec<Item> = lines
         .iter()
         .map(|l| Item {
             quantity: l.quantity,
             price: l.price,
             tax_rate: l.tax_rate,
+            full_price: false,
         })
         .collect();
     let subtotal = items
@@ -225,18 +228,32 @@ async fn work_out(
     let coupon = match old.filter(|o| o.coupon.is_some() && o.coupon_code == code) {
         _ if code.is_empty() => None,
         // A coupon that counted when the order was placed goes on counting.
-        Some(o) => Some(coupons::Found {
-            id: o.coupon.clone().unwrap_or_default(),
-            code,
-            percent: o.discount_value,
-        }),
-        None => Some(coupons::find(tx, &code, subtotal, &input.email, &input.phone).await?),
+        Some(o) => {
+            let rules = o.coupon_rules.clone();
+            let covered = rules.cover(tx.records, tx.org, &lines).await?;
+            let found = coupons::Found {
+                id: o.coupon.clone().unwrap_or_default(),
+                code,
+                percent: o.discount_value,
+                rules,
+            };
+            Some((found, covered))
+        }
+        None => Some(coupons::find(tx, &code, &lines, &input.email, &input.phone).await?),
     };
+    let coupon = coupon.map(|(c, covered)| {
+        for (item, covered) in items.iter_mut().zip(&covered) {
+            item.full_price = !covered;
+        }
+        let off = c.off(coupons::worth(&lines, &covered));
+        (c, off)
+    });
     let (discount_kind, discount_value) = match &coupon {
-        Some(c) => (DiscountKind::Percent, c.percent),
+        Some((c, _)) => (DiscountKind::Percent, c.percent),
         None => (input.discount_kind, input.discount.0),
     };
     let discount = match discount_kind {
+        _ if coupon.is_some() => coupon.as_ref().map_or(0, |(_, off)| *off),
         DiscountKind::Amount => discount_value,
         DiscountKind::Percent if discount_value <= 10_000 => {
             money::mul_div(subtotal, discount_value, 10_000)
@@ -356,8 +373,15 @@ async fn work_out(
             .transpose()?,
         discount_kind,
         discount_value,
-        coupon_code: coupon.as_ref().map(|c| c.code.clone()).unwrap_or_default(),
-        coupon: coupon.map(|c| c.id),
+        coupon_code: coupon
+            .as_ref()
+            .map(|(c, _)| c.code.clone())
+            .unwrap_or_default(),
+        coupon_rules: coupon
+            .as_ref()
+            .map(|(c, _)| c.rules.clone())
+            .unwrap_or_default(),
+        coupon: coupon.map(|(c, _)| c.id),
         fee,
         cod: input.pay_on_delivery,
         shipping_rate: picked

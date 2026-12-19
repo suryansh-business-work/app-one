@@ -9,6 +9,8 @@ import { GiftCardsPage } from './GiftCardsPage.tsx';
 import { PostcodesPage } from './PostcodesPage.tsx';
 import { ReferralsPage } from './ReferralsPage.tsx';
 
+vi.mock('react-chartjs-2', () => import('../test/charts.tsx'));
+
 const gone = () => waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 const refused = (fields: Record<string, string>) => ({ status: 422, body: { error: 'Look again.', fields } });
 const AT = '2026-12-01T10:00:00Z';
@@ -34,7 +36,7 @@ describe('store credit', () => {
   });
 
   test('an admin gives and takes credit', async () => {
-    const api = mockApi({ [GET]: log, [POST]: refused({ note: 'Say why.' }), [`GET ${M('customers')}`]: page([buyer]) });
+    const api = mockApi({ [GET]: log, [POST]: refused({ note: 'Not so long.' }), [`GET ${M('customers')}`]: page([buyer]) });
     open(<CreditPage title="Store credit" />, '/o/acme/store-credit');
     expect(await screen.findByText('1 customer')).toBeInTheDocument();
     click('Give or take credit');
@@ -46,8 +48,11 @@ describe('store credit', () => {
     type(/^Amount/, '25.50', box);
     type(/^Last day/, '2027-01-31', box);
     click('Save the credit', box);
-    expect(await within(box).findByText('Say why.')).toBeInTheDocument();
-    expect(api.to(POST)[0]!.body).toEqual({ customer: 'c1', amount: '25.50', take: false, note: '', until: '2027-01-31' });
+    expect(await within(box).findByText('Say why the credit changes.')).toBeInTheDocument();
+    type(/^Why/, 'Sorry', box);
+    click('Save the credit', box);
+    expect(await within(box).findByText('Not so long.')).toBeInTheDocument();
+    expect(api.to(POST)[0]!.body).toEqual({ customer: 'c1', amount: '25.50', take: false, note: 'Sorry', until: '2027-01-31' });
     api.set(POST, { customer: 'c1', credit: 0 });
     await choose('What to do', 'Take credit away', box);
     expect(within(box).queryByLabelText(/^Last day/)).not.toBeInTheDocument();
@@ -73,7 +78,7 @@ describe('gift cards', () => {
   test('are listed, and given or sold by an admin', async () => {
     const plain = card({ id: 'g2', number: 'GIFT-1002', status: 'waiting', toName: '', fromName: '', until: null, last4: null });
     const api = mockApi({
-      [GET]: { items: [card(), plain], total: 2, figures: { waiting: { count: 1, amount: 500 }, active: { count: 2, amount: 1000 } }, on: false }, [POST]: refused({ toEmail: 'Enter a full email address.' }),
+      [GET]: { items: [card(), plain], total: 2, figures: { waiting: { count: 1, amount: 500 }, active: { count: 2, amount: 1000 } }, on: false }, [POST]: refused({ sendOn: 'Not in the past.' }),
       [`GET ${ONE}`]: card(), [`GET ${M('gift-designs')}`]: page([record({ name: 'Cake' }, { id: 'd1' })]),
     });
     show('/o/acme/gift-cards');
@@ -91,10 +96,12 @@ describe('gift cards', () => {
     type(/^Amount/, ' 250 ', box);
     expect(within(box).queryByLabelText('Payment reference')).not.toBeInTheDocument();
     click('Make the gift cards', box);
-    expect(await within(box).findByText('Enter a full email address.')).toBeInTheDocument();
+    expect(await within(box).findByText('Enter the email the code goes to.')).toBeInTheDocument();
+    type(/^Email the code to/, 'bela@example.com', box);
+    click('Make the gift cards', box);
+    expect(await within(box).findByText('Not in the past.')).toBeInTheDocument();
     expect(api.to(POST)[0]!.body).toMatchObject({ card: { amount: '250', quantity: 2, design: null, sendOn: null }, method: '', reference: '' });
     api.set(POST, { cards: [] });
-    type(/^Email the code to/, 'bela@example.com', box);
     await pick(/^Design/, 'cake', 'Cake', box);
     type(/^Send it on/, '2026-12-24', box);
     await choose('Paid by', 'Cash', box);
@@ -113,6 +120,7 @@ describe('gift cards', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Give or sell gift cards' }));
     const box = await dialog();
     type(/^Amount/, '250', box);
+    type(/^Email the code to/, 'bela@example.com', box);
     click('Make the gift cards', box);
     expect(await screen.findByText(/are on their way/)).toBeInTheDocument();
     await gone();
@@ -190,7 +198,8 @@ describe('friends', () => {
   const GET = `GET ${SHOP}/referrals`;
   const one = { id: 'r1', referrer: 'c1', referrerName: 'Asha Rao', friend: 'c2', friendName: 'Bela', status: 'rewarded', order: 'ORD-1002', value: 200, amount: 50, coupon: '', why: '', createdAt: AT, doneAt: AT };
   const report = {
-    items: [one, { ...one, id: 'r2', friend: 'c3', friendName: 'Cara', status: 'rewarded', value: 0, amount: 0, coupon: 'THANKS', doneAt: null }], total: 2, friends: 4, bought: 1, refused: 0, conversion: 25, value: 200, given: 50,
+    items: [one, { ...one, id: 'r2', friend: 'c3', friendName: 'Cara', status: 'rewarded', value: 0, amount: 0, coupon: 'THANKS', doneAt: null }], total: 2, friends: 4, bought: 1, refused: 0, conversion: 25, value: 200, given: 50, waiting: 3, rewarded: 1, codes: 9, idle: 8,
+    months: [{ month: '2026-11', joined: 1, bought: 0, given: 0 }, { month: '2026-12', joined: 3, bought: 1, given: 50 }],
     top: [{ customer: 'c1', name: 'Asha Rao', friends: 4, rewarded: 1, value: 200, amount: 50 }], on: true,
   };
 
@@ -198,6 +207,8 @@ describe('friends', () => {
     mockApi({ [GET]: report });
     open(<ReferralsPage title="Referrals" />, '/o/acme/referrals');
     expect(await screen.findByText('25% of them')).toBeInTheDocument();
+    expect(screen.getByText('8 sent nobody yet')).toBeInTheDocument();
+    expect(await screen.findByText(JSON.stringify([['November 2026', 'December 2026'], [1, 3], [0, 1]]))).toBeInTheDocument();
     expect(await screen.findByText('THANKS')).toBeInTheDocument();
     expect(within(screen.getByRole('table', { name: 'Who sends the most friends' })).getByRole('link', { name: 'Asha Rao' })).toBeInTheDocument();
     expect(screen.queryByText(/get nothing for friends/)).not.toBeInTheDocument();
@@ -217,15 +228,16 @@ describe('carts left behind', () => {
   const cart = (change: Partial<LeftCart> = {}): LeftCart => ({
     id: 'k1', email: 'asha@example.com', customer: 'c1', name: 'Asha Rao', lines: [{ title: 'Mug', quantity: 2, total: 200 }], value: 200, status: 'open', reminders: 0, remindedAt: null, order: null, touchedAt: AT, ...change,
   });
-  const answer = { total: 4, open: 2, openValue: 400, recovered: 1, recoveredValue: 100, on: true, hours: 4 };
+  const answer = { total: 4, open: 2, openValue: 400, recovered: 1, recoveredValue: 100, on: true, hours: 4, most: 1 };
 
   test('are listed and reminded of by hand', async () => {
     const api = mockApi({
-      [GET]: { ...answer, items: [cart(), cart({ id: 'k2', email: 'guest@example.com', customer: null, name: '', status: 'reminded', remindedAt: AT }), cart({ id: 'k3', email: 'b@example.com', name: '', status: 'ordered', order: 'ORD-1' })] },
+      [GET]: { ...answer, items: [cart(), cart({ id: 'k2', email: 'guest@example.com', customer: null, name: '', status: 'reminded', remindedAt: AT, reminders: 2 }), cart({ id: 'k3', email: 'b@example.com', name: '', status: 'ordered', order: 'ORD-1', reminders: 1, remindedAt: AT })] },
       [`POST ${SHOP}/carts/k1/remind`]: { status: 409, body: { error: 'This cart was reminded of in the last 24 hours.' } },
     });
     open(<CartsPage title="Carts left behind" />, '/o/acme/carts');
     expect(await screen.findByText('One email goes out after 4 hours')).toBeInTheDocument();
+    expect(await screen.findByText(/\(2 times\)$/)).toBeInTheDocument();
     expect(await screen.findByRole('link', { name: 'b@example.com' })).toHaveAttribute('href', '/o/acme/customers/c1');
     expect(screen.getByText('guest@example.com')).toBeInTheDocument();
     expect(screen.getAllByText('2 x Mug')).toHaveLength(3);
@@ -238,8 +250,8 @@ describe('carts left behind', () => {
     await waitFor(() => expect(api.to(GET)).toHaveLength(2));
   });
 
-  test.each([[0, 'Reminders go out only by hand'], [1, 'One email goes out after 1 hour']])('a shop that waits %i hours and keeps none now', async (hours, text) => {
-    mockApi({ [GET]: { ...answer, items: [], total: 0, on: false, hours } });
+  test.each([[0, 1, 'Reminders go out only by hand'], [1, 1, 'One email goes out after 1 hour'], [1, 3, 'Up to 3 emails go out, the first after 1 hour']])('a shop that waits %i hours for %i reminders and keeps none now', async (hours, most, text) => {
+    mockApi({ [GET]: { ...answer, items: [], total: 0, on: false, hours, most } });
     open(<CartsPage title="Carts left behind" />, '/o/acme/carts');
     expect(await screen.findByText(text)).toBeInTheDocument();
     expect(screen.getByText(/keeps no carts now/)).toBeInTheDocument();
@@ -321,7 +333,11 @@ describe('postal codes', () => {
     expect(api.to(IMPORT)).toHaveLength(2);
     api.set(IMPORT, { added: 1, changed: 0, problems: [] });
     click('Import a file');
-    click('Import', await dialog());
+    const empty = await dialog();
+    click('Import', empty);
+    expect(await within(empty).findByText('Choose a file or paste the rows.')).toBeInTheDocument();
+    type('Or paste the rows', 'Postal code\n411010', empty);
+    click('Import', empty);
     await gone();
   });
 

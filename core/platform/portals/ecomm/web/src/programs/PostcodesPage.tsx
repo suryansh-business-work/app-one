@@ -1,74 +1,73 @@
 /** The Postal codes section: where the shop delivers, how many days it takes and whether people may pay at the door. Added one by one, from a file, or as the AI suggests. */
-import { FormDialog, notifySuccess, request, SectionHeader, StatusChip, useConfirm, type BulkAction, type DataColumn } from '@dashapp/platform-ui';
+import { FormCheckboxes, FormDialog, FormSwitch, FormText, notifySuccess, request, rules, SectionHeader, StatusChip, useConfirm, useSchemaForm, y, type BulkAction, type DataColumn } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
-import Checkbox from '@mui/material/Checkbox';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useMemo, useRef, useState } from 'react';
-import { isCount, linesOf, type Postcode, type PostcodeInput, type Postcodes } from '../api.ts';
-import { act, Field, Row, Toggle, useShop, type Errors } from '../common.tsx';
+import { linesOf, type Postcode, type PostcodeInput, type Postcodes } from '../api.ts';
+import { COUNT, count, fitted } from '../checks.ts';
+import { act, Row, useShop } from '../common.tsx';
 import { Answers, Off, plain } from './Answers.tsx';
 
 type Counted = { added: number; changed: number };
 type DialogProps = Readonly<{ onSaved: () => void; onClose: () => void }>;
 const said = ({ added, changed }: Counted) => `${added} added, ${changed} changed.`;
 
+const placeSchema = y.object({
+  codes: rules.text(100_000).required('Enter at least one postal code.'), area: rules.text(), city: rules.text(), region: rules.text(), days: count().required(COUNT), cod: y.boolean().defined(), active: y.boolean().defined(),
+});
+/** The server names a code by its place in the list. */
+const inList = (key: string, message: string): [string, string] => {
+  const [, at, name] = /^(?:list\.(\d+)\.)?(.+)$/.exec(key)!;
+  return name === 'code' ? ['codes', at ? `Line ${Number(at) + 1}: ${message}` : message] : [name!, message];
+};
+
 /** Adds postal codes that share a place, or changes one. */
 function PlaceDialog({ start, onSaved, onClose }: DialogProps & Readonly<{ start?: Postcode }>) {
   const { api } = useShop();
-  const [form, setForm] = useState({
-    codes: start?.code ?? '', area: start?.area ?? '', city: start?.city ?? '', region: start?.region ?? '', days: String(start?.days ?? 0), cod: start?.cod ?? true, active: start?.active ?? true,
+  const form = useSchemaForm(placeSchema, {
+    defaultValues: { codes: start?.code ?? '', area: start?.area ?? '', city: start?.city ?? '', region: start?.region ?? '', days: String(start?.days ?? 0), cod: start?.cod ?? true, active: start?.active ?? true },
+    onSubmit: async ({ codes, days, ...same }) => {
+      const list: PostcodeInput[] = linesOf(codes).map((code) => ({ ...same, code, days: Number(days) }));
+      notifySuccess(said(await fitted(request<Counted>(`${api}/postcodes`, { method: 'POST', body: { list } }), inList)));
+      onSaved();
+      onClose();
+    },
   });
-  const [errors, setErrors] = useState<Errors>({});
-  const part = <K extends keyof typeof form>(key: K) => ({ value: form[key], onChange: (value: (typeof form)[K]) => setForm((now) => ({ ...now, [key]: value })), error: errors[key] });
-  const submit = async () => {
-    const { codes, days, ...same } = form;
-    if (!isCount(days)) return setErrors({ days: 'Enter a whole number.' });
-    setErrors({});
-    const list: PostcodeInput[] = linesOf(codes).map((code) => ({ ...same, code, days: Number(days) }));
-    if (!list.length) return setErrors({ codes: 'Enter at least one postal code.' });
-    notifySuccess(said(await request<Counted>(`${api}/postcodes`, { method: 'POST', body: { list } })));
-    onSaved();
-    return onClose();
-  };
-  // The server names a code by its place in the list.
-  const refused = (fields: Errors) => setErrors(Object.fromEntries(Object.entries(fields).map(([key, message]) => {
-    const [, at, name] = /^(?:list\.(\d+)\.)?(.+)$/.exec(key)!;
-    return name === 'code' ? ['codes', at ? `Line ${Number(at) + 1}: ${message}` : message] : [name!, message];
-  })));
   return (
-    <FormDialog title={start ? `Change ${start.code}` : 'Add postal codes'} submitLabel="Save" onSubmit={submit} onFieldErrors={refused} onClose={onClose}>
-      {!start && <Field label="Postal codes" {...part('codes')} help="One per line. Codes that are known already are changed." required multiline />}
+    <FormDialog title={start ? `Change ${start.code}` : 'Add postal codes'} submitLabel="Save" form={form} onClose={onClose}>
+      {!start && <FormText name="codes" label="Postal codes" size="small" hint="One per line. Codes that are known already are changed." required multiline minRows={2} />}
       <Row>
-        <Field label="Area" {...part('area')} />
-        <Field label="City" {...part('city')} />
-        <Field label="State or region" {...part('region')} />
-        <Field label="Days until it arrives" {...part('days')} help="0: not said." />
+        <FormText name="area" label="Area" size="small" />
+        <FormText name="city" label="City" size="small" />
+        <FormText name="region" label="State or region" size="small" />
+        <FormText name="days" label="Days until it arrives" size="small" hint="0: not said." />
       </Row>
-      <Toggle label="People may pay when it arrives" {...part('cod')} />
-      <Toggle label="The shop delivers there" {...part('active')} />
+      <FormSwitch name="cod" label="People may pay when it arrives" />
+      <FormSwitch name="active" label="The shop delivers there" />
     </FormDialog>
   );
 }
 
 type Imported = Counted & { problems: Array<{ row: number; code: string; problem: string }> };
+const importSchema = y.object({ csv: y.string().defined().required('Choose a file or paste the rows.') });
 
 function ImportDialog({ onSaved, onClose }: DialogProps) {
   const { api } = useShop();
-  const [csv, setCsv] = useState('');
-  const [errors, setErrors] = useState<Errors>({});
   const [done, setDone] = useState<Imported | null>(null);
-  const submit = async () => {
-    if (done) return onClose();
-    const result = await request<Imported>(`${api}/postcodes/import`, { method: 'POST', body: { csv } });
-    notifySuccess(said(result));
-    onSaved();
-    return result.problems.length ? setDone(result) : onClose();
-  };
+  const form = useSchemaForm(importSchema, {
+    defaultValues: { csv: '' },
+    onSubmit: async ({ csv }) => {
+      if (done) return onClose();
+      const result = await request<Imported>(`${api}/postcodes/import`, { method: 'POST', body: { csv } });
+      notifySuccess(said(result));
+      onSaved();
+      return result.problems.length ? setDone(result) : onClose();
+    },
+  });
   return (
-    <FormDialog title="Import postal codes" submitLabel={done ? 'Close' : 'Import'} onSubmit={submit} onFieldErrors={setErrors} onClose={onClose}
+    <FormDialog title="Import postal codes" submitLabel={done ? 'Close' : 'Import'} form={form} onClose={onClose}
       description="A CSV file whose first row names its columns: Postal code, and if you like Area, City, Region, Days, COD and Active.">
       {done ? (
         <Alert severity="warning">
@@ -79,9 +78,9 @@ function ImportDialog({ onSaved, onClose }: DialogProps) {
         <>
           <Button component="label" variant="outlined" sx={{ alignSelf: 'flex-start' }}>
             Choose a file
-            <input type="file" hidden accept=".csv,text/csv" aria-label="CSV file" onChange={(e) => void e.target.files?.[0]?.text().then(setCsv)} />
+            <input type="file" hidden accept=".csv,text/csv" aria-label="CSV file" onChange={(e) => void e.target.files?.[0]?.text().then((text) => form.setValue('csv', text))} />
           </Button>
-          <Field label="Or paste the rows" value={csv} onChange={setCsv} error={errors.csv} multiline />
+          <FormText name="csv" label="Or paste the rows" size="small" multiline minRows={2} />
         </>
       )}
     </FormDialog>
@@ -89,39 +88,34 @@ function ImportDialog({ onSaved, onClose }: DialogProps) {
 }
 
 type Spot = PostcodeInput & { known: boolean };
+const suggestSchema = y.object({ place: rules.text().required('Say where.'), codes: y.array(y.string().defined()).defined() });
 
 /** The AI names the postal codes of a place; a person ticks the right ones. */
 function SuggestDialog({ onSaved, onClose }: DialogProps) {
   const { api } = useShop();
-  const [place, setPlace] = useState('');
-  const [errors, setErrors] = useState<Errors>({});
   const [found, setFound] = useState<Spot[] | null>(null);
-  const [chosen, setChosen] = useState<string[]>([]);
-  const submit = async () => {
-    if (!found) {
-      const { items } = await request<{ items: Spot[] }>(`${api}/postcodes/suggest`, { method: 'POST', body: { place } });
-      setFound(items);
-      return setChosen(items.filter((i) => !i.known).map((i) => i.code));
-    }
-    const list = found.filter((i) => chosen.includes(i.code)).map(({ known: _, ...spot }) => spot);
-    if (list.length) {
-      notifySuccess(said(await request<Counted>(`${api}/postcodes`, { method: 'POST', body: { list } })));
-      onSaved();
-    }
-    return onClose();
-  };
+  const form = useSchemaForm(suggestSchema, {
+    defaultValues: { place: '', codes: [] as string[] },
+    onSubmit: async ({ place, codes }) => {
+      if (!found) {
+        const { items } = await request<{ items: Spot[] }>(`${api}/postcodes/suggest`, { method: 'POST', body: { place } });
+        form.setValue('codes', items.filter((i) => !i.known).map((i) => i.code));
+        return setFound(items);
+      }
+      const list = found.filter((i) => codes.includes(i.code)).map(({ known: _, ...spot }) => spot);
+      if (list.length) {
+        notifySuccess(said(await request<Counted>(`${api}/postcodes`, { method: 'POST', body: { list } })));
+        onSaved();
+      }
+      return onClose();
+    },
+  });
   return (
-    <FormDialog title="Let the AI suggest postal codes" submitLabel={found ? 'Add the ticked ones' : 'Suggest'} onSubmit={submit} onFieldErrors={setErrors} onClose={onClose}
+    <FormDialog title="Let the AI suggest postal codes" submitLabel={found ? 'Add the ticked ones' : 'Suggest'} form={form} onClose={onClose}
       description={found ? 'The AI can be wrong. Keep only what you know to be right.' : undefined}>
-      {found ? (
-        <Stack role="group" aria-label="Suggested postal codes">
-          {found.map((i) => (
-            <FormControlLabel key={i.code} disabled={i.known}
-              control={<Checkbox size="small" checked={chosen.includes(i.code)} onChange={(e) => setChosen((now) => (e.target.checked ? [...now, i.code] : now.filter((c) => c !== i.code)))} />}
-              label={`${[i.code, i.area, i.city].filter(Boolean).join(', ')}${i.known ? ' (in the list)' : ''}`} />
-          ))}
-        </Stack>
-      ) : <Field label="City or area, with the country" value={place} onChange={setPlace} error={errors.place} required />}
+      {found
+        ? <FormCheckboxes name="codes" label="Suggested postal codes" row={false} options={found.map((i) => ({ value: i.code, label: `${[i.code, i.area, i.city].filter(Boolean).join(', ')}${i.known ? ' (in the list)' : ''}`, disabled: i.known }))} />
+        : <FormText name="place" label="City or area, with the country" size="small" required />}
     </FormDialog>
   );
 }

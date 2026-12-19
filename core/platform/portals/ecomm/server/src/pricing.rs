@@ -8,6 +8,8 @@ pub struct Item {
     pub quantity: i64,
     pub price: i64,
     pub tax_rate: i64,
+    /// The discount is for other products.
+    pub full_price: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -57,9 +59,21 @@ pub fn tax_of(amount: i64, rate: i64, inclusive: bool) -> i64 {
 pub fn price(items: &[Item], terms: &Terms) -> Priced {
     let gross: Vec<i64> = items.iter().map(|i| i.quantity * i.price).collect();
     let subtotal: i64 = gross.iter().sum();
-    let discount = terms.discount.clamp(0, subtotal);
+    let cheaper: Vec<i64> = items
+        .iter()
+        .zip(&gross)
+        .map(|(i, g)| if i.full_price { 0 } else { *g })
+        .collect();
+    let discount = terms.discount.clamp(0, cheaper.iter().sum());
     let points = terms.points.clamp(0, subtotal - discount);
-    let off = allocate(discount + points, &gross);
+    let off = if cheaper == gross {
+        allocate(discount + points, &gross)
+    } else {
+        let off = allocate(discount, &cheaper);
+        let left: Vec<i64> = gross.iter().zip(&off).map(|(g, o)| g - o).collect();
+        let paid = allocate(points, &left);
+        off.iter().zip(paid).map(|(o, p)| o + p).collect()
+    };
     let on_top = |tax: i64| if terms.inclusive { 0 } else { tax };
     let lines: Vec<PricedLine> = items
         .iter()
@@ -110,6 +124,7 @@ mod tests {
         quantity: 2,
         price: 49_900,
         tax_rate: 1200,
+        full_price: false,
     };
 
     #[test]
@@ -135,6 +150,7 @@ mod tests {
             quantity: 1,
             price: 100,
             tax_rate: 0,
+            full_price: false,
         };
         let p = price(
             &[TEE, cap],
@@ -149,6 +165,34 @@ mod tests {
         assert_eq!(p.lines.iter().map(|l| l.off).sum::<i64>(), 11_000);
         assert_eq!(p.total, 99_900 - 11_000 + p.tax);
         assert_eq!(p.tax, tax_of(99_800 - p.lines[0].off, 1200, false));
+    }
+
+    #[test]
+    fn a_discount_stays_with_its_products() {
+        let full = Item {
+            quantity: 1,
+            price: 10_000,
+            tax_rate: 0,
+            full_price: true,
+        };
+        let terms = Terms {
+            discount: 20_000,
+            points: 5000,
+            ..Terms::default()
+        };
+        let p = price(&[TEE, full], &terms);
+        assert_eq!(p.discount, 20_000);
+        assert_eq!(p.lines.iter().map(|l| l.off).sum::<i64>(), 25_000);
+        // Points pay of what is left of every line.
+        assert_eq!(p.lines[1].off, 557);
+        let all = price(
+            &[TEE, full],
+            &Terms {
+                discount: 1_000_000,
+                ..Terms::default()
+            },
+        );
+        assert_eq!((all.discount, all.lines[1].off), (99_800, 0));
     }
 
     #[test]
@@ -171,6 +215,7 @@ mod tests {
             quantity: 1,
             price,
             tax_rate: 0,
+            full_price: false,
         };
         let round = Terms {
             round: true,

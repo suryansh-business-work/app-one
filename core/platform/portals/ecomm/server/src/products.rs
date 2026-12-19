@@ -7,7 +7,7 @@ use crate::money;
 use crate::settings::Settings;
 use crate::tx::{self, Save, Stored, Tx, checked, next_number, same_version};
 use crate::util::{Values, bad_field, conflict, int, opt, plural, s, slugify, yes};
-use crate::{in_tx, links, stock};
+use crate::{activity, in_tx, links, stock};
 use mongodb::bson::{Bson, doc};
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::records::{Actor, Records};
@@ -21,7 +21,7 @@ pub const MODULE: &str = "products";
 pub const MISSING: &str = "No such product.";
 
 /// Fields people fill in; the rest of the module is worked out here.
-const EDITABLE: [&str; 20] = [
+pub const EDITABLE: [&str; 20] = [
     "name",
     "slug",
     "status",
@@ -103,6 +103,13 @@ pub fn figures(values: &mut Values, variants: &[Variant], settings: &Settings) {
     }
 }
 
+/// A courier asks for all four.
+fn measured(v: &Variant) -> bool {
+    [v.weight, v.length, v.width, v.height]
+        .iter()
+        .all(|n| n.is_some_and(|n| n > 0))
+}
+
 /// What a product still needs before it can go on sale: `{ id, label, ok, needed }`.
 pub fn checks(values: &Values, variants: &[Variant], settings: &Settings) -> Vec<Value> {
     let on_sale = || variants.iter().filter(|v| v.active);
@@ -124,6 +131,12 @@ pub fn checks(values: &Values, variants: &[Variant], settings: &Settings) -> Vec
         ("category", "A category", has("category")),
         ("description", "A description", has("description")),
         ("stock", "Something in stock", sellable),
+        ("taxCode", "A tax code", has("taxCode")),
+        (
+            "parcel",
+            "The weight and size of every variant",
+            on_sale().all(measured),
+        ),
     ]
     .into_iter()
     .map(|(id, label, ok)| {
@@ -421,8 +434,11 @@ async fn write(
     }
     let saved = match &before {
         Some(b) => {
-            tx.save(MODULE, b, &values, Some(&detail), Save::Change)
-                .await?
+            let saved = tx
+                .save(MODULE, b, &values, Some(&detail), Save::Change)
+                .await?;
+            activity::note(tx, b, &saved).await?;
+            saved
         }
         None => tx.create(MODULE, &values, Some(&detail), true).await?,
     };
@@ -463,8 +479,10 @@ pub async fn set_status(
                 }
                 let mut values = p.values().clone();
                 values.insert("status".into(), json!(status));
-                tx.save::<Detail>(MODULE, &p, &values, None, Save::Change)
+                let saved = tx
+                    .save::<Detail>(MODULE, &p, &values, None, Save::Change)
                     .await?;
+                activity::note(tx, &p, &saved).await?;
             }
             Ok(name)
         });

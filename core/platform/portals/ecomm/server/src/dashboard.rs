@@ -1,10 +1,10 @@
 //! The shop at a glance: sales and orders of a period with their trend, what sells, and what waits to be done.
 
 use crate::money;
+use crate::own::{rows, whole};
 use crate::settings::Settings;
 use crate::stock::{self, LevelQuery};
 use crate::util::{bad_field, iso};
-use futures::TryStreamExt;
 use mongodb::bson::{Bson, DateTime, Document, doc};
 use portal_engine::error::ApiResult;
 use portal_engine::records::Records;
@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
-const DAY: i64 = 86_400_000;
+pub const DAY: i64 = 86_400_000;
 
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
@@ -25,38 +25,17 @@ pub struct Query {
 }
 
 /// `+05:30`
-fn zone(offset: i64) -> String {
+pub fn zone(offset: i64) -> String {
     let sign = if offset < 0 { '-' } else { '+' };
     format!("{sign}{:02}:{:02}", offset.abs() / 60, offset.abs() % 60)
 }
 
 /// The day a moment falls on, on a clock `offset` minutes ahead of UTC.
-fn day_of(at: i64, offset: i64) -> String {
+pub fn day_of(at: i64, offset: i64) -> String {
     iso(DateTime::from_millis(at + offset * 60_000))
         .chars()
         .take(10)
         .collect()
-}
-
-async fn rows(
-    records: &Records,
-    module: &str,
-    pipeline: Vec<Document>,
-) -> ApiResult<Vec<Document>> {
-    Ok(records
-        .coll(module)
-        .aggregate(pipeline)
-        .await?
-        .try_collect()
-        .await?)
-}
-
-fn whole(d: &Document, k: &str) -> i64 {
-    match d.get(k) {
-        Some(Bson::Int64(n)) => *n,
-        Some(Bson::Int32(n)) => i64::from(*n),
-        _ => 0,
-    }
 }
 
 /// `{ total, orders, units }` of the orders made between two moments, without cancelled ones.
@@ -215,6 +194,13 @@ pub async fn dashboard(records: &Records, org: &str, q: &Query) -> ApiResult<Val
         );
     }
     todo.insert("low".into(), low["total"].clone());
+    let expiring = LevelQuery {
+        only: "expiring".into(),
+        page_size: Some(1),
+        ..LevelQuery::default()
+    };
+    let expiring = stock::levels(records, org, &expiring).await?;
+    todo.insert("expiring".into(), expiring["total"].clone());
 
     let of = |d: &Document, k: &str| whole(d, k);
     let average = |d: &Document| money::mul_div(whole(d, "total"), 1, whole(d, "orders"));

@@ -1,37 +1,39 @@
 /** The Store credit section: what customers have at the shop, every change of it, and credit given or taken by hand. */
-import { FieldInput, formatDate, formatDateTime, FormDialog, formatMoney, moneyLabel, notifySuccess, request, SectionHeader, usePortal, type DataColumn } from '@dashapp/platform-ui';
+import { formatDate, formatDateTime, FormDate, FormDialog, formatMoney, FormRecordInput, FormSelect, FormText, moneyLabel, notifySuccess, request, rules, SectionHeader, usePortal, useSchemaForm, y, type DataColumn } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
 import { useRef, useState } from 'react';
-import { isAmount, type CreditEntry, type CreditLog } from '../api.ts';
-import { Choice, Field, RecordLink, useShop, type Errors } from '../common.tsx';
+import type { CreditEntry, CreditLog } from '../api.ts';
+import { AMOUNT, amount } from '../checks.ts';
+import { RecordLink, useShop } from '../common.tsx';
 import { CREDIT_LABELS } from '../labels.ts';
 import { Answers, Chip, plain, Tiles } from './Answers.tsx';
 
+const creditSchema = y.object({
+  customer: rules.text().required('Choose a customer.'), way: y.string().defined(), amount: amount().required(AMOUNT), until: rules.day(), note: rules.text(1000).required('Say why the credit changes.'),
+});
+
 /** Gives or takes credit, of `customer` or of one that is chosen here. */
-export function CreditDialog({ customer, onSaved, onClose }: Readonly<{ customer?: string; onSaved: () => void; onClose: () => void }>) {
+export function CreditDialog({ customer = '', onSaved, onClose }: Readonly<{ customer?: string; onSaved: () => void; onClose: () => void }>) {
   const { api } = useShop();
   const field = usePortal().definition.modules.find((m) => m.id === 'loyalty-entries')!.fields.find((f) => f.key === 'customer')!;
-  const [form, setForm] = useState({ customer: customer ?? '', way: 'give', amount: '', until: '', note: '' });
-  const [errors, setErrors] = useState<Errors>({});
-  const set = (key: keyof typeof form) => (value: unknown) => setForm((now) => ({ ...now, [key]: String(value) }));
-  const take = form.way === 'take';
-  const submit = async () => {
-    if (!isAmount(form.amount)) return setErrors({ amount: 'Enter an amount such as 120 or 99.50.' });
-    setErrors({});
-    const { amount, note } = form;
-    await request(`${api}/credit`, { method: 'POST', body: { customer: form.customer, amount: amount.trim(), take, note, ...(take || !form.until ? {} : { until: form.until }) } });
-    notifySuccess('The store credit was changed.');
-    onSaved();
-    return onClose();
-  };
+  const form = useSchemaForm(creditSchema, {
+    defaultValues: { customer, way: 'give', amount: '', until: '', note: '' },
+    onSubmit: async ({ way, until, ...values }) => {
+      const take = way === 'take';
+      await request(`${api}/credit`, { method: 'POST', body: { ...values, take, ...(take || !until ? {} : { until }) } });
+      notifySuccess('The store credit was changed.');
+      onSaved();
+      onClose();
+    },
+  });
   return (
-    <FormDialog title="Give or take store credit" submitLabel="Save the credit" onSubmit={submit} onFieldErrors={setErrors} onClose={onClose}>
-      {!customer && <FieldInput field={{ ...field, required: true }} value={form.customer} onChange={set('customer')} error={errors.customer} />}
-      <Choice label="What to do" value={form.way} onChange={set('way')} options={[{ value: 'give', label: 'Give credit' }, { value: 'take', label: 'Take credit away' }]} />
-      <Field label={moneyLabel('Amount ({currency})')} value={form.amount} onChange={set('amount')} error={errors.amount} required />
-      {!take && <FieldInput field={{ key: 'until', label: 'Last day to use it', type: 'date', help: 'Left empty: as the shop settings say.' }} value={form.until} onChange={set('until')} error={errors.until} />}
-      <Field label="Why" value={form.note} onChange={set('note')} error={errors.note} help="Kept in the log. The customer does not see it." required multiline />
+    <FormDialog title="Give or take store credit" submitLabel="Save the credit" form={form} onClose={onClose}>
+      {!customer && <FormRecordInput field={{ ...field, required: true }} />}
+      <FormSelect name="way" label="What to do" size="small" options={[{ value: 'give', label: 'Give credit' }, { value: 'take', label: 'Take credit away' }]} />
+      <FormText name="amount" label={moneyLabel('Amount ({currency})')} size="small" required />
+      {form.watch('way') !== 'take' && <FormDate name="until" label="Last day to use it" size="small" hint="Left empty: as the shop settings say." />}
+      <FormText name="note" label="Why" size="small" hint="Kept in the log. The customer does not see it." required multiline minRows={2} />
     </FormDialog>
   );
 }

@@ -3,11 +3,14 @@ import { errorMessage, ModuleDataTable, notifySuccess, request, SectionHeader, U
 import Add from '@mui/icons-material/Add';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
-import { useMemo, useRef } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { text } from '../api.ts';
 import { Missing, useSection, useShop } from '../common.tsx';
+import { CourierLabels } from '../shipping/CourierLabels.tsx';
+import { sendOut } from '../shipping/many.ts';
 import { ChangeOrder, OrderEditor } from './OrderEditor.tsx';
 import { OrderView } from './OrderView.tsx';
+import { Papers } from './Papers.tsx';
 
 const is = (field: string, value: string): ColumnFilter => ({ field, op: 'eq', value });
 const VIEWS: Array<{ value: string; label: string; filters: ColumnFilter[] }> = [
@@ -23,11 +26,13 @@ const VIEWS: Array<{ value: string; label: string; filters: ColumnFilter[] }> = 
   { value: 'partly-paid', label: 'Partly paid', filters: [is('paymentStatus', 'partly-paid')] },
 ];
 
+/** Only ticked rows are offered (`scopes`), so a selection always has its rows. */
+const ticked = (selection: TableSelection<PortalRecord>) => selection as Extract<typeof selection, { kind: 'rows' }>;
+
 /** Takes the ticked orders one step further. Those that cannot go are named with the reason. */
 async function moveAll(api: string, selection: TableSelection<PortalRecord>, status: string, label: string): Promise<void> {
   const failed: string[] = [];
-  // Only ticked rows are offered (`scopes`), so the selection always has its rows.
-  const rows = (selection as Extract<typeof selection, { kind: 'rows' }>).rows;
+  const { rows } = ticked(selection);
   for (const row of rows) {
     try {
       await request(`${api}/orders/${row.id}/status`, { method: 'POST', body: { status } });
@@ -44,10 +49,20 @@ function OrderList({ title, onOpen, onNew }: Readonly<{ title: string; onOpen: (
   const { definition } = usePortal();
   const module = definition.modules.find((m) => m.id === 'orders')!;
   const refetch = useRef<(() => void) | null>(null);
-  const actions = useMemo<BulkAction<PortalRecord>[]>(() => [['packed', 'Mark packed'], ['shipped', 'Mark sent'], ['delivered', 'Mark delivered']].map(([status, label]) => ({
-    id: status!, label: label!, scopes: ['rows'], confirm: (count: number) => `${label}: ${count} ${count === 1 ? 'order' : 'orders'}?`,
-    run: (selection) => moveAll(api, selection, status!, label!).finally(() => refetch.current?.()),
-  })), [api]);
+  const [open, setOpen] = useState<{ what: 'labels' | 'papers'; ids: string[] } | null>(null);
+  const actions = useMemo<BulkAction<PortalRecord>[]>(() => [
+    ...[['packed', 'Mark packed'], ['shipped', 'Mark sent'], ['delivered', 'Mark delivered']].map(([status, label]): BulkAction<PortalRecord> => ({
+      id: status!, label: label!, scopes: ['rows'], confirm: (count) => `${label}: ${count} ${count === 1 ? 'order' : 'orders'}?`,
+      run: (selection) => moveAll(api, selection, status!, label!).finally(() => refetch.current?.()),
+    })),
+    {
+      id: 'book', label: 'Book couriers', scopes: ['rows'],
+      confirm: (count) => `Book the recommended courier for ${count === 1 ? 'this order' : `these ${count} orders`}? Each booking costs what the courier asks.`,
+      run: (selection) => sendOut(api, ticked(selection).ids).finally(() => refetch.current?.()),
+    },
+    { id: 'labels', label: 'Courier labels', scopes: ['rows'], keepSelection: true, run: (selection) => setOpen({ what: 'labels', ids: ticked(selection).ids }) },
+    { id: 'papers', label: 'Print papers', scopes: ['rows'], keepSelection: true, run: (selection) => setOpen({ what: 'papers', ids: ticked(selection).ids }) },
+  ], [api]);
   return (
     <Stack spacing={1.5}>
       <SectionHeader title={title} description={module.description} actions={<Button variant="contained" color="inherit" startIcon={<Add />} onClick={onNew}>New order</Button>} />
@@ -57,6 +72,8 @@ function OrderList({ title, onOpen, onNew }: Readonly<{ title: string; onOpen: (
             bulkActions={actions} onRowClick={(r) => onOpen(r.id)} searchPlaceholder="Search orders, customers, SKUs" emptyText="No orders here." />
         )}
       </UrlTabs>
+      {open?.what === 'labels' && <CourierLabels ids={open.ids} onClose={() => setOpen(null)} />}
+      {open?.what === 'papers' && <Papers ids={open.ids} onClose={() => setOpen(null)} />}
     </Stack>
   );
 }

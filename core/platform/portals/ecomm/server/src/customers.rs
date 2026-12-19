@@ -1,14 +1,15 @@
 //! Customers of the shop, what they bought, their addresses and their loyalty points. Points change only here, together with a line in
 //! the log, and never go below zero.
 
+use crate::activity;
 use crate::credit;
 use crate::in_tx;
 use crate::money;
 use crate::orders::Address;
-use crate::own::Find;
+use crate::own::{Find, rows, whole};
 use crate::settings::Settings;
 use crate::tx::{self, Save, Stored, Tx, checked, same_version};
-use crate::util::{Values, bad_field, clean, conflict, int, opt, s};
+use crate::util::{Values, bad_field, clean, conflict, day_in, from_now, int, opt, s};
 use futures::TryStreamExt;
 use mongodb::bson::{Bson, DateTime, Document, doc};
 use portal_engine::error::ApiResult;
@@ -392,17 +393,96 @@ pub async fn loyalty(records: &Records, org: &str) -> ApiResult<Value> {
             .and_then(|d| d.get_i64("points").ok())
             .unwrap_or(0)
     };
+    let worth = total("points").saturating_mul(settings.loyalty.point_value);
     Ok(json!({
+        "programs": programs(records, org, &settings, worth).await?,
         "on": settings.loyalty.on,
         "members": total("members"),
         "outstanding": total("points"),
-        "worth": money::major(total("points").saturating_mul(settings.loyalty.point_value)),
+        "worth": money::major(worth),
         "earned": of("earned"),
         "used": -of("used"),
         "givenBack": of("given-back"),
         "takenBack": -of("taken-back"),
         "adjusted": of("adjusted"),
         "top": top.into_iter().map(|d| Stored::new(d).view.json()).collect::<Vec<_>>(),
+    }))
+}
+
+/// What the shop owes its customers in points, store credit and gift cards, month by month, with what to look at.
+async fn programs(
+    records: &Records,
+    org: &str,
+    settings: &Settings,
+    points: i64,
+) -> ApiResult<Value> {
+    let moved = |kind: &str| doc! { "$sum": { "$cond": [{ "$eq": ["$values.kind", kind] }, { "$toLong": "$values.points" }, 0_i64] } };
+    let here = doc! { "orgId": org, "deletedAt": Bson::Null };
+    let by_month = doc! { "earned": moved("earned"), "used": moved("used") };
+    let by_month = activity::months(records, POINTS, here.clone(), "createdAt", by_month).await?;
+    let sums = |field: &str| doc! { "$group": { "_id": Bson::Null, "amount": { "$sum": field }, "n": { "$sum": 1_i64 } } };
+    let one = async |coll: &str, matching: Document, field: &str| -> ApiResult<(i64, i64)> {
+        let found = rows(
+            records,
+            coll,
+            vec![doc! { "$match": matching }, sums(field)],
+        )
+        .await?;
+        let of = |k: &str| found.first().map_or(0, |d| whole(d, k));
+        Ok((of("amount"), of("n")))
+    };
+    let mut held = here.clone();
+    held.insert("detail.credit", doc! { "$gt": 0_i64 });
+    let (credit, holders) = one(MODULE, held, "$detail.credit").await?;
+    let today = doc! { "$type": "string", "$lt": day_in(0) };
+    let cards = doc! { "orgId": org, "status": { "$in": ["active", "scheduled"] }, "$nor": [{ "until": today }] };
+    let (cards, card_count) = one(crate::giftcards::COLL, cards, "$amount").await?;
+    let mut sold = here;
+    sold.extend(doc! { "createdAt": { "$gte": from_now(-30 * 86_400_000) }, "values.status": { "$ne": "cancelled" }, "detail.test": { "$ne": true } });
+    let (sales, _) = one("orders", sold, "$detail.total").await?;
+    let owed = points.saturating_add(credit).saturating_add(cards);
+    let (earned, used) = by_month.iter().fold((0, 0), |(e, u), (_, d)| {
+        (e + whole(d, "earned"), u - whole(d, "used"))
+    });
+    let currency = records.currency(org);
+    let mut look: Vec<(&str, String)> = Vec::new();
+    if owed > sales && owed > 0 {
+        let (owed, sales) = (
+            money::shown(owed, &currency),
+            money::shown(sales, &currency),
+        );
+        look.push(("warning", format!("Customers can still spend {owed}. That is more than the last 30 days of sales ({sales}).")));
+    }
+    if earned > 0 && used * 10 < earned {
+        look.push(("warning", "Less than one point in ten was used in the last 12 months. Remind customers of their points, or ask for fewer of them.".into()));
+    }
+    if settings.loyalty.on && earned == 0 {
+        look.push(("info", "Nobody earned points yet. They come with the first delivered and paid order of a known customer.".into()));
+    }
+    if !settings.loyalty.on {
+        look.push((
+            "info",
+            "Points are turned off: nobody earns or uses them. The settings turn them on.".into(),
+        ));
+    }
+    if !settings.referrals.on {
+        look.push((
+            "info",
+            "The referral program is off. Customers who bring friends could earn store credit."
+                .into(),
+        ));
+    }
+    if look.is_empty() {
+        look.push((
+            "good",
+            "Points are earned and used, and what is owed is well within the sales.".into(),
+        ));
+    }
+    Ok(json!({
+        "months": by_month.iter().map(|(month, d)| json!({ "month": month, "earned": whole(d, "earned"), "used": -whole(d, "used") })).collect::<Vec<_>>(),
+        "credit": money::major(credit), "creditHolders": holders,
+        "giftCards": money::major(cards), "giftCardCount": card_count, "owed": money::major(owed),
+        "insights": look.iter().map(|(tone, text)| json!({ "tone": tone, "text": text })).collect::<Vec<_>>(),
     }))
 }
 

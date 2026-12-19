@@ -1,6 +1,7 @@
 //! The same change on many products: filing them under a category or brand, and their parcel sizes, also from a CSV
 //! file. What cannot be changed is said line by line; the rest is saved.
 
+use crate::activity;
 use crate::in_tx;
 use crate::products::{self, Detail, MISSING, MODULE, Variant};
 use crate::settings::Settings;
@@ -122,7 +123,8 @@ pub async fn set(
             }
             if changed {
                 products::figures(&mut values, &d.variants, &settings);
-                tx.save(MODULE, &p, &values, Some(&d), Save::Change).await?;
+                let saved = tx.save(MODULE, &p, &values, Some(&d), Save::Change).await?;
+                activity::note(tx, &p, &saved).await?;
             }
             Ok(s(&values, "name").to_owned())
         });
@@ -264,7 +266,8 @@ pub async fn import(records: &Records, org: &str, csv: &str, actor: &Actor) -> A
             if n > 0 {
                 let mut values = p.values().clone();
                 products::figures(&mut values, &d.variants, &settings);
-                tx.save(MODULE, &p, &values, Some(&d), Save::Change).await?;
+                let saved = tx.save(MODULE, &p, &values, Some(&d), Save::Change).await?;
+                activity::note(tx, &p, &saved).await?;
             }
             Ok((codes, n))
         })?;

@@ -10,6 +10,7 @@ import { useState } from 'react';
 import { text, type CourierPrice, type Order, type Parcel } from '../api.ts';
 import { act, AskDialog, useShop, type Ask } from '../common.tsx';
 import { toneOf } from '../labels.ts';
+import { AnswerButtons } from '../shipping/answers.tsx';
 import { courierTime, PARCEL_LABELS, ParcelSteps } from '../parcel.tsx';
 
 const SIZE: Ask[] = [
@@ -20,7 +21,7 @@ const SIZE: Ask[] = [
 ];
 /** What the card says while no answer came. */
 const WAITING: Record<string, string> = {
-  rates: 'Asking the couriers for their prices.', book: 'Booking the courier.', label: 'Asking for the label.', track: 'Asking where the parcel is.', cancel: 'Calling the parcel back.',
+  rates: 'Asking the couriers for their prices.', book: 'Booking the courier.', label: 'Asking for the label.', retry: 'Asking the courier to try again.', return: 'Asking the courier to bring it back.', track: 'Asking where the parcel is.', cancel: 'Calling the parcel back.',
 };
 
 const days = (n: number) => `${n} ${n === 1 ? 'day' : 'days'}`;
@@ -87,6 +88,7 @@ export function ParcelCard({ order, onChange }: Readonly<{ order: Order; onChang
       <Stack spacing={1.25} sx={{ alignItems: 'stretch' }}>
         {parcel.status && <Box><StatusChip label={PARCEL_LABELS[parcel.status] ?? parcel.status} tone={toneOf(parcel.status)} /></Box>}
         {waiting && <Alert severity="info" role="status">{WAITING[parcel.waiting!] ?? 'Waiting for the courier.'}</Alert>}
+        {parcel.cancelling && <Alert severity="info">The order is cancelled as soon as the courier says the parcel stays.</Alert>}
         {parcel.error && <Alert severity="warning" sx={{ overflowWrap: 'anywhere' }}>{parcel.error}</Alert>}
         {!none && <Booked parcel={parcel} />}
         {can.rates && <Typography variant="body2" color="text.secondary">Weight and size: {boxOf(parcel.size)}</Typography>}
@@ -94,6 +96,7 @@ export function ParcelCard({ order, onChange }: Readonly<{ order: Order; onChang
         {!waiting && (
           <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap' }}>
             {can.rates && <Button size="small" variant="outlined" color="inherit" onClick={() => setAsking(true)}>{parcel.prices ? 'Ask again' : 'Ask couriers for prices'}</Button>}
+            {can.answer && <AnswerButtons id={order.record.id} number={text(order.record, 'number')} onAnswered={onChange} />}
             {can.track && <Button size="small" variant="outlined" color="inherit" onClick={() => void act(() => send('track'), 'The courier was asked.')}>Where is it?</Button>}
             {can.label && <Button size="small" variant="outlined" color="inherit" onClick={() => void act(() => send('label'), 'The courier was asked.')}>{parcel.labelUrl ? 'New label' : 'Get the label'}</Button>}
             {can.cancel && <Button size="small" variant="outlined" color="error" onClick={() => void callBack()}>Cancel the parcel</Button>}

@@ -2667,6 +2667,18 @@
       "group": "Selling"
     },
     {
+      "id": "shipping",
+      "label": "Parcels to look at",
+      "kind": "custom",
+      "group": "Selling"
+    },
+    {
+      "id": "cod",
+      "label": "Money at the door",
+      "kind": "custom",
+      "group": "Selling"
+    },
+    {
       "id": "returns",
       "label": "Returns",
       "kind": "custom",
@@ -2723,7 +2735,7 @@
     {
       "id": "coupons",
       "label": "Coupons",
-      "kind": "module",
+      "kind": "custom",
       "module": "coupons",
       "group": "Selling"
     },

@@ -3,14 +3,14 @@
 
 use crate::orders::steps::{self, Cancel, Pay, Refund, Step};
 use crate::own::Find;
-use crate::parcels::{self, Act, Book, Measure};
+use crate::parcels::{self, Act, Book, Measure, Tell, desk};
 use crate::routes::{change_settings, full_product};
 use crate::settings::{Patch, Settings};
 use crate::stock::{self, LevelQuery};
 use crate::util::managers_only;
 use crate::{
-    ai, alerts, bulk, carts, collections, credit, customers, dashboard, giftcards, orders,
-    postcodes, products, referrals, returns, reviews, tx,
+    activity, ai, alerts, bulk, carts, collections, coupons, credit, customers, dashboard,
+    giftcards, orders, postcodes, products, referrals, remittances, returns, reviews, tx,
 };
 use portal_engine::error::ApiResult;
 use portal_engine::mcp::{McpTool, ToolCall};
@@ -48,6 +48,36 @@ struct ParcelBook {
     order: String,
     #[serde(default)]
     book: Book,
+}
+
+/// What the shop answers about a parcel that needs somebody.
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+enum Answer {
+    /// Try to deliver it again.
+    Retry,
+    /// Bring it back to the shop.
+    Return,
+    /// Nothing more to do: take it off the list.
+    Done,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ParcelAnswer {
+    /// The order's record id or number (ORD-1001).
+    order: String,
+    answer: Answer,
+    #[serde(default)]
+    tell: Tell,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CouponRules {
+    /// The coupon's record id.
+    id: String,
+    rules: coupons::RulesInput,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -256,7 +286,16 @@ async fn return_view(call: &ToolCall, r: &tx::Stored) -> ApiResult<Value> {
 }
 
 /// What the shop's staff (plain members) may use, as in the portal; the other tools are for owners and admins.
-const STAFF: [&str; 46] = [
+const STAFF: [&str; 55] = [
+    "get_coupon",
+    "get_product_activity",
+    "list_parcels_needing_action",
+    "answer_parcel_problem",
+    "book_parcels",
+    "get_parcel_labels",
+    "list_cod_orders",
+    "list_cod_payouts",
+    "record_cod_payout",
     "ask_parcel_prices",
     "book_parcel",
     "get_parcel_label",
@@ -315,6 +354,7 @@ pub fn tools() -> Vec<McpTool> {
     all.extend(shelf_tools());
     all.extend(order_tools());
     all.extend(parcel_tools());
+    all.extend(desk_tools());
     all.extend(people_tools());
     all.extend(program_tools());
     all.extend(postcode_tools());
@@ -408,6 +448,13 @@ fn catalogue() -> Vec<McpTool> {
             "A product with its options, variants (price, SKU, stock), page texts, what it still needs to go on sale and its sales of the last 30 days.",
             |c: ToolCall, a: Id| async move {
                 full_product(&c.state.records, &c.org, &a.id).await
+            },
+        ),
+        McpTool::read(
+            "get_product_activity",
+            "The last 30 days of a product, day by day (page openings, pieces sold, sales, stock in and out), and its latest changes with who made them.",
+            |c: ToolCall, a: Id| async move {
+                activity::of(&c.state.records, &c.org, &a.id).await
             },
         ),
         McpTool::write(
@@ -617,8 +664,83 @@ fn order_tools() -> Vec<McpTool> {
 
 async fn parcel_act(c: ToolCall, a: OrderKey, what: Act) -> ApiResult<Value> {
     let id = order_id(&c, &a.order).await?;
-    let o = parcels::act(&c.state.records, &c.org, &id, what, &c.actor).await?;
+    let o = parcels::act(
+        &c.state.records,
+        &c.org,
+        &id,
+        what,
+        &Tell::default(),
+        &c.actor,
+    )
+    .await?;
     order_view(&c, &o).await
+}
+
+/// The shipping desk: parcels that need somebody, many orders at once, and money collected at the door.
+fn desk_tools() -> Vec<McpTool> {
+    vec![
+        McpTool::read(
+            "list_parcels_needing_action",
+            "Parcels that wait for somebody at the shop, the oldest first, with how many there are of each. `status` is booking (the courier could not be booked), pickup (booked two days ago and not fetched), delivery (could not be delivered) or back (comes back, came back or is lost).",
+            |c: ToolCall, a: Find| async move { desk::needs(&c.state.records, &c.org, &a).await },
+        ),
+        McpTool::write(
+            "answer_parcel_problem",
+            "Answers a parcel that could not be delivered: retry (with a note and a day for the courier) or return to the shop. done takes any parcel off the list of those that need somebody.",
+            |c: ToolCall, a: ParcelAnswer| async move {
+                let r = &c.state.records;
+                let id = order_id(&c, &a.order).await?;
+                let o = match a.answer {
+                    Answer::Retry => {
+                        parcels::act(r, &c.org, &id, Act::Retry, &a.tell, &c.actor).await?
+                    }
+                    Answer::Return => {
+                        parcels::act(r, &c.org, &id, Act::Return, &a.tell, &c.actor).await?
+                    }
+                    Answer::Done => parcels::settle(r, &c.org, &id, &a.tell, &c.actor).await?,
+                };
+                order_view(&c, &o).await
+            },
+        )
+        .confirmed(),
+        McpTool::write(
+            "book_parcels",
+            "Books the recommended courier for 1 to 50 orders (record ids), which costs money; also again for those whose booking failed. Answers what became of each; the couriers answer a moment later.",
+            |c: ToolCall, a: desk::Many| async move {
+                desk::send_out(&c.state.records, &c.org, &a, &c.actor).await
+            },
+        )
+        .confirmed(),
+        McpTool::write(
+            "get_parcel_labels",
+            "The couriers' labels of 1 to 100 orders (record ids) as links. Where there is none yet it is asked for: call again a moment later.",
+            |c: ToolCall, a: desk::Many| async move {
+                desk::labels(&c.state.records, &c.org, &a, &c.actor).await
+            },
+        ),
+        McpTool::read(
+            "list_cod_orders",
+            "Money collected at the door: orders paid on delivery that were sent in the last 7, 30, 90 or 365 days, with what is on the way, with the couriers and received. `status` is on-the-way, with-courier or received.",
+            |c: ToolCall, a: remittances::Query| async move {
+                remittances::ledger(&c.state.records, &c.org, &a).await
+            },
+        ),
+        McpTool::read(
+            "list_cod_payouts",
+            "What couriers passed on of the money they collected, newest first, with the orders of each payout and what the courier kept.",
+            |c: ToolCall, a: Find| async move {
+                remittances::list(&c.state.records, &c.org, &a).await
+            },
+        ),
+        McpTool::write(
+            "record_cod_payout",
+            "Records that a courier passed on the money of 1 to 100 delivered orders: each of them is paid then. It does not move money.",
+            |c: ToolCall, a: remittances::Input| async move {
+                remittances::record(&c.state.records, &c.org, &a, &c.actor).await
+            },
+        )
+        .confirmed(),
+    ]
 }
 
 fn parcel_tools() -> Vec<McpTool> {
@@ -807,6 +929,21 @@ fn program_tools() -> Vec<McpTool> {
                 referrals::report(&c.state.records, &c.org, &a).await
             },
         ),
+        McpTool::read(
+            "get_coupon",
+            "A coupon with what it counts for (products, categories, brands, collections, a most, only first orders), how many orders used it, what they came to and what it gave away. The code itself is made in Marketing.",
+            |c: ToolCall, a: Id| async move {
+                coupons::one(&c.state.records, &c.org, &a.id).await
+            },
+        ),
+        McpTool::write(
+            "set_coupon_rules",
+            "Chooses what a coupon counts for; nothing named is every product. Replaces the rules there were. Orders already placed keep their discount.",
+            |c: ToolCall, a: CouponRules| async move {
+                coupons::set_rules(&c.state.records, &c.org, &a.id, &a.rules, &c.actor).await
+            },
+        )
+        .confirmed(),
         McpTool::read(
             "list_carts",
             "Carts of shoppers who gave their email and did not order, with what waits in them and what came back after a reminder. `status` is open, reminded, ordered or stopped.",

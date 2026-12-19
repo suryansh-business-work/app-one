@@ -1,8 +1,8 @@
 //! What a product is made of besides its plain fields, and the checks on what callers send for it.
 
 use crate::money::{self, Money};
-use crate::util::new_id;
-use portal_engine::values::FieldErrors;
+use crate::util::{day_in, new_id};
+use portal_engine::values::{FieldErrors, is_date};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -39,11 +39,29 @@ pub struct Variant {
     pub image: Option<String>,
     pub active: bool,
     pub stock: i64,
+    /// Of what is on the shelf now: the batch, and the days it was made and is good until.
+    pub batch: String,
+    pub made_on: Option<String>,
+    pub expires_on: Option<String>,
+    /// How many one order may hold; none: whatever the shop allows.
+    pub least: Option<i64>,
+    pub most: Option<i64>,
 }
 
 impl Variant {
     pub fn label(&self) -> String {
         self.options.join(" / ")
+    }
+
+    /// Past the day it was good until.
+    pub fn expired(&self) -> bool {
+        self.expires_on.as_deref().is_some_and(|d| *d < *day_in(0))
+    }
+
+    /// The fewest and the most pieces one order may hold.
+    pub fn per_order(&self, shop: i64) -> (i64, i64) {
+        let least = self.least.unwrap_or(1);
+        (least, self.most.unwrap_or(shop).min(shop).max(least))
     }
 
     pub fn json(&self) -> Value {
@@ -52,7 +70,8 @@ impl Variant {
             "price": money::major(self.price), "compareAtPrice": money::major_opt(self.compare_at_price),
             "cost": money::major_opt(self.cost), "weight": self.weight,
             "length": self.length, "width": self.width, "height": self.height, "image": self.image, "active": self.active,
-            "stock": self.stock,
+            "stock": self.stock, "batch": self.batch, "madeOn": self.made_on, "expiresOn": self.expires_on,
+            "least": self.least, "most": self.most, "expired": self.expired(),
         })
     }
 
@@ -69,6 +88,8 @@ impl Variant {
             height: self.height,
             image: self.image,
             active: Some(self.active),
+            least: self.least,
+            most: self.most,
             ..VariantInput::default()
         }
     }
@@ -141,6 +162,16 @@ pub struct VariantInput {
     pub active: Option<bool>,
     /// Starting stock of a new variant. Later changes go through the stock tools.
     pub stock: Option<i64>,
+    /// The batch number of what is on the shelf.
+    pub batch: String,
+    /// The day it was made, 2026-01-31.
+    pub made_on: Option<String>,
+    /// The last day it is good. After it, the variant cannot be ordered.
+    pub expires_on: Option<String>,
+    /// The fewest pieces one order may hold.
+    pub least: Option<i64>,
+    /// The most pieces one order may hold.
+    pub most: Option<i64>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
@@ -320,6 +351,29 @@ fn clean_variant(
     if !in_range(v.stock) {
         errors.insert(key("stock"), "Enter a whole number from 0.".into());
     }
+    let mut day = |k: &str, d: &Option<String>| {
+        let d = d.clone().filter(|d| !d.is_empty());
+        if d.as_deref().is_some_and(|d| !is_date(d)) {
+            errors.insert(key(k), "Enter a day such as 2026-01-31.".into());
+        }
+        d
+    };
+    let (made_on, expires_on) = (day("madeOn", &v.made_on), day("expiresOn", &v.expires_on));
+    if made_on.is_some() && expires_on.is_some() && expires_on < made_on {
+        errors.insert(
+            key("expiresOn"),
+            "Must be after the day it was made.".into(),
+        );
+    }
+    for (k, n) in [("least", v.least), ("most", v.most)] {
+        if n.is_some_and(|n| !(0..=10_000).contains(&n)) {
+            errors.insert(key(k), "Enter a whole number from 0 to 10000.".into());
+        }
+    }
+    let (least, most) = (v.least.filter(|n| *n > 1), v.most.filter(|n| *n > 0));
+    if most.is_some_and(|m| m < least.unwrap_or(1)) {
+        errors.insert(key("most"), "Must not be less than the fewest.".into());
+    }
     Variant {
         id: was.map_or_else(new_id, |w| w.id.clone()),
         sku,
@@ -335,6 +389,11 @@ fn clean_variant(
         image: v.image.clone().filter(|x| !x.is_empty()),
         active: v.active.unwrap_or(true),
         stock: was.map_or(v.stock.unwrap_or(0), |w| w.stock),
+        batch: text(errors, &key("batch"), &v.batch, 60),
+        made_on,
+        expires_on,
+        least,
+        most,
     }
 }
 

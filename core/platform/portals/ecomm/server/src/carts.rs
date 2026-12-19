@@ -1,5 +1,5 @@
 //! Carts nobody ordered: kept when a shopper is signed in or typed their email at the checkout, one per address. The
-//! shop reminds once by itself and more often only by hand; whoever says stop is never written to again.
+//! shop reminds by itself as often as its settings say; whoever says stop is never written to again.
 
 use crate::in_tx;
 use crate::money;
@@ -22,6 +22,7 @@ pub const COLL: &str = "_shop_carts";
 const MISSING: &str = "This cart is no longer there.";
 const STATUSES: [&str; 4] = ["open", "reminded", "ordered", "stopped"];
 const DAY: i64 = 86_400_000;
+const HOUR: i64 = 3_600_000;
 /// Days until a cart is forgotten.
 const KEPT: i64 = 90;
 /// The most emails one run of the clock writes for an organization.
@@ -55,6 +56,9 @@ struct Cart {
     /// The address never wants to be reminded again.
     stopped: bool,
     reminders: i64,
+    /// The emails since the cart changed last.
+    #[serde(default)]
+    round: i64,
     reminded_at: Option<DateTime>,
     /// The hash of the key in the last reminder's links.
     token: Option<String>,
@@ -120,13 +124,14 @@ pub async fn keep(
     in_tx!(records, org, &by, |tx| {
         let mut lines: Vec<Piece> = Vec::new();
         for (variant, quantity) in wanted {
-            let quantity = (*quantity).clamp(1, settings.max_per_line);
             let found = products::by_variant(tx, variant).await?;
             let Some((p, v)) =
                 found.filter(|(p, v)| s(p.values(), "status") == "active" && v.active)
             else {
                 continue;
             };
+            let (least, most) = v.per_order(settings.max_per_line);
+            let quantity = (*quantity).clamp(least, most);
             lines.push(Piece {
                 variant: v.id.clone(),
                 quantity,
@@ -166,6 +171,7 @@ pub async fn keep(
                 ordered: false,
                 stopped: false,
                 reminders: 0,
+                round: 0,
                 reminded_at: None,
                 token: None,
                 order: None,
@@ -179,6 +185,10 @@ pub async fn keep(
         if old.ordered && lines.is_empty() {
             // The cart empties because it was ordered.
             return Ok(());
+        }
+        if old.lines != lines {
+            // Something else to remind of.
+            set.insert("round", 0_i64);
         }
         if old.ordered {
             // A new cart after an order may be reminded of again.
@@ -202,9 +212,14 @@ async fn remind_in(tx: &mut Tx<'_>, settings: &Settings, id: &str, hand: bool) -
     let one = doc! { "_id": id, "orgId": tx.org };
     let found = tx.find_one(COLL, one.clone()).await?;
     let c: Cart = read(found.ok_or_else(|| ApiError::not_found(MISSING))?)?;
+    let pause = if hand {
+        DAY
+    } else {
+        settings.carts.again * HOUR
+    };
     let lately = c
         .reminded_at
-        .is_some_and(|at| at.timestamp_millis() > from_now(-DAY).timestamp_millis());
+        .is_some_and(|at| at.timestamp_millis() > from_now(-pause).timestamp_millis());
     let why = if c.stopped {
         Some("This address does not want reminders.")
     } else if c.ordered || c.lines.is_empty() {
@@ -217,7 +232,7 @@ async fn remind_in(tx: &mut Tx<'_>, settings: &Settings, id: &str, hand: bool) -
     match why {
         Some(why) if hand => return Err(conflict(why)),
         Some(_) => return Ok(false),
-        None if !hand && c.reminders > 0 => return Ok(false),
+        None if !hand && c.round >= settings.carts.most => return Ok(false),
         None => (),
     }
     let token = secret();
@@ -247,7 +262,12 @@ async fn remind_in(tx: &mut Tx<'_>, settings: &Settings, id: &str, hand: bool) -
         ..Letter::default()
     };
     letter.send(tx, settings, &c.email).await?;
-    let set = doc! { "$set": { "token": token_hash(&token), "remindedAt": DateTime::now() }, "$inc": { "reminders": 1_i64 } };
+    // The links of the emails before keep working.
+    let set = doc! {
+        "$set": { "token": token_hash(&token), "remindedAt": DateTime::now() },
+        "$push": { "links": { "$each": [token_hash(&token)], "$slice": -20 } },
+        "$inc": { "reminders": 1_i64, "round": 1_i64 },
+    };
     tx.update(COLL, one, set).await
 }
 
@@ -272,9 +292,16 @@ pub async fn remind(records: &Records, org: &str, id: &str, actor: &Actor) -> Ap
     Ok(c.json())
 }
 
+/// The cart a reminder's link belongs to.
+fn linked(org: &str, token: &str) -> Document {
+    let hash = token_hash(token);
+    doc! { "orgId": org, "$or": [{ "token": &hash }, { "links": &hash }] }
+}
+
 /// The cart of a reminder's link.
 pub async fn restore(records: &Records, org: &str, token: &str) -> ApiResult<Value> {
-    let one = doc! { "orgId": org, "token": token_hash(token), "ordered": false };
+    let mut one = linked(org, token);
+    one.insert("ordered", false);
     let found = own::some(records, COLL, one, 1).await?;
     let c: Cart = read(
         found
@@ -292,7 +319,7 @@ pub async fn restore(records: &Records, org: &str, token: &str) -> ApiResult<Val
 
 /// Never writes to the address of a reminder again.
 pub async fn stop(records: &Records, org: &str, token: &str) -> ApiResult<()> {
-    let one = doc! { "orgId": org, "token": token_hash(token) };
+    let one = linked(org, token);
     let nothing: Vec<Document> = vec![];
     let set = doc! { "stopped": true, "expiresAt": Bson::Null, "lines": nothing, "value": 0_i64 };
     let coll = records.db.collection::<Document>(COLL);
@@ -338,7 +365,7 @@ pub async fn list(records: &Records, org: &str, q: &Find) -> ApiResult<Value> {
         "items": items.iter().map(Cart::json).collect::<Vec<_>>(), "total": total,
         "open": open, "openValue": money::major(open_value),
         "recovered": recovered, "recoveredValue": money::major(recovered_value),
-        "on": settings.carts.on, "hours": settings.carts.hours,
+        "on": settings.carts.on, "hours": settings.carts.hours, "most": settings.carts.most,
     }))
 }
 
@@ -352,10 +379,18 @@ pub async fn sweep(records: Records) -> Result<(), String> {
             if !c.on || c.hours == 0 || !settings.page.on || settings.page.test {
                 return Ok(());
             }
-            let left = from_now(-c.hours * 3_600_000);
-            let old = from_now(-c.hours * 3_600_000 - 7 * DAY);
-            let mut waiting = with_status("open");
-            waiting.extend(doc! { "orgId": &org, "lines.0": { "$exists": true }, "touchedAt": { "$lte": left, "$gte": old } });
+            let left = from_now(-c.hours * HOUR);
+            let long = c.hours + c.again * (c.most - 1);
+            let old = from_now(-long * HOUR - 7 * DAY);
+            let pause = from_now(-c.again * HOUR);
+            let waiting = doc! {
+                "orgId": &org, "stopped": false, "ordered": false, "lines.0": { "$exists": true },
+                "touchedAt": { "$lte": left, "$gte": old },
+                "$and": [
+                    { "$or": [{ "round": { "$lt": c.most } }, { "round": Bson::Null, "reminders": 0 }] },
+                    { "$or": [{ "remindedAt": Bson::Null }, { "remindedAt": { "$lte": pause } }] },
+                ],
+            };
             for c in own::some(&records, COLL, waiting, BATCH).await? {
                 let id = c.get_str("_id").unwrap_or_default();
                 let sent: ApiResult<bool> =

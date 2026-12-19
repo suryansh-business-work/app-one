@@ -104,6 +104,7 @@ function OrderView({ order, proof, isNew, onChange }: Readonly<{ order: Order; p
           {STEPS.map((s) => <Step key={s}><StepLabel>{s}</StepLabel></Step>)}
         </Stepper>
       )}
+      {parcel?.cancelling && <Alert severity="info">The order is being cancelled. The courier is asked to keep the parcel; you hear from the shop as soon as it answers.</Alert>}
       {order.due > 0 && !off && (
         <Alert severity="info" sx={{ whiteSpace: 'pre-line' }}>
           {order.payOnDelivery ? `Please have ${money(order.due)} ready when it arrives.` : `${money(order.due)} is still to be paid.`}
@@ -149,8 +150,9 @@ function OrderView({ order, proof, isNew, onChange }: Readonly<{ order: Order; p
         <AskDialog title="Cancel the order" description="The shop is told at once. What you already paid is given back by the shop." danger submitLabel="Cancel the order"
           asks={[{ key: 'note', label: 'Why (if you like)', kind: 'long' }]} onClose={close}
           onSubmit={async ({ note }) => {
-            onChange(await post<Order>(`${api}/orders/cancel`, { proof, note }));
-            notifySuccess('The order was cancelled.');
+            const next = await post<Order>(`${api}/orders/cancel`, { proof, note });
+            onChange(next);
+            notifySuccess(next.parcel?.cancelling ? 'The shop calls the parcel back.' : 'The order was cancelled.');
           }} />
       )}
       {reviewing && (

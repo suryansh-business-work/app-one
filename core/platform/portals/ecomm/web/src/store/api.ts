@@ -16,6 +16,8 @@ export type Facts = {
   accountsOn: boolean; guestCheckout: boolean; creditOn: boolean; giftCardsOn: boolean; cartsOn: boolean; referralsOn: boolean;
   /** Orders are only for trying the shop out. */
   testOn: boolean; occasion: Occasion | null;
+  /** After how many quiet minutes a note about the cart shows, and for how many seconds. */
+  nudge: { minutes: number; seconds: number } | null;
 };
 /** How the shop dresses up today. `background` and `logo` are pictures of the shop. */
 export type Occasion = {
@@ -38,6 +40,8 @@ export type Suggestions = { products: ProductCard[]; groups: Array<{ kind: 'cate
 
 export type ItemVariant = {
   id: string; sku: string; options: string[]; label: string; image: string | null; price: number; compareAtPrice: number | null; soldOut: boolean; left: number | null;
+  /** How many one order may hold, and the last day it is good. */
+  least: number; most: number; expiresOn: string | null;
 };
 export type Item = {
   id: string; slug: string; name: string; badge: string | null; shortDescription: string | null; description: string | null; images: string[];
@@ -54,7 +58,7 @@ export type Rate = { id: string; name: string; amount: number; deliveryTime: str
 export type DeliveryAnswer = { delivers: boolean; rates: Rate[]; cod: boolean; place: string | null; days: number | null };
 export type CartLine = {
   variant: string; quantity: number; gone: boolean; problem: string | null;
-  slug?: string; title?: string; image?: string | null; price?: number; total?: number; most?: number;
+  slug?: string; title?: string; image?: string | null; price?: number; total?: number; least?: number; most?: number;
 };
 /** The cart as the server works it out. What depends on prices is missing while nothing in it can be ordered. */
 export type Quote = {
@@ -77,7 +81,7 @@ export type Order = {
   /** A refund can become store credit. */
   toCredit: boolean;
   /** The parcel, once a courier has it booked. */
-  parcel: { status: string; courier: string; eta: string; steps: ParcelStep[] } | null;
+  parcel: { status: string; courier: string; eta: string; steps: ParcelStep[]; /** The order is cancelled as soon as the courier keeps it. */ cancelling: boolean } | null;
 };
 
 /** Who is signed in to the shop. `points` is null in a shop without points. */
@@ -107,6 +111,9 @@ export const NOBODY: Contact = { name: '', email: '', phone: '', delivery: { lin
 
 /** The parts of a saved address the checkout asks for. */
 export const placeOf = (a: Address): Place => Object.fromEntries(PLACE_PARTS.map((p) => [p, a[p]])) as Place;
+
+/** A list of products: those of a category, a brand, a collection, or of words. */
+export const listOf = (key: string, slug: string): string => `/shop?${new URLSearchParams({ [key]: slug }).toString()}`;
 
 export const shopApi = (org: string): string => `/api/public/shop/${encodeURIComponent(org)}`;
 export const post = <T>(path: string, body: unknown): Promise<T> => request<T>(path, { method: 'POST', body });

@@ -1,5 +1,5 @@
 /** Pieces every shop page shares: who may act, addresses inside a section, forms, the product picker, photos and timelines. */
-import { canManage, Card, Empty, errorMessage, fileUrl, FormDialog, formatDateTime, formatMoney, KeyValues, Loading, notifyError, notifySuccess, orgApi, Problem, sectionPath, StatusChip, useApi, useChoices, useDebounced, usePortal, withQuery } from '@dashapp/platform-ui';
+import { canManage, Card, Empty, errorMessage, fileUrl, FormDialog, formatDateTime, FormField, formatMoney, FormSelect, FormSwitch, FormText, KeyValues, listQuery, Loading, moduleApi, notifyError, notifySuccess, orgApi, Problem, rules, sectionPath, StatusChip, useApi, useChoices, useDebounced, usePortal, useSchemaForm, withQuery, y, type RecordPage } from '@dashapp/platform-ui';
 import ImageOutlined from '@mui/icons-material/ImageOutlined';
 import Autocomplete from '@mui/material/Autocomplete';
 import Avatar from '@mui/material/Avatar';
@@ -16,6 +16,7 @@ import Typography from '@mui/material/Typography';
 import { useState, type ReactNode } from 'react';
 import { Link as RouterLink, useLocation, useNavigate } from 'react-router-dom';
 import { ADDRESS_PARTS, isAmount, type Address, type Level, type Levels, type TimelineEvent } from './api.ts';
+import { AMOUNT } from './checks.ts';
 import { toneOf } from './labels.ts';
 
 /** The open shop. `manager`: an owner or admin of the organization, who may also give money and points away, delete and change settings. */
@@ -142,6 +143,16 @@ export function AddressFields({ value, onChange, group, errors = {} }: Readonly<
   );
 }
 
+/** The same inside a form, at `name`. */
+export function FormAddress({ name, group }: Readonly<{ name: string; group: string }>) {
+  return (
+    <Box role="group" aria-label={group}>
+      <Row>{ADDRESS_PARTS.map((part) => <FormText key={part} name={`${name}.${part}`} label={ADDRESS_LABELS[part]} size="small" />)}</Row>
+    </Box>
+  );
+}
+export const addressSchema = () => y.object(Object.fromEntries(ADDRESS_PARTS.map((part) => [part, rules.text()])) as Record<keyof Address, ReturnType<typeof rules.text>>);
+
 export const isEmptyAddress = (a: Address): boolean => ADDRESS_PARTS.every((part) => !a[part].trim());
 
 /** An address as it goes on a parcel, one part per line. */
@@ -156,7 +167,7 @@ export function AddressText({ value }: Readonly<{ value: Address }>) {
 export type Ask = {
   key: string; label: string; help?: string; required?: boolean;
   /** Plain text when left out. `amount` takes two decimals. A `switch` needs its value in the dialog's `start`. */
-  kind?: 'long' | 'amount' | 'choice' | 'switch';
+  kind?: 'long' | 'amount' | 'day' | 'choice' | 'switch';
   /** Of a `choice`. */
   options?: readonly Option[];
   /** Shown only while this is true. */
@@ -164,41 +175,40 @@ export type Ask = {
 };
 export type Answers = Record<string, string | boolean>;
 
-function problemOf(ask: Ask, value: string): string | null {
-  if (!value.trim()) return ask.required ? 'Fill this in.' : null;
-  if (ask.kind === 'amount' && !isAmount(value)) return 'Enter an amount such as 120 or 99.50.';
-  return null;
+function problemOf({ required, kind, when }: Ask, value: string, all: Answers): string | null {
+  if (when && !when(all)) return null;
+  if (!value.trim()) return required ? 'Fill this in.' : null;
+  return kind === 'amount' && !isAmount(value) ? AMOUNT : null;
 }
+
+/** The rules of the questions; one that is not shown passes. */
+const schemaOf = (asks: readonly Ask[]) => y.object(Object.fromEntries(asks.map((a) => [a.key, a.kind === 'switch'
+  ? y.boolean().defined()
+  : y.string().defined().test('fits', '', (value, { parent, createError }) => {
+    const message = problemOf(a, value, parent as Answers);
+    return message ? createError({ message }) : true;
+  })])));
 
 /** Asks for a few values, then runs `onSubmit` and closes. What the server refuses shows under its field. */
 export function AskDialog({ title, description, asks, start = {}, submitLabel, danger, onSubmit, onClose }: Readonly<{
   title: string; description?: ReactNode; asks: readonly Ask[]; start?: Answers; submitLabel: string; danger?: boolean;
   onSubmit: (values: Answers) => Promise<unknown>; onClose: () => void;
 }>) {
-  const [values, setValues] = useState<Answers>(() => Object.fromEntries(asks.map((a) => [a.key, start[a.key] ?? ''])));
-  const [errors, setErrors] = useState<Errors>({});
-  const shown = asks.filter((a) => !a.when || a.when(values));
-  const set = (key: string) => (value: string | boolean) => setValues((now) => ({ ...now, [key]: value }));
-
-  const submit = async () => {
-    const found = Object.fromEntries(shown.flatMap((a) => {
-      const problem = problemOf(a, String(values[a.key]));
-      return problem ? [[a.key, problem]] : [];
-    }));
-    setErrors(found);
-    if (Object.keys(found).length) return;
-    await onSubmit(values);
-    onClose();
-  };
-
+  const form = useSchemaForm(schemaOf(asks), {
+    defaultValues: Object.fromEntries(asks.map((a) => [a.key, start[a.key] ?? ''])) as Answers,
+    onSubmit: async (values) => {
+      await onSubmit(values as Answers);
+      onClose();
+    },
+  });
+  const values = form.watch();
   return (
-    <FormDialog title={title} description={description} submitLabel={submitLabel} danger={danger} onSubmit={submit} onFieldErrors={setErrors} onClose={onClose}>
-      {shown.map((a) => {
-        if (a.kind === 'switch') return <Toggle key={a.key} label={a.label} value={values[a.key] === true} onChange={set(a.key)} help={a.help} />;
-        const common = { label: a.label, value: String(values[a.key]), onChange: set(a.key), error: errors[a.key], help: a.help };
-        return a.kind === 'choice'
-          ? <Choice key={a.key} {...common} options={a.options!} empty={a.required ? undefined : 'Not set'} />
-          : <Field key={a.key} {...common} required={a.required} multiline={a.kind === 'long'} />;
+    <FormDialog title={title} description={description} submitLabel={submitLabel} danger={danger} form={form} onClose={onClose}>
+      {asks.filter((a) => !a.when || a.when(values)).map(({ key, label, help, required, kind, options }) => {
+        const common = { name: key, label, hint: help };
+        if (kind === 'switch') return <FormSwitch key={key} {...common} />;
+        if (kind === 'choice') return <FormSelect key={key} size="small" {...common} required={required} options={options} none={required ? undefined : 'Not set'} />;
+        return <FormText key={key} size="small" {...common} required={required} multiline={kind === 'long'} minRows={kind === 'long' ? 2 : undefined} type={kind === 'day' ? 'date' : undefined} slotProps={kind === 'day' ? { inputLabel: { shrink: true } } : undefined} />;
       })}
     </FormDialog>
   );
@@ -236,6 +246,29 @@ export function VariantPicker({ label, onPick, activeOnly }: Readonly<{ label: s
       )}
       renderInput={(params) => <TextField {...params} label={label} placeholder="Name, SKU or barcode" />}
     />
+  );
+}
+
+export type Named = { id: string; name: string };
+
+/** Several records of a module, found by typing; the form holds them as `Named`. */
+export function FormRecords({ name, module, label, hint }: Readonly<{ name: string; module: string; label: string; hint?: string }>) {
+  const { org } = useShop();
+  const [typed, setTyped] = useState('');
+  const [open, setOpen] = useState(false);
+  const q = useDebounced(typed, 250);
+  const found = useApi<RecordPage>(open ? withQuery(moduleApi(org, module), listQuery({ q, page: 1, pageSize: 20 })) : null);
+  return (
+    <FormField<Named[]> name={name}>
+      {({ value, onChange, error, inputRef, onBlur }) => (
+        <Autocomplete<Named, true>
+          multiple size="small" fullWidth filterSelectedOptions options={(found.data?.items ?? []).map((r) => ({ id: r.id, name: String(r.values.name) }))} value={value} onChange={(_, next) => onChange(next)}
+          open={open} onOpen={() => setOpen(true)} onClose={() => setOpen(false)} onBlur={onBlur} loading={found.loading} inputValue={typed} onInputChange={(_, next) => setTyped(next)}
+          filterOptions={(all) => all} getOptionLabel={(o) => o.name} getOptionKey={(o) => o.id} isOptionEqualToValue={(a, b) => a.id === b.id} noOptionsText={found.error ? found.error.message : 'Nothing matches.'}
+          renderInput={(params) => <TextField {...params} inputRef={inputRef} label={label} error={!!error} helperText={error ?? hint} />}
+        />
+      )}
+    </FormField>
   );
 }
 

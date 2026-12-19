@@ -2,21 +2,24 @@
 //! shop: catalogue, stock, orders and returns. What gives money or points away, deletes, or changes how the shop
 //! works is for the organization's owners and admins.
 
+use crate::activity;
 use crate::ai;
 use crate::alerts;
 use crate::bulk;
 use crate::carts;
 use crate::collections;
+use crate::coupons;
 use crate::credit;
 use crate::customers;
 use crate::dashboard::{self, Query as DashboardQuery};
 use crate::giftcards;
 use crate::orders::{self, steps};
 use crate::own::Find;
-use crate::parcels::{self, Act};
+use crate::parcels::{self, Act, desk};
 use crate::postcodes;
 use crate::products;
 use crate::referrals;
+use crate::remittances;
 use crate::returns;
 use crate::reviews;
 use crate::settings::{Patch, Settings};
@@ -65,6 +68,10 @@ pub fn router() -> Router<AppState> {
             get(product).put(save_product).delete(delete_product),
         )
         .route(
+            "/o/{org}/shop/products/{id}/activity",
+            get(product_activity),
+        )
+        .route(
             "/o/{org}/shop/products/{id}/duplicate",
             post(duplicate_product),
         )
@@ -81,6 +88,10 @@ pub fn router() -> Router<AppState> {
         .route("/o/{org}/shop/orders/{id}/cancel", post(cancel))
         .route("/o/{org}/shop/orders/{id}/notes", post(add_note))
         .route("/o/{org}/shop/orders/{id}/parcel/{what}", post(parcel_step))
+        .route("/o/{org}/shop/shipping", get(needs))
+        .route("/o/{org}/shop/shipping/{what}", post(many_orders))
+        .route("/o/{org}/shop/cod", get(cod_ledger))
+        .route("/o/{org}/shop/cod/payouts", get(payouts).post(add_payout))
         .route("/o/{org}/shop/returns", post(open_return))
         .route("/o/{org}/shop/returns/{id}", get(show_return))
         .route("/o/{org}/shop/returns/{id}/status", post(return_status))
@@ -103,6 +114,7 @@ pub fn router() -> Router<AppState> {
         .route("/o/{org}/shop/gift-cards/{id}/send", post(resend_card))
         .route("/o/{org}/shop/gift-cards/{id}/cancel", post(cancel_card))
         .route("/o/{org}/shop/referrals", get(referral_report))
+        .route("/o/{org}/shop/coupons/{id}", get(coupon).put(save_coupon))
         .route("/o/{org}/shop/carts", get(all_carts))
         .route("/o/{org}/shop/carts/{id}/remind", post(remind_cart))
         .route(
@@ -207,6 +219,15 @@ async fn create_product(
 async fn product(State(st): State<AppState>, Path((org, id)): One, h: HeaderMap) -> Answer {
     let w = Staff::of(&st, &h, &org).await?;
     Ok(Json(full_product(&w.records, &org, &id).await?))
+}
+
+async fn product_activity(
+    State(st): State<AppState>,
+    Path((org, id)): One,
+    h: HeaderMap,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    Ok(Json(activity::of(&w.records, &org, &id).await?))
 }
 
 /// A product with its sales of the last 30 days.
@@ -556,16 +577,83 @@ async fn parcel_step(
 ) -> Answer {
     let w = Staff::of(&st, &h, &org).await?;
     let (records, actor) = (&w.records, &w.actor);
-    let act = |what| parcels::act(records, &org, &id, what, actor);
+    let act = async |what| {
+        let none = parcels::Tell::default();
+        parcels::act(records, &org, &id, what, &none, actor).await
+    };
+    let answer =
+        async |what| parcels::act(records, &org, &id, what, &read(body.clone())?, actor).await;
     let o = match what.as_str() {
-        "rates" => parcels::rates(records, &org, &id, &read(body)?, actor).await?,
-        "book" => parcels::book(records, &org, &id, &read(body)?, actor).await?,
+        "rates" => parcels::rates(records, &org, &id, &read(body.clone())?, actor).await?,
+        "book" => parcels::book(records, &org, &id, &read(body.clone())?, actor).await?,
         "label" => act(Act::Label).await?,
         "track" => act(Act::Track).await?,
         "cancel" => act(Act::Cancel).await?,
+        "retry" => answer(Act::Retry).await?,
+        "return" => answer(Act::Return).await?,
+        "done" => parcels::settle(records, &org, &id, &read(body.clone())?, actor).await?,
         _ => return Err(ApiError::not_found("There is no such step.")),
     };
     Ok(Json(orders::view(records, &org, &o).await?))
+}
+
+async fn needs(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    Query(q): Query<Find>,
+    h: HeaderMap,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    Ok(Json(desk::needs(&w.records, &org, &q).await?))
+}
+
+async fn many_orders(
+    State(st): State<AppState>,
+    Path((org, what)): One,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    let (records, many) = (&w.records, read(body)?);
+    let results = match what.as_str() {
+        "book" => desk::send_out(records, &org, &many, &w.actor).await?,
+        "labels" => desk::labels(records, &org, &many, &w.actor).await?,
+        "papers" => return Ok(Json(desk::papers(records, &org, &many).await?)),
+        _ => return Err(ApiError::not_found("There is no such step.")),
+    };
+    Ok(Json(json!({ "results": results })))
+}
+
+async fn cod_ledger(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    Query(q): Query<remittances::Query>,
+    h: HeaderMap,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    Ok(Json(remittances::ledger(&w.records, &org, &q).await?))
+}
+
+async fn payouts(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    Query(q): Query<Find>,
+    h: HeaderMap,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    Ok(Json(remittances::list(&w.records, &org, &q).await?))
+}
+
+async fn add_payout(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    Ok(Json(
+        remittances::record(&w.records, &org, &read(body)?, &w.actor).await?,
+    ))
 }
 
 async fn open_return(
@@ -785,6 +873,24 @@ async fn referral_report(
 ) -> Answer {
     let w = Staff::of(&st, &h, &org).await?;
     Ok(Json(referrals::report(&w.records, &org, &q).await?))
+}
+
+async fn coupon(State(st): State<AppState>, Path((org, id)): One, h: HeaderMap) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    Ok(Json(coupons::one(&w.records, &org, &id).await?))
+}
+
+async fn save_coupon(
+    State(st): State<AppState>,
+    Path((org, id)): One,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    w.must_manage("choose what a coupon counts for")?;
+    Ok(Json(
+        coupons::set_rules(&w.records, &org, &id, &read(body)?, &w.actor).await?,
+    ))
 }
 
 async fn all_carts(

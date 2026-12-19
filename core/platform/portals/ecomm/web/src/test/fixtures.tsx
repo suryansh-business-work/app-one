@@ -47,7 +47,7 @@ export async function pick(label: string | RegExp, typed: string, option: string
 export const dialog = () => screen.findByRole('dialog');
 
 export const level = (change: Partial<Level> = {}): Level => ({
-  product: 'p1', name: 'Cotton shirt', status: 'active', variant: 'v1', label: 'M', sku: 'SKU-1', barcode: '890', price: 100, stock: 4, lowStockAt: 5, state: 'low-stock', backorder: false, image: 'f1', ...change,
+  product: 'p1', name: 'Cotton shirt', status: 'active', variant: 'v1', label: 'M', sku: 'SKU-1', barcode: '890', price: 100, stock: 4, lowStockAt: 5, state: 'low-stock', backorder: false, image: 'f1', batch: '', expiresOn: null, expired: false, ...change,
 });
 export const jar = level({ product: 'p2', name: 'Glass jar', variant: 'v2', label: '', sku: 'SKU-2', price: 50.5, stock: 0, state: 'not-tracked', image: null });
 
@@ -60,7 +60,7 @@ export const home = { name: 'Asha Rao', phone: '', line1: '1 Park Street', line2
 
 export const parcel = ({ can, ...change }: Partial<Omit<Parcel, 'can'>> & { can?: Partial<Parcel['can']> } = {}): Parcel => ({
   on: true, status: '', text: '', courier: '', awb: '', trackingUrl: '', labelUrl: '', pickupAt: '', eta: '', price: null, currency: '', steps: [], error: '', waiting: null,
-  size: { weight: 800, length: 20, width: 15, height: 10 }, collect: 0, prices: null, can: { rates: false, book: false, label: false, track: false, cancel: false, ...can }, ...change,
+  size: { weight: 800, length: 20, width: 15, height: 10 }, collect: 0, prices: null, cancelling: false, can: { rates: false, book: false, label: false, track: false, cancel: false, answer: false, ...can }, ...change,
 });
 type OrderChange = Partial<Omit<Order, 'record' | 'actions'>> & { values?: PortalRecord['values']; actions?: Partial<Order['actions']>; version?: number };
 export const order = ({ values, actions, version = 3, ...change }: OrderChange = {}): Order => ({
@@ -88,12 +88,13 @@ export const returned = ({ values, actions, version = 2, ...change }: ReturnChan
 });
 
 export const buyer = record({
-  name: 'Asha Rao', email: 'asha@acme.com', phone: '98765', line1: '1 Park Street', city: 'Pune', region: 'MH', postalCode: '411001', country: 'India', tags: ['vip'], orders: 1, spent: 190, points: 120, marketing: true,
+  name: 'Asha Rao', email: 'asha@acme.com', phone: '9876543210', line1: '1 Park Street', city: 'Pune', region: 'MH', postalCode: '411001', country: 'India', tags: ['vip'], orders: 1, spent: 190, points: 120, marketing: true,
 }, { id: 'c1', version: 5 });
 export const customer = (change: Partial<Customer> = {}): Customer => ({ record: buyer, orders: [], returns: [], reviews: [], points: [], pointsWorth: 12, loyaltyOn: true, credit: 0, creditLog: [], addresses: [], ...change });
 
 export const variant = (change: Partial<Variant> = {}): Variant => ({
-  id: 'v1', sku: 'SKU-1', barcode: '890', options: ['M'], label: 'M', price: 100, compareAtPrice: 120, cost: 60, weight: 200, length: null, width: null, height: null, image: 'f1', active: true, stock: 4, ...change,
+  id: 'v1', sku: 'SKU-1', barcode: '890', options: ['M'], label: 'M', price: 100, compareAtPrice: 120, cost: 60, weight: 200, length: null, width: null, height: null, image: 'f1', active: true, stock: 4,
+  batch: '', madeOn: null, expiresOn: null, expired: false, least: null, most: null, ...change,
 });
 type ProductChange = Partial<Omit<Product, 'record'>> & { values?: PortalRecord['values'] };
 export const product = ({ values, ...change }: ProductChange = {}): Product => ({
@@ -113,7 +114,7 @@ export const dashboard = (change: Partial<Dashboard> = {}): Dashboard => ({
   buyers: 8, newCustomers: 3, cancelled: 1, trend: [{ day: '2026-12-17', sales: 500, orders: 4 }, { day: '2026-12-18', sales: 700, orders: 6 }],
   byStatus: [{ value: 'paid', label: 'Paid', count: 10, sales: 1200 }], byChannel: [{ value: 'phone', label: 'Phone', count: 10, sales: 1200 }],
   topProducts: [{ product: 'p1', name: 'Cotton shirt', image: 'f1', units: 9, sales: 900 }], lowStock: [level()],
-  todo: { pack: 2, ship: 0, deliver: 0, unpaid: 0, owed: 0, returns: 0, reviews: 0, out: 0, low: 1 }, ...change,
+  todo: { pack: 2, ship: 0, deliver: 0, unpaid: 0, owed: 0, returns: 0, reviews: 0, out: 0, low: 1, expiring: 0 }, ...change,
 });
 
 export const settings = (change: Partial<Settings> = {}): Settings => ({
@@ -124,6 +125,6 @@ export const settings = (change: Partial<Settings> = {}): Settings => ({
   shoppersCancel: true, reviewsOn: true, stockAlertsOn: true, customerEmails: false, teamEmail: '', testOn: false, postcodesOnly: false, accountsOn: false, guestCheckout: true, creditOn: true, creditDays: 0,
   giftCardsOn: false, giftAmounts: [500, 1000], giftMin: 100, giftMax: 10000, giftDays: 365, giftMost: 5,
   referralsOn: false, referralReward: 'credit', referralAmount: 100, referralCoupon: '', referralFriendCoupon: '', referralMinOrder: 0, referralMessage: '',
-  cartsOn: false, cartHours: 4, cartCoupon: '',
+  cartsOn: false, cartHours: 4, cartAgainHours: 24, cartMost: 1, cartCoupon: '', cartNudgeOn: false, cartNudgeMinutes: 10, cartNudgeSeconds: 8,
   shippingOn: false, parcelWeight: 500, parcelLength: 20, parcelWidth: 15, parcelHeight: 10, pickupName: '', pickupPostcode: '', ...change,
 });

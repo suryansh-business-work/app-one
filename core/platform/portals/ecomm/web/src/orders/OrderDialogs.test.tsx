@@ -1,7 +1,7 @@
 import { mockApi } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { Order } from '../api.ts';
-import { address, choose, click, dialog, home, line, open, order, payment, returned, SHOP, type } from '../test/fixtures.tsx';
+import { address, choose, click, dialog, home, line, open, order, parcel, payment, returned, SHOP, type } from '../test/fixtures.tsx';
 import { OrdersPage } from './OrdersPage.tsx';
 
 const ONE = `${SHOP}/orders/o1`;
@@ -111,17 +111,20 @@ test('adds a note', async () => {
 });
 
 test('changes the contact and adds a billing address; the server names what is wrong', async () => {
-  const { api, box } = await start(order({ actions: { contact: true } }), 'Edit details', { [`POST ${ONE}/contact`]: { status: 422, body: { error: 'Look again.', fields: { email: 'Enter a full email address.' } } } });
+  const { api, box } = await start(order({ actions: { contact: true } }), 'Edit details', { [`POST ${ONE}/contact`]: { status: 422, body: { error: 'Look again.', fields: { 'delivery.city': 'Too long.' } } } });
   type('Email', 'nope', box);
   type('City', 'Mumbai', within(box).getByRole('group', { name: 'Delivery address' }));
   fireEvent.click(within(box).getByLabelText('Bill to the same address'));
   type('City', 'Delhi', within(box).getByRole('group', { name: 'Billing address' }));
   click('Save', box);
-  expect(await within(box).findByText('Enter a full email address.')).toBeInTheDocument();
+  expect(await within(box).findByText('Enter a valid email address')).toBeInTheDocument();
+  type('Email', 'asha@acme.com', box);
+  click('Save', box);
+  expect(await within(within(box).getByRole('group', { name: 'Delivery address' })).findByText('Too long.')).toBeInTheDocument();
   api.set(`POST ${ONE}/contact`, order());
   click('Save', box);
   await gone();
-  expect(api.to(`POST ${ONE}/contact`)[1]!.body).toMatchObject({ version: 3, email: 'nope', delivery: { ...home, city: 'Mumbai' }, billing: { city: 'Delhi' } });
+  expect(api.to(`POST ${ONE}/contact`)[1]!.body).toMatchObject({ version: 3, email: 'asha@acme.com', delivery: { ...home, city: 'Mumbai' }, billing: { city: 'Delhi' } });
 });
 
 test('a billing address that is there is kept, or taken away', async () => {
@@ -187,7 +190,8 @@ describe('store credit', () => {
   });
 
   test('comes back by itself when an order is cancelled', async () => {
-    const { box } = await start(order({ actions: { cancel: true }, refundable: 90, refundableMoney: 0 }), 'Cancel order', {});
+    const { box } = await start(order({ actions: { cancel: true }, refundable: 90, refundableMoney: 0, parcel: parcel({ can: { cancel: true } }) }), 'Cancel order', {});
+    expect(within(box).getByText(/The courier is told to keep the parcel first/)).toBeInTheDocument();
     expect(within(box).getByText(/₹90.00 store credit goes back to the customer by itself/)).toBeInTheDocument();
     expect(within(box).queryByLabelText(/^Give/)).not.toBeInTheDocument();
   });

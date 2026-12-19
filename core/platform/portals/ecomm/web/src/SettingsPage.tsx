@@ -1,23 +1,21 @@
 /** The shop's settings: the page shoppers open, how they pay, what stands on invoices, how orders are counted and taxed, returns, stock, emails, and what keeps customers: accounts, points, store credit, gift cards, friends and reminders. */
-import { ApiError, Card, errorMessage, moneyLabel, notifySuccess, request, SectionHeader, useApi, useConfirm } from '@dashapp/platform-ui';
+import { Card, Form, FormCheckboxes, FormSelect, FormSubmit, FormSwitch, FormText, moneyLabel, notifySuccess, request, SectionHeader, useApi, useConfirm, useSchemaForm, y } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import Checkbox from '@mui/material/Checkbox';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import { useState, type FormEvent } from 'react';
+import { useRef } from 'react';
 import { isAmount, isCount, linesOf, type Settings } from './api.ts';
-import { act, Choice, Field, Loaded, Row, Toggle, useShop, type Errors } from './common.tsx';
+import { act, Loaded, Row, useShop } from './common.tsx';
 
 type Key = Exclude<keyof Settings, 'version' | 'publishNeeds'>;
-type Form = Record<Key, string | boolean>;
+type Values = Record<Key, string | boolean> & { publishNeeds: string[] };
 type Item = {
   key: Key; label: string; help?: string; kind?: 'long' | 'lines' | 'amounts' | 'amount' | 'count' | 'switch' | 'choice'; options?: Array<{ value: string; label: string }>;
   /** Shown only while this is on, or while this says so. */
-  when?: Key | ((form: Form) => boolean);
+  when?: Key | ((form: Values) => boolean);
 };
 
 const CARDS: Array<[string, Item[]]> = [
@@ -123,103 +121,91 @@ const CARDS: Array<[string, Item[]]> = [
   ]],
   ['Carts left behind', [
     { key: 'cartsOn', label: 'Keep the carts of shoppers who gave their email', kind: 'switch' },
-    { key: 'cartHours', label: 'Hours until one reminder goes out', kind: 'count', help: '0: only by hand, under Carts left behind.', when: 'cartsOn' },
+    { key: 'cartHours', label: 'Hours until a reminder goes out', kind: 'count', help: '0: only by hand, under Carts left behind.', when: 'cartsOn' },
+    { key: 'cartMost', label: 'Most reminders for one cart', kind: 'count', when: 'cartsOn' },
+    { key: 'cartAgainHours', label: 'Hours until the next reminder', kind: 'count', when: (f) => f.cartsOn === true && Number(f.cartMost) > 1 },
     { key: 'cartCoupon', label: 'Coupon code in the reminder', help: 'Left empty for none.', when: 'cartsOn' },
+    { key: 'cartNudgeOn', label: 'Remind shoppers of their cart while they look around', kind: 'switch', help: 'A small note on the shop page with a link to the cart.' },
+    { key: 'cartNudgeMinutes', label: 'Minutes until the note shows', kind: 'count', when: 'cartNudgeOn' },
+    { key: 'cartNudgeSeconds', label: 'Seconds it stays', kind: 'count', when: 'cartNudgeOn' },
   ]],
 ];
 const ITEMS = CARDS.flatMap(([, items]) => items);
 /** What a product can be asked to have before it goes on sale; it always needs a price. */
-const NEEDS: Array<[string, string]> = [['photo', 'A photo'], ['category', 'A category'], ['description', 'A description'], ['stock', 'Something in stock']];
+const NEEDS = [{ value: 'photo', label: 'A photo' }, { value: 'category', label: 'A category' }, { value: 'description', label: 'A description' }, { value: 'stock', label: 'Something in stock' }, { value: 'taxCode', label: 'A tax code' }, { value: 'parcel', label: 'The weight and size of every variant' }];
 
 /** What takes the whole width of its card. */
 const WIDE = ['long', 'lines', 'amounts', 'switch'];
 
 /** What only matters while something is on is hidden, and left as it is, while it is off. */
-const shown = ({ when }: Item, form: Form) => !when || (typeof when === 'function' ? when(form) : form[when] === true);
-const formOf = (s: Settings): Form => Object.fromEntries(ITEMS.map(({ key }) => {
+const shown = ({ when }: Item, form: Values) => !when || (typeof when === 'function' ? when(form) : form[when] === true);
+const formOf = (s: Settings): Values => ({ ...Object.fromEntries(ITEMS.map(({ key }) => {
   const value = s[key];
   if (Array.isArray(value)) return [key, value.join('\n')];
   return [key, typeof value === 'boolean' ? value : String(value)];
-})) as Form;
+})), publishNeeds: s.publishNeeds }) as Values;
+
+const CHECKS: Partial<Record<NonNullable<Item['kind']>, [ok: (text: string) => boolean, message: string]>> = {
+  amount: [isAmount, 'Enter a number such as 120 or 99.50.'], count: [isCount, 'Enter a whole number.'], amounts: [(text) => linesOf(text).every(isAmount), 'Enter one amount per line, such as 500.'],
+};
+/** What is hidden is not checked. */
+const ruleOf = (item: Item) => {
+  if (item.kind === 'switch') return y.boolean().defined();
+  const [ok, message] = CHECKS[item.kind ?? 'long'] ?? [() => true, ''];
+  return y.string().trim().defined().test('fits', message, (value, { parent }) => !shown(item, parent as Values) || ok(value));
+};
+const settingsSchema = y.object({ ...Object.fromEntries(ITEMS.map((i) => [i.key, ruleOf(i)])), publishNeeds: y.array(y.string().defined()).defined() });
 
 function SettingsForm({ start, manager }: Readonly<{ start: Settings; manager: boolean }>) {
   const { api, org } = useShop();
-  const [version, setVersion] = useState(start.version);
-  const [form, setForm] = useState<Form>(() => formOf(start));
-  const [needs, setNeeds] = useState(start.publishNeeds);
-  const [errors, setErrors] = useState<Errors>({});
-  const [problem, setProblem] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const version = useRef(start.version);
   const confirm = useConfirm();
-
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    const found: Errors = {};
-    const values = Object.fromEntries(ITEMS.filter((i) => shown(i, form)).map(({ key, kind }) => {
-      const value = form[key];
-      if (kind === 'amount' && !isAmount(String(value))) found[key] = 'Enter a number such as 120 or 99.50.';
-      if (kind === 'count' && !isCount(String(value))) found[key] = 'Enter a whole number.';
-      if (kind === 'amounts' && !linesOf(String(value)).every(isAmount)) found[key] = 'Enter one amount per line, such as 500.';
-      if (kind === 'lines' || kind === 'amounts') return [key, linesOf(String(value))];
-      return [key, kind === 'count' ? Number(value) : value];
-    }));
-    setErrors(found);
-    if (Object.keys(found).length) return setProblem('Some fields need another look.');
-    setProblem(null);
-    setBusy(true);
-    try {
-      const saved = await request<Settings>(`${api}/settings`, { method: 'PUT', body: { version, ...values, publishNeeds: needs } });
-      setVersion(saved.version);
-      setForm(formOf(saved));
+  const form = useSchemaForm(settingsSchema, {
+    defaultValues: formOf(start),
+    onSubmit: async (checked) => {
+      const typed = checked as unknown as Values;
+      const values = Object.fromEntries(ITEMS.filter((i) => shown(i, typed)).map(({ key, kind }) => {
+        const value = typed[key];
+        if (kind === 'lines' || kind === 'amounts') return [key, linesOf(String(value))];
+        return [key, kind === 'count' ? Number(value) : value];
+      }));
+      const saved = await request<Settings>(`${api}/settings`, { method: 'PUT', body: { version: version.current, ...values, publishNeeds: typed.publishNeeds } });
+      version.current = saved.version;
+      form.reset(formOf(saved));
       notifySuccess('The settings were saved.');
-    } catch (error) {
-      if (error instanceof ApiError) setErrors(error.fields);
-      setProblem(errorMessage(error));
-    }
-    return setBusy(false);
-  };
+    },
+  });
+  const values = form.watch();
 
   const clear = async () => {
     if (!await confirm({ title: 'Delete the test orders?', message: 'Every test order and its returns. Real orders stay.', confirmLabel: 'Delete', destructive: true })) return;
     await act(() => request(`${api}/test-orders/delete`, { method: 'POST', body: {} }), 'The test orders were deleted.');
   };
 
-  const set = (key: Key) => (value: string | boolean) => setForm((now) => ({ ...now, [key]: value }));
+  const input = ({ key, label, help, kind, options }: Item) => {
+    const common = { name: key, hint: help, disabled: !manager };
+    const wide = WIDE.includes(kind ?? '');
+    if (kind === 'switch') return <FormSwitch {...common} label={label} />;
+    if (kind === 'choice') return <FormSelect {...common} label={label} size="small" options={options} />;
+    return <FormText {...common} label={moneyLabel(label)} size="small" multiline={wide} minRows={wide ? 2 : undefined} />;
+  };
   return (
-    <form onSubmit={(event) => void submit(event)} noValidate>
-      <Stack spacing={1.5}>
-        {!manager && <Alert severity="info">Only owners and admins of the organization can change these.</Alert>}
-        {CARDS.map(([title, items]) => (
-          <Card key={title} title={title}>
-            <Row>
-              {items.filter((i) => shown(i, form)).map((i) => (
-                <Box key={i.key} sx={{ gridColumn: WIDE.includes(i.kind ?? '') ? '1 / -1' : undefined }}>
-                  {i.kind === 'choice' && <Choice label={i.label} value={String(form[i.key])} onChange={set(i.key)} options={i.options!} />}
-                  {i.kind === 'switch'
-                    ? <Toggle label={i.label} value={form[i.key] === true} onChange={set(i.key)} help={errors[i.key] ?? i.help} disabled={!manager} />
-                    : i.kind !== 'choice' && <Field label={moneyLabel(i.label)} value={String(form[i.key])} onChange={set(i.key)} help={i.help} error={errors[i.key]} multiline={WIDE.includes(i.kind ?? '')} disabled={!manager} />}
-                </Box>
-              ))}
-            </Row>
-            {title === 'Shop page' && form.pageOn === true && (
-              <Typography variant="body2" sx={{ mt: 1.5 }}>Its address, once saved: <Link href={`/p/${org}`} target="_blank" rel="noopener">{`${window.location.origin}/p/${org}`}</Link></Typography>
-            )}
-            {title === 'Trying the shop out' && manager && <Button size="small" color="inherit" onClick={() => void clear()}>Delete the test orders</Button>}
-            {title === 'Products and stock' && (
-              <Box role="group" aria-label="Before a product goes on sale" sx={{ mt: 1.5 }}>
-                <Typography variant="body2">Before a product goes on sale it needs a price and</Typography>
-                {NEEDS.map(([value, label]) => (
-                  <FormControlLabel key={value} label={label} disabled={!manager}
-                    control={<Checkbox size="small" checked={needs.includes(value)} onChange={(e) => setNeeds((now) => (e.target.checked ? [...now, value] : now.filter((n) => n !== value)))} />} />
-                ))}
-              </Box>
-            )}
-          </Card>
-        ))}
-        {problem && <Alert severity="error">{problem}</Alert>}
-        {manager && <Box><Button type="submit" variant="contained" color="inherit" disabled={busy}>Save the settings</Button></Box>}
-      </Stack>
-    </form>
+    <Form form={form} label="Shop settings" spacing={1.5}>
+      {!manager && <Alert severity="info">Only owners and admins of the organization can change these.</Alert>}
+      {CARDS.map(([title, items]) => (
+        <Card key={title} title={title}>
+          <Row>
+            {items.filter((i) => shown(i, values)).map((i) => <Box key={i.key} sx={{ gridColumn: WIDE.includes(i.kind ?? '') ? '1 / -1' : undefined }}>{input(i)}</Box>)}
+          </Row>
+          {title === 'Shop page' && values.pageOn === true && (
+            <Typography variant="body2" sx={{ mt: 1.5 }}>Its address, once saved: <Link href={`/p/${org}`} target="_blank" rel="noopener">{`${window.location.origin}/p/${org}`}</Link></Typography>
+          )}
+          {title === 'Trying the shop out' && manager && <Button size="small" color="inherit" onClick={() => void clear()}>Delete the test orders</Button>}
+          {title === 'Products and stock' && <Box sx={{ mt: 1.5 }}><FormCheckboxes name="publishNeeds" label="Before a product goes on sale it needs a price and" options={NEEDS} disabled={!manager} /></Box>}
+        </Card>
+      ))}
+      {manager && <Box><FormSubmit>Save the settings</FormSubmit></Box>}
+    </Form>
   );
 }
 

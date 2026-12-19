@@ -1,5 +1,5 @@
 /** One product: photos, variants, whether it can be delivered, everything the shop says about it, and what others think. */
-import { Card, formatDateTime, KeyValues, StatusChip, useApi } from '@dashapp/platform-ui';
+import { Card, formatDate, formatDateTime, KeyValues, StatusChip, useApi } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Breadcrumbs from '@mui/material/Breadcrumbs';
@@ -118,7 +118,11 @@ function Delivery({ variant }: Readonly<{ variant: ItemVariant }>) {
 function Buy({ item }: Readonly<{ item: Item }>) {
   const { facts } = useStore();
   const [variant, setVariant] = useState(() => item.variants.find((v) => !v.soldOut) ?? item.variants[0]!);
-  const [quantity, setQuantity] = useState(1);
+  const [wanted, setQuantity] = useState(1);
+  // Another variant may have other limits.
+  const { least } = variant;
+  const most = Math.min(variant.left ?? variant.most, variant.most);
+  const quantity = Math.max(least, Math.min(wanted, most));
   const add = useAdd();
   const navigate = useNavigate();
   const title = variant.label ? `${item.name} (${variant.label})` : item.name;
@@ -137,9 +141,11 @@ function Buy({ item }: Readonly<{ item: Item }>) {
         </Box>
         {item.options.length > 0 && <Options item={item} variant={variant} onChoose={setVariant} />}
         {variant.left !== null && <Typography color="warning.main">Only {variant.left} left.</Typography>}
+        {least > 1 && <Typography variant="body2">Sold from {least} pieces.</Typography>}
+        {variant.expiresOn && !variant.soldOut && <Typography variant="body2">Best before {formatDate(variant.expiresOn)}.</Typography>}
         {!variant.soldOut && (
           <Stack direction="row" sx={{ gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
-            <Quantity label="Quantity" value={quantity} most={Math.min(variant.left ?? facts.maxPerLine, facts.maxPerLine)} onChange={setQuantity} />
+            <Quantity label="Quantity" value={quantity} least={least} most={most} onChange={setQuantity} />
             <Button variant="contained" color="inherit" onClick={() => add(variant.id, title, quantity)}>Add to cart</Button>
             <Button variant="outlined" onClick={() => { add(variant.id, title, quantity); void navigate('/cart'); }}>Buy now</Button>
             <SaveButton slug={item.slug} name={item.name} />

@@ -14,7 +14,7 @@ export const facts = (change: Partial<Facts> = {}): Facts => ({
   name: 'Acme Store', logo: null, open: true, currency: 'EUR', tagline: 'Made by hand', announcement: '', email: '', phone: '', address: '', legalName: '', taxNumber: '', whatsapp: '',
   socialLinks: [], categories: [], brands: [], collections: [], pages: [], productTypes: [], returnReasons: [{ value: 'damaged', label: 'Damaged' }], pricesIncludeTax: true, minOrder: 0,
   maxPerLine: 10, returnsOn: true, returnDays: 14, codOn: true, payLaterOn: false, payNote: '', reviewsOn: true, alertsOn: true,
-  accountsOn: false, guestCheckout: true, creditOn: true, giftCardsOn: false, cartsOn: false, referralsOn: false, testOn: false, occasion: null, ...change,
+  accountsOn: false, guestCheckout: true, creditOn: true, giftCardsOn: false, cartsOn: false, referralsOn: false, testOn: false, occasion: null, nudge: null, ...change,
 });
 export const category = (id: string, change: Partial<Facts['categories'][number]> = {}): Facts['categories'][number] => ({ id, slug: id, name: id.toUpperCase(), parent: null, description: null, image: null, menu: false, ...change });
 export const group = (slug: string) => ({ slug, name: slug.toUpperCase(), description: null, image: null });
@@ -24,14 +24,14 @@ export const card = (change: Partial<ProductCard> = {}): ProductCard => ({
 });
 export const listing = (change: Partial<Listing> = {}): Listing => ({ items: [card()], total: 1, page: 1, pages: 1, price: { min: 5, max: 20 }, about: null, brands: [], types: [], filters: [], ...change });
 
-export const variant = (change: Partial<ItemVariant> = {}): ItemVariant => ({ id: 'v1', sku: 'MUG', options: [], label: '', image: null, price: 10, compareAtPrice: null, soldOut: false, left: null, ...change });
+export const variant = (change: Partial<ItemVariant> = {}): ItemVariant => ({ id: 'v1', sku: 'MUG', options: [], label: '', image: null, price: 10, compareAtPrice: null, soldOut: false, left: null, least: 1, most: 10, expiresOn: null, ...change });
 export const item = (change: Partial<Item> = {}): Item => ({
   id: 'p1', slug: 'mug', name: 'Mug', badge: null, shortDescription: null, description: null, images: [], options: [], variants: [variant()],
   content: { highlights: [], specifications: [], questions: [], howToUse: '', care: '' }, facts: [], brand: null, path: [], returnable: true, returnDays: 14, rating: null, reviewCount: 0,
   seoTitle: null, seoDescription: null, related: [], ...change,
 });
 export const quote = (change: Partial<Quote> = {}): Quote => ({
-  lines: [{ variant: 'v1', quantity: 2, gone: false, problem: null, slug: 'mug', title: 'Mug', image: null, price: 10, total: 20, most: 5 }], subtotal: 20, total: 20, shippingRates: [],
+  lines: [{ variant: 'v1', quantity: 2, gone: false, problem: null, slug: 'mug', title: 'Mug', image: null, price: 10, total: 20, least: 1, most: 5 }], subtotal: 20, total: 20, shippingRates: [],
   discount: 0, coupon: null, shipping: 0, shippingRate: null, shippingName: '', fee: 0, tax: 0, pricesIncludeTax: true, cod: { ok: true, why: null, fee: 0 }, ...change,
 });
 export const order = (change: Partial<Order> = {}): Order => ({

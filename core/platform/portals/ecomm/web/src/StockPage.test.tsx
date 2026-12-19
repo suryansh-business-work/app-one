@@ -1,3 +1,4 @@
+import { formatDate } from '@dashapp/platform-ui';
 import { mockApi, record } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { StockPage } from './StockPage.tsx';
@@ -70,6 +71,20 @@ test('takes goods in and counts the shelf for products that are looked up', asyn
   click('Save the stock', box);
   await gone();
   expect(api.to(`POST ${SHOP}/stock`)[1]!.body).toEqual({ lines: [{ variant: 'v2', count: 7 }], why: null, note: '' });
+});
+
+test('goods near their date, and labels for them', async () => {
+  const old = level({ batch: 'B7', expiresOn: '2026-12-01', expired: true });
+  mockApi({ [STOCK]: { items: [old, level({ variant: 'v3', label: 'L', expiresOn: '2027-01-05' }), jar], total: 3 } });
+  open(<StockPage title="Stock" />, '/o/acme/stock?selectedtab=expiring');
+  expect(await screen.findByText(`Past since ${formatDate('2026-12-01')}`)).toBeInTheDocument();
+  expect(screen.getByText(formatDate('2027-01-05'))).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Select Cotton shirt (M)' }));
+  click('Print labels');
+  const box = await dialog();
+  expect(within(box).getByText(`Batch B7 · Best before ${formatDate('2026-12-01')}`)).toBeInTheDocument();
+  click('Close', box);
+  await gone();
 });
 
 test('nothing is out of stock', async () => {

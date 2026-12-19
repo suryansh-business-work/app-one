@@ -9,8 +9,8 @@ use crate::own::{self, Find, read, rows, whole};
 use crate::settings::{Reward, Settings};
 use crate::tx::{Save, Stored, Tx};
 use crate::util::{Values, int, iso, new_id, opt, random_code, s};
-use crate::{credit, in_tx};
-use mongodb::bson::{DateTime, Document, doc};
+use crate::{activity, credit, in_tx};
+use mongodb::bson::{Bson, DateTime, Document, doc};
 use portal_engine::error::ApiResult;
 use portal_engine::records::{Actor, Records};
 use serde::{Deserialize, Serialize};
@@ -292,7 +292,32 @@ pub async fn report(records: &Records, org: &str, q: &Find) -> ApiResult<Value> 
         doc! { "$limit": 10 },
     ])
     .await?;
+    let here = doc! { "orgId": org };
+    let joined = doc! { "n": { "$sum": 1_i64 } };
+    let joined = activity::months(records, COLL, here.clone(), "createdAt", joined).await?;
+    let done = doc! { "n": { "$sum": 1_i64 }, "amount": { "$sum": "$amount" } };
+    let done = activity::months(records, COLL, here, "doneAt", done).await?;
+    let months = joined.iter().zip(&done).map(|((month, j), (_, d))| {
+        json!({ "month": month, "joined": whole(j, "n"), "bought": whole(d, "n"), "given": money::major(whole(d, "amount")) })
+    });
+    let coded =
+        doc! { "orgId": org, "deletedAt": Bson::Null, "detail.code": { "$type": "string" } };
+    let coded = records
+        .coll(customers::MODULE)
+        .count_documents(coded)
+        .await?;
+    let coded = i64::try_from(coded).unwrap_or(i64::MAX);
+    let senders = doc! { "$group": { "_id": "$referrer" } };
+    let senders = vec![
+        doc! { "$match": { "orgId": org } },
+        senders,
+        doc! { "$count": "n" },
+    ];
+    let senders = rows(records, COLL, senders).await?;
+    let senders = senders.first().map_or(0, |d| whole(d, "n"));
     Ok(json!({
+        "months": months.collect::<Vec<_>>(), "codes": coded, "idle": (coded - senders).max(0),
+        "waiting": of("joined", "n"), "rewarded": of("rewarded", "n"),
         "items": items.iter().map(Referral::json).collect::<Vec<_>>(), "total": total,
         "friends": friends, "bought": bought, "refused": of("refused", "n"),
         // Percent in hundredths, from whole numbers.

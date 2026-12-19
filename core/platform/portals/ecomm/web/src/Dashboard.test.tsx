@@ -33,7 +33,7 @@ test('shows how the shop does, what waits and what sells', async () => {
 });
 
 test('a new, closed shop shows that nothing is there yet', async () => {
-  const none = { pack: 0, ship: 0, deliver: 0, unpaid: 0, owed: 0, returns: 0, reviews: 0, out: 0, low: 0 };
+  const none = { pack: 0, ship: 0, deliver: 0, unpaid: 0, owed: 0, returns: 0, reviews: 0, out: 0, low: 0, expiring: 0 };
   mockApi({ [ROUTE]: dashboard({ open: false, todo: none, topProducts: [], lowStock: [], byChannel: [], byStatus: [] }) });
   open(<Dashboard title="Overview" />, '/o/acme');
   expect(await screen.findByText(/shop is closed/)).toBeInTheDocument();

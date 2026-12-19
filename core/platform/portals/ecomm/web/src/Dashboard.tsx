@@ -32,6 +32,7 @@ const TODO: Array<[TodoKey, string, string]> = [
   ['reviews', 'Reviews to check', 'reviews?selectedtab=pending'],
   ['out', 'Products out of stock', 'stock?selectedtab=out'],
   ['low', 'Variants running low', 'stock?selectedtab=low'],
+  ['expiring', 'Batches past or near their date', 'stock?selectedtab=expiring'],
 ];
 
 /** "12% more than the 30 days before". */

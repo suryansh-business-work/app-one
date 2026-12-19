@@ -30,7 +30,7 @@ test('wrong numbers are named before anything is sent, and the server has the la
   fireEvent.change(await screen.findByLabelText('One point is worth (₹)'), { target: { value: 'x' } });
   type('Days to return after delivery', '1.5');
   click('Save the settings');
-  expect(screen.getByText('Enter a number such as 120 or 99.50.')).toBeInTheDocument();
+  expect(await screen.findByText('Enter a number such as 120 or 99.50.')).toBeInTheDocument();
   expect(screen.getByText('Enter a whole number.')).toBeInTheDocument();
   expect(api.to(PUT)).toHaveLength(0);
   type('One point is worth (₹)', '0.5');
@@ -67,6 +67,20 @@ test('opens the shop page and says how shoppers pay', async () => {
   });
 });
 
+test('carts: more reminders need the hours between them, and the note its times', async () => {
+  const api = mockApi({ [GET]: settings(), [PUT]: settings({ version: 5 }) });
+  show();
+  fireEvent.click(await screen.findByLabelText('Keep the carts of shoppers who gave their email'));
+  expect(screen.queryByLabelText('Hours until the next reminder')).not.toBeInTheDocument();
+  type('Most reminders for one cart', '3');
+  type('Hours until the next reminder', '48');
+  fireEvent.click(screen.getByLabelText('Remind shoppers of their cart while they look around'));
+  type('Minutes until the note shows', '5');
+  click('Save the settings');
+  await waitFor(() => expect(api.to(PUT)).toHaveLength(1));
+  expect(api.to(PUT)[0]!.body).toMatchObject({ cartsOn: true, cartMost: 3, cartAgainHours: 48, cartNudgeOn: true, cartNudgeMinutes: 5, cartNudgeSeconds: 8 });
+});
+
 test('booking couriers needs a usual box', async () => {
   const api = mockApi({ [GET]: settings(), [PUT]: settings({ version: 5, shippingOn: true }) });
   show();
@@ -93,7 +107,7 @@ test('what keeps customers shows what belongs together', async () => {
   expect(screen.getByLabelText('How to pay')).toBeInTheDocument();
   type('Amounts to choose from (₹)', '500\nmany');
   click('Save the settings');
-  expect(screen.getByText('Enter one amount per line, such as 500.')).toBeInTheDocument();
+  expect(await screen.findByText('Enter one amount per line, such as 500.')).toBeInTheDocument();
   expect(api.to(PUT)).toHaveLength(0);
   type('Amounts to choose from (₹)', ' 250 \n500.50');
   fireEvent.click(screen.getByLabelText('Customers get something when a friend they sent buys'));

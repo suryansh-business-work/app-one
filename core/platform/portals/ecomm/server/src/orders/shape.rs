@@ -1,5 +1,6 @@
 //! What an order is made of besides its plain fields, and what callers send for one. Stored amounts are minor units.
 
+use crate::coupons::Rules;
 use crate::credit;
 use crate::money::{self, Money};
 use crate::stock::Change;
@@ -157,6 +158,8 @@ pub struct Detail {
     /// The coupon's record id and code.
     pub coupon: Option<String>,
     pub coupon_code: String,
+    /// What the coupon counted for when the order was placed.
+    pub coupon_rules: Rules,
     /// Placed on the shop page.
     pub web: bool,
     /// The hash of the key the shopper's browser got: who has the key placed the order.

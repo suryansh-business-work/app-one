@@ -7,7 +7,7 @@ use portal_engine::events::Envelope;
 const ASKED: &str = "ecomm.shipping-requests.created";
 
 /// A shop that books couriers, in the courier's currency.
-async fn sending() -> World {
+pub(super) async fn sending() -> World {
     let w = shop().await;
     w.settings(json!({ "shippingOn": true, "parcelWeight": 400, "pickupName": "Main", "pickupPostcode": "411001" }))
         .await;
@@ -21,7 +21,7 @@ fn home() -> Value {
 
 impl World {
     /// A paid order of two mugs with a whole address: its id and number.
-    async fn to_send(&self, cod: bool) -> (String, String) {
+    pub(super) async fn to_send(&self, cod: bool) -> (String, String) {
         let mut body = json!({
             "name": "Asha Rao", "email": "asha@example.com", "phone": "+91 98765 43210", "delivery": home(),
             "lines": [{ "variant": "MUG", "quantity": 2 }], "payOnDelivery": cod,
@@ -35,7 +35,7 @@ impl World {
     }
 
     /// What Integrations was asked last: the request's id and its values.
-    async fn asked(&self) -> (String, Value) {
+    pub(super) async fn asked(&self) -> (String, Value) {
         let last = self
             .h
             .records
@@ -55,22 +55,22 @@ impl World {
     }
 
     /// Integrations answers the last request.
-    async fn answer(&self, outcome: Result<Value, &str>) {
+    pub(super) async fn answer(&self, outcome: Result<Value, &str>) {
         let (id, asked) = self.asked().await;
         self.h.send(answer_to(ORG, &id, &asked, outcome)).await;
     }
 
-    async fn news(&self, number: &str, status: &str, awb: &str) {
+    pub(super) async fn news(&self, number: &str, status: &str, awb: &str) {
         let values = json!({ "portal": "ecomm", "order": number, "status": status, "awb": awb, "statusText": "Seen", "courier": "Own delivery" });
         self.h.send(shipment(ORG, values)).await;
     }
 
-    async fn order_now(&self, id: &str) -> Value {
+    pub(super) async fn order_now(&self, id: &str) -> Value {
         self.get(&format!("/orders/{id}")).await
     }
 
     /// Asks for prices, gets them and books.
-    async fn booked(&self, id: &str, awb: &str) {
+    pub(super) async fn booked(&self, id: &str, awb: &str) {
         self.done(&format!("/orders/{id}/parcel/rates"), json!({}))
             .await;
         self.answer(Ok(prices("INR"))).await;
@@ -98,14 +98,14 @@ fn shipment(org: &str, values: Value) -> Envelope {
     Envelope::new(kind, "integrations", org, "system", 1, data)
 }
 
-fn prices(currency: &str) -> Value {
+pub(super) fn prices(currency: &str) -> Value {
     json!({ "currency": currency, "rates": [
         { "courier": "7", "name": "Fast", "price": 90.5, "days": 2, "cod": false, "recommended": true },
         { "courier": "9", "name": "Own delivery", "price": 60, "days": null, "cod": true, "recommended": false },
     ] })
 }
 
-fn at_courier(status: &str, awb: &str) -> Value {
+pub(super) fn at_courier(status: &str, awb: &str) -> Value {
     json!({
         "status": status, "statusText": "Booked", "courier": "Own delivery", "awb": awb, "trackingUrl": format!("https://track.example/{awb}"),
         "labelUrl": "https://label.example/1.pdf", "eta": "2026-12-22", "error": "",
@@ -184,7 +184,7 @@ async fn an_order_goes_out_with_a_courier() {
     let why = w
         .refused(&cancel, json!({ "why": "other" }), CONFLICT, "")
         .await;
-    assert!(why.contains("Cancel the parcel first"), "{why}");
+    assert!(why.contains("being booked at this moment"), "{why}");
     let contact = format!("/orders/{id}/contact");
     let mut moved = home();
     moved["city"] = json!("Mumbai");

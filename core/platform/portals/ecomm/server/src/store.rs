@@ -225,7 +225,9 @@ async fn facts(State(st): State<AppState>, Path(org): Path<String>, h: HeaderMap
         "reviewsOn": p.reviews, "alertsOn": p.alerts,
         "accountsOn": settings.accounts.on, "guestCheckout": settings.accounts.guests,
         "creditOn": settings.credit.on, "giftCardsOn": settings.gifts.on && !p.test,
-        "cartsOn": settings.carts.on && !p.test, "referralsOn": settings.referrals.on,
+        "cartsOn": settings.carts.on && !p.test,
+        "nudge": settings.carts.nudge.then(|| json!({ "minutes": settings.carts.nudge_minutes, "seconds": settings.carts.nudge_seconds })),
+        "referralsOn": settings.referrals.on,
         "testOn": p.test, "occasion": occasion(records, &org).await?,
     })))
 }

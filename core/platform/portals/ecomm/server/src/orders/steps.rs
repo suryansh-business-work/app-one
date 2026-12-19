@@ -15,7 +15,7 @@ use mongodb::bson::{Bson, DateTime, Document, doc};
 use portal_engine::error::ApiResult;
 use portal_engine::records::{Actor, Records};
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 /// Checks a payment method against the organization's list.
@@ -161,49 +161,59 @@ pub async fn pay(
     let settings = Settings::of(records, org).await?;
     in_tx!(records, org, actor, |tx| {
         let before = tx.live(MODULE, id, MISSING).await?;
-        let mut d: Detail = before.detail()?;
-        let mut values = before.values().clone();
-        let due = d.due(s(&values, "status") == "cancelled");
-        if due == 0 {
-            return Err(conflict("Nothing is due on this order."));
-        }
-        let amount = input.amount.map_or(due, |m| m.0);
-        if !(1..=due).contains(&amount) {
-            let most = money::shown(due, &records.currency(org));
-            return Err(bad_field(
-                "amount",
-                format!("Enter an amount up to {most}."),
-            ));
-        }
-        d.paid += amount;
-        if input.method == credit::METHOD {
-            let customer = with_credit(&values)?;
-            let why = credit::Why {
-                kind: "used",
-                order: opt(&values, "number"),
-                note: "Used on an order",
-            };
-            credit::take(tx, customer, amount, &why).await?;
-            d.credit_used += amount;
-        }
-        if s(&values, "status") == "pending" && d.due(false) == 0 {
-            values.insert("status".into(), json!("paid"));
-        }
-        let text = money_text(tx, "Paid", amount, &input.method);
-        d.event(tx, "payment", &text, &input.reference);
-        finished(tx, &values, &mut d, &settings).await?;
-        record(
-            tx,
-            &before,
-            "payment",
-            amount,
-            &input.method,
-            &input.reference,
-            &input.note,
-        )
-        .await?;
-        keep(tx, &before, values, &d).await
+        pay_in(tx, &before, input, &settings).await
     })
+}
+
+/// [`pay`] as one part of a change.
+pub async fn pay_in(
+    tx: &mut Tx<'_>,
+    before: &Stored,
+    input: &Pay,
+    settings: &Settings,
+) -> ApiResult<Stored> {
+    let mut d: Detail = before.detail()?;
+    let mut values = before.values().clone();
+    let due = d.due(s(&values, "status") == "cancelled");
+    if due == 0 {
+        return Err(conflict("Nothing is due on this order."));
+    }
+    let amount = input.amount.map_or(due, |m| m.0);
+    if !(1..=due).contains(&amount) {
+        let most = money::shown(due, &tx.records.currency(tx.org));
+        return Err(bad_field(
+            "amount",
+            format!("Enter an amount up to {most}."),
+        ));
+    }
+    d.paid += amount;
+    if input.method == credit::METHOD {
+        let customer = with_credit(&values)?;
+        let why = credit::Why {
+            kind: "used",
+            order: opt(&values, "number"),
+            note: "Used on an order",
+        };
+        credit::take(tx, customer, amount, &why).await?;
+        d.credit_used += amount;
+    }
+    if s(&values, "status") == "pending" && d.due(false) == 0 {
+        values.insert("status".into(), json!("paid"));
+    }
+    let text = money_text(tx, "Paid", amount, &input.method);
+    d.event(tx, "payment", &text, &input.reference);
+    finished(tx, &values, &mut d, settings).await?;
+    record(
+        tx,
+        before,
+        "payment",
+        amount,
+        &input.method,
+        &input.reference,
+        &input.note,
+    )
+    .await?;
+    keep(tx, before, values, &d).await
 }
 
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
@@ -321,7 +331,7 @@ pub async fn forward(
 }
 
 /// Money for a refund, and how it goes back.
-#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct Refund {
     /// Left out: everything that was paid and not given back yet.
@@ -434,7 +444,7 @@ pub async fn refund(
     })
 }
 
-#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct Cancel {
     /// The version read before changing it.
@@ -448,7 +458,8 @@ pub struct Cancel {
     pub refund: Option<Refund>,
 }
 
-/// Cancels an order that was not sent yet: stock and points go back, and the money too when asked.
+/// Cancels an order that was not sent yet: stock and points go back, and the money too when asked. A parcel that waits
+/// for its courier is called back first; the order is cancelled when the courier agrees ([`parcels::on_event`]).
 pub async fn cancel(
     records: &Records,
     org: &str,
@@ -476,7 +487,13 @@ pub async fn cancel(
             }
             _ => {}
         }
-        parcels::none_on_its_way(tx, id).await?;
+        if parcels::call_back(tx, &before, input).await? {
+            let text = "Asked the courier to cancel the parcel, to cancel the order";
+            d.event(tx, "parcel", text, &note);
+            return tx
+                .save(MODULE, &before, &values, Some(&d), Save::Figure)
+                .await;
+        }
         let number = s(&values, "number").to_owned();
         let back: Vec<stock::Change> = d
             .lines

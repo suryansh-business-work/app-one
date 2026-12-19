@@ -1,5 +1,5 @@
 /** The Collections section: the list at `/o/:org/collections`, a new one at `…/new` and one with its products at `…/:id`. */
-import { ApiError, Card, Empty, errorMessage, FieldInput, formatMoney, ModuleDataTable, notifySuccess, request, SectionHeader, useApi, useConfirm, useDebounced, usePortal, type Module } from '@dashapp/platform-ui';
+import { Card, Empty, errorMessage, Form, FormField, formatMoney, FormRecordInput, FormSubmit, ModuleDataTable, notifySuccess, recordSchema, request, SectionHeader, useApi, useConfirm, useDebounced, usePortal, useSchemaForm, y, type Module } from '@dashapp/platform-ui';
 import Add from '@mui/icons-material/Add';
 import ArrowDownward from '@mui/icons-material/ArrowDownward';
 import ArrowUpward from '@mui/icons-material/ArrowUpward';
@@ -11,10 +11,10 @@ import IconButton from '@mui/material/IconButton';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { text, type Collection, type CollectionProduct, type Found, type Level } from './api.ts';
-import { act, ChoiceChip, Loaded, Missing, Photo, Row, useSection, useShop, VariantPicker, type Errors } from './common.tsx';
-import { formValues, recordValues, type Values } from './values.ts';
+import { act, ChoiceChip, Loaded, Missing, Photo, Row, useSection, useShop, VariantPicker } from './common.tsx';
+import { formValues, valuesOf, type Values } from './values.ts';
 
 const RULES = ['category', 'brand', 'productType', 'tags', 'priceFrom', 'priceTo', 'minOff', 'onlyFeatured', 'onlyInStock'];
 const BASICS = ['name', 'slug', 'description', 'image'];
@@ -101,39 +101,28 @@ function Matches({ values }: Readonly<{ values: Record<string, unknown> }>) {
   );
 }
 
+const CHOSEN = y.object({ products: y.array(y.mixed<CollectionProduct>().required()).defined() });
+
 function Editor({ collection, onSaved, onClose }: Readonly<{ collection?: Collection; onSaved: (id: string) => void; onClose: () => void }>) {
   const { api, org } = useShop();
   const confirm = useConfirm();
   const module = useModule();
   const record = collection?.record;
   const [version, setVersion] = useState(record?.version);
-  const [form, setForm] = useState<Values>(() => formValues(module.fields, record));
-  const [products, setProducts] = useState(record?.values.kind === 'chosen' ? collection!.products : []);
-  const [errors, setErrors] = useState<Errors>({});
-  const [problem, setProblem] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const byRules = form.kind === 'rules';
+  const schema = useMemo(() => recordSchema(module.fields).concat(CHOSEN) as unknown as typeof CHOSEN, [module]);
   const url = `${api}/collections${record ? `/${record.id}` : ''}`;
-
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    const checked = recordValues(module.fields, form);
-    setErrors(checked.errors);
-    if (Object.keys(checked.errors).length) return setProblem('Some fields need another look.');
-    setProblem(null);
-    setBusy(true);
-    try {
-      const body = { version, values: checked.values, ...(byRules ? {} : { products: products.map((p) => p.id) }) };
+  const form = useSchemaForm(schema, {
+    defaultValues: { ...formValues(module.fields, record), products: record?.values.kind === 'chosen' ? collection!.products : [] } as Values & { products: CollectionProduct[] },
+    onSubmit: async ({ products, ...values }) => {
+      const body = { version, values, ...(byRules ? {} : { products: products.map((p) => p.id) }) };
       const saved = await request<Collection>(url, { method: record ? 'PUT' : 'POST', body });
       setVersion(saved.record.version);
       notifySuccess('The collection was saved.');
       onSaved(saved.record.id);
-    } catch (error) {
-      if (error instanceof ApiError) setErrors(error.fields);
-      setProblem(errorMessage(error));
-    }
-    return setBusy(false);
-  };
+    },
+  });
+  const typed = form.watch();
+  const byRules = typed.kind === 'rules';
   const remove = async () => {
     if (!await confirm({ title: `Delete ${text(record!, 'name')}?`, message: 'Its page leaves the shop. The products stay.', confirmLabel: 'Delete', destructive: true })) return;
     if (await act(() => request(url, { method: 'DELETE' }), 'The collection was deleted.')) onClose();
@@ -142,40 +131,36 @@ function Editor({ collection, onSaved, onClose }: Readonly<{ collection?: Collec
   const part = (keys: readonly string[]) => (
     <Row>
       {fieldsOf(module, keys).map((f) => (
-        <Box key={f.key} sx={{ gridColumn: WIDE.includes(f.key) ? '1 / -1' : undefined }}>
-          <FieldInput field={f} module={module.id} value={form[f.key]!} error={errors[f.key]} link={record?.refs?.[f.key]} onChange={(value) => setForm((now) => ({ ...now, [f.key]: value }))} />
-        </Box>
+        <Box key={f.key} sx={{ gridColumn: WIDE.includes(f.key) ? '1 / -1' : undefined }}><FormRecordInput field={f} module={module.id} link={record?.refs?.[f.key]} /></Box>
       ))}
     </Row>
   );
-  const ruleValues = recordValues(fieldsOf(module, [...RULES, 'kind']), form).values;
 
   return (
-    <form onSubmit={(event) => void submit(event)} noValidate>
-      <Stack spacing={1.5}>
-        <SectionHeader title={record ? text(record, 'name') : 'New collection'} description="A page of the shop with products you choose, or with all that fit your rules."
-          actions={record && <>
-            <Button component={Link} href={`/p/${org}/shop?collection=${encodeURIComponent(text(record, 'slug'))}`} target="_blank" rel="noopener" color="inherit" variant="outlined">See it in the shop</Button>
-            <Button color="error" variant="outlined" onClick={() => void remove()}>Delete</Button>
-          </>} />
-        <Card title="Basics">{part(BASICS)}</Card>
-        <Card title="What is in it">
-          <Stack spacing={1.5}>
-            {part(['kind'])}
-            {byRules && <Typography variant="body2" color="text.secondary">A product is in it when everything you fill in fits.</Typography>}
-            {byRules && part(RULES)}
-          </Stack>
-        </Card>
-        {byRules ? <Matches values={ruleValues} /> : <Chosen products={products} onChange={setProducts} error={errors.products} />}
-        <Card title="Where and when it shows">{part(SHOWN)}</Card>
-        <Card title="Search engines">{part(SEARCH)}</Card>
-        {problem && <Alert severity="error">{problem}</Alert>}
-        <Stack direction="row" spacing={1}>
-          <Button type="submit" variant="contained" color="inherit" disabled={busy}>Save the collection</Button>
-          <Button color="inherit" onClick={onClose} disabled={busy}>Back to the list</Button>
+    <Form form={form} label="Collection" spacing={1.5}>
+      <SectionHeader title={record ? text(record, 'name') : 'New collection'} description="A page of the shop with products you choose, or with all that fit your rules."
+        actions={record && <>
+          <Button component={Link} href={`/p/${org}/shop?collection=${encodeURIComponent(text(record, 'slug'))}`} target="_blank" rel="noopener" color="inherit" variant="outlined">See it in the shop</Button>
+          <Button color="error" variant="outlined" onClick={() => void remove()}>Delete</Button>
+        </>} />
+      <Card title="Basics">{part(BASICS)}</Card>
+      <Card title="What is in it">
+        <Stack spacing={1.5}>
+          {part(['kind'])}
+          {byRules && <Typography variant="body2" color="text.secondary">A product is in it when everything you fill in fits.</Typography>}
+          {byRules && part(RULES)}
         </Stack>
+      </Card>
+      {byRules
+        ? <Matches values={valuesOf(fieldsOf(module, [...RULES, 'kind']), typed)} />
+        : <FormField<CollectionProduct[]> name="products">{({ value, onChange, error }) => <Chosen products={value} onChange={onChange} error={error} />}</FormField>}
+      <Card title="Where and when it shows">{part(SHOWN)}</Card>
+      <Card title="Search engines">{part(SEARCH)}</Card>
+      <Stack direction="row" spacing={1}>
+        <FormSubmit>Save the collection</FormSubmit>
+        <Button color="inherit" onClick={onClose} disabled={form.busy}>Back to the list</Button>
       </Stack>
-    </form>
+    </Form>
   );
 }
 

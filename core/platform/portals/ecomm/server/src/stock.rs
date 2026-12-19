@@ -6,7 +6,7 @@ use crate::money;
 use crate::products::{self, Detail, Variant, figures};
 use crate::settings::Settings;
 use crate::tx::{Save, Stored, Tx};
-use crate::util::{Values, bad_field, clean, conflict, int, plural, s, yes};
+use crate::util::{Values, bad_field, clean, conflict, day_in, int, plural, s, yes};
 use futures::TryStreamExt;
 use mongodb::bson::{Bson, Document, doc};
 use portal_engine::error::{ApiError, ApiResult};
@@ -248,7 +248,8 @@ pub async fn adjust(
 pub struct LevelQuery {
     /// Part of a product name, SKU or barcode.
     pub q: String,
-    /// `low` (at or under the low-stock level), `out` (none left), or empty for all.
+    /// `low` (at or under the low-stock level), `out` (none left), `expiring` (past its date or in the next 30 days), or
+    /// empty for all.
     pub only: String,
     /// Only products on sale (active).
     pub active: bool,
@@ -298,9 +299,14 @@ pub async fn levels(records: &Records, org: &str, q: &LevelQuery) -> ApiResult<V
         "" => {}
         "low" => pipeline.push(doc! { "$match": { "values.trackStock": true, "$expr": { "$lte": ["$detail.variants.stock", "$low"] } } }),
         "out" => pipeline.push(doc! { "$match": { "values.trackStock": true, "detail.variants.stock": { "$lte": 0 } } }),
-        _ => return Err(bad_field("only", "Use low, out or nothing.")),
+        "expiring" => pipeline.push(doc! { "$match": { "detail.variants.stock": { "$gt": 0 }, "detail.variants.expiresOn": { "$type": "string", "$lte": day_in(30) } } }),
+        _ => return Err(bad_field("only", "Use low, out, expiring or nothing.")),
     }
-    pipeline.push(doc! { "$sort": { "values.trackStock": -1, "detail.variants.stock": 1, "values.name": 1, "detail.variants.sku": 1 } });
+    if q.only == "expiring" {
+        pipeline.push(doc! { "$sort": { "detail.variants.expiresOn": 1, "values.name": 1, "detail.variants.sku": 1 } });
+    } else {
+        pipeline.push(doc! { "$sort": { "values.trackStock": -1, "detail.variants.stock": 1, "values.name": 1, "detail.variants.sku": 1 } });
+    }
     pipeline.push(doc! { "$facet": { "items": [{ "$skip": skip }, { "$limit": size }], "total": [{ "$count": "n" }] } });
     let rows: Vec<Document> = records
         .coll(products::MODULE)
@@ -348,6 +354,6 @@ fn level(d: &Document) -> Value {
         "product": p.id(), "name": s(values, "name"), "status": s(values, "status"), "variant": v.id,
         "label": v.label(), "sku": v.sku, "barcode": v.barcode, "price": money::major(v.price), "stock": v.stock,
         "lowStockAt": low, "state": state, "backorder": yes(values, "allowBackorder"),
-        "image": products::photo(values, &v),
+        "image": products::photo(values, &v), "batch": v.batch, "expiresOn": v.expires_on, "expired": v.expired(),
     })
 }

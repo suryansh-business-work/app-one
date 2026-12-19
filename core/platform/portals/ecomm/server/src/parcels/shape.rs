@@ -1,12 +1,13 @@
 //! What is kept of a parcel, how heavy and large it is, and how news changes it.
 
 use super::NO_ANSWER;
+use crate::orders::steps::Cancel;
 use crate::orders::{Detail, Line};
 use crate::own;
 use crate::products::{self, Variant};
 use crate::settings::Shipping;
 use crate::tx::Stored;
-use crate::util::{Values, bad_field, conflict, now_ms, s};
+use crate::util::{Values, bad_field, clean, conflict, millis, now_ms, s};
 use mongodb::bson::{Bson, doc};
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::records::Records;
@@ -80,6 +81,62 @@ pub struct Waiting {
     pub at: i64,
 }
 
+/// What happens by itself once the courier said yes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum After {
+    /// The parcel was called back so that the order can be cancelled.
+    Cancel(Cancel),
+    /// The prices were asked for so that the recommended courier can be booked.
+    Book,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Then {
+    pub after: After,
+    /// Who wanted it.
+    pub by: String,
+}
+
+/// What the shop tells the courier about a parcel that could not be delivered.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct Tell {
+    /// What helps the next try, such as a landmark; at most 300 characters.
+    pub note: String,
+    /// The day of the next try (YYYY-MM-DD); left out, the next working day.
+    pub date: Option<String>,
+}
+
+impl Tell {
+    pub fn checked(&self) -> ApiResult<Self> {
+        let date = self
+            .date
+            .as_deref()
+            .map(str::trim)
+            .filter(|d| !d.is_empty());
+        let fine = |d: &str| d.len() == 10 && millis(&format!("{d}T00:00:00Z")).is_some();
+        if date.is_some_and(|d| !fine(d)) {
+            return Err(bad_field("date", "Choose a day."));
+        }
+        Ok(Self {
+            note: clean(&self.note, 300, "note")?,
+            date: date.map(str::to_owned),
+        })
+    }
+}
+
+/// How the shop dealt with a parcel that needed somebody: `retry`, `return` or `done`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Dealt {
+    pub how: String,
+    pub note: String,
+    pub by: String,
+    pub at: i64,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Parcel {
@@ -112,6 +169,10 @@ pub struct Parcel {
     pub news_at: i64,
     /// Tracking numbers of cancelled parcels: late news of them says nothing about this one.
     pub gone: Vec<String>,
+    /// Since when the status is what it is.
+    pub since: i64,
+    pub then: Option<Then>,
+    pub dealt: Option<Dealt>,
 }
 
 /// How far along a parcel is; 0 is not with a courier, 9 is over.
@@ -153,6 +214,14 @@ fn link(text: &str) -> &str {
 }
 
 impl Parcel {
+    /// Gives the parcel another status: whatever was said about the old one is over.
+    pub fn turn(&mut self, status: &str, at: i64) {
+        if self.status != status {
+            status.clone_into(&mut self.status);
+            (self.since, self.dealt) = (at, None);
+        }
+    }
+
     /// What has no answer yet, unless it waited longer than `ms`.
     pub fn waits(&self, ms: i64) -> Option<&str> {
         let w = self.waiting.as_ref()?;
@@ -186,7 +255,7 @@ impl Parcel {
         }
         (self.price, self.news_at) = (None, 0);
         self.steps.clear();
-        status.clone_into(&mut self.status);
+        self.turn(status, now_ms());
     }
 
     /// Takes what Integrations knows of the parcel. Old news and news of a cancelled parcel change nothing.
@@ -206,7 +275,7 @@ impl Parcel {
         if is == 0 || is < was || (is == was && at < self.news_at) {
             return;
         }
-        status.clone_into(&mut self.status);
+        self.turn(status, at);
         self.news_at = at;
         for (to, from) in [
             (&mut self.text, s(v, "statusText")),
@@ -253,7 +322,10 @@ impl Parcel {
                 let why = s(v, "error");
                 self.error = if why.is_empty() { NO_ANSWER } else { why }.to_owned();
                 if self.status == "asked" {
-                    self.status = "failed".to_owned();
+                    self.turn("failed", now_ms());
+                }
+                if self.dealt.as_ref().is_some_and(|d| d.how == kind) {
+                    self.dealt = None;
                 }
             }
             _ => {}

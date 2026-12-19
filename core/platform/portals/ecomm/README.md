@@ -12,15 +12,15 @@ order on the shop page at `/p/:org`, as a guest or with an account, once the org
   organization has its own.
 - `server/`: the `portal-ecomm` crate. `routes.rs` the API, `mcp.rs` the MCP tools (both call the same functions),
   `products.rs` (`products/shape.rs` variants and page texts), `stock.rs`, `pricing.rs` the sums of an order, `orders.rs`
-  (`orders/steps.rs` payments, status, refunds, cancelling), `parcels.rs` couriers (`parcels/shape.rs` size, prices and news), `returns.rs`, `customers.rs` (customers and points),
+  (`orders/steps.rs` payments, status, refunds, cancelling), `parcels.rs` couriers (`parcels/shape.rs` size, prices and news, `parcels/desk.rs` parcels that need somebody and many orders at once), `remittances.rs` money collected at the door, `activity.rs` what happened with a product, `returns.rs`, `customers.rs` (customers and points),
   `reviews.rs`, `collections.rs`, `coupons.rs`, `bulk.rs` changes to many products and the parcel file, `alerts.rs` back in
   stock, `accounts.rs` shoppers who sign in, `credit.rs` store credit, `giftcards.rs`, `referrals.rs`, `carts.rs` carts left
   behind, `postcodes.rs`, `own.rs` the collections these keep beside the records, `notices.rs` the emails, `store.rs` the public API (`store/catalogue.rs` lists and product pages,
   `store/checkout.rs` cart and checkout, `store/mine.rs` a shopper's own order, `store/account.rs` the account), `settings.rs`, `dashboard.rs`, `ai.rs` the product texts, `guard.rs` the rules of the plain lists,
   `money.rs` whole minor units, `tx.rs` transactions.
-- `web/`: the pages in `web/src/` (`custom.tsx` lists them): dashboard, `orders/`, `returns/`, `products/`, stock,
-  customers, loyalty, reviews, collections, back in stock and settings; `programs/` has store credit, gift cards, friends,
-  carts and postal codes. Payments, coupons, categories, brands, filters,
+- `web/`: the pages in `web/src/` (`custom.tsx` lists them): dashboard, `orders/`, `shipping/` (parcels that need somebody, money at the door), `returns/`, `products/`, stock,
+  customers, loyalty, reviews, collections, coupons, back in stock and settings; `print/` has labels with barcodes and the print window; `programs/` has store credit, gift cards, friends,
+  carts and postal codes. Payments, categories, brands, filters,
   shop pages, emails and rates are the standard lists. `web/src/store/` is the shop page; `main.tsx` opens it for `/p/:org`.
 
 ## How it works
@@ -41,20 +41,29 @@ order on the shop page at `/p/:org`, as a guest or with an account, once the org
   weight and box for what a product does not say; staff can correct both before asking. An order has one parcel, so nobody can book it twice; after it is
   cancelled, or when the courier said no, it can be booked again. Prices count for a day and only for the order as it was. While a parcel is with a
   courier the order cannot be cancelled and its address cannot change. Booked makes an order `packed`, fetched `shipped`, delivered `delivered`, never
-  back; late or repeated news changes nothing. When a delivery fails or a parcel comes back, the team's address gets an email. Shoppers
+  back; late or repeated news changes nothing. Cancelling an order whose parcel is booked asks the courier first: the order is
+  cancelled as soon as the parcel is, and stays when the courier says no. When a delivery fails or a parcel comes back, the team's address gets an email. Shoppers
   see the status, the courier, the expected day and the places on their order.
+- **Parcels that need somebody** (not booked, booked and not fetched for too long, not delivered, coming back) stand in one list, the oldest first. A failed delivery is answered
+  with another try (a day and a word for the courier) or the way back. The couriers are asked through Integrations, which has to know the kinds `retry` and `return`.
+- **Many orders at once**: book the recommended courier, open their labels, and print invoices, packing slips, address labels and the list for the courier.
+- **Money at the door**: an order paid on delivery is on its way, with the courier or received. Writing a payout of the courier down
+  pays all of its orders or none, also when two people do it at once; what the courier kept as a fee is kept with the payout.
 - **Payments and refunds are records of money that moved elsewhere**: nothing is charged or sent back by this portal. A
   refund is never more than what was paid.
 - **Returns** are for delivered orders, within the days the shop sets; later ones need an owner or admin. `requested`,
   `approved`, `received`, then `refunded` or `closed` (without a refund); or `rejected`. Receiving says how many pieces go back on the shelf; the refund is
   at most what the pieces cost the customer.
-- **Products** go on sale when they have a price and what the settings ask for (photo, category, description, stock).
-  Up to 60 variants over the product's options; SKUs are unique and made when left empty.
+- **Products** go on sale when they have a price and what the settings ask for (photo, category, description, stock, tax code, weight and size of every variant).
+  Up to 60 variants over the product's options; SKUs are unique and made when left empty. A variant can have a batch with the day
+  it was made and the day it keeps until, and a smallest and largest number for one order. Past that day it is not sold on the shop page; the stock page
+  lists what is past or near it. Labels with a barcode (Code 128) are printed from a product or the stock page.
 - **Collections** hold products chosen by hand in an order, or everything on sale that fits rules (category with all
   under it, brand, type, tags, price, percent off, featured, in stock). They can have a first and last day.
 - **Filters** are the shop's own (Material, Fit); a product takes values from them and shoppers narrow lists by them.
 - **Coupons** are made in Marketing and copied here by events. Whether a code counts (dates, smallest order, total uses,
-  uses per person by email or phone) is decided in the order's transaction. A coupon takes the place of a typed discount
+  uses per person by email or phone) is decided in the order's transaction. Here the shop says what a code
+  counts for: products, categories with all under them, brands, collections, at most an amount off, only a first order. A coupon takes the place of a typed discount
   and goes on counting for its order when that changes.
 - **Pay on delivery** can have a charge, a smallest and largest order, and postal codes where it is not offered. **Pay
   afterwards** shows the shop's own note on how to pay; an order nobody paid can be cancelled by itself after some days.
@@ -84,8 +93,8 @@ order on the shop page at `/p/:org`, as a guest or with an account, once the org
 - **Friends**: every account has a code and a link. Who signs up with it counts as the friend of one customer; that customer
   gets store credit or a coupon once, when the friend's first order that is large enough was delivered and paid. A friend with the
   same phone number as the customer does not count. A later return does not take the reward back.
-- **Carts left behind** are kept only of shoppers who signed in or typed their email at the checkout, for 90 days. One
-  reminder goes out by itself after the hours the shop sets; staff can send another one, at most once a day. Every reminder has a
+- **Carts left behind** are kept only of shoppers who signed in or typed their email at the checkout, for 90 days. As many
+  reminders as the shop sets go out by themselves, after the hours the shop sets; staff can send another one, at most once a day. A small note on the shop page can also tell shoppers that their cart waits. Every reminder has a
   link to say no more.
 - **Postal codes** (if the shop delivers only to a list): days until it arrives and pay on delivery per code; typed, read from CSV, or
   suggested by the AI for a place and picked by a person.
@@ -109,11 +118,17 @@ Any member of the organization with this portal is shop staff. (M) is for owners
 | `POST collections/preview` | What rules would find, before saving. |
 | `POST alerts/send` | Writes now to those whose product is back (`{ product? }`). |
 | `POST products/:id/duplicate`, `POST products/:id/describe` | A draft copy; texts suggested by the AI (saves nothing). |
-| `GET stock?q=&only=low\|out`, `POST stock` | Levels per variant; pieces in or out, or a count, for several lines at once. |
+| `GET stock?q=&only=low\|out\|expiring`, `POST stock` | Levels per variant; pieces in or out, or a count, for several lines at once. |
 | `POST orders`, `POST orders/quote` | Place an order; work out what it would cost. A `reference` cannot be used twice. |
 | `GET/PUT orders/:id` | By id or number; `PUT` while it is pending. `POST orders/:id/quote` prices the change. |
 | `POST orders/:id/contact`, `status`, `payments`, `notes` | Contact and address, the next step, money received, a note. |
 | `POST orders/:id/parcel/rates` | Asks the couriers for prices; `{ weight, length, width, height }` (grams, cm) only where it differs. |
+| `POST orders/:id/parcel/retry`, `return`, `done` | Answers a delivery that failed: `{ date?, note? }`; `done` takes it off the list. |
+| `GET shipping?status=booking\|pickup\|delivery\|back` | Parcels that need somebody, with how many of each. |
+| `POST shipping/book`, `labels`, `papers` | `{ orders }`, many at once: books the recommended courier, gives or asks for labels (each order answers for itself), everything printed papers say. |
+| `GET cod?status=&days=`, `GET cod/payouts`, `POST cod/payouts` | Orders paid at the door by where their money is; payouts of couriers; `{ orders, received?, method, reference, date?, note }` writes one down. |
+| `GET coupons/:id`, `PUT coupons/:id` (M) | A coupon with what it brought; what it counts for. |
+| `GET products/:id/activity` | 30 days of a product: opened, sold, moved, and who changed what. |
 | `POST orders/:id/parcel/book`, `label`, `track`, `cancel` | Books `{ courier }` from the prices (else the recommended one); a new label, where it is, call it back. The answer shows in `parcel` of the order once `waiting` is null. |
 | `POST orders/:id/refunds` (M), `POST orders/:id/cancel` | Money given back; cancel (a refund with it is (M)). |
 | `POST returns`, `GET returns/:id`, `POST returns/:id/status` | Open a return (`late` is (M)), approve, reject, receive. |

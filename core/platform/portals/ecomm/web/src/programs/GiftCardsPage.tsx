@@ -1,54 +1,50 @@
 /** The Gift cards section: every card at `/o/:org/gift-cards`, one card at `…/:id`. Codes are never shown: only the customer's email has them. */
-import { ActionButton, Card, DetailHero, DetailPage, FieldInput, formatDate, formatDateTime, FormDialog, formatMoney, moneyLabel, notifySuccess, request, SectionHeader, StatTile, useApi, type DataColumn, type Field as FieldSpec } from '@dashapp/platform-ui';
+import { ActionButton, Card, DetailHero, DetailPage, formatDate, formatDateTime, FormDate, FormDialog, formatMoney, FormRecordInput, FormSelect, FormText, moneyLabel, notifySuccess, request, rules, SectionHeader, StatTile, useApi, useSchemaForm, y, type DataColumn, type Field as FieldSpec } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
 import { useRef, useState } from 'react';
-import { isAmount, isCount, type GiftCard, type GiftCards, type GiftCardView } from '../api.ts';
-import { AskDialog, Choice, Facts, Field, Missing, RecordLink, Row, Timeline, useSection, useShop, type Ask, type Errors } from '../common.tsx';
+import type { GiftCard, GiftCards, GiftCardView } from '../api.ts';
+import { AMOUNT, amount, COUNT, count } from '../checks.ts';
+import { AskDialog, Facts, Missing, RecordLink, Row, Timeline, useSection, useShop, type Ask } from '../common.tsx';
 import { GIFT_LABELS } from '../labels.ts';
 import { Answers, Chip, Off, plain, Tiles, useMethods } from './Answers.tsx';
 
 const DESIGN: FieldSpec = { key: 'design', label: 'Design', type: 'ref', module: 'gift-designs' };
-const SEND_ON: FieldSpec = { key: 'sendOn', label: 'Send it on', type: 'date', help: 'Left empty: at once.' };
 const EMPTY = { amount: '', quantity: '1', design: '', toName: '', toEmail: '', message: '', fromName: '', sendOn: '', method: '', reference: '' };
+const giveSchema = y.object({
+  amount: amount().required(AMOUNT), quantity: count().required(COUNT), design: rules.text(), toName: rules.text(), toEmail: rules.email().required('Enter the email the code goes to.'), message: rules.text(2000),
+  fromName: rules.text(), sendOn: rules.day(), method: y.string().defined(), reference: rules.text(),
+});
 
 /** Gives cards away, or sells them at the counter. */
 function GiveDialog({ onSaved, onClose }: Readonly<{ onSaved: () => void; onClose: () => void }>) {
   const { api } = useShop();
   const { options } = useMethods(false);
-  const [form, setForm] = useState(EMPTY);
-  const [errors, setErrors] = useState<Errors>({});
-  const part = (key: keyof typeof EMPTY) => ({ value: form[key], onChange: (value: unknown) => setForm((now) => ({ ...now, [key]: String(value) })), error: errors[key] });
-  const submit = async () => {
-    const found: Errors = {
-      ...(isAmount(form.amount) ? {} : { amount: 'Enter an amount such as 120 or 99.50.' }),
-      ...(isCount(form.quantity) ? {} : { quantity: 'Enter a whole number.' }),
-    };
-    setErrors(found);
-    if (Object.keys(found).length) return;
-    const { method, reference, amount, quantity, design, sendOn, ...card } = form;
-    await request(`${api}/gift-cards`, {
-      method: 'POST',
-      body: { card: { ...card, amount: amount.trim(), quantity: Number(quantity), design: design || null, sendOn: sendOn || null }, method, reference: method ? reference : '' },
-    });
-    notifySuccess(sendOn ? 'The gift cards are made and go out on their day.' : 'The gift cards are on their way.');
-    onSaved();
-    onClose();
-  };
+  const form = useSchemaForm(giveSchema, {
+    defaultValues: EMPTY,
+    onSubmit: async ({ method, reference, quantity, design, sendOn, ...card }) => {
+      await request(`${api}/gift-cards`, {
+        method: 'POST', body: { card: { ...card, quantity: Number(quantity), design: design || null, sendOn: sendOn || null }, method, reference: method ? reference : '' },
+      });
+      notifySuccess(sendOn ? 'The gift cards are made and go out on their day.' : 'The gift cards are on their way.');
+      onSaved();
+      onClose();
+    },
+  });
   return (
-    <FormDialog title="Give or sell gift cards" submitLabel="Make the gift cards" maxWidth="md" onSubmit={submit} onFieldErrors={setErrors} onClose={onClose}>
+    <FormDialog title="Give or sell gift cards" submitLabel="Make the gift cards" maxWidth="md" form={form} onClose={onClose}>
       <Row>
-        <Field label={moneyLabel('Amount ({currency})')} {...part('amount')} required />
-        <Field label="How many" {...part('quantity')} help="Each gets a code of its own." />
-        <Field label="For" {...part('toName')} />
-        <Field label="Email the code to" type="email" {...part('toEmail')} required />
-        <Field label="From" {...part('fromName')} help="Left empty: the shop." />
-        <FieldInput field={SEND_ON} {...part('sendOn')} />
-        <FieldInput field={DESIGN} {...part('design')} />
-        <Choice label="Paid by" {...part('method')} options={options} empty="Nobody pays: a gift of the shop" />
+        <FormText name="amount" label={moneyLabel('Amount ({currency})')} size="small" required />
+        <FormText name="quantity" label="How many" size="small" hint="Each gets a code of its own." />
+        <FormText name="toName" label="For" size="small" />
+        <FormText name="toEmail" label="Email the code to" size="small" type="email" required />
+        <FormText name="fromName" label="From" size="small" hint="Left empty: the shop." />
+        <FormDate name="sendOn" label="Send it on" size="small" hint="Left empty: at once." />
+        <FormRecordInput field={DESIGN} />
+        <FormSelect name="method" label="Paid by" size="small" options={options} none="Nobody pays: a gift of the shop" />
       </Row>
-      {form.method && <Field label="Payment reference" {...part('reference')} />}
-      <Field label="Message" {...part('message')} multiline />
+      {form.watch('method') && <FormText name="reference" label="Payment reference" size="small" />}
+      <FormText name="message" label="Message" size="small" multiline minRows={2} />
     </FormDialog>
   );
 }

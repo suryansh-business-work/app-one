@@ -83,6 +83,9 @@ async fn friends_bring_store_credit_once() {
     w.signed("dev@example.com", with(&code)).await;
     let r = w.get("/referrals").await;
     assert_eq!((&r["friends"], &r["bought"]), (&json!(1), &json!(0)));
+    // Everybody who signed in has a code; only one of them brought a friend.
+    assert_eq!((&r["codes"], &r["idle"]), (&json!(4), &json!(3)));
+    assert_eq!(r["months"][11]["joined"], 1);
 
     let small = w.got(1, &bela, 1).await;
     w.paid(&small).await;
@@ -110,6 +113,8 @@ async fn friends_bring_store_credit_once() {
         (&r["top"][0]["name"], &r["top"][0]["friends"]),
         (&json!("Asha"), &json!(1))
     );
+    let month = &r["months"][11];
+    assert_eq!((&month["bought"], &month["given"]), (&json!(1), &json!(50)));
     let (s, _) = w
         .call(&w.member, Method::GET, "/referrals?status=x", None)
         .await;
@@ -494,5 +499,88 @@ async fn tools_run_the_programs() {
         let sure = json!({ "reason": "A test", "confirm": true });
         assert!(!has(n) || t.tried(n, args, sure).await.is_err(), "{n}");
     }
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn a_cart_is_reminded_of_again_until_it_changes() {
+    let w = shop_with_accounts().await;
+    w.settings(
+        json!({ "cartsOn": true, "cartHours": 2, "cartAgainHours": 5, "cartMost": 2, "cartCoupon": "" }),
+    )
+    .await;
+    let who = "guest@example.com";
+    let keep = async |n: i64| {
+        let body = json!({ "email": who, "lines": [{ "variant": "MUG", "quantity": n }] });
+        w.sent("/cart/keep", body).await;
+    };
+    let after = async |hours: i64| {
+        w.older("_shop_carts", "touchedAt", hours).await;
+        crate::carts::sweep(w.h.records.clone()).await.unwrap();
+        w.letters("cart", who).await.len()
+    };
+    keep(1).await;
+    assert_eq!(after(3).await, 1);
+    assert_eq!(after(3).await, 1, "too early for another");
+    for _ in 0..2 {
+        w.older("_shop_carts", "remindedAt", 6).await;
+        assert_eq!(after(9).await, 2, "two at the most");
+    }
+    // The link of the first email still works, and something else in the cart starts again.
+    let first = w.letters("cart", who).await[0].clone();
+    let at = first.find("restore=").unwrap() + 8;
+    let token = json!({ "token": first[at..at + 64] });
+    assert_eq!(
+        w.sent("/cart/restore", token).await["lines"][0]["quantity"],
+        1
+    );
+    keep(1).await;
+    assert_eq!(after(9).await, 2, "nothing new in it");
+    keep(2).await;
+    assert_eq!(after(9).await, 3);
+    // The note on the page is only there when the shop wants it.
+    assert!(w.seen("").await["nudge"].is_null());
+    w.settings(json!({ "cartNudgeOn": true, "cartNudgeMinutes": 5 }))
+        .await;
+    assert_eq!(
+        w.seen("").await["nudge"],
+        json!({ "minutes": 5, "seconds": 8 })
+    );
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn what_is_owed_to_customers_is_shown() {
+    let w = shop_with_accounts().await;
+    let empty = w.get("/loyalty").await["programs"].clone();
+    assert_eq!(empty["owed"], 0);
+    assert_eq!(empty["months"].as_array().unwrap().len(), 12);
+    let said = |v: &Value| v["insights"].to_string();
+    assert!(said(&empty).contains("turned off"), "{empty}");
+    w.settings(json!({ "loyaltyOn": true, "spendPerPoint": 1, "pointValue": 1, "referralsOn": true, "referralAmount": 50 }))
+        .await;
+    let none = w.get("/loyalty").await["programs"].clone();
+    assert!(said(&none).contains("Nobody earned"), "{none}");
+    w.delivered(&[("MUG", 2)]).await;
+    let asha = w.customer("asha@example.com").await;
+    w.credit(&asha, "500").await;
+    let v = w.get("/loyalty").await;
+    let p = &v["programs"];
+    let points = v["outstanding"].as_i64().unwrap();
+    assert!(points > 0);
+    assert_eq!(p["months"][11]["earned"], points);
+    assert_eq!(
+        (&p["credit"], &p["creditHolders"], &p["giftCards"]),
+        (&json!(500), &json!(1), &json!(0))
+    );
+    assert_eq!(p["owed"], 500 + v["worth"].as_i64().unwrap());
+    let said = said(p);
+    assert!(said.contains("more than the last 30 days") && said.contains("one point in ten"));
+    let r = w.get("/referrals").await;
+    assert_eq!(r["months"].as_array().unwrap().len(), 12);
+    assert_eq!(
+        (&r["codes"], &r["idle"], &r["waiting"]),
+        (&json!(0), &json!(0), &json!(0))
+    );
     w.h.drop().await;
 }

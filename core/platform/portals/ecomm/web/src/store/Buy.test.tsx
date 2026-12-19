@@ -227,14 +227,23 @@ describe('an order', () => {
   });
 
   test('says where the courier has the parcel', async () => {
-    const parcel = { status: 'out-for-delivery', courier: 'Steady', eta: 'Tomorrow', steps: [{ at: 'Today', text: 'Reached the hub', place: 'Pune' }] };
+    const parcel = { status: 'out-for-delivery', courier: 'Steady', eta: 'Tomorrow', steps: [{ at: 'Today', text: 'Reached the hub', place: 'Pune' }], cancelling: false };
     const { unmount } = own({ status: 'shipped', parcel });
     expect(await screen.findByText('Out for delivery')).toBeInTheDocument();
     for (const text of ['Steady', 'Tomorrow', 'Today · Reached the hub · Pune']) expect(screen.getByText(text)).toBeInTheDocument();
     unmount();
-    own({ status: 'shipped', parcel: { status: 'odd', courier: 'Steady', eta: '', steps: [] } });
+    own({ status: 'shipped', parcel: { status: 'odd', courier: 'Steady', eta: '', steps: [], cancelling: false } });
     expect(await screen.findByText('odd')).toBeInTheDocument();
     expect(screen.queryByText('Where the parcel was')).not.toBeInTheDocument();
+  });
+
+  test('is cancelled once the courier keeps the parcel', async () => {
+    const parcel = { status: 'booked', courier: 'Steady', eta: '', steps: [], cancelling: true };
+    own({ canCancel: true }, { [POST('/orders/cancel')]: order({ parcel }) });
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel the order' }));
+    click('Cancel the order', await dialog());
+    expect(await screen.findByText('The shop calls the parcel back.')).toBeInTheDocument();
+    expect(screen.getByText(/The order is being cancelled\./)).toBeInTheDocument();
   });
 
   test('is cancelled', async () => {

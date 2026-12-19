@@ -1,5 +1,5 @@
 /** Changes to many products at once: filing the chosen ones and giving them a parcel size, and parcel sizes from a CSV file. */
-import { FieldInput, FormDialog, notifySuccess, request, ScrollBox, usePortal } from '@dashapp/platform-ui';
+import { FormDialog, FormField, FormRecordInput, FormText, notifySuccess, request, rules, ScrollBox, usePortal, useSchemaForm, y } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Link from '@mui/material/Link';
@@ -11,8 +11,9 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
-import { isCount, type BulkResult, type ParcelResult } from '../api.ts';
-import { Field, Row, useShop, type Errors } from '../common.tsx';
+import type { BulkResult, ParcelResult } from '../api.ts';
+import { count } from '../checks.ts';
+import { Row, useShop } from '../common.tsx';
 
 /** The refusals of a change to many products, in one sentence; '' when all worked. */
 export function refusals(results: readonly BulkResult[]): string {
@@ -22,35 +23,31 @@ export function refusals(results: readonly BulkResult[]): string {
 
 export const PARCEL = [['weight', 'Weight (g)'], ['length', 'Length (cm)'], ['width', 'Width (cm)'], ['height', 'Height (cm)']] as const;
 const REFS = ['category', 'brand'];
+const filingSchema = y.object({ category: rules.text(), brand: rules.text(), weight: count(), length: count(), width: count(), height: count() });
 
 /** Files the chosen products under a category or brand and gives every variant of them a parcel. What is left empty stays. */
 export function FileProducts({ ids, onSaved, onClose }: Readonly<{ ids: string[]; onSaved: () => void; onClose: () => void }>) {
   const { api } = useShop();
   const fields = usePortal().definition.modules.find((m) => m.id === 'products')!.fields.filter((f) => REFS.includes(f.key));
-  const [values, setValues] = useState<Record<string, string>>({});
-  const [errors, setErrors] = useState<Errors>({});
-  const of = (key: string) => (values[key] ?? '').trim();
-  const set = (key: string) => (value: unknown) => setValues((now) => ({ ...now, [key]: String(value) }));
-
-  const submit = async () => {
-    const found = Object.fromEntries(PARCEL.filter(([key]) => of(key) && !isCount(of(key))).map(([key]) => [key, 'Enter a whole number.']));
-    setErrors(found);
-    if (Object.keys(found).length) return;
-    const parcel = Object.fromEntries(PARCEL.filter(([key]) => of(key)).map(([key]) => [key, Number(of(key))]));
-    const refs = Object.fromEntries(REFS.filter(of).map((key) => [key, of(key)]));
-    const { results } = await request<{ results: BulkResult[] }>(`${api}/products/bulk`, { method: 'POST', body: { ids, ...refs, parcel } });
-    onSaved();
-    const problem = refusals(results);
-    if (problem) throw new Error(problem);
-    notifySuccess(`Changed: ${results.length}`);
-    onClose();
-  };
+  const form = useSchemaForm(filingSchema, {
+    defaultValues: { category: '', brand: '', weight: '', length: '', width: '', height: '' },
+    onSubmit: async ({ category, brand, ...sides }) => {
+      const typed = (values: Record<string, string>) => Object.entries(values).filter(([, value]) => value);
+      const parcel = Object.fromEntries(typed(sides).map(([key, value]) => [key, Number(value)]));
+      const { results } = await request<{ results: BulkResult[] }>(`${api}/products/bulk`, { method: 'POST', body: { ids, ...Object.fromEntries(typed({ category, brand })), parcel } });
+      onSaved();
+      const problem = refusals(results);
+      if (problem) throw new Error(problem);
+      notifySuccess(`Changed: ${results.length}`);
+      onClose();
+    },
+  });
 
   return (
-    <FormDialog title={`Change ${ids.length} ${ids.length === 1 ? 'product' : 'products'}`} description="What you leave empty stays as it is." submitLabel="Change them" onSubmit={submit} onFieldErrors={setErrors} onClose={onClose}>
-      {fields.map((f) => <FieldInput key={f.key} field={{ ...f, required: true }} value={of(f.key)} onChange={set(f.key)} error={errors[f.key]} />)}
+    <FormDialog title={`Change ${ids.length} ${ids.length === 1 ? 'product' : 'products'}`} description="What you leave empty stays as it is." submitLabel="Change them" form={form} onClose={onClose}>
+      {fields.map((f) => <FormRecordInput key={f.key} field={{ ...f, required: true }} />)}
       <Typography variant="subtitle2">The parcel of every variant</Typography>
-      <Row>{PARCEL.map(([key, label]) => <Field key={key} label={label} value={values[key] ?? ''} onChange={set(key)} error={errors[key]} />)}</Row>
+      <Row>{PARCEL.map(([key, label]) => <FormText key={key} name={key} label={label} size="small" />)}</Row>
     </FormDialog>
   );
 }
@@ -72,32 +69,40 @@ function Outcome({ result }: Readonly<{ result: ParcelResult }>) {
   );
 }
 
+const fileSchema = y.object({ csv: y.mixed<File>().nullable().required('Choose a file first.') });
+
 /** The parcel of every variant as a CSV file: download it, fill it in, bring it back. */
 export function ParcelFile({ onSaved, onClose }: Readonly<{ onSaved: () => void; onClose: () => void }>) {
   const { api } = useShop();
-  const [file, setFile] = useState<File | null>(null);
-  const [errors, setErrors] = useState<Errors>({});
   const [result, setResult] = useState<ParcelResult | null>(null);
-  const submit = async () => {
-    setErrors({});
-    setResult(await request<ParcelResult>(`${api}/parcels`, { method: 'POST', body: { csv: await file!.text() } }));
-    onSaved();
-  };
+  const form = useSchemaForm(fileSchema, {
+    defaultValues: { csv: null as File | null },
+    onSubmit: async ({ csv }) => {
+      setResult(await request<ParcelResult>(`${api}/parcels`, { method: 'POST', body: { csv: await csv.text() } }));
+      onSaved();
+    },
+  });
   return (
-    <FormDialog title="Parcel sizes" submitLabel="Read the file" disabled={!file} onSubmit={submit} onFieldErrors={setErrors} onClose={onClose}
+    <FormDialog title="Parcel sizes" submitLabel="Read the file" form={form} onClose={onClose}
       description="Weight and size of every variant, for shipping. Download the file, fill it in with any spreadsheet program and choose it here. An empty cell leaves what is there.">
       <Link href={`${api}/parcels`} download sx={{ alignSelf: 'flex-start' }}>Download the file</Link>
-      <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-        <Button component="label" variant="outlined" color="inherit">
-          Choose a CSV file
-          <input hidden type="file" accept=".csv,text/csv" aria-label="CSV file" onChange={(e) => {
-            setFile(e.target.files?.[0] ?? null);
-            setResult(null);
-          }} />
-        </Button>
-        {file && <Typography variant="body2" noWrap>{file.name}</Typography>}
-      </Stack>
-      {errors.csv && <Typography variant="caption" color="error" role="alert">{errors.csv}</Typography>}
+      <FormField<File | null> name="csv">
+        {({ value, onChange, inputRef, error }) => (
+          <>
+            <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+              <Button component="label" variant="outlined" color="inherit">
+                Choose a CSV file
+                <input hidden type="file" accept=".csv,text/csv" aria-label="CSV file" ref={inputRef} onChange={(e) => {
+                  onChange(e.target.files?.[0] ?? null);
+                  setResult(null);
+                }} />
+              </Button>
+              {value && <Typography variant="body2" noWrap>{value.name}</Typography>}
+            </Stack>
+            {error && <Typography variant="caption" color="error" role="alert">{error}</Typography>}
+          </>
+        )}
+      </FormField>
       {result && <Outcome result={result} />}
     </FormDialog>
   );

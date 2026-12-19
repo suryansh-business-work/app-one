@@ -106,6 +106,24 @@ test('a booked parcel: label, where it is, calling it back', async () => {
   expect(await screen.findByText('Waiting for the courier.', {}, { timeout: 10_000 })).toBeInTheDocument();
 });
 
+test('nobody was there: the shop answers, and the order waits to be cancelled', async () => {
+  const failed = withParcel({ status: 'failed-delivery', can: { answer: true } });
+  const api = await show(failed, { [step('retry')]: withParcel({ status: 'failed-delivery', waiting: 'retry', cancelling: true }) });
+  click('Try again: ORD-1001');
+  click('Try again', await dialog());
+  expect(await screen.findByText('Asking the courier to try again.')).toBeInTheDocument();
+  expect(screen.getByText(/cancelled as soon as the courier says the parcel stays/)).toBeInTheDocument();
+  expect(api.to(step('retry'))[0]!.body).toEqual({ date: '', note: '' });
+});
+
+test('cancelling an order with a parcel asks the courier first', async () => {
+  const booked = order({ parcel: parcel({ status: 'booked' }), actions: { cancel: true } });
+  await show(booked, { [`POST ${ONE}/cancel`]: order({ parcel: parcel({ status: 'booked', cancelling: true }) }) });
+  click('Cancel order');
+  click('Cancel the order', await dialog());
+  expect(await screen.findByText(/The courier is asked to keep the parcel\./)).toBeInTheDocument();
+});
+
 test('a parcel of before, with a status nobody knows yet and no label', async () => {
   await show(withParcel({ on: false, status: 'odd', can: { label: true } }));
   expect(screen.getByText('odd')).toBeInTheDocument();
