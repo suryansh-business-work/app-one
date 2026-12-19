@@ -8,16 +8,16 @@ export const AT = '2026-12-02T10:00:00Z';
 
 export const start = (over: Partial<Start> = {}): Start => ({
   name: 'Mira', greeting: 'Ask me anything about work.', shut: null, noChanges: null, readTexts: false, keepDays: 180, perDay: 200, waiting: 0,
-  features: { knowledge: true, history: true, memory: true, changes: true, undo: true, handover: true, alerts: true, checking: false },
+  features: { knowledge: true, history: true, memory: true, changes: true, undo: true, handover: true, alerts: true, files: true, help: true, checking: false },
   tools: [{ id: 'my-usage', label: 'Your AI usage', about: 'What you used.', changes: false }, { id: 'ask-for-more', label: 'Ask for more', about: 'Asks an admin.', changes: true }], ...over,
 });
 
 export const message = (over: Partial<Message> = {}): Message => ({
   id: 'm1', chat: 'c1', question: 'How do I ask for leave?', status: 'answered', answer: 'Write to your manager.', sources: [], tools: [], flags: [], confidence: 0.9, doubt: '', remembered: [],
-  tokens: 900, model: 'gpt-4o-mini', askedAt: AT, answeredAt: AT, tookMs: 1200, rating: 0, comment: '', review: '', shared: false, ...over,
+  tokens: 900, model: 'gpt-4o-mini', askedAt: AT, answeredAt: AT, tookMs: 1200, rating: 0, comment: '', review: '', shared: false, files: [], ...over,
 });
 export const logged = (over: Partial<LoggedMessage> = {}): LoggedMessage => {
-  const { remembered: _, shared: __, ...m } = message();
+  const { remembered: _, shared: __, files: ___, ...m } = message();
   return { ...m, person: 'asha@acme.com', readable: true, reviewNote: '', ...over };
 };
 export const hidden = (over: Partial<LoggedMessage> = {}) => logged({ id: 'm2', person: 'ravi@acme.com', readable: false, question: null, answer: null, comment: null, doubt: null, ...over });

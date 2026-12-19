@@ -1,4 +1,4 @@
-import { canManage, Card, check, FormDialog, KeyValues, notifySuccess, request, ScrollBox, TrendChart, usePortal, useApi, z } from '@dashapp/platform-ui';
+import { ApiError, Card, Form, FormDialog, FormSubmit, FormText, KeyValues, notifySuccess, request, ScrollBox, TrendChart, useApi, usePortal, useSchemaForm, y } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
@@ -16,17 +16,18 @@ import { useState } from 'react';
 import { analyticsApi, type Count, type EventListAnswer, type Facts, type PersonData, type ProfileAnswer } from './api.ts';
 import { describeEvent, formatDuration, KINDS, originLabel, personLabel, when } from './format.ts';
 import { viewerOffset } from './Period.tsx';
+import { useRight } from './rights.ts';
 import { Loaded } from './Shared.tsx';
 
 const PAGE = 25;
 const names = (counts: Count[], label = (key: string) => key) => counts.map((c) => label(c.key)).join(', ');
 
 /** Everything a person did in the last year, newest first, a page at a time; or only their clicks, errors and so on. */
-function Timeline({ actor }: Readonly<{ actor: string }>) {
+function Timeline({ actor, why }: Readonly<{ actor: string; why: string }>) {
   const { org } = usePortal();
   const [kind, setKind] = useState('');
   const [page, setPage] = useState(1);
-  const q = new URLSearchParams({ days: '365', offset: String(viewerOffset()), person: actor, kind, page: String(page), pageSize: String(PAGE) });
+  const q = new URLSearchParams({ days: '365', offset: String(viewerOffset()), person: actor, kind, page: String(page), pageSize: String(PAGE), reason: why });
   const state = useApi<EventListAnswer>(`${analyticsApi(org.slug, 'event-list')}?${q.toString()}`);
   return (
     <Card
@@ -88,22 +89,21 @@ function FactList({ facts }: Readonly<{ facts: Facts }>) {
   );
 }
 
-export const reasonSchema = z.object({ reason: z.string().trim().min(3, 'Say why, in 3 to 500 characters').max(500, 'Say why, in 3 to 500 characters') });
+const WHY = 'Say why, in 3 to 500 characters';
+const reasonSchema = y.object({ reason: y.string().trim().required(WHY).min(3, WHY).max(500, WHY) });
 
 /** Deletes what is kept about one person, for a privacy request: what goes is counted first, and the reason is logged. */
 function DeletePerson({ actor, onClose, onDeleted }: Readonly<{ actor: string; onClose: () => void; onDeleted: () => void }>) {
   const { org } = usePortal();
-  const [reason, setReason] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
   const kept = useApi<PersonData>(`${analyticsApi(org.slug, 'person-data')}?person=${encodeURIComponent(actor)}`);
-  const remove = async () => {
-    const parsed = check(reasonSchema, { reason });
-    setErrors(parsed.errors);
-    if (!parsed.ok) return;
-    await request(analyticsApi(org.slug, 'person-data/delete'), { method: 'POST', body: { person: actor, ...parsed.value } });
-    notifySuccess(`The tracking data of ${personLabel(actor)} is deleted.`);
-    onDeleted();
-  };
+  const form = useSchemaForm(reasonSchema, {
+    defaultValues: { reason: '' },
+    onSubmit: async ({ reason }) => {
+      await request(analyticsApi(org.slug, 'person-data/delete'), { method: 'POST', body: { person: actor, reason } });
+      notifySuccess(`The tracking data of ${personLabel(actor)} is deleted.`);
+      onDeleted();
+    },
+  });
   return (
     <FormDialog
       title={`Delete the data of ${personLabel(actor)}?`}
@@ -112,30 +112,44 @@ function DeletePerson({ actor, onClose, onDeleted }: Readonly<{ actor: string; o
       busyLabel="Deleting…"
       danger
       disabled={!kept.data}
-      onSubmit={remove}
-      onFieldErrors={setErrors}
+      form={form}
       onClose={onClose}
     >
       <Loaded state={kept}>
         {(d) => <Typography variant="body2">{`${d.events.toLocaleString()} events and ${d.sessions.toLocaleString()} visits from ${d.devices.toLocaleString()} devices.`}</Typography>}
       </Loaded>
-      <TextField label="Reason" required multiline minRows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={!!errors.reason} helperText={errors.reason ?? 'Like: asked to be forgotten on 12 December'} />
+      <FormText name="reason" label="Reason" hint="Like: asked to be forgotten on 12 December" required multiline minRows={2} />
     </FormDialog>
+  );
+}
+
+/** The organization asks why somebody's page is opened; the answer goes to the audit log. */
+function AskWhy({ onGiven }: Readonly<{ onGiven: (reason: string) => void }>) {
+  const form = useSchemaForm(reasonSchema, { defaultValues: { reason: '' }, onSubmit: ({ reason }) => onGiven(reason) });
+  return (
+    <Form form={form}>
+      <Typography variant="body2">Your organization asks for a reason before somebody’s data is opened. It is kept in the audit log.</Typography>
+      <FormText name="reason" label="Why do you open this person?" autoFocus />
+      <FormSubmit sx={{ alignSelf: 'flex-start' }}>Open</FormSubmit>
+    </Form>
   );
 }
 
 /** One person: what is known of them, their time by day or month, and everything they did. */
 export function Profile({ actor, onClose, onDeleted }: Readonly<{ actor: string; onClose: () => void; onDeleted?: () => void }>) {
-  const { org, session } = usePortal();
+  const { org } = usePortal();
+  const mayDelete = useRight('delete');
+  const [why, setWhy] = useState('');
   const [by, setBy] = useState('day');
   const [deleting, setDeleting] = useState(false);
-  const state = useApi<ProfileAnswer>(`${analyticsApi(org.slug, `users/${encodeURIComponent(actor)}`)}?offset=${viewerOffset()}`);
+  const state = useApi<ProfileAnswer>(`${analyticsApi(org.slug, `users/${encodeURIComponent(actor)}`)}?${new URLSearchParams({ offset: String(viewerOffset()), reason: why }).toString()}`);
+  const asks = state.error instanceof ApiError && Boolean(state.error.fields.reason);
   const minutes = (ms: number) => Math.round(ms / 6000) / 10;
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="md" aria-labelledby="profile-title">
       <DialogTitle id="profile-title">{personLabel(actor)}</DialogTitle>
       <DialogContent dividers>
-        <Loaded state={state}>
+        {asks ? <AskWhy onGiven={setWhy} /> : <Loaded state={state}>
           {({ appTime: t, facts }) => (
             <Stack spacing={2}>
               <KeyValues
@@ -159,13 +173,13 @@ export function Profile({ actor, onClose, onDeleted }: Readonly<{ actor: string;
               ) : (
                 <TrendChart title="Monthly time (minutes)" type="bar" axis="category" labels={t.monthly.map((x) => x.month.slice(0, 7))} series={[{ key: 't', label: 'Minutes', data: t.monthly.map((x) => minutes(x.timeMs)) }]} />
               )}
-              <Timeline actor={actor} />
+              <Timeline actor={actor} why={why} />
             </Stack>
           )}
-        </Loaded>
+        </Loaded>}
       </DialogContent>
       <DialogActions>
-        {canManage(session, org) && state.data && <Button color="error" onClick={() => setDeleting(true)} sx={{ mr: 'auto' }}>Delete this person’s data</Button>}
+        {mayDelete && state.data && <Button color="error" onClick={() => setDeleting(true)} sx={{ mr: 'auto' }}>Delete this person’s data</Button>}
         <Button color="inherit" onClick={onClose}>Close</Button>
       </DialogActions>
       {deleting && <DeletePerson actor={actor} onClose={() => setDeleting(false)} onDeleted={() => { onClose(); onDeleted?.(); }} />}

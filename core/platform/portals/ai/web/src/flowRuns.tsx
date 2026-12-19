@@ -1,23 +1,18 @@
 /** Runs of automation flows: start one for real, choose who a flow may write to while it is tried, and follow the latest runs. */
 import {
-  ApiError, Card, check, CodeBlock, DetailDrawer, FormDialog, KeyValues, StatusChip, useConfirm, usePortal,
-  type PortalRecord, type RecordPage,
+  ApiError, Card, CodeBlock, DetailDrawer, FormDialog, FormSwitch, FormText, KeyValues, type PortalRecord, type RecordPage, StatusChip, useConfirm, usePortal, useSchemaForm,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
 import ListItemText from '@mui/material/ListItemText';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
-import TextField from '@mui/material/TextField';
 import { useState } from 'react';
 import { cancelRun, getFlow, num, runFlow, runsPath, saveRecord, str, type TestStep } from './api.ts';
-import { split } from './assistantParts.tsx';
 import { count, Loaded, Rows, RunChip, useAct, when } from './common.tsx';
 import { lines } from './flowKinds.tsx';
-import { runSchema, testContactsSchema, type RunForm } from './schemas.ts';
+import { runSchema, testModeSchema } from './schemas.ts';
 
 /** The steps a run took, in order, with what each one did. */
 export function Steps({ steps, label }: Readonly<{ steps: TestStep[]; label: string }>) {
@@ -55,9 +50,18 @@ export function RunDialog({ flow, onDone, onStuck, onClose }: Readonly<{
   onClose: () => void;
 }>) {
   const { org } = usePortal();
-  const [form, setForm] = useState<RunForm>({ contactEmail: '', contactName: '', text: '' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const set = (k: keyof RunForm) => (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value });
+  const form = useSchemaForm(runSchema, {
+    defaultValues: { contactEmail: '', contactName: '', text: '' },
+    onSubmit: async (body) => {
+      try {
+        await runFlow(org.slug, flow.id, body);
+        onDone();
+      } catch (err) {
+        if (!(err instanceof ApiError) || !(err.body as { issues?: unknown } | null)?.issues) throw err;
+        onStuck(err);
+      }
+    },
+  });
   return (
     <FormDialog
       title={`Run ${str(flow.values.name)}`}
@@ -65,23 +69,11 @@ export function RunDialog({ flow, onDone, onStuck, onClose }: Readonly<{
       submitLabel="Run now"
       busyLabel="Starting…"
       onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const c = check(runSchema, form);
-        setErrors(c.errors);
-        if (!c.ok) return;
-        try {
-          await runFlow(org.slug, flow.id, c.value);
-          onDone();
-        } catch (err) {
-          if (!(err instanceof ApiError) || !(err.body as { issues?: unknown } | null)?.issues) throw err;
-          onStuck(err);
-        }
-      }}
+      form={form}
     >
-      <TextField label="Contact email" type="email" value={form.contactEmail} onChange={set('contactEmail')} error={!!errors.contactEmail} helperText={errors.contactEmail} required />
-      <TextField label="Contact name" value={form.contactName} onChange={set('contactName')} error={!!errors.contactName} helperText={errors.contactName} />
-      <TextField label="Message" value={form.text} onChange={set('text')} error={!!errors.text} helperText={errors.text || 'What the flow starts from. Steps use it as {{ message }}.'} multiline minRows={2} />
+      <FormText name="contactEmail" label="Contact email" type="email" required />
+      <FormText name="contactName" label="Contact name" />
+      <FormText name="text" label="Message" hint="What the flow starts from. Steps use it as {{ message }}." multiline minRows={2} />
     </FormDialog>
   );
 }
@@ -89,26 +81,21 @@ export function RunDialog({ flow, onDone, onStuck, onClose }: Readonly<{
 /** While test mode is on, the flow runs for real only for the contacts listed here. */
 export function TestModeDialog({ flow, onDone, onClose }: Readonly<{ flow: PortalRecord; onDone: (flow: PortalRecord) => void; onClose: () => void }>) {
   const { org } = usePortal();
-  const [on, setOn] = useState(flow.values.testMode === true);
-  const [contacts, setContacts] = useState(lines(flow.values.testContacts).join('\n'));
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(testModeSchema, {
+    defaultValues: { testMode: flow.values.testMode === true, testContacts: lines(flow.values.testContacts).join('\n') },
+    // A run counts itself on the flow, so the flow is read again before it is changed.
+    onSubmit: async (values) => onDone(await saveRecord(org.slug, 'flows', values, await getFlow(org.slug, flow.id))),
+  });
   return (
     <FormDialog
       title="Test mode"
       description="While test mode is on, the flow runs for real only for the contacts you list. Everybody else is left alone."
       submitLabel="Save"
       onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const c = check(testContactsSchema, { testContacts: split(contacts) });
-        setErrors(c.errors);
-        if (!c.ok) return;
-        // A run counts itself on the flow, so the flow is read again before it is changed.
-        onDone(await saveRecord(org.slug, 'flows', { testMode: on, testContacts: c.value.testContacts }, await getFlow(org.slug, flow.id)));
-      }}
+      form={form}
     >
-      <FormControlLabel control={<Switch checked={on} onChange={(e) => setOn(e.target.checked)} />} label="Test mode" />
-      <TextField label="Test contacts" value={contacts} onChange={(e) => setContacts(e.target.value)} error={!!errors.testContacts} helperText={errors.testContacts || 'Email addresses or phone numbers, one per line.'} multiline minRows={3} />
+      <FormSwitch name="testMode" label="Test mode" />
+      <FormText name="testContacts" label="Test contacts" hint="Email addresses or phone numbers, one per line." multiline minRows={3} />
     </FormDialog>
   );
 }

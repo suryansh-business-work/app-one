@@ -1,73 +1,64 @@
 /** A part of the assistant's settings as a form (the kind of a setting follows from its value), and the stop buttons. */
-import { ApiError, Card, errorMessage, FormDialog, StatusChip, usePortal } from '@dashapp/platform-ui';
-import Alert from '@mui/material/Alert';
+import { type AnySchema, Card, Form, FormDialog, FormSubmit, FormSwitch, FormText, notifySuccess, StatusChip, usePortal, useSchemaForm, y } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import { useState, type FormEvent } from 'react';
+import { useState } from 'react';
 import { saveSettings, stopAssistant, type SettingsView } from './assistantApi.ts';
-import { split, useFields, type Values } from './assistantParts.tsx';
 import { stopSchema } from './assistantSchemas.ts';
-import { useAct } from './common.tsx';
+import { useAct, DECIMAL } from './common.tsx';
 
 export type PartProps = Readonly<{ view: SettingsView; reload: () => void }>;
 
 /** `features.memory`, its label, and what to add to it. */
 export type SettingField = [key: string, label: string, help?: string, rows?: number];
 type Kept = string | number | boolean | string[];
+type Nested = { [key: string]: Kept | Nested };
 
 /** The value at `guard.strict`. */
 const read = (settings: object, key: string) => key.split('.').reduce<unknown>((v, k) => (v as Record<string, unknown>)[k], settings) as Kept;
-const toField = (v: Kept) => (Array.isArray(v) ? v.join('\n') : typeof v === 'number' ? String(v) : v);
-/** What is typed, as the kind the setting has. */
-const fromField = (was: Kept, v: Values[string]): Kept => {
-  if (Array.isArray(was)) return split(v as string, /\n+/);
-  return typeof was === 'number' ? Number(v) : v;
-};
+const toField = (v: Kept) => (Array.isArray(v) ? v.join('\n') : v);
 
 /** `{ 'guard.strict': true }` as the settings have it: `{ guard: { strict: true } }`. */
-function nested(flat: Array<[string, Kept]>): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
+function nested(flat: Array<[string, Kept]>): Nested {
+  const out: Nested = {};
   for (const [key, value] of flat) {
     const [part, inner] = key.split('.') as [string, string | undefined];
-    out[part] = inner ? { ...(out[part] as object), [inner]: value } : value;
+    out[part] = inner ? { ...(out[part] as Nested), [inner]: value } : value;
   }
   return out;
 }
 
+/** What may be typed for a setting follows from the kind it has. */
+function schemaOf(kept: Kept | Nested): AnySchema {
+  if (Array.isArray(kept)) return y.array(y.string().defined()).transform((_, typed: string) => typed.split('\n').map((s) => s.trim()).filter(Boolean));
+  if (typeof kept === 'object') return y.object(Object.fromEntries(Object.entries(kept).map(([key, value]) => [key, schemaOf(value)])));
+  if (typeof kept === 'number') return y.number().typeError('Enter a number.').required('Enter a number.');
+  return typeof kept === 'boolean' ? y.boolean() : y.string();
+}
+
 export function SettingsCard({ title, view, fields, onSaved }: Readonly<{ title: string; view: SettingsView; fields: SettingField[]; onSaved: () => void }>) {
   const { org } = usePortal();
-  const f = useFields<Values>(Object.fromEntries(fields.map(([key]) => [key, toField(read(view.settings, key))])));
-  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const save = async (event: FormEvent) => {
-    event.preventDefault();
-    const flat = fields.map(([key]): [string, Kept] => [key, fromField(read(view.settings, key), f.form[key]!)]);
-    const odd = flat.filter(([, v]) => Number.isNaN(v)).map(([key]) => [key, 'Enter a number.']);
-    f.setErrors(Object.fromEntries(odd));
-    if (odd.length) return;
-    setBusy(true);
-    try {
-      await saveSettings(org.slug, nested(flat), view.settings.version);
-      setStatus({ ok: true, text: 'Saved.' });
+  const flat = fields.map(([key]): [string, Kept] => [key, read(view.settings, key)]);
+  const form = useSchemaForm(schemaOf(nested(flat)), {
+    defaultValues: nested(flat.map(([key, kept]) => [key, toField(kept)])),
+    onSubmit: async (changes) => {
+      await saveSettings(org.slug, changes, view.settings.version);
+      notifySuccess('Saved.');
       onSaved();
-    } catch (err) {
-      if (err instanceof ApiError) f.setErrors(err.fields);
-      setStatus({ ok: false, text: errorMessage(err) });
-    } finally {
-      setBusy(false);
-    }
-  };
+    },
+  });
   return (
     <Card title={title}>
-      <Stack component="form" spacing={1.5} onSubmit={(e) => void save(e)} noValidate>
+      <Form form={form} spacing={1.5}>
         {fields.map(([key, label, help, rows]) => {
           const was = read(view.settings, key);
-          return <Stack key={key}>{typeof was === 'boolean' ? f.toggle(key, label) : f.text(key, label, { help, rows, number: typeof was === 'number' })}</Stack>;
+          return typeof was === 'boolean'
+            ? <FormSwitch key={key} name={key} label={label} />
+            : <FormText key={key} name={key} label={label} hint={help} multiline={Boolean(rows)} minRows={rows} slotProps={typeof was === 'number' ? DECIMAL : undefined} />;
         })}
-        {status && <Alert severity={status.ok ? 'success' : 'error'}>{status.text}</Alert>}
-        <Button type="submit" variant="contained" disabled={busy} sx={{ alignSelf: 'flex-start' }}>Save</Button>
-      </Stack>
+        <FormSubmit color="primary" sx={{ alignSelf: 'flex-start' }} />
+      </Form>
     </Card>
   );
 }
@@ -82,19 +73,16 @@ type What = keyof typeof STOPS;
 
 function StopDialog({ what, onDone, onClose }: Readonly<{ what: What; onDone: () => void; onClose: () => void }>) {
   const { org } = usePortal();
-  const f = useFields({ why: '' }, stopSchema);
+  const form = useSchemaForm(stopSchema, {
+    defaultValues: { why: '' },
+    onSubmit: async ({ why }) => {
+      await stopAssistant(org.slug, what, true, why);
+      onDone();
+    },
+  });
   return (
-    <FormDialog
-      title={STOPS[what].ask} submitLabel="Stop" danger onClose={onClose} onFieldErrors={f.setErrors}
-      description="It takes effect at once, for everybody. People read your reason."
-      onSubmit={async () => {
-        const v = f.checked();
-        if (!v) return;
-        await stopAssistant(org.slug, what, true, v.why);
-        onDone();
-      }}
-    >
-      {f.text('why', 'Why')}
+    <FormDialog title={STOPS[what].ask} submitLabel="Stop" danger onClose={onClose} form={form} description="It takes effect at once, for everybody. People read your reason.">
+      <FormText name="why" label="Why" />
     </FormDialog>
   );
 }

@@ -20,6 +20,7 @@ use tower::ServiceExt;
 
 mod data;
 mod own;
+mod plan;
 mod saved;
 mod visitors;
 

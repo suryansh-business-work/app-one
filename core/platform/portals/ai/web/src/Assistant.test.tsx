@@ -31,7 +31,7 @@ describe('Ask the assistant', () => {
     await userEvent.type(box, '{Enter}');
     expect(screen.getByRole('button', { name: 'Ask' })).toBeDisabled();
     await userEvent.type(box, 'Line one{Shift>}{Enter}{/Shift}line two{Enter}');
-    await waitFor(() => expect(api.to(to('POST', 'questions'))[0]?.body).toEqual({ question: 'Line one\nline two', chat: '' }));
+    await waitFor(() => expect(api.to(to('POST', 'questions'))[0]?.body).toEqual({ question: 'Line one\nline two', chat: '', files: [] }));
     expect(await screen.findByText('Write to your manager.')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Leave' })).toBeInTheDocument();
     await click('New chat');
@@ -106,7 +106,7 @@ describe('Ask the assistant', () => {
     await userEvent.click(comment);
     await userEvent.paste('x'.repeat(501));
     await click('Send', within(why));
-    expect(await within(why).findByText('Use 500 characters at most.')).toBeInTheDocument();
+    expect(await within(why).findByText('Use at most 500 characters')).toBeInTheDocument();
     await userEvent.clear(comment);
     await userEvent.type(comment, 'We have 26 days');
     api.set(to('GET', 'chats/c1'), detail({ messages: [message({ rating: -1 })] }));

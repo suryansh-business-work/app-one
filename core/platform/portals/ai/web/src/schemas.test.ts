@@ -1,15 +1,11 @@
+import { checkForm } from '@dashapp/platform-ui/testing';
 import { describe, expect, it } from 'vitest';
-import {
-  decisionSchema, extraSchema, limitSchema, monitoringSchema, newPromptSchema, rateSchema, requestSchema, settingsSchema, targetSchema, testSchema, toNumber,
-} from './schemas.ts';
+import { decisionSchema, limitSchemas, monitoringSchema, promptSchema, rateSchema, requestSchema, settingsSchema, testSchema } from './schemas.ts';
 
 /** The messages a schema gives for a value, by field. */
-const errors = (schema: { safeParse: (v: unknown) => { success: boolean; error?: { issues: Array<{ path: PropertyKey[]; message: string }> } } }, value: unknown) => {
-  const r = schema.safeParse(value);
-  return r.success ? {} : Object.fromEntries(r.error!.issues.map((i) => [i.path.join('.'), i.message]));
-};
+const errors = (...form: Parameters<typeof checkForm>) => checkForm(...form).errors;
 
-const limit = { limitUsd: '', limitTokens: '', unlimited: false, note: '' };
+const limit = { scope: 'app', target: 'crm', limitUsd: '', limitTokens: '', unlimited: false, note: '' };
 const settings = {
   enabled: true, period: 'month', defaultPersonUsd: '5', defaultPersonTokens: '', defaultChannelUsd: '50', exemptFeatures: '',
   emailAdmins: true, emailPeople: false, alertEmails: '', utcOffsetMinutes: '330',
@@ -23,24 +19,20 @@ const monitoring = {
 const test = { contactName: '', contactEmail: '', contactPhone: '', subject: '', text: 'hi', replies: '' };
 
 describe('AI form checks', () => {
-  it('reads blank amounts as not set', () => {
-    expect(toNumber('  ')).toBeNull();
-    expect(toNumber('2.5')).toBe(2.5);
-  });
-
   it('checks limit amounts and tokens', () => {
-    expect(errors(limitSchema, limit)).toEqual({});
-    expect(errors(limitSchema, { ...limit, limitUsd: 'abc' })).toEqual({ limitUsd: 'Enter a number.' });
-    expect(errors(limitSchema, { ...limit, limitUsd: '-1' })).toEqual({ limitUsd: 'Enter 0 or more.' });
-    expect(errors(limitSchema, { ...limit, limitUsd: '100001' })).toEqual({ limitUsd: 'Enter 100000 or less.' });
-    expect(errors(limitSchema, { ...limit, limitTokens: '0' })).toEqual({ limitTokens: 'Enter a whole number of 1 or more.' });
-    expect(errors(limitSchema, { ...limit, limitTokens: '1.5' })).toEqual({ limitTokens: 'Enter a whole number of 1 or more.' });
-    expect(errors(limitSchema, { ...limit, limitTokens: '1000' })).toEqual({});
+    expect(checkForm(limitSchemas.set, limit)).toEqual({ value: { ...limit, limitUsd: null, limitTokens: null }, errors: {} });
+    expect(checkForm(limitSchemas.set, { ...limit, limitUsd: 'abc', limitTokens: '0', unlimited: true }).value).toMatchObject({ limitUsd: null, limitTokens: null });
+    expect(errors(limitSchemas.set, { ...limit, limitUsd: 'abc' })).toEqual({ limitUsd: 'Enter a number.' });
+    expect(errors(limitSchemas.set, { ...limit, limitUsd: '-1' })).toEqual({ limitUsd: 'Enter 0 or more.' });
+    expect(errors(limitSchemas.set, { ...limit, limitUsd: '100001' })).toEqual({ limitUsd: 'Enter 100000 or less.' });
+    expect(errors(limitSchemas.set, { ...limit, limitTokens: '0' })).toEqual({ limitTokens: 'Enter a whole number of 1 or more.' });
+    expect(errors(limitSchemas.set, { ...limit, limitTokens: '1.5' })).toEqual({ limitTokens: 'Enter a whole number of 1 or more.' });
+    expect(errors(limitSchemas.set, { ...limit, limitTokens: '1000' })).toEqual({});
   });
 
   it('needs an amount for extra money', () => {
-    expect(errors(extraSchema, { amountUsd: '', note: '' })).toEqual({ amountUsd: 'Enter an amount.' });
-    expect(errors(extraSchema, { amountUsd: '0.001', note: '' })).toEqual({ amountUsd: 'Enter 0.01 or more.' });
+    expect(errors(limitSchemas.extra, { scope: 'app', target: 'crm', amountUsd: '', note: '' })).toEqual({ amountUsd: 'Enter an amount.' });
+    expect(errors(limitSchemas.extra, { scope: 'app', target: 'crm', amountUsd: '0.001', note: '' })).toEqual({ amountUsd: 'Enter 0.01 or more.' });
   });
 
   it('checks a request for more', () => {
@@ -52,19 +44,19 @@ describe('AI form checks', () => {
   });
 
   it('checks a decision', () => {
-    const base = { approve: true, amountUsd: '5', mode: 'this-period', note: '' };
+    const base = { answer: 'give', amountUsd: '5', mode: 'this-period', note: '' };
     expect(errors(decisionSchema, base)).toEqual({});
     expect(errors(decisionSchema, { ...base, amountUsd: 'x' })).toEqual({ amountUsd: 'Enter a number.' });
     expect(errors(decisionSchema, { ...base, amountUsd: '0' })).toEqual({ amountUsd: 'Enter 0.01 or more.' });
     expect(errors(decisionSchema, { ...base, amountUsd: '100001' })).toEqual({ amountUsd: 'Enter 100000 or less.' });
-    expect(errors(decisionSchema, { ...base, approve: false })).toEqual({ note: 'Say why you decline.' });
-    expect(errors(decisionSchema, { ...base, approve: false, note: 'Not now' })).toEqual({});
+    expect(errors(decisionSchema, { ...base, answer: 'decline' })).toEqual({ note: 'Say why you decline.' });
+    expect(errors(decisionSchema, { ...base, answer: 'decline', note: 'Not now' })).toEqual({});
   });
 
   it('checks who a limit is for', () => {
-    expect(errors(targetSchema, { scope: 'person', target: 'asha' })).toEqual({ target: "Enter the person's email." });
-    expect(errors(targetSchema, { scope: 'app', target: 'x'.repeat(61) })).toEqual({ target: 'Enter the app or portal id, e.g. crm.' });
-    expect(errors(targetSchema, { scope: 'app', target: 'crm' })).toEqual({});
+    expect(errors(limitSchemas.reset, { scope: 'person', target: 'asha' })).toEqual({ target: "Enter the person's email." });
+    expect(errors(limitSchemas.reset, { scope: 'app', target: 'x'.repeat(61) })).toEqual({ target: 'Enter the app or portal id, e.g. crm.' });
+    expect(errors(limitSchemas.reset, { scope: 'app', target: 'crm' })).toEqual({});
   });
 
   it('checks the limit settings', () => {
@@ -77,10 +69,10 @@ describe('AI form checks', () => {
 
   it('checks the key of a prompt', () => {
     const prompt = { title: 'Reply', kind: 'feature', key: '', role: 'system', category: 'general', description: '', model: '', status: 'draft', tags: '', prompt: 'Be kind.' };
-    expect(errors(newPromptSchema, prompt)).toEqual({ key: 'Give the key the AI feature reads it by.' });
-    expect(errors(newPromptSchema, { ...prompt, key: 'Support Reply' })).toHaveProperty('key');
-    expect(errors(newPromptSchema, { ...prompt, key: 'support.reply' })).toEqual({});
-    expect(errors(newPromptSchema, { ...prompt, kind: 'library' })).toEqual({});
+    expect(errors(promptSchema(true), prompt)).toEqual({ key: 'Give the key the AI feature reads it by.' });
+    expect(errors(promptSchema(true), { ...prompt, key: 'Support Reply' })).toHaveProperty('key');
+    expect(errors(promptSchema(true), { ...prompt, key: 'support.reply' })).toEqual({});
+    expect(errors(promptSchema(true), { ...prompt, kind: 'library' })).toEqual({});
   });
 
   it('checks a rate card', () => {
@@ -97,7 +89,7 @@ describe('AI form checks', () => {
 
   it('checks the test contact email', () => {
     expect(errors(testSchema, test)).toEqual({});
-    expect(errors(testSchema, { ...test, contactEmail: 'ravi' })).toEqual({ contactEmail: 'Enter an email address.' });
+    expect(errors(testSchema, { ...test, contactEmail: 'ravi' })).toEqual({ contactEmail: 'Enter a valid email address' });
     expect(errors(testSchema, { ...test, contactEmail: 'ravi@acme.com' })).toEqual({});
   });
 });

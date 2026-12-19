@@ -761,16 +761,25 @@ mod tests {
         };
         assert_eq!(
             at(Period::Month),
-            ("2026-11-30T18:30:00Z".into(), "2026-12-31T18:30:00Z".into())
+            (
+                "2026-11-30T18:30:00.000Z".into(),
+                "2026-12-31T18:30:00.000Z".into()
+            )
         );
         assert_eq!(
             at(Period::Day),
-            ("2026-11-30T18:30:00Z".into(), "2026-12-01T18:30:00Z".into())
+            (
+                "2026-11-30T18:30:00.000Z".into(),
+                "2026-12-01T18:30:00.000Z".into()
+            )
         );
         // 1 December 2026 is a Tuesday: the week runs Monday 30 November to Monday 7 December.
         assert_eq!(
             at(Period::Week),
-            ("2026-11-29T18:30:00Z".into(), "2026-12-06T18:30:00Z".into())
+            (
+                "2026-11-29T18:30:00.000Z".into(),
+                "2026-12-06T18:30:00.000Z".into()
+            )
         );
     }
 
@@ -779,7 +788,7 @@ mod tests {
         let today = today_in_india("2026-08-15T06:00:00Z");
         assert_eq!(
             iso(period_bounds(Period::Month, &today, 330).1),
-            "2026-08-31T18:30:00Z"
+            "2026-08-31T18:30:00.000Z"
         );
         assert_eq!(next_first_day(Period::Month, "2026-12-15"), "2027-01-01");
     }

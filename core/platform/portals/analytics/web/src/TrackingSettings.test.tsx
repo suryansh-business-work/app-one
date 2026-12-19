@@ -6,7 +6,7 @@ import type { TrackingSettings as Settings } from './api.ts';
 import { API, member, show } from './fixtures.ts';
 import { TrackingSettings, utcLabel } from './TrackingSettings.tsx';
 
-const saved: Settings = { collecting: true, samplePercent: 100, excludedEvents: [], excludedPaths: ['/admin'], goalEvents: ['sign_up'], utcOffsetMinutes: null, retentionDays: null };
+const saved: Settings = { collecting: true, samplePercent: 100, excludedEvents: [], excludedPaths: ['/admin'], goalEvents: ['sign_up'], utcOffsetMinutes: null, retentionDays: null, membersSeePeople: true, reasonToOpenPeople: false };
 const URL = `${API}/settings`;
 
 async function choose(field: string, option: string) {
@@ -39,7 +39,7 @@ describe('TrackingSettings', () => {
     await save();
     await userEvent.click(await screen.findByRole('button', { name: 'Delete older events' }));
     expect(await screen.findByText('Tracking settings saved')).toBeInTheDocument();
-    expect(api.to(`PUT ${URL}`)[0]?.body).toEqual({ collecting: true, samplePercent: 50, excludedEvents: ['ping'], excludedPaths: ['/admin'], goalEvents: ['purchase', 'booking_made'], utcOffsetMinutes: 330, retentionDays: 90 });
+    expect(api.to(`PUT ${URL}`)[0]?.body).toEqual({ collecting: true, samplePercent: 50, excludedEvents: ['ping'], excludedPaths: ['/admin'], goalEvents: ['purchase', 'booking_made'], utcOffsetMinutes: 330, retentionDays: 90, membersSeePeople: true, reasonToOpenPeople: false });
   });
 
   it('asks before tracking stops, and needs no question to keep events longer', async () => {
@@ -63,9 +63,14 @@ describe('TrackingSettings', () => {
     await userEvent.clear(sample);
     await userEvent.type(sample, 'all');
     await save();
+    expect(await screen.findByText('Use 1 to 100 percent.')).toBeInTheDocument();
+    expect(api.to(`PUT ${URL}`)).toHaveLength(0);
+    await userEvent.clear(sample);
+    await userEvent.type(sample, '7');
+    await save();
     expect(await screen.findByText('Choose 1 to 100')).toBeInTheDocument();
     expect(screen.getByText('Some fields need attention')).toBeInTheDocument();
-    expect(api.to(`PUT ${URL}`)[0]?.body).toMatchObject({ samplePercent: 0 });
+    expect(api.to(`PUT ${URL}`)[0]?.body).toMatchObject({ samplePercent: 7 });
     api.set(`PUT ${URL}`, { status: 500, body: { error: 'The store is away' } });
     await save();
     expect(await screen.findByText('The store is away')).toBeInTheDocument();

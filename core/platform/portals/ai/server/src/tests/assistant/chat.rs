@@ -78,7 +78,7 @@ async fn answers_from_an_article_and_remembers_the_chat() {
 }
 
 /// The prompts that were sent to the model, oldest first.
-async fn outbox(w: &World) -> Vec<String> {
+pub async fn outbox(w: &World) -> Vec<String> {
     use mongodb::bson::{Document, doc};
     let mut rows =
         w.h.records

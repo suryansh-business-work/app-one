@@ -110,7 +110,8 @@ async fn of_boards(
     let set = targets::of_org(db, org).await?;
     let options = figure_options(records);
     let mut out = Vec::new();
-    for (area, _) in boards::AREAS.iter().filter(|(a, _)| *a != "testing") {
+    let open = |a: &str| a != "testing" && a != boards::WORK;
+    for (area, _) in boards::AREAS.iter().filter(|(a, _)| open(a)) {
         let Some(board) = boards::load(db, org, area, w, store::now()).await? else {
             continue;
         };

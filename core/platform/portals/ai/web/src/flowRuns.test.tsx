@@ -83,7 +83,7 @@ describe('Running a flow', () => {
   it('runs only a flow that is on', async () => {
     await builder({ [`GET ${LIST}`]: pageOf([{ ...flow, values: { ...flow.values, status: 'draft', trigger: 'inbound-email' } }]) });
     expect(screen.queryByRole('button', { name: 'Run now' })).not.toBeInTheDocument();
-    expect(screen.getByText(/Incoming emails do not start flows yet/)).toBeInTheDocument();
+    expect(screen.getByText(/every email a person writes to the mailbox of its trigger starts it/)).toBeInTheDocument();
   });
 });
 

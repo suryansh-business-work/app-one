@@ -208,6 +208,7 @@ impl Desk {
             "byModel": stats::group_by(&chosen, 50, |c| c.model.clone()),
             "unpricedModels": stats::unpriced_models(&chosen),
             "rates": rates.iter().map(RecordView::json).collect::<Vec<_>>(),
+            "providerPrices": self.provider_prices().await?,
         }))
     }
 

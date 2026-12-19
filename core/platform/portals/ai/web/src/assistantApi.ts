@@ -5,6 +5,8 @@ import { query, type Day, type Group, type Totals } from './api.ts';
 export type Outcome = 'thinking' | 'answered' | 'unsure' | 'unresolved' | 'off-topic' | 'blocked' | 'stopped' | 'failed';
 export type Source = { id: string; title: string };
 export type UsedTool = { name: string; label: string; ok: boolean; note: string };
+/** A file that was sent along; `cut`: only its first part was read. */
+export type SentFile = { name: string; kind: 'picture' | 'text'; cut: boolean };
 
 /** What a person and a manager both see of one question. */
 type MessageBase = {
@@ -23,7 +25,7 @@ type MessageBase = {
   rating: number;
   review: string;
 };
-export type Message = MessageBase & { question: string; answer: string; doubt: string; remembered: string[]; comment: string; shared: boolean };
+export type Message = MessageBase & { question: string; answer: string; doubt: string; remembered: string[]; comment: string; shared: boolean; files: SentFile[] };
 /** Another person's question as managers see it: the words are null where they may not be read. */
 export type LoggedMessage = MessageBase & { person: string; readable: boolean; question: string | null; answer: string | null; doubt: string | null; comment: string | null; reviewNote: string };
 
@@ -35,7 +37,7 @@ export type Action = {
 export type ChatHandover = { id: string; need: string; status: string; answer: string | null; answeredBy: string | null; answeredAt: string | null; withChat: boolean; at: string };
 export type ChatDetail = { chat: Chat; messages: Message[]; actions: Action[]; handovers: ChatHandover[] };
 export type ToolInfo = { id: string; label: string; about: string; changes: boolean };
-export type FeatureKey = 'knowledge' | 'history' | 'memory' | 'changes' | 'undo' | 'handover' | 'alerts' | 'checking';
+export type FeatureKey = 'knowledge' | 'history' | 'memory' | 'changes' | 'undo' | 'handover' | 'alerts' | 'files' | 'help' | 'checking';
 export type Start = {
   name: string; greeting: string; features: Record<FeatureKey, boolean>; shut: string | null; noChanges: string | null; readTexts: boolean; keepDays: number; perDay: number;
   tools: ToolInfo[]; waiting: number;
@@ -97,6 +99,10 @@ export type AuditRow = {
 };
 export type Verified = { checked: number; intact: boolean; broken: number[]; brokenCount: number };
 
+/** A page of some portal, with its full address. */
+export type HelpPage = { portal: string; portalName: string; label: string; about: string; url: string };
+export type HelpAnswer = { answer: string; note: string | null; closed: string | null; pages: HelpPage[]; articles: Source[] };
+
 /** A path of the assistant; `values` become its query, blanks left out. */
 export const assistantPath = (org: string, part: string, values?: Record<string, string | number>) => {
   const path = `${orgApi(org)}/assistant/${part}`;
@@ -106,7 +112,8 @@ const at = (id: string) => encodeURIComponent(id);
 /** Something sent to the assistant's API. */
 const send = <T>(org: string, part: string, method: 'POST' | 'PUT' | 'DELETE', body?: unknown) => request<T>(assistantPath(org, part), { method, body });
 
-export const ask = (org: string, question: string, chat: string | null) => send<Message>(org, 'questions', 'POST', { question, chat: chat ?? '' });
+export const ask = (org: string, question: string, chat: string | null, files: string[] = []) => send<Message>(org, 'questions', 'POST', { question, chat: chat ?? '', files });
+export const findTheWay = (org: string, question: string) => send<HelpAnswer>(org, 'help', 'POST', { question });
 export const stopAnswer = (org: string, id: string) => send<Message>(org, `questions/${at(id)}/stop`, 'POST', {});
 export const rateAnswer = (org: string, id: string, rating: number, comment: string) => send<Message>(org, `questions/${at(id)}/rate`, 'POST', { rating, comment });
 export const decideAction = (org: string, id: string, approve: boolean) => send<Action>(org, `actions/${at(id)}/decide`, 'POST', { approve });

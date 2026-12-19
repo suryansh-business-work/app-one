@@ -86,7 +86,7 @@ describe('Settings of the assistant', () => {
     const api = mockApi({ ...base, [to('PUT', 'models')]: models });
     show(<AssistantSetup title="Settings" />);
     expect(await screen.findByLabelText('Model for answers')).toHaveValue('gpt-4o');
-    await userEvent.type(screen.getByLabelText('Model for checking answers'), 'gpt-4o-mini');
+    await userEvent.type(screen.getByLabelText('Model for checking answers and showing the way'), 'gpt-4o-mini');
     await click('Save models');
     await waitFor(() => expect(api.to(to('PUT', 'models'))[0]?.body).toEqual({ answer: 'gpt-4o', check: 'gpt-4o-mini' }));
   });

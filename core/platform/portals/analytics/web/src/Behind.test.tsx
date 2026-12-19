@@ -96,7 +96,7 @@ describe('WatchDialog', () => {
     await start();
     await userEvent.type(screen.getByLabelText('Line'), '20');
     await userEvent.click(screen.getByRole('button', { name: 'Save alert' }));
-    expect(await screen.findByText('Choose a figure you can open')).toBeInTheDocument();
+    expect(await screen.findByText(/Choose a figure you can open/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await act(async () => { await new Promise((done) => setTimeout(done, 300)); });
     expect(screen.queryByLabelText('Line')).not.toBeInTheDocument();

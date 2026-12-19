@@ -8,7 +8,7 @@ import { Models } from './Models.tsx';
 
 const rate = record({ model: 'gpt-4o-mini', provider: 'openai', inputPer1m: 0.15, outputPer1m: 0.6 }, { id: 'r1', version: 2 });
 const data = (over: Partial<Data> = {}): Data => ({
-  rangeDays: 30, totals: totals({ unpricedCalls: 3 }), allTime: { calls: 900, totalTokens: 80000, costUsd: 41.5 }, daily: days(), byTask: [group('support.reply')], byModel: [group('gpt-4o-mini')], unpricedModels: [], rates: [rate], ...over,
+  rangeDays: 30, totals: totals({ unpricedCalls: 3 }), allTime: { calls: 900, totalTokens: 80000, costUsd: 41.5 }, daily: days(), byTask: [group('support.reply')], byModel: [group('gpt-4o-mini')], unpricedModels: [], rates: [rate], providerPrices: {}, ...over,
 });
 
 describe('Model spend and prices', () => {
@@ -38,6 +38,24 @@ describe('Model spend and prices', () => {
     expect(within(row).getAllByRole('cell')[1]).toHaveTextContent('—');
   });
 
+  it('says where a price comes from, and lets a typed one follow the provider', async () => {
+    const own = record({ model: 'Claude-Haiku', provider: 'anthropic', inputPer1m: 1, outputPer1m: 5, priceSource: 'manual' }, { id: 'r3' });
+    const told = record({ model: 'told-1', provider: 'openai', inputPer1m: 1, outputPer1m: 2, priceSource: 'provider' }, { id: 'r4' });
+    const api = mockApi({ [`GET ${API}/models`]: data({ rates: [rate, own, told], providerPrices: { 'claude-haiku': { input: 0.8, output: 4 } } }), [`POST ${API}/rates/r3/provider`]: told });
+    show(<Models title="Spend and rates" />);
+    const rows = within(await screen.findByRole('table', { name: 'Prices' })).getAllByRole('row');
+    expect(rows[1]).toHaveTextContent('Written here');
+    expect(rows[2]).toHaveTextContent('Written here. The provider asks $0.80 and $4.00.');
+    expect(within(rows[3]!).getByText('Provider')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: "Use the provider's price for Claude-Haiku" }));
+    expect(await screen.findByText('This price follows the provider now.')).toBeInTheDocument();
+    expect(api.to(`POST ${API}/rates/r3/provider`)).toHaveLength(1);
+    expect(api.to(`GET ${API}/models`).length).toBeGreaterThan(1);
+    api.set(`POST ${API}/rates/r3/provider`, FAILED);
+    await userEvent.click(screen.getByRole('button', { name: "Use the provider's price for Claude-Haiku" }));
+    expect(await screen.findByText('Something went wrong on our side. Try again.')).toBeInTheDocument();
+  });
+
   it('shows a failed load', async () => {
     mockApi({ [`GET ${API}/models`]: FAILED });
     show(<Models title="Spend and rates" />);
@@ -47,7 +65,7 @@ describe('Model spend and prices', () => {
   it('checks a new price and saves it', async () => {
     const api = mockApi({ [`GET ${API}/models`]: data({ rates: [] }), [`POST ${API}/m/rate-cards`]: rate });
     show(<Models title="Spend and rates" />);
-    expect(await screen.findByText('No prices yet. Add the models your calls use.')).toBeInTheDocument();
+    expect(await screen.findByText('No prices yet. They come from your AI connections by themselves; add one for a model without a price.')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Add a price' }));
     const dialog = screen.getByRole('dialog');
     await userEvent.type(within(dialog).getByLabelText(/Output, USD per 1M tokens/), '-1');

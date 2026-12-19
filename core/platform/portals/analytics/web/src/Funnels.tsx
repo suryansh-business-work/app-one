@@ -1,8 +1,8 @@
-import { Card, check, errorMessage, moduleApi, request, SectionHeader, TrendChart, usePortal, useApi, z, ApiError, ScrollBox, type RecordPage } from '@dashapp/platform-ui';
-import Alert from '@mui/material/Alert';
+import {
+  Card, Form, FormNumber, FormSelect, FormSubmit, FormText, moduleApi, type RecordPage, request, ScrollBox, SectionHeader, TrendChart, useApi, usePortal, useSchemaForm, y,
+} from '@dashapp/platform-ui';
 import Autocomplete from '@mui/material/Autocomplete';
 import Box from '@mui/material/Box';
-import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
@@ -34,12 +34,12 @@ export function stepsOf(text: string): Array<{ kind: string; value: string }> {
     });
 }
 
-export const funnelSchema = z.object({
-  steps: z.string().refine((t) => {
-    const n = stepsOf(t).length;
-    return n >= 2 && n <= 8;
-  }, 'A funnel has 2 to 8 steps, one per line').refine((t) => stepsOf(t).every((s) => s.value !== ''), 'Every step needs a value'),
-  windowDays: z.coerce.number({ message: 'Enter a number of days' }).min(1, 'Allow 1 to 30 days to finish').max(30, 'Allow 1 to 30 days to finish'),
+const DAYS = 'Allow 1 to 30 days to finish';
+const schema = y.object({
+  steps: y.string().defined()
+    .test('count', 'A funnel has 2 to 8 steps, one per line', (text) => stepsOf(text).length >= 2 && stepsOf(text).length <= 8)
+    .test('values', 'Every step needs a value', (text) => stepsOf(text).every((s) => s.value !== '')),
+  windowDays: y.number().required('Enter a number of days').min(1, DAYS).max(30, DAYS),
 });
 
 const stepLabel = (s: { kind: string; value: string }) => (s.kind === 'event' ? s.value : `${s.kind === 'screen' ? 'Screen' : 'Click'}: ${s.value}`);
@@ -80,63 +80,41 @@ export function Funnels({ title }: Readonly<{ title: string }>) {
   const { period, setPeriod, query } = usePeriod();
   const saved = useApi<RecordPage>(`${moduleApi(org.slug, 'funnels')}?pageSize=100`);
   const known = useApi<FunnelSteps>(analyticsApi(org.slug, 'funnel-steps'));
-  const [form, setForm] = useState({ funnel: '', steps: '', windowDays: '7' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
   const [answer, setAnswer] = useState<FunnelAnswer | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const form = useSchemaForm(schema, {
+    defaultValues: { funnel: '', steps: '', windowDays: '7' },
+    onSubmit: async (body) => setAnswer(await request<FunnelAnswer>(`${analyticsApi(org.slug, 'funnel')}?${query}`, { method: 'POST', body })),
+  });
 
   const pick = (id: string) => {
     if (id.startsWith(READY)) {
-      setForm({ ...form, funnel: id, steps: known.data!.ready[Number(id.slice(READY.length))]!.steps.join('\n') });
+      form.setValue('steps', known.data!.ready[Number(id.slice(READY.length))]!.steps.join('\n'));
       return;
     }
     const f = saved.data?.items.find((r) => r.id === id);
-    setForm({ funnel: id, steps: String(f?.values.steps ?? ''), windowDays: String(f?.values.windowDays ?? 7) });
-    const platform = String(f?.values.platform ?? 'all');
-    setPeriod({ ...period, platform });
+    form.reset({ funnel: id, steps: String(f?.values.steps ?? ''), windowDays: String(f?.values.windowDays ?? 7) });
+    setPeriod({ ...period, platform: String(f?.values.platform ?? 'all') });
   };
-
-  const run = async () => {
-    const parsed = check(funnelSchema, { steps: form.steps, windowDays: form.windowDays });
-    setErrors(parsed.errors);
-    setProblem(null);
-    if (!parsed.ok) return;
-    setBusy(true);
-    try {
-      setAnswer(await request<FunnelAnswer>(`${analyticsApi(org.slug, 'funnel')}?${query}`, { method: 'POST', body: parsed.value }));
-    } catch (error) {
-      if (error instanceof ApiError) setErrors(error.fields);
-      setProblem(errorMessage(error));
-    } finally {
-      setBusy(false);
-    }
+  const add = (step: string) => {
+    form.setValue('funnel', '');
+    form.setValue('steps', [form.getValues('steps').trimEnd(), step].filter(Boolean).join('\n'));
   };
 
   return (
     <Stack spacing={2}>
       <SectionHeader title={title} description="Pick a saved funnel or write the steps, then run it over a period." actions={<PeriodBar value={period} onChange={setPeriod} platforms />} />
       <Card title="Run a funnel">
-        <Stack spacing={1.5}>
-          <TextField select size="small" label="Saved funnel" value={form.funnel} onChange={(e) => pick(e.target.value)}>
+        <Form form={form} spacing={1.5}>
+          <FormSelect name="funnel" label="Saved funnel" onChange={pick}>
             <MenuItem value="">Write the steps here</MenuItem>
             {(saved.data?.items ?? []).map((r) => <MenuItem key={r.id} value={r.id}>{String(r.values.name ?? r.id)}</MenuItem>)}
             {(known.data?.ready ?? []).map((r, i) => <MenuItem key={r.name} value={`${READY}${i}`}>{`Ready-made: ${r.name}`}</MenuItem>)}
-          </TextField>
-          <StepPicker known={known.data} onAdd={(step) => setForm({ ...form, funnel: '', steps: [form.steps.trimEnd(), step].filter(Boolean).join('\n') })} />
-          <TextField
-            label="Steps"
-            multiline
-            minRows={3}
-            value={form.steps}
-            onChange={(e) => setForm({ ...form, steps: e.target.value })}
-            error={!!errors.steps}
-            helperText={errors.steps ?? 'One per line: event:sign_up, screen:Checkout or element:Checkout|pay-button'}
-          />
-          <TextField size="small" label="Days to finish" type="number" value={form.windowDays} onChange={(e) => setForm({ ...form, windowDays: e.target.value })} error={!!errors.windowDays} helperText={errors.windowDays} sx={{ maxWidth: 200 }} />
-          {problem && <Alert severity="error">{problem}</Alert>}
-          <Button variant="contained" color="inherit" onClick={() => void run()} disabled={busy} sx={{ alignSelf: 'flex-start' }}>{busy ? 'Running…' : 'Run'}</Button>
-        </Stack>
+          </FormSelect>
+          <StepPicker known={known.data} onAdd={add} />
+          <FormText name="steps" label="Steps" hint="One per line: event:sign_up, screen:Checkout or element:Checkout|pay-button" multiline minRows={3} />
+          <FormNumber name="windowDays" label="Days to finish" sx={{ maxWidth: 200 }} />
+          <FormSubmit busyLabel="Running…" sx={{ alignSelf: 'flex-start' }}>Run</FormSubmit>
+        </Form>
       </Card>
       {answer && (
         <Stack spacing={2}>

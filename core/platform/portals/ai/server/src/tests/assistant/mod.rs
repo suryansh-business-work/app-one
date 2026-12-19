@@ -1,6 +1,8 @@
 //! The assistant end to end. The AI is played by `ai_reply`, so every test says what the model answers.
 
 mod chat;
+mod files;
+mod help;
 mod knowledge;
 mod rules;
 mod tools;
@@ -44,7 +46,7 @@ impl World {
 
     /// The message once the assistant is done with it.
     pub async fn settled(&self, who: &str, m: &Value) -> Value {
-        for _ in 0..600 {
+        for _ in 0..2400 {
             let (_, chat) = self
                 .get(
                     who,

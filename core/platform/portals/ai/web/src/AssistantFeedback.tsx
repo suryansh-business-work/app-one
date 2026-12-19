@@ -1,12 +1,12 @@
 /** Answers people rated: managers read them, say whether they were right, and turn a bad one into an article. */
-import { DetailDrawer, FormDialog, SectionHeader, sectionPath, usePortal } from '@dashapp/platform-ui';
+import { DetailDrawer, FormDialog, FormText, SectionHeader, sectionPath, usePortal, useSchemaForm } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { reviewFeedback, type Counts, type LoggedMessage } from './assistantApi.ts';
-import { LoggedQuestion, Paged, Pick, RATING, useFields } from './assistantParts.tsx';
+import { LoggedQuestion, Paged, Pick, RATING } from './assistantParts.tsx';
 import { commentSchema } from './assistantSchemas.ts';
 import { AdminsOnly, count, Rows, useIsAdmin, when, type Col } from './common.tsx';
 
@@ -22,18 +22,16 @@ const COLS: Col<LoggedMessage>[] = [
 
 function ReviewDialog({ message, review, onDone, onClose }: Readonly<{ message: LoggedMessage; review: string; onDone: () => void; onClose: () => void }>) {
   const { org } = usePortal();
-  const f = useFields({ comment: message.reviewNote }, commentSchema);
+  const form = useSchemaForm(commentSchema, {
+    defaultValues: { comment: message.reviewNote },
+    onSubmit: async ({ comment }) => {
+      await reviewFeedback(org.slug, message.id, review, comment);
+      onDone();
+    },
+  });
   return (
-    <FormDialog
-      title={REVIEWS.find(([k]) => k === review)![1]} onClose={onClose} onFieldErrors={f.setErrors}
-      onSubmit={async () => {
-        const v = f.checked();
-        if (!v) return;
-        await reviewFeedback(org.slug, message.id, review, v.comment);
-        onDone();
-      }}
-    >
-      {f.text('comment', 'Note for the other admins (optional)', { rows: 3 })}
+    <FormDialog title={REVIEWS.find(([k]) => k === review)![1]} onClose={onClose} form={form}>
+      <FormText name="comment" label="Note for the other admins (optional)" multiline minRows={3} />
     </FormDialog>
   );
 }

@@ -3,9 +3,11 @@
 //! the AI portal writes its calls, learns which AI features exist, and tells people when an allowance is used up.
 
 use crate::allowances;
+use crate::assistant::help;
 use crate::calls::{self, CallInput, Origin, TEXTS, in_days, moment, text_id, write_call};
 use crate::desk::{limit_settings, obj, settings_values};
 use crate::util::{flag, iso, now_ms, num, num_or0, text, text_or};
+use crate::{prices, runs};
 use mongodb::IndexModel;
 use mongodb::bson::{Bson, Document, doc};
 use portal_engine::error::{ApiError, ApiResult};
@@ -19,7 +21,7 @@ pub const OWN_CALLS: &str = "_own_ai_calls";
 const OWN_KEEP_DAYS: i64 = 190;
 /// The longest prompt or answer kept.
 const TEXT_MAX: usize = 20_000;
-const BY: &str = "ai@events";
+pub const BY: &str = "ai@events";
 /// What a portal that starts asks for; Integrations needs the rules it enforces.
 const SNAPSHOT: &str = "platform.snapshot.requested";
 /// Every switch, limit and setting of one organization. Without an organization on the event itself, so it is in no
@@ -28,15 +30,19 @@ const RULES: &str = "ai.rules.snapshot";
 const RULE_MODULES: [&str; 3] = ["features", "limits", "limit-settings"];
 
 pub fn bindings() -> Vec<String> {
-    [
+    let mut all = [
         "integrations.deliveries.created",
         "integrations.ai-answers.created",
         "*.ai-requests.created",
         "*.mcp-calls.created",
+        "*.definition.snapshot",
+        runs::MAIL_IN,
         SNAPSHOT,
     ]
     .map(str::to_owned)
-    .to_vec()
+    .to_vec();
+    all.extend(prices::bindings());
+    all
 }
 
 pub async fn ensure_indexes(records: &Records) -> Result<(), mongodb::error::Error> {
@@ -55,6 +61,13 @@ pub async fn on_event(records: &Records, ev: &Envelope) -> Result<(), String> {
     let values = obj(ev.data["values"].clone());
     let done = match ev.kind.as_str() {
         SNAPSHOT if ev.source == "integrations" => tell_rules(records).await,
+        runs::MAIL_IN => runs::mail_in(records, ev, &values).await,
+        "integrations.ai-models.created" | "integrations.ai-models.updated" => {
+            prices::told(records, ev, &values).await
+        }
+        "ai.rate-cards.created" | "ai.rate-cards.updated" => {
+            prices::price_again(records, &ev.org_id, &values).await
+        }
         "integrations.deliveries.created" if text_or(&values, "channel") == "ai" => {
             delivered(records, ev, &values).await
         }
@@ -74,6 +87,7 @@ pub async fn on_event(records: &Records, ev: &Envelope) -> Result<(), String> {
         kind if kind.ends_with(".mcp-calls.created") && !flag(&values, "operator", false) => {
             own_call(records, ev, &values).await
         }
+        kind if kind.ends_with(".definition.snapshot") => help::told(records, ev).await,
         _ => Ok(()),
     };
     done.map_err(|e| e.message)

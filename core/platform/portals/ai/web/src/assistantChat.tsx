@@ -1,5 +1,7 @@
 /** One chat with the assistant: questions and answers, what it wants to change, what was handed to an admin, and the box to ask in. */
-import { Card, errorMessage, FormDialog, KeyValues, notifyError, notifySuccess, StatusChip, useConfirm, usePortal, type Tone } from '@dashapp/platform-ui';
+import {
+  ApiError, Card, errorMessage, FormDialog, FormSwitch, FormText, KeyValues, notifyError, notifySuccess, StatusChip, type Tone, useConfirm, usePortal, useSchemaForm,
+} from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -8,32 +10,35 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState, type KeyboardEvent } from 'react';
+import type { Refusal } from './api.ts';
 import {
   ask, closeHandover, decideAction, handOver, rateAnswer, stopAnswer, undoAction, type Action, type ChatDetail, type ChatHandover, type Message, type Start,
 } from './assistantApi.ts';
-import { Backing, Bubble, OutcomeChip, useFields, Words } from './assistantParts.tsx';
+import { Backing, Bubble, OutcomeChip, Words } from './assistantParts.tsx';
+import { Attachments, type Sent } from './attach.tsx';
 import { useAct, when } from './common.tsx';
 import { commentSchema, handoverSchema } from './assistantSchemas.ts';
+import { LimitDialog, limitOf } from './LimitDialog.tsx';
 
 type Changed = { onChanged: () => void };
 
 /** "Not helpful", with a word about why. Managers read what is rated, so it says so first. */
 function RateDialog({ message, onChanged, onClose }: Readonly<{ message: Message; onClose: () => void } & Changed>) {
   const { org } = usePortal();
-  const f = useFields({ comment: '' }, commentSchema);
+  const form = useSchemaForm(commentSchema, {
+    defaultValues: { comment: '' },
+    onSubmit: async ({ comment }) => {
+      await rateAnswer(org.slug, message.id, -1, comment);
+      onClose();
+      onChanged();
+    },
+  });
   return (
     <FormDialog
-      title="What was wrong?" submitLabel="Send" onClose={onClose} onFieldErrors={f.setErrors}
+      title="What was wrong?" submitLabel="Send" onClose={onClose} form={form}
       description="Owners and admins can then read this question and its answer, so that they can put it right. Passwords and numbers in it are hidden."
-      onSubmit={async () => {
-        const v = f.checked();
-        if (!v) return;
-        await rateAnswer(org.slug, message.id, -1, v.comment);
-        onClose();
-        onChanged();
-      }}
     >
-      {f.text('comment', 'What should it have said? (optional)', { rows: 3 })}
+      <FormText name="comment" label="What should it have said? (optional)" multiline minRows={3} />
     </FormDialog>
   );
 }
@@ -134,22 +139,19 @@ function Handed({ handover: h, onChanged }: Readonly<{ handover: ChatHandover } 
 
 function HandoverDialog({ chat, onChanged, onClose }: Readonly<{ chat: string; onClose: () => void } & Changed>) {
   const { org } = usePortal();
-  const f = useFields({ need: '', withChat: true }, handoverSchema);
+  const form = useSchemaForm(handoverSchema, {
+    defaultValues: { need: '', withChat: true },
+    onSubmit: async (body) => {
+      await handOver(org.slug, { chat, ...body });
+      notifySuccess('Sent. The answer appears in this chat.');
+      onClose();
+      onChanged();
+    },
+  });
   return (
-    <FormDialog
-      title="Ask an admin" submitLabel="Send" onClose={onClose} onFieldErrors={f.setErrors}
-      description="The owners and admins of this organization get an email and answer you here."
-      onSubmit={async () => {
-        const v = f.checked();
-        if (!v) return;
-        await handOver(org.slug, { chat, ...v });
-        notifySuccess('Sent. The answer appears in this chat.');
-        onClose();
-        onChanged();
-      }}
-    >
-      {f.text('need', 'What do you need?', { rows: 4 })}
-      {f.toggle('withChat', 'Send this chat along, so that they can read it')}
+    <FormDialog title="Ask an admin" submitLabel="Send" onClose={onClose} form={form} description="The owners and admins of this organization get an email and answer you here.">
+      <FormText name="need" label="What do you need?" multiline minRows={4} />
+      <FormSwitch name="withChat" label="Send this chat along, so that they can read it" />
     </FormDialog>
   );
 }
@@ -163,7 +165,10 @@ function Turn({ message: m, name, actions, onSource, onChanged }: Readonly<{ mes
   };
   return (
     <>
-      <Bubble who={`You, ${when(m.askedAt)}`} mine><Words>{m.question}</Words></Bubble>
+      <Bubble who={`You, ${when(m.askedAt)}`} mine>
+        <Words>{m.question}</Words>
+        {m.files.length > 0 && <Typography variant="caption" color="text.secondary">{`Sent along: ${m.files.map((f) => (f.cut ? `${f.name} (first part)` : f.name)).join(', ')}`}</Typography>}
+      </Bubble>
       <Bubble who={name}>
         {m.status === 'thinking' ? (
           <Stack direction="row" sx={{ gap: 1.5, alignItems: 'center' }}>
@@ -196,6 +201,9 @@ export function Thread({ start, chat, detail, onAsked, onSource, onChanged }: Th
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [handing, setHanding] = useState(false);
+  const [files, setFiles] = useState<Sent[]>([]);
+  const [wrongFile, setWrongFile] = useState<string | null>(null);
+  const [limit, setLimit] = useState<Refusal | null>(null);
   const { messages, actions, handovers } = detail ?? NOTHING;
   const thinking = messages.some((m) => m.status === 'thinking');
   const stopped = start.shut !== null || busy || thinking || !text.trim();
@@ -203,11 +211,17 @@ export function Thread({ start, chat, detail, onAsked, onSource, onChanged }: Th
     if (stopped) return;
     setBusy(true);
     try {
-      const asked = await ask(org.slug, text.trim(), chat);
+      const asked = await ask(org.slug, text.trim(), chat, files.map((f) => f.id));
       setText('');
+      setFiles([]);
+      setWrongFile(null);
       onAsked(asked.chat);
     } catch (err) {
-      notifyError(errorMessage(err));
+      const why = err instanceof ApiError ? err.fields.files : undefined;
+      const refused = limitOf(err);
+      if (why) setWrongFile(why);
+      else if (refused) setLimit(refused);
+      else notifyError(errorMessage(err));
     } finally {
       setBusy(false);
     }
@@ -232,11 +246,13 @@ export function Thread({ start, chat, detail, onAsked, onSource, onChanged }: Th
           label="Your question" value={text} multiline minRows={2} maxRows={10} disabled={start.shut !== null} onChange={(e) => setText(e.target.value)} onKeyDown={onKeyDown}
           helperText={`Enter sends, Shift and Enter starts a new line. ${text.length} of ${LONGEST} characters.`} slotProps={{ htmlInput: { maxLength: LONGEST } }}
         />
+        {start.features.files && <Attachments files={files} onChange={setFiles} problem={wrongFile} onProblem={setWrongFile} disabled={start.shut !== null || busy} />}
         <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap' }}>
           <Button variant="contained" disabled={stopped} onClick={() => void send()}>Ask</Button>
           {chat && start.features.handover && <Button color="inherit" variant="outlined" onClick={() => setHanding(true)}>Ask an admin instead</Button>}
         </Stack>
       </Stack>
+      {limit && <LimitDialog refusal={limit} onClose={() => setLimit(null)} />}
       {handing && <HandoverDialog chat={chat!} onClose={() => setHanding(false)} onChanged={onChanged} />}
     </Stack>
   );

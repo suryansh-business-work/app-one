@@ -8,6 +8,7 @@ use crate::period::{DAY_MS, Window, day_key, parse_instant};
 use crate::product::{self, Ev};
 use crate::settings;
 use crate::store::{self, EVENTS, Narrow};
+use crate::worktime;
 use futures::TryStreamExt;
 use mongodb::Database;
 use mongodb::bson::{Bson, DateTime, Document, doc};
@@ -15,13 +16,16 @@ use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 
 /// The dashboards, as alerts and mails name them.
-pub const AREAS: [(&str, &str); 5] = [
+pub const AREAS: [(&str, &str); 6] = [
     ("product", "Product"),
     ("growth", "Growth"),
     ("revenue", "Revenue"),
     ("costs", "Costs"),
     ("testing", "Testing"),
+    (WORK, "Time tracker"),
 ];
+/// The dashboard of everybody's working time: only owners and admins open it.
+pub const WORK: &str = "tracker";
 
 pub fn area_label(area: &str) -> &str {
     AREAS
@@ -425,6 +429,7 @@ pub async fn load(
         "revenue" => revenue(db, org, w).await?,
         "costs" => costs(db, org, w).await?,
         "testing" => testing(db, org, w, None).await?,
+        WORK => worktime::board(db, org, w).await?,
         _ => return Ok(None),
     }))
 }

@@ -25,7 +25,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 /// Portals that start together are answered together.
-const GATHER: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 2000 });
+const GATHER: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 2000 });
 
 #[derive(Default)]
 pub struct Mcp {

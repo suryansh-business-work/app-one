@@ -605,7 +605,11 @@ impl Desk {
             })
             .await?;
         if answer["allowed"] == json!(false) {
-            return Err(refuse(answer["message"].as_str().unwrap_or_default()));
+            let mut e = refuse(answer["message"].as_str().unwrap_or_default());
+            if answer["refusal"].is_object() {
+                e.extra = Some(("limit", answer["refusal"].clone()));
+            }
+            return Err(e);
         }
         Ok(())
     }

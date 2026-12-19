@@ -1238,7 +1238,7 @@ async fn the_connect_page_says_what_works() {
     let path = "/api/o/acme/mcp/connect";
     let (_, v) = w.call(&w.owner, Method::GET, path, None).await;
     let portals = v["portals"].as_array().unwrap();
-    assert_eq!(portals.len(), 25);
+    assert_eq!(portals.len(), portal_engine::catalog::catalog().apps.len());
     let crm = portals.iter().find(|p| p["id"] == "crm").unwrap();
     assert_eq!(
         (&crm["url"], &crm["problem"]),
@@ -1576,8 +1576,17 @@ async fn a_portal_that_starts_hears_everything() {
         ))
         .await;
     }
-    tokio::time::sleep(Duration::from_millis(400)).await;
-    let events = queued(&w.h).await;
+    let mut events = Vec::new();
+    for _ in 0..200 {
+        events.extend(queued(&w.h).await);
+        if events.len() >= 3 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    // A second answer would follow within the same wait.
+    tokio::time::sleep(crate::GATHER * 2).await;
+    events.extend(queued(&w.h).await);
     assert_eq!(events.len(), 3, "{events:?}");
     assert!(events[0].data["settings"][0]["perHour"] == 77);
     assert!(events[1].data["grants"][0]["email"] == OWNER);

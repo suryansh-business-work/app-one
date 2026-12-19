@@ -1,12 +1,13 @@
-import { canManage, downloadBlob, errorMessage, notifyError, notifyWarning, usePortal } from '@dashapp/platform-ui';
+import { downloadBlob, errorMessage, notifyError, notifyWarning, usePortal } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
 import { useState } from 'react';
 import { analyticsApi } from './api.ts';
+import { useRight } from './rights.ts';
 
 /** What the server writes as a file; each export is in the audit log. */
-export type ExportWhat = 'events' | 'sessions' | 'screens' | 'clicks' | 'product' | 'growth' | 'revenue' | 'costs';
+export type ExportWhat = 'events' | 'sessions' | 'screens' | 'clicks' | 'product' | 'growth' | 'revenue' | 'costs' | 'tracker';
 
 const FORMATS = [
   ['csv', 'CSV'],
@@ -14,12 +15,13 @@ const FORMATS = [
   ['json', 'JSON'],
 ] as const;
 
-/** Export for owners and admins: what the page shows for its period and filters, as a file. `path` is for what has an address of its own. */
+/** Export for who may download (owners, admins and members with a grant): what the page shows for its period and filters, as a file. `path` is for what has an address of its own. */
 export function ExportButton({ what, query, path }: Readonly<{ what: ExportWhat | 'dashboard'; query: string; path?: string }>) {
-  const { org, session } = usePortal();
+  const { org } = usePortal();
+  const may = useRight('export');
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [busy, setBusy] = useState(false);
-  if (!canManage(session, org)) return null;
+  if (!may) return null;
 
   const save = async (format: string) => {
     setAnchor(null);

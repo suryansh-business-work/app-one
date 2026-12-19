@@ -1,4 +1,5 @@
-//! Live runs of email flows: a run is started by hand for one contact and walks the flow for real. An AI step calls
+//! Live runs of email flows: a run is started by hand for one contact, or by an email that comes in to the mailbox
+//! of its trigger (the Integrations portal reads the mailboxes and tells of each mail), and walks the flow for real. An AI step calls
 //! the model under the limits of the person who started it, an email goes out through the Communications portal, and
 //! a wait is picked up again by the schedule.
 //!
@@ -9,20 +10,22 @@
 use crate::allowances::{Mail, queue};
 use crate::assistant::guard::fenced;
 use crate::automation::graph_of;
-use crate::desk::{Desk, bad_field, clash, now_iso, obj, refuse};
+use crate::desk::{DAY_MS, Desk, bad_field, clash, now_iso, obj, refuse};
 use crate::flows::{
     Graph, MAX_STEPS, Node, Step, TestInput, items, live_issues, plain_step, render_vars, vars_of,
     wait_ms,
 };
 use crate::intake::feature_key;
-use crate::util::{flag, list, now_ms, num, same_email, text_or};
+use crate::util::{flag, iso, list, now_ms, num, same_email, text_or};
 use axum::http::StatusCode;
 use mongodb::bson::{Document, doc};
 use mongodb::options::{IndexOptions, ReturnDocument};
 use mongodb::{Collection, IndexModel};
 use portal_engine::ai::{AiAsk, PromptDef};
 use portal_engine::error::ApiResult;
+use portal_engine::events::Envelope;
 use portal_engine::records::{RecordView, Records};
+use portal_engine::tenancy;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -37,6 +40,12 @@ const LEASE: i64 = 5 * 60_000;
 const AT_ONCE: usize = 50;
 /// Emails one run may send, however its steps are drawn.
 const MAX_EMAILS: usize = 10;
+/// An email came in to a connected mailbox.
+pub const MAIL_IN: &str = "integrations.inbound-emails.created";
+/// Runs one flow starts for one contact in a day by incoming emails: two machines that answer each other stop here.
+const A_DAY: usize = 5;
+/// Characters of an incoming email a flow works with.
+const MAIL_TEXT: usize = 8_000;
 
 pub fn ai_prompts() -> Vec<PromptDef> {
     vec![
@@ -74,6 +83,9 @@ struct State {
     person: String,
     /// The organization as people read it.
     business: String,
+    /// What started it, when nobody did by hand.
+    #[serde(default)]
+    started: String,
     /// The flow as it was drawn when the run started.
     graph: String,
     node: String,
@@ -135,19 +147,105 @@ pub async fn resume(records: Records) -> Result<(), String> {
     Ok(())
 }
 
+fn is_email(email: &str) -> bool {
+    email.split_once('@').is_some_and(|(a, b)| {
+        !a.is_empty() && b.contains('.') && !email.contains(char::is_whitespace)
+    })
+}
+
+/// Does this flow listen on the mailbox an email came to?
+fn listens(flow: &RecordView, mailbox: &str) -> bool {
+    let v = &flow.values;
+    let at = || Some(text_or(&graph_of(flow).ok()?.start()?.config, "mailbox"));
+    text_or(v, "channel") == "email"
+        && text_or(v, "status") == "active"
+        && text_or(v, "trigger") == "inbound-email"
+        && at().is_some_and(|m| !m.is_empty() && same_email(&m, mailbox))
+}
+
+/// An email came in: every flow that listens on its mailbox starts for the one who wrote it. Mail a machine wrote,
+/// and mail from the mailbox itself, starts nothing.
+pub async fn mail_in(records: &Records, ev: &Envelope, v: &Map<String, Value>) -> ApiResult<()> {
+    let (from, mailbox) = (text_or(v, "from").to_lowercase(), text_or(v, "mailbox"));
+    if flag(v, "automated", false) || !is_email(&from) || same_email(&from, &mailbox) {
+        return Ok(());
+    }
+    let flows = records.all(&ev.org_id, "flows", &Map::new()).await?;
+    let business = tenancy::org_name(&records.db, &ev.org_id).await?;
+    let input = TestInput {
+        contact_name: text_or(v, "name"),
+        contact_email: from.clone(),
+        subject: text_or(v, "subject"),
+        text: text_or(v, "text").chars().take(MAIL_TEXT).collect(),
+        ..TestInput::default()
+    };
+    for flow in flows.iter().filter(|f| listens(f, &mailbox)) {
+        // It runs under the limits of whoever switched it on.
+        let runs_as = text_or(&flow.values, "runsAs");
+        let person = if runs_as.is_empty() {
+            &flow.created_by
+        } else {
+            &runs_as
+        };
+        let desk = Desk::background(records, [&ev.org_id, person, &business, &flow.id]);
+        let source = format!("{}:{}", ev.id, flow.id);
+        if records
+            .find_by_source(&ev.org_id, "flow-runs", &source)
+            .await?
+            .is_some()
+            || desk.started_today(&flow.id, &from).await? >= A_DAY
+        {
+            continue;
+        }
+        let began = Began {
+            source: Some(source),
+            by: format!("an email from {from}"),
+        };
+        match desk.begin(flow, &input, began).await {
+            // Test mode, a run that still goes on for this contact, a step that cannot run: nothing starts.
+            Err(e) if e.status.is_client_error() => {}
+            done => done.map(|_| ())?,
+        }
+    }
+    Ok(())
+}
+
+/// What started a run that nobody started by hand.
+#[derive(Default)]
+struct Began {
+    source: Option<String>,
+    by: String,
+}
+
 impl Desk {
+    /// Runs of a flow for one contact that incoming emails started since yesterday.
+    async fn started_today(&self, flow: &str, email: &str) -> ApiResult<usize> {
+        let with = obj(json!({ "flow": flow, "contactEmail": email, "mode": "live" }));
+        let runs = self.records.all(&self.org, "flow-runs", &with).await?;
+        let since = iso(now_ms() - DAY_MS);
+        let recent = |r: &&RecordView| r.source.is_some() && r.created_at > since;
+        Ok(runs.iter().filter(recent).count())
+    }
+
     /// Starts the flow of the address for one contact. It walks on in the background.
     pub async fn run_flow(&self, input: &TestInput) -> ApiResult<RecordView> {
+        let flow = self.one("flows", "flow").await?;
+        self.begin(&flow, input, Began::default()).await
+    }
+
+    async fn begin(
+        &self,
+        flow: &RecordView,
+        input: &TestInput,
+        began: Began,
+    ) -> ApiResult<RecordView> {
         let email = input.contact_email.trim().to_lowercase();
-        if !email.split_once('@').is_some_and(|(a, b)| {
-            !a.is_empty() && b.contains('.') && !email.contains(char::is_whitespace)
-        }) {
+        if !is_email(&email) {
             return Err(bad_field(
                 "contactEmail",
                 "Enter the email address of the contact.",
             ));
         }
-        let flow = self.one("flows", "flow").await?;
         let v = &flow.values;
         let name = text_or(v, "name");
         if text_or(v, "channel") != "email" {
@@ -158,7 +256,7 @@ impl Desk {
         if text_or(v, "status") != "active" {
             return Err(refuse("Switch the flow on before you run it."));
         }
-        let graph = graph_of(&flow)?;
+        let graph = graph_of(flow)?;
         let issues = live_issues(&graph);
         if !issues.is_empty() {
             let mut e = refuse("Some steps of this flow cannot run for real yet.");
@@ -188,14 +286,13 @@ impl Desk {
         };
         let who = input.contact_name.trim();
         let contact = if who.is_empty() { &email } else { who };
+        let values = obj(json!({
+            "title": format!("{name} with {contact}"), "flow": flow.id, "mode": "live", "status": "running", "channel": "email",
+            "contactName": (!who.is_empty()).then_some(who), "contactEmail": email, "message": input.text.trim(), "steps": 0,
+        }));
         let saved = self
-            .create(
-                "flow-runs",
-                &obj(json!({
-                    "title": format!("{name} with {contact}"), "flow": flow.id, "mode": "live", "status": "running", "channel": "email",
-                    "contactName": (!who.is_empty()).then_some(who), "contactEmail": email, "message": input.text.trim(), "steps": 0,
-                })),
-            )
+            .records
+            .create(&self.org, "flow-runs", &values, began.source, &self.actor())
             .await?;
         let mut vars = vars_of(input);
         vars.insert("contact.email".into(), email.clone());
@@ -205,6 +302,7 @@ impl Desk {
             flow: flow.id.clone(),
             person: self.email.clone(),
             business: self.org_name.clone(),
+            started: began.by,
             graph: text_or(v, "graph"),
             node: start.id.clone(),
             vars: json!(vars).to_string(),
@@ -215,7 +313,7 @@ impl Desk {
         let runs = num(v, "runCount").unwrap_or(0.0) + 1.0;
         let count = json!({ "runCount": runs, "lastRunAt": now_iso() });
         // Somebody may have changed the flow a moment ago: the run goes on without the count.
-        let _ = self.patch("flows", &flow, obj(count)).await;
+        let _ = self.patch("flows", flow, obj(count)).await;
         let desk = self.clone().with_id(&saved.id);
         tokio::spawn(async move {
             // Without a database the schedule goes on with it later.
@@ -346,7 +444,14 @@ impl Desk {
         }
         let c = &node.config;
         match node.kind.as_str() {
-            "trigger" => Ok(went(format!("Started by {}", s.person))),
+            "trigger" => {
+                let by = if s.started.is_empty() {
+                    &s.person
+                } else {
+                    &s.started
+                };
+                Ok(went(format!("Started by {by}")))
+            }
             "send_email" => {
                 if s.steps.iter().filter(|x| x.kind == "send_email").count() >= MAX_EMAILS {
                     return Err(refuse(format!(

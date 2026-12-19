@@ -120,6 +120,13 @@ fn reading() -> Vec<McpTool> {
             },
         ),
         McpTool::read(
+            "get_predictions",
+            "Estimates from how often people came lately: who may not come back and who may reach a goal in the next two weeks, with the reasons and how often the same estimate was right two weeks ago. Say that they are estimates.",
+            |call: ToolCall, _: NoArgs| async move {
+                crate::predictions::report(&call.state.records.db, &call.org, store::now()).await
+            },
+        ),
+        McpTool::read(
             "get_journeys",
             "The ways people take through the screens in a period, the most common first, from the start of a visit or from one screen on.",
             |call: ToolCall, a: JourneyArgs| async move {

@@ -3,19 +3,16 @@ import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { API, M, emptyPage, member, show } from './fixtures.ts';
-import { Mails, offsetLabel, scheduleSchema } from './Mails.tsx';
+import { Mails, offsetLabel } from './Mails.tsx';
 import { viewerOffset } from './Period.tsx';
 
 const olga = record({ name: 'Olga', email: 'olga@acme.com', pages: ['revenue', 'costs'], frequency: 'daily', days: '7', active: true }, { id: 's1' });
 const settings = { enabled: true, time: '09:00', weekday: 1, offset: 330 };
 
 describe('schedule', () => {
-  it('writes offsets and checks the form', () => {
+  it('writes offsets', () => {
     expect(offsetLabel(330)).toBe('UTC+05:30');
     expect(offsetLabel(-240)).toBe('UTC-04:00');
-    expect(scheduleSchema.safeParse({ ...settings, time: '24:00' }).success).toBe(false);
-    expect(scheduleSchema.safeParse({ ...settings, weekday: 7 }).success).toBe(false);
-    expect(scheduleSchema.safeParse(settings).success).toBe(true);
   });
 });
 

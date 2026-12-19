@@ -1,13 +1,11 @@
-/** Pieces the assistant's pages share: how a question ended, a question with its answer, lists in pages, and forms. */
-import { check, KeyValues, StatusChip, useApi, usePortal, type Tone, type z } from '@dashapp/platform-ui';
+/** Pieces the assistant's pages share: how a question ended, a question with its answer, lists in pages, and what its forms share. */
+import { KeyValues, StatusChip, type Tone, useApi, usePortal } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import MenuItem from '@mui/material/MenuItem';
 import Pagination from '@mui/material/Pagination';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState, type ReactNode } from 'react';
@@ -132,48 +130,10 @@ export function Paged<T, E = object>({ part, values, children }: Readonly<{ part
 
 /* ------------------------------------------------------------------- forms */
 
-export type Values = Record<string, string | boolean | string[]>;
-type TextOptions = { rows?: number; help?: string; number?: boolean; type?: string };
-
-/** The values of a form with their errors, and a control for each kind. With a `schema`, `checked()` answers the values or shows what is wrong. */
-export function useFields<T extends Values>(start: T, schema?: z.ZodType<T, T>) {
-  const [form, setForm] = useState<T>(start);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const set = (patch: Partial<T>) => setForm((f) => ({ ...f, ...patch }));
-  const put = (key: keyof T & string, value: string | boolean | string[]) => set({ [key]: value } as Partial<T>);
-  const shown = (key: keyof T & string, label: string, help?: string) => ({ label, error: !!errors[key], helperText: errors[key] ?? help });
-  return {
-    form, set, errors, setErrors,
-    checked: (): T | null => {
-      const c = check(schema!, form);
-      setErrors(c.errors);
-      return c.ok ? c.value : null;
-    },
-    text: (key: keyof T & string, label: string, { rows = 1, help, number = false, type }: TextOptions = {}) => (
-      <TextField
-        {...shown(key, label, help)} value={form[key]} onChange={(e) => put(key, e.target.value)} multiline={rows > 1} minRows={rows} type={type}
-        slotProps={{ htmlInput: number ? { inputMode: 'decimal' } : {}, inputLabel: type ? { shrink: true } : {} }}
-      />
-    ),
-    toggle: (key: keyof T & string, label: string) => (
-      <FormControlLabel control={<Switch checked={form[key] as boolean} onChange={(e) => put(key, e.target.checked)} />} label={label} />
-    ),
-    pick: (key: keyof T & string, label: string, options: ReadonlyArray<readonly [string, string]>, help?: string) => (
-      <TextField select {...shown(key, label, help)} value={form[key]} onChange={(e) => put(key, e.target.value)}>
-        {options.map(([v, l]) => <MenuItem key={v} value={v}>{l}</MenuItem>)}
-      </TextField>
-    ),
-    /** Any number of the options. */
-    many: (key: keyof T & string, label: string, options: ReadonlyArray<readonly [string, string]>, help?: string) => (
-      <TextField select {...shown(key, label, help)} value={form[key]} onChange={(e) => put(key, e.target.value as unknown as string[])} slotProps={{ select: { multiple: true } }}>
-        {options.map(([v, l]) => <MenuItem key={v} value={v}>{l}</MenuItem>)}
-      </TextField>
-    ),
-  };
-}
-
-/** "a, b" or one per line as a list. */
-export const split = (text: string, by: RegExp = /[\n,]+/) => text.split(by).map((s) => s.trim()).filter(Boolean);
+/** [value, words] pairs for a select of a form. */
+export const choices = (pairs: ReadonlyArray<readonly [string, string]>) => pairs.map(([value, label]) => ({ value, label }));
+/** A select takes several values with it. */
+export const SEVERAL = { select: { multiple: true } } as const;
 
 const capital = (s: string) => `${s.charAt(0).toUpperCase()}${s.slice(1).replaceAll('-', ' ')}`;
 /** Who an article or a note can be for, besides everybody. */
@@ -191,4 +151,4 @@ export const toLocal = (iso: string | null): string => {
   const d = new Date(iso);
   return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 };
-export const fromLocal = (text: string): string | null => (text ? new Date(text).toISOString() : null);
+export const fromLocal = (text: string | null): string | null => (text ? new Date(text).toISOString() : null);

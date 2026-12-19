@@ -2,14 +2,13 @@
 //! the time zone its days are cut in and how long events are kept. One document per organization; without one,
 //! everything is taken, kept, and read in the viewer's own time zone.
 
-use crate::audit;
 use crate::boards::{PURCHASE, SIGN_UP};
-use crate::health::Left;
-use crate::ingest::{StoredEvent, is_event_name};
+use crate::history::{self, Plan, What};
+use crate::ingest::is_event_name;
 use crate::period::DAY_MS;
 use crate::store::{self, EVENTS, SESSIONS};
 use mongodb::Database;
-use mongodb::bson::{DateTime, Document, doc};
+use mongodb::bson::{DateTime, doc};
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::records::Records;
 use portal_engine::values::FieldErrors;
@@ -39,6 +38,10 @@ pub struct Settings {
     pub utc_offset_minutes: Option<i64>,
     /// Days events and sessions are kept; None keeps them.
     pub retention_days: Option<i64>,
+    /// Plain members may look at single people, visits and events; off, only with a grant (access.rs).
+    pub members_see_people: bool,
+    /// Who opens one person's page says why; the audit trail keeps it.
+    pub reason_to_open_people: bool,
 }
 
 impl Default for Settings {
@@ -51,6 +54,8 @@ impl Default for Settings {
             goal_events: vec![SIGN_UP.into(), PURCHASE.into()],
             utc_offset_minutes: None,
             retention_days: None,
+            members_see_people: true,
+            reason_to_open_people: false,
         }
     }
 }
@@ -120,21 +125,6 @@ impl Settings {
         }
         if e.is_empty() { Ok(self) } else { Err(e) }
     }
-
-    /// Why an event is not stored: its name or page is left out, or its visitor is not in the sample. None stores it.
-    pub fn leaves(&self, org: &str, ev: &StoredEvent) -> Option<Left> {
-        let under = |p: &String| {
-            ev.path
-                .strip_prefix(p.trim_end_matches('/'))
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-        };
-        if self.excluded_events.contains(&ev.event_name)
-            || (!ev.path.is_empty() && self.excluded_paths.iter().any(under))
-        {
-            return Some(Left::Excluded);
-        }
-        (!in_sample(org, &ev.device_id, self.sample_percent)).then_some(Left::Sampled)
-    }
 }
 
 /// Whether a visitor is in the sample: always the same answer for one device, so a tracked visit is complete.
@@ -144,10 +134,7 @@ pub fn in_sample(org: &str, device: &str, percent: i64) -> bool {
 }
 
 pub async fn load(db: &Database, org: &str) -> Result<Settings, mongodb::error::Error> {
-    let d = store::coll(db, SETTINGS)
-        .find_one(doc! { "_id": org })
-        .await?;
-    Ok(d.as_ref().map(of_doc).unwrap_or_default())
+    Ok(history::load(db, org).await?.settings)
 }
 
 /// The offset of reports made without a browser: the organization's, else the one its mails are sent at.
@@ -158,28 +145,22 @@ pub async fn offset_for(db: &Database, org: &str) -> Result<i64, mongodb::error:
     }
 }
 
-fn of_doc(d: &Document) -> Settings {
-    d.get_document("values")
-        .ok()
-        .and_then(|v| mongodb::bson::from_document(v.clone()).ok())
-        .unwrap_or_default()
-}
-
+/// Saves the settings, beside the rules that are there.
 pub async fn save(records: &Records, org: &str, by: &str, s: Settings) -> ApiResult<Settings> {
-    let db = &records.db;
-    let s = s.checked().map_err(ApiError::invalid)?;
-    let values = mongodb::bson::to_document(&s).map_err(|e| ApiError::internal(&e))?;
-    store::coll(db, SETTINGS)
-        .update_one(
-            doc! { "_id": org },
-            doc! { "$set": { "values": values, "updatedBy": by, "updatedAt": DateTime::now() } },
-        )
-        .upsert(true)
-        .await?;
-    let told = serde_json::to_value(&s).unwrap_or_default();
-    let about = ("tracking", "Tracking settings");
-    audit::publish(records, org, by, "tracking-settings.updated", about, told).await;
-    Ok(s)
+    let settings = s.checked().map_err(ApiError::invalid)?;
+    let before = history::load(&records.db, org).await?;
+    let next = Plan {
+        settings,
+        ..before.clone()
+    };
+    let what = What {
+        by,
+        action: "settings",
+        reason: "",
+    };
+    Ok(history::commit(records, org, &before, next, &what)
+        .await?
+        .settings)
 }
 
 /// Deletes the events and sessions older than `org` keeps them; how many events and sessions went.

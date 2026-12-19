@@ -73,7 +73,14 @@ pub async fn ensure_indexes(db: &Database) -> Result<(), mongodb::error::Error> 
         .create_index(index(doc! { "orgId": 1 }, true))
         .await?;
     crate::activity::ensure_indexes(db).await?;
+    crate::worktime::ensure_indexes(db).await?;
     crate::dashboards::ensure_indexes(db).await?;
+    coll(db, crate::history::VERSIONS)
+        .create_index(index(doc! { "orgId": 1, "version": 1 }, true))
+        .await?;
+    coll(db, crate::access::GRANTS)
+        .create_index(index(doc! { "orgId": 1, "email": 1, "endsAt": -1 }, false))
+        .await?;
     crate::health::ensure_indexes(db).await
 }
 
@@ -132,7 +139,7 @@ pub fn uuid_like() -> String {
 }
 
 /// Two requests that make the same document at once: one wins, the other is told so.
-fn is_duplicate(e: &mongodb::error::Error) -> bool {
+pub fn is_duplicate(e: &mongodb::error::Error) -> bool {
     use mongodb::error::{ErrorKind, WriteFailure};
     matches!(e.kind.as_ref(), ErrorKind::Write(WriteFailure::WriteError(w)) if w.code == 11000)
         || matches!(e.kind.as_ref(), ErrorKind::Command(c) if c.code == 11000)

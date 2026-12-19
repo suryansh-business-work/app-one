@@ -457,11 +457,16 @@ pub async fn tidy(records: Records) -> Result<(), String> {
     let why = |e: ApiError| e.message;
     for org in schedule::orgs(&records).await? {
         let before = now_ms() - keep_days(&records, &org).await.map_err(why)? * DAY_MS;
-        records
-            .coll("usage")
-            .delete_many(doc! { "orgId": &org, "values.at": { "$lt": iso(before) } })
-            .await
-            .map_err(|e| e.to_string())?;
+        for (module, at) in [
+            ("usage", "values.at"),
+            ("assistant-questions", "values.askedAt"),
+        ] {
+            records
+                .coll(module)
+                .delete_many(doc! { "orgId": &org, at: { "$lt": iso(before) } })
+                .await
+                .map_err(|e| e.to_string())?;
+        }
     }
     Ok(())
 }

@@ -146,6 +146,7 @@
         { "key": "issues", "label": "To fix", "type": "number", "list": true },
         { "key": "testMode", "label": "Test mode", "type": "boolean", "defaultValue": false, "help": "While on, an active flow answers only the test contacts." },
         { "key": "testContacts", "label": "Test contacts", "type": "tags" },
+        { "key": "runsAs", "label": "Runs as", "type": "email", "help": "Who switched it on last. Runs that start by themselves use this person's AI allowance." },
         { "key": "runCount", "label": "Runs", "type": "number", "list": true },
         { "key": "lastRunAt", "label": "Last run", "type": "datetime", "list": true }
       ]
@@ -271,6 +272,27 @@
     },
     {"id":"limit-alerts","owner":"recipient","name":"Limit alerts","singular":"Limit alert","description":"Emails of this portal: an allowance is used up, somebody asks for more, a request is answered, an admin helped, or a flow wrote to a contact. Sent by the Communications portal.","titleField":"subject","writes":"extension","defaultSort":{"field":"createdAt","dir":"desc"},"fields":[{"key":"subject","label":"Subject","type":"text","required":true,"list":true,"search":true},{"key":"about","label":"About","type":"select","defaultValue":"used-up","list":true,"filter":true,"options":[{"value":"used-up","label":"Limit used up"},{"value":"request","label":"New request"},{"value":"decision","label":"Request answered"},{"value":"handover","label":"Help from an admin"},{"value":"flow","label":"Email of a flow"}]},{"key":"recipient","label":"To","type":"email","required":true,"list":true,"search":true},{"key":"scope","label":"Scope","type":"select","required":true,"list":true,"filter":true,"options":[{"value":"person","label":"Person"},{"value":"channel","label":"Channel"},{"value":"app","label":"App"}]},{"key":"target","label":"Target","type":"text","required":true,"list":true,"search":true},{"key":"period","label":"Period","type":"text","required":true,"help":"The allowance period the alert is for; one alert per target, recipient and period."},{"key":"body","label":"Message","type":"longtext","required":true},{"key":"status","label":"Status","type":"select","required":true,"defaultValue":"queued","list":true,"filter":true,"options":[{"value":"queued","label":"Queued"},{"value":"sent","label":"Sent"},{"value":"skipped","label":"Skipped"},{"value":"failed","label":"Failed"}]},{"key":"sentAt","label":"Sent at","type":"datetime","list":true},{"key":"error","label":"Error","type":"text"}]},
     {
+      "id": "assistant-questions",
+      "name": "Questions to the assistant",
+      "singular": "Question",
+      "description": "One line per question to the assistant: who asked, how it ended and whether it helped. Never what was asked or answered.",
+      "titleField": "person",
+      "writes": "extension",
+      "owner": "person",
+      "defaultSort": { "field": "askedAt", "dir": "desc" },
+      "fields": [
+        { "key": "person", "label": "Asked by", "type": "email", "required": true, "list": true, "search": true },
+        { "key": "askedAt", "label": "Asked", "type": "datetime", "required": true, "list": true },
+        { "key": "status", "label": "How it ended", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "answered", "label": "Answered" }, { "value": "unsure", "label": "Not sure" }, { "value": "unresolved", "label": "Could not answer" }, { "value": "off-topic", "label": "Not about work" }, { "value": "blocked", "label": "Stopped by the guard" }, { "value": "stopped", "label": "Stopped by the person" }, { "value": "failed", "label": "Failed" }] },
+        { "key": "rating", "label": "Rating", "type": "select", "list": true, "filter": true, "options": [{ "value": "helpful", "label": "Helpful" }, { "value": "not-helpful", "label": "Not helpful" }] },
+        { "key": "seconds", "label": "Seconds until the answer", "type": "number", "list": true },
+        { "key": "files", "label": "Files sent along", "type": "number" },
+        { "key": "tools", "label": "Things looked up", "type": "number" },
+        { "key": "tokens", "label": "Tokens", "type": "number" },
+        { "key": "model", "label": "Model", "type": "text" }
+      ]
+    },
+    {
       "id": "assistant-handovers",
       "name": "Handed over",
       "singular": "Handed over question",
@@ -338,10 +360,12 @@
     { "id": "overview", "label": "Overview", "kind": "overview" },
     { "id": "dashboard", "label": "Dashboard", "kind": "custom" },
     { "id": "assistant", "label": "Ask", "kind": "custom", "group": "Assistant" },
+    { "id": "help", "label": "Find a page", "kind": "custom", "group": "Assistant" },
     { "id": "assistant-handovers", "label": "Handed over", "kind": "custom", "module": "assistant-handovers", "group": "Assistant" },
     { "id": "assistant-knowledge", "label": "Articles", "kind": "custom", "group": "Assistant" },
     { "id": "assistant-report", "label": "Reports", "kind": "custom", "group": "Assistant" },
     { "id": "assistant-log", "label": "Log", "kind": "custom", "group": "Assistant" },
+    { "id": "assistant-questions", "label": "Questions", "kind": "module", "module": "assistant-questions", "group": "Assistant" },
     { "id": "assistant-feedback", "label": "Feedback", "kind": "custom", "group": "Assistant" },
     { "id": "assistant-access", "label": "Access", "kind": "custom", "group": "Assistant" },
     { "id": "assistant-setup", "label": "Settings", "kind": "custom", "group": "Assistant" },
@@ -358,7 +382,7 @@
     { "id": "limit-settings", "label": "Settings", "kind": "custom", "module": "limit-settings", "group": "Usage and limits" },
     { "id": "models", "label": "Spend and rates", "kind": "custom", "module": "rate-cards", "group": "Models" },
     { "id": "usage", "label": "Call logs", "kind": "custom", "module": "usage", "group": "Models" },
-    { "id": "checks", "label": "Upload checks", "kind": "module", "module": "checks", "group": "Monitoring" },
+    { "id": "checks", "label": "Upload checks", "kind": "custom", "module": "checks", "group": "Monitoring" },
     { "id": "monitoring-settings", "label": "Settings", "kind": "custom", "module": "monitoring-settings", "group": "Monitoring" },
     { "id": "limit-alerts", "label": "Alerts", "kind": "module", "module": "limit-alerts", "group": "Usage and limits" },
     { "id": "agents", "label": "Agents", "kind": "module", "module": "agents" },

@@ -14,9 +14,12 @@ pub mod alerts;
 pub mod audit;
 pub mod chats;
 pub mod context;
+pub mod count;
 pub mod feedback;
+pub mod files;
 pub mod guard;
 pub mod handover;
+pub mod help;
 pub mod knowledge;
 pub mod log;
 pub mod mcp;
@@ -95,6 +98,13 @@ pub async fn ensure_indexes(records: &Records) -> Result<(), mongodb::error::Err
         (BLOCKS, vec![plain(doc! { "org": 1, "priority": -1 })]),
         (MEMORY, vec![plain(doc! { "org": 1, "person": 1, "at": 1 })]),
         (PEOPLE, vec![plain(doc! { "org": 1, "email": 1 })]),
+        (
+            files::FILES,
+            vec![
+                plain(doc! { "org": 1, "chat": 1, "askedAt": -1 }),
+                expiring(),
+            ],
+        ),
         (COUNTS, vec![expiring()]),
         (
             ACTIONS,

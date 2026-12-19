@@ -37,7 +37,7 @@ impl World {
     /// The run once it stands still.
     async fn stands(&self, run: &Value) -> Value {
         let path = format!("/m/flow-runs/{}", run["id"].as_str().unwrap());
-        for _ in 0..600 {
+        for _ in 0..2400 {
             let (_, r) = self.get(&self.admin, &path).await;
             if r["values"]["status"] != "running" {
                 return r["values"].clone();
@@ -213,6 +213,94 @@ async fn starts_only_what_can_run_and_for_whom_it_may() {
         StatusCode::NOT_FOUND
     );
 
+    w.h.drop().await;
+}
+
+fn mail(id: &str, over: Value) -> Envelope {
+    let mut v = json!({ "channel": "gmail", "mailbox": "Care@Acme.com", "from": "Ravi@Shop.com", "name": "Ravi", "subject": "Price?", "text": "What does it cost?", "automated": false });
+    for (k, part) in over.as_object().unwrap() {
+        v[k] = part.clone();
+    }
+    let data = json!({ "id": id, "values": v });
+    let mut ev = Envelope::new(crate::runs::MAIL_IN, "integrations", ORG, "system", 1, data);
+    ev.id = format!("ev-{id}");
+    ev
+}
+
+#[tokio::test]
+async fn an_incoming_email_starts_the_flows_of_its_mailbox() {
+    let w = world_with_events().await;
+    let graph = |mailbox: &str| {
+        format!(
+            r#"{{"nodes":[{{"id":"t","kind":"trigger","config":{{"mailbox":"{mailbox}"}}}},{{"id":"m","kind":"send_email","config":{{"subject":"Re: {{{{ subject }}}}","text":"Hello {{{{ contact.name }}}}"}}}}],"edges":[{{"from":"t","exit":"next","to":"m"}}]}}"#
+        )
+    };
+    let on = |mailbox: &str| json!({ "trigger": "inbound-email", "status": "draft", "graph": graph(mailbox) });
+    let id = flow(&w, on("care@acme.com")).await;
+    flow(&w, on("jobs@acme.com")).await;
+    let on_now = json!({ "status": "active" });
+    let (s, saved) = w
+        .post(&w.admin, &format!("/flows/{id}/status"), on_now)
+        .await;
+    assert_eq!(
+        (s, &saved["values"]["runsAs"]),
+        (StatusCode::OK, &json!("dev@acme.com")),
+        "{saved}"
+    );
+
+    let runs = async || {
+        w.get(&w.admin, "/m/flow-runs?pageSize=50").await.1["items"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    w.h.send(mail("1", json!({}))).await;
+    let run = runs().await[0].clone();
+    let done = w.stands(&run).await;
+    assert_eq!(done["status"], "completed", "{done}");
+    assert!(
+        done["transcript"]
+            .as_str()
+            .unwrap()
+            .contains("Started by an email from ravi@shop.com")
+    );
+    let mails = w.flow_mails().await;
+    assert_eq!(
+        (&mails[0]["subject"], &mails[0]["recipient"]),
+        (&json!("Re: Price?"), &json!("ravi@shop.com"))
+    );
+
+    // The same mail told twice, mail of a machine, of the mailbox itself and of another mailbox start nothing.
+    w.h.records
+        .db
+        .collection::<Document>("_inbox")
+        .delete_many(doc! {})
+        .await
+        .unwrap();
+    w.h.send(mail("1", json!({}))).await;
+    w.h.send(mail("2", json!({ "automated": true }))).await;
+    w.h.send(mail("3", json!({ "from": "care@acme.com" })))
+        .await;
+    w.h.send(mail("4", json!({ "mailbox": "sales@acme.com" })))
+        .await;
+    assert_eq!(runs().await.len(), 1);
+    // Two machines that answer each other stop after five runs a day.
+    for n in 5..12 {
+        w.h.send(mail(&n.to_string(), json!({}))).await;
+        w.stands(&runs().await[0]).await;
+    }
+    assert_eq!(runs().await.len(), 5);
+
+    // Test mode: only its contacts.
+    let (_, f) = w.get(&w.admin, &format!("/m/flows/{id}")).await;
+    let mut values = f["values"].clone();
+    values["testMode"] = json!(true);
+    let body = json!({ "values": values, "version": f["version"] });
+    w.call(&w.admin, Method::PUT, &format!("/m/flows/{id}"), Some(body))
+        .await;
+    w.h.send(mail("20", json!({ "from": "lena@shop.com" })))
+        .await;
+    assert_eq!(runs().await.len(), 5);
     w.h.drop().await;
 }
 

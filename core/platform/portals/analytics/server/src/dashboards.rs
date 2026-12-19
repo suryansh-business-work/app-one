@@ -4,11 +4,12 @@
 //! figures they may see: one of a portal they may not open says so instead. Owners and admins can have one mailed on
 //! the organization's mail schedule.
 
+use crate::access::{Right, holder};
 use crate::alerts::format_value;
 use crate::audit;
 use crate::business::{Board, Tile, change_of};
 use crate::explain;
-use crate::explorer;
+use crate::explorer::{self, EXPORT};
 use crate::letter::{self, Letter};
 use crate::mails::{self, Every};
 use crate::metrics::{self, Metric, OWN_FIGURE, Reader, Reading, Viewer, allow};
@@ -827,9 +828,9 @@ async fn export(
     Query(q): Query<PeriodQuery>,
     Query(f): Query<FileQuery>,
 ) -> ApiResult<Response> {
-    let user = manager(&state, &headers, &org, "download analytics data").await?;
+    let user = holder(&state, &headers, &org, Right::Export, EXPORT).await?;
     let records = &state.records;
-    let v = Viewer::everything(&user.email);
+    let v = viewer(&state, &headers, &org).await?;
     let saved = find(records, &org, &v, &id).await?;
     let (w, _) = scope(&records.db, &org, &saved.period(q)).await?;
     let mut rows = Vec::new();

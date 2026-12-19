@@ -1,6 +1,7 @@
 //! A person's chats: theirs alone to read, rename, rate and delete.
 
 use super::audit::Entry;
+use super::files::FILES;
 use super::turn::{BLOCKED, Message, QuestionInput, STOPPED, THINKING};
 use super::{CHATS, MESSAGES, new_id, read, short, shown};
 use crate::calls::{contains, in_days};
@@ -145,6 +146,9 @@ impl Desk {
             inside.insert("chat", id);
         }
         self.forget_actions(inside.clone()).await?;
+        self.store::<Document>(FILES)
+            .delete_many(inside.clone())
+            .await?;
         self.store::<Message>(MESSAGES).delete_many(inside).await?;
         let n = self
             .store::<Chat>(CHATS)
@@ -178,6 +182,7 @@ impl Desk {
             return Err(clash("The answer is already there."));
         }
         self.seal(Entry::new("stopped").on(&m.chat, id)).await?;
+        self.count_message(id).await?;
         self.tell_chat(&m.chat, id, STOPPED).await;
         Ok(message_view(&self.message(id).await?))
     }
@@ -203,6 +208,7 @@ impl Desk {
             .await?;
         let entry = Entry::new("rated").note(input.rating.to_string());
         self.seal(entry.on(&m.chat, id)).await?;
+        self.count_message(id).await?;
         Ok(message_view(&self.message(id).await?))
     }
 

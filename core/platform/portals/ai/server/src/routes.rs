@@ -24,7 +24,7 @@ type Answer = ApiResult<Json<Value>>;
 type Made = ApiResult<(StatusCode, Json<Value>)>;
 
 pub fn router() -> Router<AppState> {
-    let routes: [(&str, MethodRouter<AppState>); 41] = [
+    let routes: [(&str, MethodRouter<AppState>); 44] = [
         ("overview", get(overview)),
         ("features/dashboard", get(features_dashboard)),
         ("features/{id}", get(feature_detail)),
@@ -44,6 +44,7 @@ pub fn router() -> Router<AppState> {
         ("limit-requests", post(request_more)),
         ("limit-requests/{id}/decide", post(decide)),
         ("models", get(spend)),
+        ("rates/{id}/provider", post(follow_provider)),
         ("prompts", get(prompt_list)),
         ("prompts/dashboard", get(library_dashboard)),
         ("prompts/{id}", get(prompt_detail)),
@@ -66,6 +67,8 @@ pub fn router() -> Router<AppState> {
         ("monitoring/settings", get(monitoring_get)),
         ("monitoring/settings", put(monitoring_put)),
         ("checks/{id}/verdict", post(check_verdict)),
+        ("checks/{id}/look", post(check_look)),
+        ("checks/{id}/settle", post(check_settle)),
     ];
     routes.into_iter().fold(Router::new(), |r, (path, to)| {
         r.route(&format!("/o/{{org}}/{path}"), to)
@@ -109,6 +112,10 @@ async fn own_apps(d: Desk, Params(q): Query) -> Answer {
 
 async fn spend(d: Desk, Params(q): Query) -> Answer {
     Ok(Json(d.spend(days_of(&q)).await?))
+}
+
+async fn follow_provider(d: Desk) -> Answer {
+    Ok(Json(d.follow_provider().await?.json()))
 }
 
 async fn library_dashboard(d: Desk, Params(q): Query) -> Answer {
@@ -283,6 +290,19 @@ async fn monitoring_get(d: Desk) -> Answer {
 
 async fn monitoring_put(d: Desk, Json(input): Json<Map<String, Value>>) -> Answer {
     Ok(Json(d.save_monitoring(&input).await?))
+}
+
+async fn check_look(d: Desk) -> Answer {
+    Ok(Json(d.look_at_upload().await?.json()))
+}
+
+#[derive(Deserialize)]
+struct Settle {
+    allow: bool,
+}
+
+async fn check_settle(d: Desk, Json(input): Json<Settle>) -> Answer {
+    Ok(Json(d.settle_upload(input.allow).await?.json()))
 }
 
 async fn check_verdict(d: Desk, Json(input): Json<VerdictInput>) -> Answer {

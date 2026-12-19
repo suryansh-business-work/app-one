@@ -1935,6 +1935,12 @@
       "group": "Product"
     },
     {
+      "id": "predictions",
+      "label": "Predictions",
+      "kind": "custom",
+      "group": "Product"
+    },
+    {
       "id": "tracking",
       "label": "Tracking setup",
       "kind": "custom",
@@ -1944,6 +1950,18 @@
     {
       "id": "tracking-health",
       "label": "Tracking health",
+      "kind": "custom",
+      "group": "Product"
+    },
+    {
+      "id": "tracking-rules",
+      "label": "Tracking rules",
+      "kind": "custom",
+      "group": "Product"
+    },
+    {
+      "id": "data-access",
+      "label": "Data access",
       "kind": "custom",
       "group": "Product"
     },
@@ -1965,6 +1983,12 @@
       "label": "Costs",
       "kind": "custom",
       "module": "costs",
+      "group": "Business"
+    },
+    {
+      "id": "working-time",
+      "label": "Working time",
+      "kind": "custom",
       "group": "Business"
     },
     {

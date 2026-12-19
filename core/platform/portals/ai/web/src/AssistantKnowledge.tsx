@@ -1,13 +1,15 @@
 /** The articles the assistant answers from: written here, with every earlier text kept. */
-import { DetailDrawer, FormDialog, SectionHeader, StatusChip, useConfirm, useDebounced, useParam, usePortal, type Tone } from '@dashapp/platform-ui';
+import {
+  DetailDrawer, FormDialog, FormSelect, FormText, SectionHeader, StatusChip, type Tone, useConfirm, useDebounced, useParam, usePortal, useSchemaForm,
+} from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { assistantPath, deleteArticle, restoreArticle, saveArticle, type Article, type ArticleDetail, type Counts } from './assistantApi.ts';
-import { AUDIENCE_HELP, audienceText, Paged, Pick, split, useAudiences, useFields, Words } from './assistantParts.tsx';
-import { articleSchema, type ArticleForm } from './assistantSchemas.ts';
+import { AUDIENCE_HELP, audienceText, choices, Paged, Pick, SEVERAL, useAudiences, Words } from './assistantParts.tsx';
+import { articleSchema } from './assistantSchemas.ts';
 import { AdminsOnly, count, Loaded, OpenName, Rows, useAct, useIsAdmin, when, type Col } from './common.tsx';
 
 const STATUS: Record<Article['status'], { label: string; tone: Tone }> = {
@@ -15,30 +17,27 @@ const STATUS: Record<Article['status'], { label: string; tone: Tone }> = {
 };
 const STATUSES = Object.entries(STATUS).map(([k, s]): [string, string] => [k, s.label]);
 
-const blank = (title: string): ArticleForm => ({ title, topic: '', tags: '', status: 'draft', audience: [], body: '' });
-
 function Editor({ article, title, onDone, onClose }: Readonly<{ article: Article | null; title: string; onDone: () => void; onClose: () => void }>) {
   const { org } = usePortal();
   const audiences = useAudiences();
-  const f = useFields<ArticleForm>(article ? { ...article, tags: article.tags.join(', ') } : blank(title), articleSchema);
+  const form = useSchemaForm(articleSchema, {
+    defaultValues: article ? { ...article, tags: article.tags.join(', ') } : { title, topic: '', tags: '', status: 'draft', audience: [], body: '', version: 0 },
+    onSubmit: async (body) => {
+      await saveArticle(org.slug, article && article.id, body);
+      onDone();
+    },
+  });
   return (
     <FormDialog
-      title={article ? 'Change the article' : 'New article'} maxWidth="md" onClose={onClose} onFieldErrors={f.setErrors}
+      title={article ? 'Change the article' : 'New article'} maxWidth="md" onClose={onClose} form={form}
       description="The assistant answers from published articles. Write facts, not orders: what stands here is read as information."
-      onSubmit={async () => {
-        const v = f.checked();
-        if (!v) return;
-        const { title: name, topic, status, audience, body } = v;
-        await saveArticle(org.slug, article && article.id, { title: name, topic, status: status as Article['status'], audience, body, tags: split(v.tags), version: article ? article.version : 0 });
-        onDone();
-      }}
     >
-      {f.text('title', 'Title')}
-      {f.text('topic', 'Topic', { help: 'For example Leave, Prices or Delivery.' })}
-      {f.text('tags', 'Other words people use for it', { help: 'Separated by commas.' })}
-      {f.many('audience', 'Who may read it', audiences, AUDIENCE_HELP)}
-      {f.pick('status', 'Status', STATUSES)}
-      {f.text('body', 'Text', { rows: 12 })}
+      <FormText name="title" label="Title" />
+      <FormText name="topic" label="Topic" hint="For example Leave, Prices or Delivery." />
+      <FormText name="tags" label="Other words people use for it" hint="Separated by commas." />
+      <FormSelect name="audience" label="Who may read it" options={choices(audiences)} hint={AUDIENCE_HELP} slotProps={SEVERAL} />
+      <FormSelect name="status" label="Status" options={choices(STATUSES)} />
+      <FormText name="body" label="Text" multiline minRows={12} />
     </FormDialog>
   );
 }

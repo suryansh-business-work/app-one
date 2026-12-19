@@ -8,9 +8,11 @@ import { AssistantLog } from './AssistantLog.tsx';
 import { AssistantReport } from './AssistantReport.tsx';
 import { AssistantSetup } from './AssistantSetup.tsx';
 import { Calls } from './calls.tsx';
+import { Checks } from './Checks.tsx';
 import { Dashboard } from './Dashboard.tsx';
 import { FeaturesDashboard } from './FeaturesDashboard.tsx';
 import { Flows } from './Flows.tsx';
+import { Help } from './Help.tsx';
 import { History } from './History.tsx';
 import { LibraryDashboard } from './LibraryDashboard.tsx';
 import { Limits } from './Limits.tsx';
@@ -24,6 +26,8 @@ import { Requests } from './Requests.tsx';
 export const custom: CustomSections = {
   dashboard: Dashboard,
   assistant: Assistant,
+  help: Help,
+  checks: Checks,
   'assistant-access': AssistantAccess,
   'assistant-feedback': AssistantFeedback,
   'assistant-handovers': AssistantHandovers,

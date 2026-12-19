@@ -27,10 +27,12 @@ type Answer = ApiResult<Json<Value>>;
 type Made = ApiResult<(StatusCode, Json<Value>)>;
 
 pub fn router() -> Router<AppState> {
-    let routes: [(&str, MethodRouter<AppState>); 41] = [
+    let routes: [(&str, MethodRouter<AppState>); 43] = [
         ("start", get(start)),
         ("alerts", get(alerts)),
         ("alerts/{id}/dismiss", post(dismiss)),
+        ("pages", get(pages)),
+        ("help", post(help)),
         ("chats", get(chats).delete(forget_chats)),
         ("chats/{id}", get(chat).delete(delete_chat)),
         ("chats/{id}/rename", post(rename)),
@@ -94,6 +96,19 @@ async fn alerts(Member(d): Member) -> Answer {
 
 async fn dismiss(Member(d): Member) -> Answer {
     Ok(Json(d.dismiss_alert(&d.id).await?))
+}
+
+async fn pages(Member(d): Member, Params(q): Query) -> Answer {
+    Ok(Json(d.find_pages(pick(&q, "q").unwrap_or_default()).await?))
+}
+
+#[derive(Deserialize)]
+struct WhereInput {
+    question: String,
+}
+
+async fn help(Member(d): Member, Json(input): Json<WhereInput>) -> Answer {
+    Ok(Json(d.help(&input.question).await?))
 }
 
 async fn chats(Member(d): Member, Params(q): Query) -> Answer {

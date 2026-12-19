@@ -126,7 +126,7 @@ struct PeopleArgs {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct BoardArgs {
-    /// product, growth, revenue or costs.
+    /// product, growth, revenue, costs or tracker.
     dashboard: String,
     #[serde(default)]
     period: Span,
@@ -154,6 +154,10 @@ struct SettingsArgs {
     utc_offset_minutes: Option<i64>,
     /// Days events are kept, 30 to 1095: older ones are deleted for good. 0 keeps everything.
     retention_days: Option<i64>,
+    /// false closes single people, visits and events to plain members without a grant (give_data_access).
+    members_see_people: Option<bool>,
+    /// true asks whoever opens one person's page for a reason, which the audit trail keeps.
+    reason_to_open_people: Option<bool>,
 }
 
 impl SettingsArgs {
@@ -170,6 +174,10 @@ impl SettingsArgs {
                 Some(d) => Some(d),
                 None => s.retention_days,
             },
+            members_see_people: self.members_see_people.unwrap_or(s.members_see_people),
+            reason_to_open_people: self
+                .reason_to_open_people
+                .unwrap_or(s.reason_to_open_people),
         }
     }
 }
@@ -195,6 +203,7 @@ async fn check_alert(call: &ToolCall, id: &str) -> ApiResult<Value> {
 
 pub fn tools() -> Vec<McpTool> {
     let mut all = crate::mcp_data::tools();
+    all.extend(crate::mcp_plan::tools());
     all.extend(crate::mcp_boards::tools());
     all.extend(reports());
     all
@@ -308,7 +317,7 @@ fn reports() -> Vec<McpTool> {
         ),
         McpTool::read(
             "get_business_dashboard",
-            "One dashboard's figures, trends and breakdowns against the compared period: product, growth (sign-up to repeat purchase), revenue or costs.",
+            "One dashboard's figures, trends and breakdowns against the compared period: product, growth (sign-up to repeat purchase), revenue, costs or tracker (everybody's working time from the Time Tracker).",
             |call: ToolCall, a: BoardArgs| async move {
                 // Test runs are the platform team's, as on the page.
                 if a.dashboard == "testing" {

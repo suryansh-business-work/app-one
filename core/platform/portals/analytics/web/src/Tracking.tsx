@@ -1,15 +1,15 @@
-import { canManage, Card, check, errorMessage, FormDialog, moduleApi, request, ScrollBox, SectionHeader, StatusChip, usePortal, useApi, z, type RecordPage } from '@dashapp/platform-ui';
+import {
+  canManage, Card, errorMessage, FormDialog, FormSelect, moduleApi, type RecordPage, request, ScrollBox, SectionHeader, StatusChip, useApi, usePortal, useSchemaForm, y,
+} from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { analyticsApi, type IngestKey } from './api.ts';
@@ -17,7 +17,7 @@ import { when } from './format.ts';
 import { Loaded, Records } from './Shared.tsx';
 import { TrackingSettings } from './TrackingSettings.tsx';
 
-export const keySchema = z.object({ sourceId: z.string().min(1, 'Choose a source') });
+const keySchema = y.object({ sourceId: y.string().required('Choose a source') });
 
 /** The request an app sends, with this portal's address. */
 export function sample(origin: string, key: string): string {
@@ -35,19 +35,13 @@ const code = { m: 0, mt: 1, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fo
 
 function NewKey({ sources, onDone, onClose }: Readonly<{ sources: RecordPage['items']; onDone: (key: IngestKey) => void; onClose: () => void }>) {
   const { org } = usePortal();
-  const [sourceId, setSourceId] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const submit = async () => {
-    const parsed = check(keySchema, { sourceId });
-    setErrors(parsed.errors);
-    if (!parsed.ok) return;
-    onDone(await request<IngestKey>(analyticsApi(org.slug, 'keys'), { method: 'POST', body: parsed.value }));
-  };
+  const form = useSchemaForm(keySchema, {
+    defaultValues: { sourceId: '' },
+    onSubmit: async (body) => onDone(await request<IngestKey>(analyticsApi(org.slug, 'keys'), { method: 'POST', body })),
+  });
   return (
-    <FormDialog title="New ingestion key" description="The key is shown once. A website's key works only from the domain written on its source." submitLabel="Create key" onSubmit={submit} onFieldErrors={setErrors} onClose={onClose}>
-      <TextField select label="Source" value={sourceId} onChange={(e) => setSourceId(e.target.value)} error={!!errors.sourceId} helperText={errors.sourceId}>
-        {sources.map((s) => <MenuItem key={s.id} value={s.id}>{String(s.values.name ?? s.id)}</MenuItem>)}
-      </TextField>
+    <FormDialog title="New ingestion key" description="The key is shown once. A website's key works only from the domain written on its source." submitLabel="Create key" form={form} onClose={onClose}>
+      <FormSelect name="sourceId" label="Source" options={sources.map((s) => ({ value: s.id, label: String(s.values.name ?? s.id) }))} />
     </FormDialog>
   );
 }

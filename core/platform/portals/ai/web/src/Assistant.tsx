@@ -1,5 +1,8 @@
 /** The assistant's page for everybody: their own chats, what waits for them, what it remembers about them and what it can do. */
-import { DetailDrawer, FormDialog, sectionPath, SectionHeader, useApi, useConfirm, useDebounced, useOrgStream, useParam, usePolling, usePortal } from '@dashapp/platform-ui';
+import {
+  DetailDrawer, Form, FormDialog, FormSubmit, FormText, notifySuccess, SectionHeader, sectionPath, useApi, useConfirm, useDebounced, useOrgStream, useParam, usePolling, usePortal,
+  useSchemaForm,
+} from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -15,7 +18,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { assistantPath, deleteChats, dismissAlert, forget, remember, renameChat, type Article, type Chat, type ChatDetail, type Fact, type Start, type Waiting } from './assistantApi.ts';
 import { Thread } from './assistantChat.tsx';
-import { useFields, Words } from './assistantParts.tsx';
+import { Words } from './assistantParts.tsx';
 import { factSchema, titleSchema } from './assistantSchemas.ts';
 import { Empty, Loaded, Loading, Problem, useAct, when } from './common.tsx';
 
@@ -51,18 +54,31 @@ function Alerts() {
   );
 }
 
+function AddFact({ used, onAdded }: Readonly<{ used: string; onAdded: () => void }>) {
+  const { org } = usePortal();
+  const form = useSchemaForm(factSchema, {
+    defaultValues: { text: '' },
+    onSubmit: async ({ text }) => {
+      await remember(org.slug, text);
+      notifySuccess('Remembered.');
+      form.reset();
+      onAdded();
+    },
+  });
+  return (
+    <Form form={form} spacing={1}>
+      <Stack direction="row" sx={{ gap: 1, alignItems: 'flex-start' }}>
+        <FormText name="text" label="A fact about you" hint={`For example: I work from the Pune office. ${used}`} />
+        <FormSubmit variant="outlined">Add</FormSubmit>
+      </Stack>
+    </Form>
+  );
+}
+
 /** What the assistant remembers about the person: they add, read and delete it. */
 function MemoryDrawer({ onClose }: Readonly<{ onClose: () => void }>) {
   const { org } = usePortal();
   const act = useAct();
-  const f = useFields({ text: '' }, factSchema);
-  const add = async (reload: () => void) => {
-    const v = f.checked();
-    if (v && await act(() => remember(org.slug, v.text), 'Remembered.')) {
-      f.set({ text: '' });
-      reload();
-    }
-  };
   const drop = async (reload: () => void, id?: string) => {
     if (await act(() => forget(org.slug, id), 'Forgotten.')) reload();
   };
@@ -80,10 +96,7 @@ function MemoryDrawer({ onClose }: Readonly<{ onClose: () => void }>) {
                 ))}
               </List>
             )}
-            <Stack direction="row" sx={{ gap: 1, alignItems: 'flex-start' }}>
-              <Box sx={{ flexGrow: 1, display: 'grid' }}>{f.text('text', 'A fact about you', { help: `For example: I work from the Pune office. ${items.length} of ${most} used.` })}</Box>
-              <Button variant="outlined" color="inherit" onClick={() => void add(reload)}>Add</Button>
-            </Stack>
+            <AddFact used={`${items.length} of ${most} used.`} onAdded={reload} />
             {items.length > 0 && <Button color="error" sx={{ alignSelf: 'flex-start' }} onClick={() => void drop(reload)}>Forget everything</Button>}
           </Stack>
         )}
@@ -128,20 +141,14 @@ function ArticleDrawer({ id, onClose }: Readonly<{ id: string; onClose: () => vo
 
 function RenameDialog({ chat, onDone, onClose }: Readonly<{ chat: Chat; onDone: () => void; onClose: () => void }>) {
   const { org } = usePortal();
-  const f = useFields({ title: chat.title }, titleSchema);
-  return (
-    <FormDialog
-      title="Rename the chat" onClose={onClose} onFieldErrors={f.setErrors}
-      onSubmit={async () => {
-        const v = f.checked();
-        if (!v) return;
-        await renameChat(org.slug, chat.id, v.title);
-        onDone();
-      }}
-    >
-      {f.text('title', 'Name')}
-    </FormDialog>
-  );
+  const form = useSchemaForm(titleSchema, {
+    defaultValues: { title: chat.title },
+    onSubmit: async ({ title }) => {
+      await renameChat(org.slug, chat.id, title);
+      onDone();
+    },
+  });
+  return <FormDialog title="Rename the chat" onClose={onClose} form={form}><FormText name="title" label="Name" /></FormDialog>;
 }
 
 type Chats = { items: Chat[]; kept: boolean };

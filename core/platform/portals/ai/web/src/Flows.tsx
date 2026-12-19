@@ -1,6 +1,6 @@
 import {
-  ApiError, Card, check, DataTable, errorMessage, FlowEditor, FormDialog, SectionHeader, StatusChip, useApi, useConfirm, usePortal,
-  type DataColumn, type FlowGraph, type FlowIssue, type PortalRecord, type RecordPage, type Tone,
+  ApiError, Card, check, type DataColumn, DataTable, errorMessage, FlowEditor, type FlowGraph, type FlowIssue, FormDialog, FormSelect, FormText, type PortalRecord, type RecordPage,
+  SectionHeader, StatusChip, type Tone, useApi, useConfirm, usePortal, useSchemaForm,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
@@ -14,7 +14,7 @@ import { deleteRecord, listPath, num, saveGraph, saveRecord, setFlowStatus, str,
 import { AdminsOnly, Loading, OpenName, Problem, RunChip, useAct, useIsAdmin } from './common.tsx';
 import { exitsOf, Inspector, kindsFor, parseGraph, starter, summaryOf, TRIGGERS, type Channel } from './flowKinds.tsx';
 import { RunDialog, Runs, Steps, TestModeDialog } from './flowRuns.tsx';
-import { newFlowSchema, testSchema, type NewFlowForm, type TestForm } from './schemas.ts';
+import { flowSchema, testSchema } from './schemas.ts';
 
 const STATUS: Record<string, { label: string; tone: Tone }> = {
   draft: { label: 'Draft', tone: 'neutral' },
@@ -33,36 +33,22 @@ const channelOf = (flow: PortalRecord): Channel => (flow.values.channel === 'ema
 /** A new flow, or a new name and description for one. */
 function FlowDialog({ flow, onDone, onClose }: Readonly<{ flow?: PortalRecord; onDone: (flow: PortalRecord) => void; onClose: () => void }>) {
   const { org } = usePortal();
-  const [form, setForm] = useState<NewFlowForm>({ name: str(flow?.values.name), channel: flow ? channelOf(flow) : 'whatsapp', description: str(flow?.values.description) });
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(flowSchema, {
+    defaultValues: { name: str(flow?.values.name), channel: flow ? channelOf(flow) : 'whatsapp', description: str(flow?.values.description) },
+    onSubmit: async ({ channel, ...named }) => onDone(await saveRecord(org.slug, 'flows', flow ? named : {
+      ...named,
+      channel,
+      status: 'draft',
+      trigger: channel === 'email' ? 'inbound-email' : 'inbound-message',
+      graph: JSON.stringify(starter()),
+      testMode: true,
+    }, flow)),
+  });
   return (
-    <FormDialog
-      title={flow ? `Rename ${str(flow.values.name)}` : 'New flow'}
-      submitLabel={flow ? 'Save' : 'Create'}
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const c = check(newFlowSchema, form);
-        setErrors(c.errors);
-        if (!c.ok) return;
-        const named = { name: c.value.name, description: c.value.description || null };
-        onDone(await saveRecord(org.slug, 'flows', flow ? named : {
-          ...named,
-          channel: c.value.channel,
-          status: 'draft',
-          trigger: c.value.channel === 'email' ? 'inbound-email' : 'inbound-message',
-          graph: JSON.stringify(starter()),
-          testMode: true,
-        }, flow));
-      }}
-    >
-      <TextField label="Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} error={!!errors.name} helperText={errors.name} required />
-      {!flow && (
-        <TextField select label="Channel" value={form.channel} onChange={(e) => setForm({ ...form, channel: e.target.value as Channel })}>
-          {Object.entries(CHANNEL).map(([id, label]) => <MenuItem key={id} value={id}>{label}</MenuItem>)}
-        </TextField>
-      )}
-      <TextField label="What it is for" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} error={!!errors.description} helperText={errors.description} multiline minRows={2} />
+    <FormDialog title={flow ? `Rename ${str(flow.values.name)}` : 'New flow'} submitLabel={flow ? 'Save' : 'Create'} onClose={onClose} form={form}>
+      <FormText name="name" label="Name" required />
+      {!flow && <FormSelect name="channel" label="Channel" options={Object.entries(CHANNEL).map(([value, label]) => ({ value, label }))} />}
+      <FormText name="description" label="What it is for" multiline minRows={2} />
     </FormDialog>
   );
 }
@@ -71,9 +57,10 @@ function FlowDialog({ flow, onDone, onClose }: Readonly<{ flow?: PortalRecord; o
 function TestDialog({ flow, onDone, onClose }: Readonly<{ flow: PortalRecord; onDone: (run: TestRun) => void; onClose: () => void }>) {
   const { org } = usePortal();
   const email = channelOf(flow) === 'email';
-  const [form, setForm] = useState<TestForm>({ contactName: '', contactEmail: '', contactPhone: '', subject: '', text: '', replies: '' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const set = (k: keyof TestForm) => (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value });
+  const form = useSchemaForm(testSchema, {
+    defaultValues: { contactName: '', contactEmail: '', contactPhone: '', subject: '', text: '', replies: '' },
+    onSubmit: async (body) => onDone((await testFlow(org.slug, flow.id, body)).run),
+  });
   return (
     <FormDialog
       title={`Test ${str(flow.values.name)}`}
@@ -81,22 +68,13 @@ function TestDialog({ flow, onDone, onClose }: Readonly<{ flow: PortalRecord; on
       submitLabel="Run test"
       busyLabel="Running…"
       onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const c = check(testSchema, form);
-        setErrors(c.errors);
-        if (!c.ok) return;
-        const res = await testFlow(org.slug, flow.id, { ...c.value, replies: c.value.replies.split('\n').map((l) => l.trim()).filter(Boolean) });
-        onDone(res.run);
-      }}
+      form={form}
     >
-      <TextField label="Contact name" value={form.contactName} onChange={set('contactName')} error={!!errors.contactName} helperText={errors.contactName} />
-      {email
-        ? <TextField label="Contact email" value={form.contactEmail} onChange={set('contactEmail')} error={!!errors.contactEmail} helperText={errors.contactEmail} />
-        : <TextField label="Contact phone" value={form.contactPhone} onChange={set('contactPhone')} />}
-      {email && <TextField label="Subject" value={form.subject} onChange={set('subject')} />}
-      <TextField label="Message" value={form.text} onChange={set('text')} error={!!errors.text} helperText={errors.text} multiline minRows={2} required />
-      {!email && <TextField label="Replies" value={form.replies} onChange={set('replies')} helperText="Optional: what the contact answers when the flow waits, one per line." multiline minRows={2} />}
+      <FormText name="contactName" label="Contact name" />
+      {email ? <FormText name="contactEmail" label="Contact email" /> : <FormText name="contactPhone" label="Contact phone" />}
+      {email && <FormText name="subject" label="Subject" />}
+      <FormText name="text" label="Message" multiline minRows={2} required />
+      {!email && <FormText name="replies" label="Replies" hint="Optional: what the contact answers when the flow waits, one per line." multiline minRows={2} />}
     </FormDialog>
   );
 }
@@ -190,7 +168,7 @@ export function FlowBuilder({ flow: initial, onBack }: Readonly<{ flow: PortalRe
       {trigger !== 'manual' && (
         <Alert severity="info">
           {channel === 'email'
-            ? 'Incoming emails do not start flows yet. Switch the flow on and start it for a contact with Run now.'
+            ? 'While the flow is on, every email a person writes to the mailbox of its trigger starts it for the sender, at most 5 times a day. The mailbox has to be connected in the Integrations portal. Its AI steps count against the allowance of whoever switched it on.'
             : 'Incoming WhatsApp messages do not start flows yet. Draw the flow and test it until then.'}
         </Alert>
       )}
@@ -281,7 +259,7 @@ export function Flows({ title }: Readonly<{ title: string }>) {
     <Stack spacing={2}>
       <SectionHeader
         title={title}
-        description="Draw what happens step by step, test it on a sample message, then switch the flow on. Email flows can run for real."
+        description="Draw what happens step by step, test it on a sample message, then switch the flow on. Email flows run for real, by hand or when an email comes in."
         actions={admin && <Button variant="contained" onClick={() => setNaming({})}>New flow</Button>}
       />
       {!admin ? <AdminsOnly what="automation flows" /> : error ? <Problem error={error} retry={reload} /> : !data ? <Loading /> : (

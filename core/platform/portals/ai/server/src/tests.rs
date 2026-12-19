@@ -6,7 +6,9 @@ mod assistant;
 mod library;
 mod log;
 mod people;
+mod prices;
 mod runs;
+mod scan;
 
 use crate::Ai;
 use axum::http::{Method, StatusCode};

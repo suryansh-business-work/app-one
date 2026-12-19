@@ -4,6 +4,7 @@
 //! business dashboards, dashboards people build themselves from what every portal tells, insights, and the hourly
 //! alert checks and scheduled mails.
 
+mod access;
 mod activity;
 mod alerts;
 mod audit;
@@ -15,6 +16,7 @@ mod explain;
 mod explorer;
 mod habits;
 mod health;
+mod history;
 mod ingest;
 mod insights;
 mod intake;
@@ -24,13 +26,17 @@ mod mails;
 mod mcp;
 mod mcp_boards;
 mod mcp_data;
+mod mcp_plan;
 mod metrics;
 mod notes;
 mod paths;
 mod period;
+mod plan;
+mod predictions;
 mod product;
 mod reports;
 mod routes;
+mod rules;
 mod settings;
 mod store;
 mod targets;
@@ -39,6 +45,7 @@ mod templates;
 mod tests;
 mod traffic;
 mod visit;
+mod worktime;
 mod zones;
 
 use portal_engine::ai::PromptDef;
@@ -138,6 +145,9 @@ impl Extension for Analytics {
                     .await
                     .map_err(|e| e.to_string())?;
             }
+            worktime::hear(&records.db, ev)
+                .await
+                .map_err(|e| e.to_string())?;
             activity::count(records, ev).await
         })
     }

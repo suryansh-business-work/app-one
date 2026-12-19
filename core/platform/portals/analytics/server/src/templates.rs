@@ -333,6 +333,466 @@ const TEMPLATES: &[Template] = &[
             ("Errors", "number", "figure product-errors"),
         ],
     },
+    Template {
+        key: "speech",
+        name: "Speech and AI calls",
+        description: "Calls the AI talks on and messages read out: how many, how long, how fast it answers and how callers felt.",
+        lines: &[
+            (
+                "Calls by who talks",
+                "parts",
+                "communications.calls created mode",
+            ),
+            ("AI calls", "line", "communications.calls created mode=ai"),
+            (
+                "Calls by result",
+                "list",
+                "communications.calls reached status",
+            ),
+            (
+                "Average call (seconds)",
+                "number",
+                "communications.calls average:durationSeconds",
+            ),
+            (
+                "How callers felt",
+                "parts",
+                "communications.calls reached sentiment",
+            ),
+            ("Call cost", "line", "communications.calls reached:cost"),
+            (
+                "Hearing the caller (ms)",
+                "number",
+                "communications.call-events average:sttMs",
+            ),
+            (
+                "First word of the answer (ms)",
+                "number",
+                "communications.call-events average:llmFirstTokenMs",
+            ),
+            (
+                "First sound (ms)",
+                "number",
+                "communications.call-events average:ttsFirstAudioMs",
+            ),
+            (
+                "Errors in calls",
+                "line",
+                "communications.call-events created level=error",
+            ),
+        ],
+    },
+    Template {
+        key: "content-studio",
+        name: "Content studio",
+        description: "What was planned, made, approved and published, and where.",
+        lines: &[
+            ("New ideas", "line", "marketing.content created"),
+            (
+                "Content by stage reached",
+                "list",
+                "marketing.content reached status",
+            ),
+            (
+                "Content by channel",
+                "parts",
+                "marketing.content created channel",
+            ),
+            (
+                "Content published",
+                "number",
+                "marketing.content reached status=published",
+            ),
+            ("Banners made", "number", "marketing.banners created"),
+            (
+                "Banners by style",
+                "parts",
+                "marketing.banners created style",
+            ),
+            ("Media added", "parts", "marketing.media created kind"),
+            (
+                "Waiting for approval",
+                "number",
+                "marketing.approvals created",
+            ),
+            (
+                "Approvals by answer",
+                "list",
+                "marketing.approvals reached status",
+            ),
+        ],
+    },
+    Template {
+        key: "social",
+        name: "Social media",
+        description: "Posts that went out and failed, and what people answered.",
+        lines: &[
+            (
+                "Posts published",
+                "line",
+                "marketing.posts reached status=published",
+            ),
+            (
+                "Posts by network",
+                "parts",
+                "marketing.posts created network",
+            ),
+            ("Posts by format", "parts", "marketing.posts created format"),
+            (
+                "Posts by status reached",
+                "list",
+                "marketing.posts reached status",
+            ),
+            ("Comments and messages", "line", "marketing.inbox created"),
+            (
+                "From which network",
+                "parts",
+                "marketing.inbox created network",
+            ),
+            (
+                "How people feel",
+                "parts",
+                "marketing.inbox created sentiment",
+            ),
+            (
+                "Answered",
+                "number",
+                "marketing.inbox reached status=replied",
+            ),
+            ("How serious", "list", "marketing.inbox created severity"),
+        ],
+    },
+    Template {
+        key: "assistant",
+        name: "Assistant",
+        description: "Questions to the assistant, how they ended, what people thought of the answers, and when a person took over.",
+        lines: &[
+            ("Questions", "line", "ai.assistant-questions created"),
+            (
+                "How they ended",
+                "list",
+                "ai.assistant-questions reached status",
+            ),
+            ("Ratings", "parts", "ai.assistant-questions reached rating"),
+            (
+                "Average answer (seconds)",
+                "number",
+                "ai.assistant-questions average:seconds",
+            ),
+            (
+                "Files sent along",
+                "number",
+                "ai.assistant-questions created:files",
+            ),
+            (
+                "Handed to a person",
+                "line",
+                "ai.assistant-handovers created",
+            ),
+            (
+                "Handovers by status reached",
+                "list",
+                "ai.assistant-handovers reached status",
+            ),
+        ],
+    },
+    Template {
+        key: "knowledge",
+        name: "Answers from documents",
+        description: "Questions asked of your own documents, how many found an answer, and how useful it was.",
+        lines: &[
+            ("Questions", "line", "intel.questions created"),
+            ("How they ended", "list", "intel.questions reached status"),
+            ("Ratings", "parts", "intel.questions reached rating"),
+            (
+                "Quick or thorough",
+                "parts",
+                "intel.questions created depth",
+            ),
+            ("Asked from", "parts", "intel.questions created channel"),
+            (
+                "Average answer (seconds)",
+                "number",
+                "intel.questions average:seconds",
+            ),
+            (
+                "Sources per answer",
+                "number",
+                "intel.questions average:cited",
+            ),
+            ("Tokens used", "line", "intel.questions created:tokens"),
+        ],
+    },
+    Template {
+        key: "ai",
+        name: "AI use and limits",
+        description: "AI calls, what they cost, which were stopped by a limit, and requests for more.",
+        lines: &[
+            ("AI calls", "line", "ai.usage created"),
+            ("Calls by result", "list", "ai.usage created status"),
+            ("AI cost", "line", "ai.usage created:cost"),
+            (
+                "Cost by provider",
+                "parts",
+                "ai.usage created:cost provider",
+            ),
+            ("Calls from", "parts", "ai.usage created channel"),
+            (
+                "Stopped by a limit or switch",
+                "line",
+                "ai.usage created status=skipped",
+            ),
+            ("Requests for more", "number", "ai.limit-requests created"),
+            (
+                "Requests by answer",
+                "list",
+                "ai.limit-requests reached status",
+            ),
+            (
+                "Limit notices by reason",
+                "parts",
+                "ai.limit-alerts created about",
+            ),
+        ],
+    },
+    Template {
+        key: "trust",
+        name: "Trust and safety",
+        description: "Complaints, checked pictures and texts, SOS alerts, blocked clients and deletion requests.",
+        lines: &[
+            ("Complaints", "line", "legal.grievances created"),
+            ("Pictures and texts checked", "line", "ai.checks created"),
+            (
+                "What was done with them",
+                "list",
+                "ai.checks reached action",
+            ),
+            ("By risk", "parts", "ai.checks reached risk"),
+            ("SOS alerts", "number", "support.sos-alerts created"),
+            ("Reported problems", "line", "support.problems created"),
+            ("Clients blocked", "line", "tech.blocked-clients created"),
+            (
+                "Account deletion requests",
+                "number",
+                "tech.deletion-requests created",
+            ),
+            (
+                "Deletions done",
+                "number",
+                "tech.deletion-requests reached status=completed",
+            ),
+        ],
+    },
+    Template {
+        key: "attendance",
+        name: "Attendance and targets",
+        description: "Who was at work, who was away, and how staff targets end.",
+        lines: &[
+            ("Attendance marked", "line", "hr.attendance created"),
+            (
+                "Attendance by kind",
+                "parts",
+                "hr.attendance created status",
+            ),
+            ("Marked from", "parts", "hr.attendance created markedFrom"),
+            ("Average hours", "number", "hr.attendance average:hours"),
+            ("New targets", "number", "hr.targets created"),
+            (
+                "Targets by status reached",
+                "list",
+                "hr.targets reached status",
+            ),
+            ("Targets missed", "line", "hr.targets reached status=missed"),
+            (
+                "Average completion (%)",
+                "number",
+                "hr.targets average:completionPercent",
+            ),
+        ],
+    },
+    Template {
+        key: "payouts",
+        name: "Payouts",
+        description: "Money paid out to partners, suppliers and staff, what waits and what failed.",
+        lines: &[
+            (
+                "Payouts asked for",
+                "line",
+                "finance.payouts created:amountRequested",
+            ),
+            (
+                "Paid out",
+                "line",
+                "finance.payouts reached:approvedAmount status=paid",
+            ),
+            (
+                "Payouts by status reached",
+                "list",
+                "finance.payouts reached status",
+            ),
+            (
+                "Payouts by kind",
+                "parts",
+                "finance.payouts created:amountRequested kind",
+            ),
+            (
+                "Withdrawals by status reached",
+                "list",
+                "finance.withdrawals reached status",
+            ),
+            (
+                "Failed withdrawals",
+                "number",
+                "finance.withdrawals reached status=failed",
+            ),
+            (
+                "Refunds by status reached",
+                "list",
+                "finance.refunds reached:amount status",
+            ),
+            (
+                "Transfers by status reached",
+                "list",
+                "finance.transfers reached:amount status",
+            ),
+        ],
+    },
+    Template {
+        key: "claims",
+        name: "Staff expenses",
+        description: "What employees claim back: how much, for what, and how fast it is settled.",
+        lines: &[
+            ("Claims", "line", "employee.expense-claims created"),
+            (
+                "Amount claimed",
+                "line",
+                "employee.expense-claims created:amount",
+            ),
+            (
+                "By category",
+                "parts",
+                "employee.expense-claims created:amount category",
+            ),
+            (
+                "Claims by status reached",
+                "list",
+                "employee.expense-claims reached status",
+            ),
+            (
+                "Paid back",
+                "number",
+                "employee.expense-claims reached:amount status=paid",
+            ),
+            (
+                "Average claim",
+                "number",
+                "employee.expense-claims average:amount",
+            ),
+        ],
+    },
+    Template {
+        key: "security",
+        name: "Sign-in security",
+        description: "Sign-in checks that passed and failed, and how people prove who they are.",
+        lines: &[
+            ("Sign-in checks", "line", "tech.login-verifications created"),
+            (
+                "Failed checks",
+                "line",
+                "tech.login-verifications reached outcome=failed",
+            ),
+            (
+                "By method",
+                "parts",
+                "tech.login-verifications created method",
+            ),
+            (
+                "By outcome",
+                "list",
+                "tech.login-verifications reached outcome",
+            ),
+            (
+                "Exceptions asked for",
+                "number",
+                "tech.login-verifications reached exceptionStatus=pending",
+            ),
+            ("Codes sent", "line", "communications.otp-logs created"),
+            (
+                "Codes by result",
+                "list",
+                "communications.otp-logs reached status",
+            ),
+            ("Requests blocked", "line", "logs.blocked-requests created"),
+        ],
+    },
+    Template {
+        key: "system",
+        name: "Software and uptime",
+        description: "Incidents, errors, releases and the backups behind them.",
+        lines: &[
+            ("Incidents", "line", "tech.incidents created"),
+            (
+                "Incidents by severity",
+                "parts",
+                "tech.incidents created severity",
+            ),
+            ("New errors", "line", "tech.error-groups created"),
+            (
+                "Releases",
+                "number",
+                "tech.releases reached status=released",
+            ),
+            (
+                "Rolled back",
+                "number",
+                "tech.releases reached status=rolled-back",
+            ),
+            ("Backups by result", "list", "tech.backups reached status"),
+            (
+                "Average backup (MB)",
+                "number",
+                "tech.backups average:sizeMb",
+            ),
+            ("Issues done", "line", "tech.issues reached status=done"),
+        ],
+    },
+    Template {
+        key: "uploads",
+        name: "Uploads and deliveries",
+        description: "Files that went up, and everything else the connections carried.",
+        lines: &[
+            (
+                "Files uploaded",
+                "line",
+                "integrations.deliveries reached status=uploaded",
+            ),
+            (
+                "Files removed",
+                "number",
+                "integrations.deliveries reached status=removed",
+            ),
+            (
+                "Deliveries by kind",
+                "parts",
+                "integrations.deliveries created channel",
+            ),
+            (
+                "Deliveries by status reached",
+                "list",
+                "integrations.deliveries reached status",
+            ),
+            (
+                "Failed",
+                "line",
+                "integrations.deliveries reached status=failed",
+            ),
+            (
+                "Average time (ms)",
+                "number",
+                "integrations.deliveries average:durationMs",
+            ),
+        ],
+    },
 ];
 
 /// Reads a line's figure; None for one that is written wrong (a test holds every line to this).

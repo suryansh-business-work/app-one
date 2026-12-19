@@ -1,4 +1,5 @@
-import { SectionHeader, usePortal, useApi } from '@dashapp/platform-ui';
+import { canManage, SectionHeader, usePortal, useApi } from '@dashapp/platform-ui';
+import Alert from '@mui/material/Alert';
 import Stack from '@mui/material/Stack';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
@@ -80,6 +81,27 @@ export function Costs({ title }: Readonly<{ title: string }>) {
       />
       <Records id="costs" title="Provider costs" />
     </Stack>
+  );
+}
+
+/** The whole team's time, from the Time Tracker portal. */
+export function WorkingTime({ title }: Readonly<{ title: string }>) {
+  const { org, session } = usePortal();
+  if (!canManage(session, org)) {
+    return (
+      <Stack spacing={2}>
+        <SectionHeader title={title} />
+        <Alert severity="info">Everybody’s working time is for the organization’s owners and admins. Your own hours are in the Time Tracker.</Alert>
+      </Stack>
+    );
+  }
+  return (
+    <Dashboard
+      title={title}
+      area="tracker"
+      description="Hours worked, targets reached and time away from the computer, as the Time Tracker tells them: a day appears here once it was worked."
+      empty="The Time Tracker has told nothing for this period yet."
+    />
   );
 }
 

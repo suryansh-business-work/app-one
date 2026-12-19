@@ -1,4 +1,4 @@
-import { renderPage } from '@dashapp/platform-ui/testing';
+import { checkForm, renderPage } from '@dashapp/platform-ui/testing';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -23,9 +23,9 @@ describe('periodQuery', () => {
   });
 
   it('checks a range', () => {
-    expect(rangeSchema.safeParse({ from: '2026-11-30', to: '2026-11-01' }).success).toBe(false);
-    expect(rangeSchema.safeParse({ from: '2024-01-01', to: '2025-06-01' }).success).toBe(false);
-    expect(rangeSchema.safeParse({ from: '2026-11-01', to: '2026-11-30' }).success).toBe(true);
+    expect(checkForm(rangeSchema, { from: '2026-11-30', to: '2026-11-01' }).errors).toEqual({ to: 'The start must be on or before the end' });
+    expect(checkForm(rangeSchema, { from: '2024-01-01', to: '2025-06-01' }).errors).toEqual({ to: 'A range can cover at most a year' });
+    expect(checkForm(rangeSchema, { from: '2026-11-01', to: '2026-11-30' }).errors).toEqual({});
   });
 });
 

@@ -1,5 +1,5 @@
 /** How the assistant works here: its name and words, its parts, what it is told, and how strict the guard is. */
-import { Card, SectionHeader, StatusChip, UrlTabs, usePortal } from '@dashapp/platform-ui';
+import { Card, Form, FormSubmit, FormText, notifySuccess, SectionHeader, StatusChip, UrlTabs, usePortal, useSchemaForm } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import FormControlLabel from '@mui/material/FormControlLabel';
@@ -10,7 +10,7 @@ import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { assistantPath, saveModels, testGuard, type GuardResult, type Models, type Rule, type SettingsView } from './assistantApi.ts';
 import { Context, PromptPreview } from './assistantContext.tsx';
-import { useFields } from './assistantParts.tsx';
+import { modelsSchema } from './assistantSchemas.ts';
 import { SettingsCard, StopButtons, type PartProps, type SettingField } from './assistantSettingsForm.tsx';
 import { AdminsOnly, Columns, Loaded, Rows, useAct, useIsAdmin, type Col } from './common.tsx';
 
@@ -25,6 +25,8 @@ const GENERAL: SettingField[] = [
   ['features.undo', 'Let people take a change back'],
   ['features.handover', 'Hand a question to the owners and admins'],
   ['features.alerts', 'Show people what waits for them'],
+  ['features.files', 'Let people send pictures, tables and text files along'],
+  ['features.help', 'Answer where something is with AI. Without it, pages are found by their words.'],
   ['features.checking', 'Check every answer with a second, small AI call'],
   ['readTexts', 'Owners and admins may read questions and answers. People are told on their page; it counts from now on.'],
   ['keepDays', 'Keep chats for (days)', '30 to 730.'],
@@ -36,18 +38,21 @@ const GENERAL: SettingField[] = [
 
 function ModelsForm({ models, onSaved }: Readonly<{ models: Models; onSaved: () => void }>) {
   const { org } = usePortal();
-  const act = useAct();
-  const f = useFields({ answer: models.answer.model, check: models.check.model });
-  const save = async () => {
-    if (await act(() => saveModels(org.slug, f.form), 'Saved.')) onSaved();
-  };
+  const form = useSchemaForm(modelsSchema, {
+    defaultValues: { answer: models.answer.model, check: models.check.model },
+    onSubmit: async (body) => {
+      await saveModels(org.slug, body);
+      notifySuccess('Saved.');
+      onSaved();
+    },
+  });
   return (
-    <Stack spacing={1.5}>
-      {f.text('answer', 'Model for answers', { help: 'Empty: the default of your AI connection.' })}
-      {f.text('check', 'Model for checking answers', { help: 'A small and cheap one is enough.' })}
+    <Form form={form} spacing={1.5}>
+      <FormText name="answer" label="Model for answers" hint="Empty: the default of your AI connection." />
+      <FormText name="check" label="Model for checking answers and showing the way" hint="A small and cheap one is enough." />
       <Typography variant="caption" color="text.secondary">{`The instructions themselves are the prompts ${models.rules.key}, ${models.answer.key} and ${models.check.key}.`}</Typography>
-      <Button variant="contained" sx={{ alignSelf: 'flex-start' }} onClick={() => void save()}>Save models</Button>
-    </Stack>
+      <FormSubmit color="primary" sx={{ alignSelf: 'flex-start' }}>Save models</FormSubmit>
+    </Form>
   );
 }
 

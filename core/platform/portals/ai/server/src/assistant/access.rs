@@ -62,7 +62,14 @@ const fn change(
 pub const SEARCH: &str = "search_articles";
 pub const READ: &str = "read_article";
 
-pub const TOOLS: [Tool; 15] = [
+pub const TOOLS: [Tool; 16] = [
+    look(
+        "find_page",
+        "Find a page",
+        "Where something is in DashApp: pages the person may open, with their links. Give the link with your answer.",
+        r#"{"query": "words, in English"}"#,
+        false,
+    ),
     look(
         SEARCH,
         "Search articles",

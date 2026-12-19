@@ -87,6 +87,10 @@ impl Desk {
                 let article = self.readable_article(&id).await?;
                 json!({ "number": number(seen, &article.id, &article.title), "title": article.title, "text": article.body })
             }
+            "find_page" => self.find_pages(&query).await?["items"]
+                .as_array()
+                .map(|all| all.iter().take(8).cloned().collect())
+                .unwrap_or_default(),
             "my_usage" => {
                 let mut v = self.my_usage().await?;
                 v["requests"] = some(

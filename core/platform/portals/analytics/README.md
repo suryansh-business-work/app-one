@@ -83,6 +83,8 @@ browsing before sign-in is not a second person; a device nobody signed in on is 
 | Time spent | `GET time-spent` |
 | Users | `GET users?q=`, `GET users/<id>` |
 | Tracking health | `GET tracking-health`, `GET event-names`, `PUT event-names/<name>` `{ description }` |
+| Predictions | `GET predictions` (below) |
+| Working time | `GET board/tracker` (from the events of the Time Tracker) |
 | Reports | `GET reports/<id>`, `POST reports/<id>/send` |
 | Dashboards | `GET/POST dashboards`, `GET/PUT/DELETE dashboards/<id>`, `GET dashboards/<id>/data`, `GET dashboards/<id>/export?format=`, `POST dashboards/<id>/send`, `GET metrics`, `POST metrics/<read\|behind\|explain>` (below) |
 | Insights | `GET insights`, `POST insights/explain` |
@@ -144,6 +146,37 @@ visitors tracked (chosen by device, so a visitor's path is whole or absent), eve
 one UTC offset for everybody's reports (without daylight saving), and how long events and visits are kept (30 to 1095
 days, or forever, which is the default). Every 6 hours a sweep deletes what is older.
 
+Single people are shown to members only while `members_see_people` is on; with `reason_to_open_people` everybody says why
+before opening one, and the reason goes to the audit log.
+
+### Tracking rules
+
+A rule (`GET/POST rules`, `PUT/DELETE rules/<id>`, at most 100) is an exception to the settings: leave out, keep a part
+(1 to 99 percent) or keep everything, for everyone, a platform, a version (`1.4.*`, `<2.0`), a person, a screen, a page, an
+event or an element, with a reason and, when wanted, a start and an end. Who is tracked goes from the widest rule to the
+narrowest: a person's rule beats a version's, that one a platform's. Between rules of the same width leaving out wins. What is
+tracked can only be narrowed. A rule that follows one person in full ends within 30 days. `GET rules/effective` says what
+would be stored of something now, and by which rules.
+
+### History, file and reset
+
+Settings and rules are one plan. Every change is a version with who, why and what changed (`GET settings/versions`, the
+newest 200); `POST settings/versions/<v>/restore` brings one back as a new version, `POST settings/reset` goes back to the
+start. `GET settings/export` is the plan as a file, without rules about single people; `POST settings/import` takes one, and
+first only says what would change.
+
+### Access to tracking data
+
+Owners and admins may do everything. A member gets more through a grant (`GET/POST grants`, `POST grants/<id>/end`): look at
+single people, download, change tracking or delete data, for a reason and for at most 90 days. It ends by itself.
+`GET my-rights` says what the caller may do.
+
+## Predictions
+
+`GET predictions` estimates for everybody seen in the last 28 days the chance that they do not come back, and that they reach
+a goal, in the next two weeks. It is arithmetic, not a model: each estimate lists its reasons, and a look back says how often
+the same estimate was right two weeks ago. Under 20 people there is no estimate, and the page says so.
+
 ## Tracking health
 
 Every batch is counted per source and UTC day (`_ingest_days`): events kept, sent twice, left out (and why: tracking
@@ -188,15 +221,18 @@ Reading: `get_visitors_report`, `get_live_visitors`, `get_product_overview`, `ge
 `get_screen_report`, `get_click_report`, `list_visits`, `compute_funnel`, `get_retention`, `get_time_spent`,
 `list_active_people`, `get_business_dashboard`, `get_tracking_settings`, `list_events`, `get_event`, `get_person`,
 `get_journeys`, `list_funnel_steps`, `get_tracking_health`, `list_event_names`, `get_saved_report`,
-`get_report_mail_status`, `count_person_data`, `list_figures_to_chart`, `read_figure`, `find_what_moved_a_figure`,
+`get_report_mail_status`, `count_person_data`, `list_figures_to_chart`, `read_figure`, `find_what_moved_a_figure`, `get_predictions`,
+`list_tracking_rules`, `explain_tracking`, `list_tracking_versions`, `export_tracking_settings`, `list_data_access`,
 `explain_figure`, `get_insights`, `list_chart_notes`, `list_dashboards`, `read_dashboard`. Changing, with the rights of the
 person: `create_dashboard`, `update_dashboard` and, after a confirmation, `delete_dashboard`. Changing, for owners and
 admins: `send_dashboard_mail` after a confirmation, `check_alert_now`,
-`describe_event_name`, `set_figure_target`, and after a confirmation `update_tracking_settings`, `send_saved_report`
-and `delete_person_data`.
+`describe_event_name`, `set_figure_target`, `save_tracking_rule`, `end_data_access`, and after a confirmation `update_tracking_settings`,
+`delete_tracking_rule`, `restore_tracking_version`, `reset_tracking_settings`, `import_tracking_settings`,
+`give_data_access`, `send_saved_report` and `delete_person_data`.
 
 ## Cross-portal
 
 - Finance: an invoice updated to `paid` becomes a captured payment (reference: the invoice's id, which every
   invoice has; its number, when it has one, goes in the notes).
 - AI: each usage record becomes an AI cost.
+- Time Tracker: `tracker.*` totals per person and day, and claimed time, become the Working time dashboard.

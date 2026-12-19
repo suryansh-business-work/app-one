@@ -2,7 +2,7 @@
 //! is told and how strict the guard is. Managers change it; every change is in the audit.
 
 use super::audit::Entry;
-use super::{SETTINGS, guard, short, turn};
+use super::{SETTINGS, guard, help, short, turn};
 use crate::desk::{Desk, bad_field, checked, clash, now_iso};
 use mongodb::bson::{Document, doc};
 use portal_engine::ai::PromptEdit;
@@ -23,6 +23,10 @@ pub struct Features {
     pub undo: bool,
     pub handover: bool,
     pub alerts: bool,
+    /// Pictures, tables and texts sent along with a question.
+    pub files: bool,
+    /// Questions about where something is are answered by AI; without it, pages are found by their words.
+    pub help: bool,
     /// A second, small AI call that checks every answer.
     pub checking: bool,
 }
@@ -37,6 +41,8 @@ impl Default for Features {
             undo: true,
             handover: true,
             alerts: true,
+            files: true,
+            help: true,
             checking: false,
         }
     }
@@ -294,6 +300,7 @@ pub struct StopInput {
 pub struct ModelsInput {
     /// Empty: the AI connection's default.
     pub answer: String,
+    /// The small model: it checks answers and shows people the way.
     pub check: String,
 }
 
@@ -417,7 +424,11 @@ impl Desk {
     }
 
     pub async fn save_assistant_models(&self, input: &ModelsInput) -> ApiResult<Value> {
-        for (key, model) in [(turn::ANSWER, &input.answer), (turn::CHECK, &input.check)] {
+        for (key, model) in [
+            (turn::ANSWER, &input.answer),
+            (turn::CHECK, &input.check),
+            (help::HELP, &input.check),
+        ] {
             let now = self.records.ai().prompt(&self.org, key).await?;
             if now["model"].as_str().unwrap_or_default() == model.trim() {
                 continue;

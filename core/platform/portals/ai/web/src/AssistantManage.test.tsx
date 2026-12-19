@@ -177,7 +177,7 @@ describe('Feedback about the assistant', () => {
     await userEvent.click(note);
     await userEvent.paste('x'.repeat(501));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
-    expect(await within(dialog).findByText('Use 500 characters at most.')).toBeInTheDocument();
+    expect(await within(dialog).findByText('Use at most 500 characters')).toBeInTheDocument();
     await userEvent.clear(note);
     await userEvent.type(note, 'Article changed');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));

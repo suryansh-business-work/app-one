@@ -332,14 +332,14 @@ async fn gives_single_people_their_own_rules() {
         &w,
         &w.admin,
         "Asha@Acme.com",
-        json!({ "access": "blocked", "note": "Ask Dev first", "endsAt": "2099-01-01T00:00:00Z" }),
+        json!({ "access": "blocked", "note": "Ask Dev first", "endsAt": "2099-01-01T00:00:00.000Z" }),
     )
     .await;
     assert_eq!(
         (s, &r["endsAt"], &r["access"]),
         (
             StatusCode::OK,
-            &json!("2099-01-01T00:00:00Z"),
+            &json!("2099-01-01T00:00:00.000Z"),
             &json!("blocked")
         )
     );
@@ -384,6 +384,7 @@ async fn gives_single_people_their_own_rules() {
     assert_eq!(
         tools,
         [
+            "find_page",
             "search_articles",
             "read_article",
             "find_prompts",

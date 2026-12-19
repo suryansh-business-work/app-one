@@ -1,29 +1,29 @@
 /** Questions people handed to the admins: managers answer them, everybody else follows their own. */
-import { CodeBlock, DetailDrawer, FormDialog, KeyValues, ModuleDataTable, SectionHeader, StatusChip, useConfirm, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import {
+  CodeBlock, DetailDrawer, FormDialog, FormText, KeyValues, ModuleDataTable, type PortalRecord, SectionHeader, StatusChip, useConfirm, usePortal, useSchemaForm,
+} from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
 import { useRef, useState } from 'react';
 import { str } from './api.ts';
 import { answerHandover, closeHandover } from './assistantApi.ts';
-import { Bubble, useFields, Words } from './assistantParts.tsx';
+import { Bubble, Words } from './assistantParts.tsx';
 import { answerSchema } from './assistantSchemas.ts';
 import { useAct, useIsAdmin, when } from './common.tsx';
 
 function AnswerDialog({ record, onDone, onClose }: Readonly<{ record: PortalRecord; onDone: () => void; onClose: () => void }>) {
   const { org } = usePortal();
-  const f = useFields({ answer: '' }, answerSchema);
+  const form = useSchemaForm(answerSchema, {
+    defaultValues: { answer: '' },
+    onSubmit: async ({ answer }) => {
+      await answerHandover(org.slug, record.id, answer);
+      onDone();
+    },
+  });
   return (
-    <FormDialog
-      title="Answer" submitLabel="Send" description={`${str(record.values.person)} gets your answer by email and in their chat.`} onClose={onClose} onFieldErrors={f.setErrors}
-      onSubmit={async () => {
-        const v = f.checked();
-        if (!v) return;
-        await answerHandover(org.slug, record.id, v.answer);
-        onDone();
-      }}
-    >
+    <FormDialog title="Answer" submitLabel="Send" description={`${str(record.values.person)} gets your answer by email and in their chat.`} onClose={onClose} form={form}>
       <Words>{str(record.values.need)}</Words>
-      {f.text('answer', 'Your answer', { rows: 5 })}
+      <FormText name="answer" label="Your answer" multiline minRows={5} />
     </FormDialog>
   );
 }

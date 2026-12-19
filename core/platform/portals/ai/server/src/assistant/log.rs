@@ -28,6 +28,9 @@ pub fn for_managers(m: &Message) -> Value {
     let may = readable(m);
     if let Some(o) = v.as_object_mut() {
         o.insert("readable".into(), may.into());
+        if !may {
+            o.insert("files".into(), Value::Array(Vec::new()));
+        }
         for key in ["remembered", "shared"] {
             o.remove(key);
         }

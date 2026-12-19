@@ -53,6 +53,12 @@ args!(CallsArgs {
 
 args!(IdArgs { pub id: String });
 
+args!(SettleArgs {
+    id: String,
+    /// true lets the upload through, false blocks it.
+    allow: bool,
+});
+
 args!(SwitchArgs {
     /// The id of the AI feature, from list_ai_features.
     id: String,
@@ -272,6 +278,30 @@ fn report_tools() -> Vec<McpTool> {
             "AI spend by task and model with the price list, what it cost since the log began, and models without a price.",
             |c: ToolCall, a: Days| async move { Desk::of(&c).spend(a.days).await },
         ),
+        McpTool::write(
+            "use_provider_model_price",
+            "Puts the price of one model back to what its provider asks; from then on it follows the provider by itself. The id is of a rate of get_ai_spend.",
+            |c: ToolCall, a: IdArgs| async move {
+                Ok(Desk::of(&c).with_id(a.id).follow_provider().await?.json())
+            },
+        ),
+        McpTool::write(
+            "check_upload_again",
+            "Has the AI look at the picture of an upload check again; the new result replaces the old one. The id is of a record of `checks`.",
+            |c: ToolCall, a: IdArgs| async move {
+                let seen = Desk::of(&c).with_id(a.id).look_at_upload().await?;
+                Ok(Desk::check_json(&seen))
+            },
+        ),
+        McpTool::write(
+            "settle_upload_check",
+            "Decides what happens to a checked upload: let it through or block it. Ask the user first.",
+            |c: ToolCall, a: SettleArgs| async move {
+                let done = Desk::of(&c).with_id(a.id).settle_upload(a.allow).await?;
+                Ok(Desk::check_json(&done))
+            },
+        )
+        .confirmed(),
         McpTool::read(
             "get_own_ai_app_usage",
             "What people did with their own AI apps (Claude, ChatGPT and others): the portal tools they called, by person, portal, app and tool.",

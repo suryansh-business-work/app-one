@@ -1,5 +1,5 @@
 /** Who may use the assistant, how often, and which tools it has for them: by role and for one person. */
-import { Card, FormDialog, SectionHeader, StatusChip, UrlTabs, useApi, usePortal } from '@dashapp/platform-ui';
+import { Card, FormDateTime, FormDialog, FormSelect, FormText, SectionHeader, StatusChip, UrlTabs, useApi, usePortal, useSchemaForm } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import Stack from '@mui/material/Stack';
@@ -8,11 +8,10 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { assistantPath, liftSuspension, savePerson, saveSettings, type PersonRow, type SettingsView, type ToolRow } from './assistantApi.ts';
-import { fromLocal, toLocal, useFields } from './assistantParts.tsx';
-import { personSchema, type PersonForm } from './assistantSchemas.ts';
+import { choices, SEVERAL, toLocal } from './assistantParts.tsx';
+import { personSchema } from './assistantSchemas.ts';
 import { SettingsCard, type PartProps, type SettingField } from './assistantSettingsForm.tsx';
-import { AdminsOnly, Columns, count, Loaded, Rows, useAct, useIsAdmin, when, type Col } from './common.tsx';
-import { toNumber } from './schemas.ts';
+import { AdminsOnly, Columns, count, Loaded, Rows, useAct, useIsAdmin, when, type Col, DECIMAL } from './common.tsx';
 
 type Role = 'managers' | 'members';
 const roleFields = (role: Role): SettingField[] => [
@@ -55,32 +54,27 @@ function Tools({ view, reload }: PartProps) {
 
 const ACCESS: [string, string][] = [['role', 'As the role says'], ['read-only', 'Answers only, no changes'], ['blocked', 'Not at all']];
 const NO_RULE = { access: 'role', perMinute: null, perDay: null, instructions: '', note: '', allow: [], block: [], endsAt: null };
-const typed = (n: number | null) => (n === null ? '' : String(n));
 
 function PersonDialog({ person: p, tools, onDone, onClose }: Readonly<{ person: PersonRow; tools: [string, string][]; onDone: () => void; onClose: () => void }>) {
   const { org } = usePortal();
-  const r = p.rule ?? NO_RULE;
-  const f = useFields<PersonForm>({
-    access: r.access, perMinute: typed(r.perMinute), perDay: typed(r.perDay), instructions: r.instructions, note: r.note, allow: r.allow, block: r.block, endsAt: toLocal(r.endsAt),
-  }, personSchema);
+  const rule = p.rule ?? NO_RULE;
+  const form = useSchemaForm(personSchema, {
+    defaultValues: { ...rule, endsAt: toLocal(rule.endsAt) },
+    onSubmit: async (body) => {
+      await savePerson(org.slug, p.email, body);
+      onDone();
+    },
+  });
   return (
-    <FormDialog
-      title={`Rules for ${p.name || p.email}`} maxWidth="md" onClose={onClose} onFieldErrors={f.setErrors}
-      onSubmit={async () => {
-        const v = f.checked();
-        if (!v) return;
-        await savePerson(org.slug, p.email, { ...v, perMinute: toNumber(v.perMinute), perDay: toNumber(v.perDay), endsAt: fromLocal(v.endsAt) });
-        onDone();
-      }}
-    >
-      {f.pick('access', 'May use the assistant', ACCESS)}
-      {f.text('note', 'Reason', { help: 'They read it when they may not use the assistant.' })}
-      {f.text('perMinute', 'Questions per minute', { number: true, help: 'Empty: as the role says.' })}
-      {f.text('perDay', 'Questions per day', { number: true, help: 'Empty: as the role says.' })}
-      {f.many('allow', 'Tools on for this person, though off for the role', tools)}
-      {f.many('block', 'Tools off for this person', tools)}
-      {f.text('instructions', 'How it should answer them', { rows: 3 })}
-      {f.text('endsAt', 'Until', { type: 'datetime-local', help: 'Empty: until somebody changes it.' })}
+    <FormDialog title={`Rules for ${p.name || p.email}`} maxWidth="md" onClose={onClose} form={form}>
+      <FormSelect name="access" label="May use the assistant" options={choices(ACCESS)} />
+      <FormText name="note" label="Reason" hint="They read it when they may not use the assistant." />
+      <FormText name="perMinute" label="Questions per minute" hint="Empty: as the role says." slotProps={DECIMAL} />
+      <FormText name="perDay" label="Questions per day" hint="Empty: as the role says." slotProps={DECIMAL} />
+      <FormSelect name="allow" label="Tools on for this person, though off for the role" options={choices(tools)} slotProps={SEVERAL} />
+      <FormSelect name="block" label="Tools off for this person" options={choices(tools)} slotProps={SEVERAL} />
+      <FormText name="instructions" label="How it should answer them" multiline minRows={3} />
+      <FormDateTime name="endsAt" label="Until" hint="Empty: until somebody changes it." />
     </FormDialog>
   );
 }

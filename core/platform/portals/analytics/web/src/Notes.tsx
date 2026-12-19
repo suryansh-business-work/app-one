@@ -1,37 +1,31 @@
-import { Card, check, errorMessage, FormDialog, formatDate, moduleApi, notifyError, notifySuccess, recordApi, request, useApi, useConfirm, usePortal, z } from '@dashapp/platform-ui';
+import {
+  Card, errorMessage, formatDate, FormDate, FormDialog, FormText, moduleApi, notifyError, notifySuccess, recordApi, request, rules, useApi, useConfirm, usePortal, useSchemaForm, y,
+} from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { analyticsApi, type ChartNote, type NotesAnswer, type Window } from './api.ts';
 import { Loaded } from './Shared.tsx';
 
-const schema = z.object({
-  text: z.string().trim().min(1, 'Say what happened').max(200, 'Keep it under 200 characters'),
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Choose the day'),
-  details: z.string().trim(),
-});
+const schema = y.object({ text: rules.text(200).required('Say what happened'), date: rules.day().required('Choose the day'), details: y.string().trim().defined() });
 
 function NoteDialog({ day, onClose, onSaved }: Readonly<{ day: string; onClose: () => void; onSaved: () => void }>) {
   const { org } = usePortal();
-  const [form, setForm] = useState({ text: '', date: day, details: '' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const set = (key: keyof typeof form) => (e: { target: { value: string } }) => setForm({ ...form, [key]: e.target.value });
-  const save = async () => {
-    const parsed = check(schema, form);
-    setErrors(parsed.errors);
-    if (!parsed.ok) return;
-    await request(moduleApi(org.slug, 'chart-notes'), { method: 'POST', body: { values: parsed.value } });
-    notifySuccess('Note saved.');
-    onClose();
-    onSaved();
-  };
+  const form = useSchemaForm(schema, {
+    defaultValues: { text: '', date: day, details: '' },
+    onSubmit: async (values) => {
+      await request(moduleApi(org.slug, 'chart-notes'), { method: 'POST', body: { values } });
+      notifySuccess('Note saved.');
+      onClose();
+      onSaved();
+    },
+  });
   return (
-    <FormDialog title="Add a note" description="Everyone who opens Analytics sees it under the charts that have this day in them." submitLabel="Save note" maxWidth="xs" onSubmit={save} onFieldErrors={setErrors} onClose={onClose}>
-      <TextField autoFocus label="What happened" value={form.text} onChange={set('text')} error={!!errors.text} helperText={errors.text ?? 'Short, like "New prices" or "Website was down".'} />
-      <TextField type="date" label="Day" value={form.date} onChange={set('date')} error={!!errors.date} helperText={errors.date} slotProps={{ inputLabel: { shrink: true } }} />
-      <TextField label="Details" multiline minRows={2} value={form.details} onChange={set('details')} error={!!errors.details} helperText={errors.details} />
+    <FormDialog title="Add a note" description="Everyone who opens Analytics sees it under the charts that have this day in them." submitLabel="Save note" maxWidth="xs" form={form} onClose={onClose}>
+      <FormText name="text" label="What happened" hint='Short, like "New prices" or "Website was down".' autoFocus />
+      <FormDate name="date" label="Day" />
+      <FormText name="details" label="Details" multiline minRows={2} />
     </FormDialog>
   );
 }

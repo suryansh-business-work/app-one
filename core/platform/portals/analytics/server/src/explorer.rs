@@ -2,12 +2,13 @@
 //! with everything it carried; and files of what the pages show. The database pages and counts, so a busy organization
 //! reads one page, not its events.
 
+use crate::access::{self, Right, holder};
 use crate::audit;
 use crate::boards;
 use crate::ingest::{ELEMENT_CLICK, ERROR_EVENTS, FRUSTRATION_EVENTS, SCREEN_VIEW};
 use crate::period::{PeriodQuery, iso};
 use crate::product::{self, Ev};
-use crate::routes::{self, manager, person_filter, scope, window_json};
+use crate::routes::{self, PEOPLE, person_filter, scope, window_json};
 use crate::store::{self, EVENTS, SESSIONS, ms, s};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, header};
@@ -25,6 +26,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
+/// What the right to files lets somebody do, for a refusal.
+pub const EXPORT: &str = "downloading analytics data";
 /// The count stops here: a list this long is narrowed, not read to its end.
 const COUNT_CAP: u64 = 100_000;
 /// The most events or visits one file holds.
@@ -183,8 +186,12 @@ async fn list(
     Path(org): Path<String>,
     Query(q): Query<PeriodQuery>,
     Query(e): Query<EventQuery>,
+    Query(why): Query<access::Why>,
 ) -> ApiResult<Json<Value>> {
-    state.org(&headers, &org).await?;
+    holder(&state, &headers, &org, Right::People, PEOPLE).await?;
+    if e.person.as_ref().is_some_and(|p| !p.is_empty()) {
+        access::asked_why(&state.records.db, &org, &why).await?;
+    }
     Ok(Json(list_of(&state.records.db, &org, &q, &e).await?))
 }
 
@@ -221,7 +228,7 @@ async fn one(
     headers: HeaderMap,
     Path((org, id)): Path<(String, String)>,
 ) -> ApiResult<Json<Value>> {
-    state.org(&headers, &org).await?;
+    holder(&state, &headers, &org, Right::People, PEOPLE).await?;
     Ok(Json(one_of(&state.records.db, &org, &id).await?))
 }
 
@@ -429,7 +436,11 @@ async fn export(
     Query(e): Query<EventQuery>,
     Query(f): Query<FileQuery>,
 ) -> ApiResult<Response> {
-    let user = manager(&state, &headers, &org, "download analytics data").await?;
+    let user = if what == boards::WORK {
+        routes::manager(&state, &headers, &org, "download everybody’s working time").await?
+    } else {
+        holder(&state, &headers, &org, Right::Export, EXPORT).await?
+    };
     let sheet = sheet_of(&state.records.db, &org, &what, &q, &e).await?;
     let about = (what.as_str(), format!("Export of {what}"));
     let by = (org.as_str(), user.email.as_str());

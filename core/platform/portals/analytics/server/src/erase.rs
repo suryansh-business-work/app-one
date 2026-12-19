@@ -1,9 +1,10 @@
 //! Deleting what tracking kept about one person, when they ask for it: their events and visits, and those of their
 //! devices while signed out. First a count of what would go, then the deletion, with its reason in the audit trail.
 
+use crate::access::{Right, holder};
 use crate::audit;
 use crate::product;
-use crate::routes::{manager, person_filter};
+use crate::routes::person_filter;
 use crate::store::{self, EVENTS, SESSIONS};
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
@@ -18,6 +19,8 @@ use portal_engine::values::FieldErrors;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+/// What the right to delete lets somebody do, for a refusal.
+const WHAT: &str = "deleting somebody’s tracking data";
 const MIN_REASON: usize = 3;
 const MAX_REASON: usize = 500;
 
@@ -126,7 +129,7 @@ async fn preview(
     Path(org): Path<String>,
     Query(q): Query<PersonQuery>,
 ) -> ApiResult<Json<Value>> {
-    manager(&state, &headers, &org, "delete tracking data").await?;
+    holder(&state, &headers, &org, Right::Delete, WHAT).await?;
     Ok(Json(count_of(&state.records.db, &org, &q.person).await?))
 }
 
@@ -145,7 +148,7 @@ async fn delete(
     Path(org): Path<String>,
     Json(b): Json<EraseBody>,
 ) -> ApiResult<Json<Value>> {
-    let user = manager(&state, &headers, &org, "delete tracking data").await?;
+    let user = holder(&state, &headers, &org, Right::Delete, WHAT).await?;
     Ok(Json(
         erase(&state.records, &org, &user.email, &b.person, &b.reason).await?,
     ))

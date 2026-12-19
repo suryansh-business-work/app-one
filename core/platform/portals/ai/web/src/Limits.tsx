@@ -1,31 +1,33 @@
-import { Card, check, FormDialog, SectionHeader, StaffPicker, Stat, useApi, usePortal } from '@dashapp/platform-ui';
+import {
+  type AnySchema, Card, FormDialog, FormSelect, FormStaff, FormSwitch, FormText, SectionHeader, StaffPicker, Stat, useApi, usePortal, useSchemaForm,
+} from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import Switch from '@mui/material/Switch';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
-import {
-  askForMore, blockLimit, giveExtra, limitsPath, myLimitPath, resetLimit, setLimit, str,
-  type Allowance, type LimitsOverview, type MyLimit, type Scope,
-} from './api.ts';
-import { CHANNELS, count, Figures, Loading, OpenName, Problem, Rows, StateChip, usd, useIsAdmin, useOpened, when } from './common.tsx';
+import { askForMore, blockLimit, giveExtra, limitsPath, myLimitPath, resetLimit, setLimit, str, type Allowance, type LimitsOverview, type MyLimit } from './api.ts';
+import { CHANNELS, count, Figures, Loading, OpenName, Problem, Rows, StateChip, usd, useIsAdmin, useOpened, when, DECIMAL } from './common.tsx';
 import { PersonDrawer, Usage } from './Person.tsx';
-import { extraSchema, limitSchema, requestSchema, targetSchema, toNumber, type ExtraForm, type LimitForm, type RequestForm } from './schemas.ts';
+import { limitSchemas, requestSchema } from './schemas.ts';
 
 const nameOf = (a: Pick<Allowance, 'scope' | 'key'>) => (a.scope === 'channel' ? CHANNELS[a.key] ?? a.key : a.key);
 /** Ask an admin for more AI usage: an amount and what it is for. */
 export function RequestDialog({ onDone, onClose }: Readonly<{ onDone: () => void; onClose: () => void }>) {
   const { org } = usePortal();
-  const [form, setForm] = useState<RequestForm>({ amountUsd: '', reason: '' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(requestSchema, {
+    defaultValues: { amountUsd: '', reason: '' },
+    onSubmit: async (body) => {
+      await askForMore(org.slug, body);
+      onDone();
+    },
+  });
   return (
     <FormDialog
       title="Ask for more AI usage"
@@ -33,17 +35,10 @@ export function RequestDialog({ onDone, onClose }: Readonly<{ onDone: () => void
       submitLabel="Send request"
       busyLabel="Sending…"
       onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const c = check(requestSchema, form);
-        setErrors(c.errors);
-        if (!c.ok) return;
-        await askForMore(org.slug, { amountUsd: Number(c.value.amountUsd), reason: c.value.reason });
-        onDone();
-      }}
+      form={form}
     >
-      <TextField label="Extra USD" value={form.amountUsd} onChange={(e) => setForm({ ...form, amountUsd: e.target.value })} error={!!errors.amountUsd} helperText={errors.amountUsd} inputMode="decimal" required />
-      <TextField label="What it is for" value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} error={!!errors.reason} helperText={errors.reason ?? '10 to 500 characters'} multiline minRows={3} required />
+      <FormText name="amountUsd" label="Extra USD" slotProps={DECIMAL} required />
+      <FormText name="reason" label="What it is for" hint="10 to 500 characters" multiline minRows={3} required />
     </FormDialog>
   );
 }
@@ -79,113 +74,76 @@ export function MyAllowance() {
 
 type Action = 'set' | 'extra' | 'block' | 'reset';
 type Open = { action: Action; row: Allowance | null };
+const SEND = { set: setLimit, extra: giveExtra, block: blockLimit, reset: resetLimit };
+const SCOPES = [{ value: 'person', label: 'A person' }, { value: 'channel', label: 'A channel' }, { value: 'app', label: 'An app' }];
 
 /** Set a limit (new target, or a row), give extra, switch off and on, or go back to the default. */
 function ActionDialog({ open, onDone, onClose }: Readonly<{ open: Open; onDone: () => void; onClose: () => void }>) {
   const { org } = usePortal();
   const row = open.row;
-  const [target, setTarget] = useState<{ scope: Scope; target: string }>({ scope: row?.scope ?? 'person', target: row?.key ?? '' });
-  const [limit, setLimitForm] = useState<LimitForm>({
-    limitUsd: row?.custom && row.limitUsd !== null ? String(row.limitUsd - row.bonusUsd) : '',
-    limitTokens: row?.custom && row.limitTokens !== null ? String(row.limitTokens) : '',
-    unlimited: row?.state === 'unlimited' && row.custom,
-    note: row?.note ?? '',
+  const blocked = row?.state === 'blocked';
+  const form = useSchemaForm(limitSchemas[open.action] as AnySchema, {
+    defaultValues: {
+      scope: row?.scope ?? 'person', target: row?.key ?? '', amountUsd: '',
+      limitUsd: row?.custom && row.limitUsd !== null ? row.limitUsd - row.bonusUsd : '',
+      limitTokens: row?.custom ? row.limitTokens : '',
+      unlimited: row?.state === 'unlimited' && row.custom,
+      note: open.action === 'set' ? row?.note ?? '' : '',
+    },
+    onSubmit: async (values) => {
+      await SEND[open.action](org.slug, open.action === 'block' ? { ...values, blocked: !blocked } : values);
+      onDone();
+    },
   });
-  const [extra, setExtra] = useState<ExtraForm>({ amountUsd: '', note: '' });
-  const [note, setNote] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [scope, unlimited] = form.watch(['scope', 'unlimited']);
   const who = row ? nameOf(row) : '';
-  const base = () => {
-    const c = check(targetSchema, target);
-    return c;
-  };
-
   const titles: Record<Action, string> = {
     set: row ? `Limit for ${who}` : 'Set a limit',
     extra: `Give ${who} extra this period`,
-    block: row?.state === 'blocked' ? `Switch AI back on for ${who}?` : `Switch off AI for ${who}?`,
+    block: blocked ? `Switch AI back on for ${who}?` : `Switch off AI for ${who}?`,
     reset: `Back to the default for ${who}?`,
   };
-  const submit = async () => {
-    const t = base();
-    if (!t.ok) {
-      setErrors(t.errors);
-      return;
-    }
-    const body = { scope: t.value.scope, target: t.value.target };
-    if (open.action === 'set') {
-      const c = check(limitSchema, limit);
-      setErrors(c.errors);
-      if (!c.ok) return;
-      await setLimit(org.slug, { ...body, limitUsd: c.value.unlimited ? null : toNumber(c.value.limitUsd), limitTokens: c.value.unlimited ? null : toNumber(c.value.limitTokens), unlimited: c.value.unlimited, note: c.value.note });
-    } else if (open.action === 'extra') {
-      const c = check(extraSchema, extra);
-      setErrors(c.errors);
-      if (!c.ok) return;
-      await giveExtra(org.slug, { ...body, amountUsd: Number(c.value.amountUsd), note: c.value.note });
-    } else if (open.action === 'block') {
-      await blockLimit(org.slug, { ...body, blocked: row?.state !== 'blocked', note });
-    } else {
-      await resetLimit(org.slug, body);
-    }
-    onDone();
-  };
-
   return (
     <FormDialog
       title={titles[open.action]}
-      submitLabel={open.action === 'block' ? (row?.state === 'blocked' ? 'Switch on' : 'Switch off') : open.action === 'reset' ? 'Use the default' : 'Save'}
-      danger={open.action === 'block' && row?.state !== 'blocked'}
+      submitLabel={open.action === 'block' ? (blocked ? 'Switch on' : 'Switch off') : open.action === 'reset' ? 'Use the default' : 'Save'}
+      danger={open.action === 'block' && !blocked}
       onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={submit}
+      form={form}
     >
       {!row && (
         <Stack direction="row" sx={{ gap: 1 }}>
-          <TextField select label="For" value={target.scope} onChange={(e) => setTarget({ scope: e.target.value as Scope, target: '' })} sx={{ minWidth: 140 }}>
-            <MenuItem value="person">A person</MenuItem>
-            <MenuItem value="channel">A channel</MenuItem>
-            <MenuItem value="app">An app</MenuItem>
-          </TextField>
-          {target.scope === 'channel' ? (
-            <TextField select label="Channel" value={target.target} onChange={(e) => setTarget({ ...target, target: e.target.value })} error={!!errors.target} helperText={errors.target} sx={{ flexGrow: 1 }}>
-              {Object.entries(CHANNELS).map(([k, v]) => <MenuItem key={k} value={k}>{v}</MenuItem>)}
-            </TextField>
-          ) : target.scope === 'person' ? (
-            <Box sx={{ flexGrow: 1 }}><StaffPicker label="Person" value={target.target || null} onChange={(m) => setTarget({ ...target, target: m?.email ?? '' })} error={!!errors.target} helperText={errors.target} required /></Box>
-          ) : (
-            <TextField label="App or portal id" value={target.target} onChange={(e) => setTarget({ ...target, target: e.target.value })} error={!!errors.target} helperText={errors.target} sx={{ flexGrow: 1 }} />
-          )}
+          <FormSelect name="scope" label="For" onChange={() => form.setValue('target', '')} options={SCOPES} fullWidth={false} sx={{ minWidth: 140 }} />
+          {scope === 'channel' && <FormSelect name="target" label="Channel" options={Object.entries(CHANNELS).map(([value, label]) => ({ value, label }))} />}
+          {scope === 'person' && <Box sx={{ flexGrow: 1 }}><FormStaff name="target" label="Person" required /></Box>}
+          {scope === 'app' && <FormText name="target" label="App or portal id" />}
         </Stack>
       )}
       {open.action === 'set' && (
         <>
-          <FormControlLabel control={<Switch checked={limit.unlimited} onChange={(e) => setLimitForm({ ...limit, unlimited: e.target.checked })} />} label="No limit" />
-          {!limit.unlimited && (
+          <FormSwitch name="unlimited" label="No limit" />
+          {!unlimited && (
             <>
-              <TextField label="USD per period" value={limit.limitUsd} onChange={(e) => setLimitForm({ ...limit, limitUsd: e.target.value })} error={!!errors.limitUsd} helperText={errors.limitUsd ?? 'Empty follows the default.'} inputMode="decimal" />
-              <TextField label="Tokens per period" value={limit.limitTokens} onChange={(e) => setLimitForm({ ...limit, limitTokens: e.target.value })} error={!!errors.limitTokens} helperText={errors.limitTokens ?? 'Empty: no token limit.'} inputMode="numeric" />
+              <FormText name="limitUsd" label="USD per period" hint="Empty follows the default." slotProps={DECIMAL} />
+              <FormText name="limitTokens" label="Tokens per period" hint="Empty: no token limit." slotProps={DECIMAL} />
             </>
           )}
-          <TextField label="Note" value={limit.note} onChange={(e) => setLimitForm({ ...limit, note: e.target.value })} error={!!errors.note} helperText={errors.note} />
         </>
       )}
       {open.action === 'extra' && (
         <>
           <Typography variant="body2" color="text.secondary">Extra counts for this period only, on top of the limit.</Typography>
-          <TextField label="Extra USD" value={extra.amountUsd} onChange={(e) => setExtra({ ...extra, amountUsd: e.target.value })} error={!!errors.amountUsd} helperText={errors.amountUsd} inputMode="decimal" required />
-          <TextField label="Note" value={extra.note} onChange={(e) => setExtra({ ...extra, note: e.target.value })} error={!!errors.note} helperText={errors.note} />
+          <FormText name="amountUsd" label="Extra USD" slotProps={DECIMAL} required />
         </>
       )}
       {open.action === 'block' && (
-        <>
-          <Typography variant="body2" color="text.secondary">
-            {row?.state === 'blocked' ? 'Calls run again, within the limit.' : 'Every call is refused until it is switched on again, whatever is left of the limit.'}
-          </Typography>
-          <TextField label="Note" value={note} onChange={(e) => setNote(e.target.value)} />
-        </>
+        <Typography variant="body2" color="text.secondary">
+          {blocked ? 'Calls run again, within the limit.' : 'Every call is refused until it is switched on again, whatever is left of the limit.'}
+        </Typography>
       )}
-      {open.action === 'reset' && <Typography variant="body2" color="text.secondary">The custom limit and this period&apos;s extra go. A switch-off stays until it is lifted.</Typography>}
+      {open.action === 'reset'
+        ? <Typography variant="body2" color="text.secondary">The custom limit and this period&apos;s extra go. A switch-off stays until it is lifted.</Typography>
+        : <FormText name="note" label="Note" />}
     </FormDialog>
   );
 }

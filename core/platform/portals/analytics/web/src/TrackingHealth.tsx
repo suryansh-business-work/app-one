@@ -1,4 +1,7 @@
-import { canManage, Card, check, DataTable, FormDialog, notifySuccess, request, ScrollBox, SectionHeader, sectionPath, Stat, StatusChip, TrendChart, usePortal, useApi, z, type DataColumn, type Tone } from '@dashapp/platform-ui';
+import {
+  canManage, Card, check, type DataColumn, DataTable, FormDialog, FormText, notifySuccess, request, rules, ScrollBox, SectionHeader, sectionPath, Stat, StatusChip, type Tone,
+  TrendChart, useApi, usePortal, useSchemaForm, y,
+} from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -9,7 +12,6 @@ import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useMemo, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
@@ -95,24 +97,22 @@ function Sources({ sources }: Readonly<{ sources: SourceHealth[] }>) {
   );
 }
 
-export const descriptionSchema = z.object({ description: z.string().trim().max(300, 'Use at most 300 characters') });
+const descriptionSchema = y.object({ description: rules.text(300) });
 
 function DescribeDialog({ event, onClose, onSaved }: Readonly<{ event: EventName; onClose: () => void; onSaved: () => void }>) {
   const { org } = usePortal();
-  const [description, setDescription] = useState(event.description);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const save = async () => {
-    const parsed = check(descriptionSchema, { description });
-    setErrors(parsed.errors);
-    if (!parsed.ok) return;
-    await request(analyticsApi(org.slug, `event-names/${encodeURIComponent(event.name)}`), { method: 'PUT', body: parsed.value });
-    notifySuccess('Description saved.');
-    onClose();
-    onSaved();
-  };
+  const form = useSchemaForm(descriptionSchema, {
+    defaultValues: { description: event.description },
+    onSubmit: async (body) => {
+      await request(analyticsApi(org.slug, `event-names/${encodeURIComponent(event.name)}`), { method: 'PUT', body });
+      notifySuccess('Description saved.');
+      onClose();
+      onSaved();
+    },
+  });
   return (
-    <FormDialog title={`What ${event.name} means`} onSubmit={save} onFieldErrors={setErrors} onClose={onClose}>
-      <TextField autoFocus multiline minRows={2} label="Description" value={description} onChange={(e) => setDescription(e.target.value)} error={!!errors.description} helperText={errors.description ?? 'When it is sent and what it counts, for everybody who reads the figures.'} />
+    <FormDialog title={`What ${event.name} means`} form={form} onClose={onClose}>
+      <FormText name="description" label="Description" hint="When it is sent and what it counts, for everybody who reads the figures." autoFocus multiline minRows={2} />
     </FormDialog>
   );
 }

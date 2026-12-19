@@ -1,166 +1,120 @@
 /** The forms of the AI pages, checked the way the server checks them. */
-import { z } from '@dashapp/platform-ui';
+import { rules, y } from '@dashapp/platform-ui';
+import type { Channel } from './flowKinds.tsx';
+import type { Scope } from './api.ts';
 
 const MAX_USD = 100000;
-const NOTE = z.string().trim().max(300, 'Use 300 characters at most.');
+const note = rules.text(300);
+/** A text typed as a list. */
+const list = (by: RegExp) => y.array(y.string().defined()).defined().transform((_, typed: string) => typed.split(by).map((s) => s.trim()).filter(Boolean));
 
-/** A text box holding a number: blank is "not set", anything else must be a number. */
-const amount = (min: number, required: boolean) =>
-  z.string().trim().superRefine((s, ctx) => {
-    if (!s) {
-      if (required) ctx.addIssue({ code: 'custom', message: 'Enter an amount.' });
-      return;
-    }
-    const n = Number(s);
-    if (!Number.isFinite(n)) ctx.addIssue({ code: 'custom', message: 'Enter a number.' });
-    else if (n < min) ctx.addIssue({ code: 'custom', message: `Enter ${min} or more.` });
-    else if (n > MAX_USD) ctx.addIssue({ code: 'custom', message: `Enter ${MAX_USD} or less.` });
-  });
+const usd = (min: number) => y.number().typeError('Enter a number.').min(min, `Enter ${min} or more.`).max(MAX_USD, `Enter ${MAX_USD} or less.`);
+const WHOLE = 'Enter a whole number of 1 or more.';
+/** Empty is "no limit", null for the server. */
+const tokens = y.number().nullable().default(null).typeError(WHOLE).integer(WHOLE).min(1, WHOLE);
 
-export const toNumber = (s: string): number | null => (s.trim() ? Number(s) : null);
-
-export const limitSchema = z.object({
-  limitUsd: amount(0, false),
-  limitTokens: z.string().trim().refine((s) => !s || (Number.isInteger(Number(s)) && Number(s) >= 1), 'Enter a whole number of 1 or more.'),
-  unlimited: z.boolean(),
-  note: NOTE,
-});
-export type LimitForm = z.input<typeof limitSchema>;
-
-export const extraSchema = z.object({ amountUsd: amount(0.01, true), note: NOTE });
-export type ExtraForm = z.input<typeof extraSchema>;
-
-export const requestSchema = z.object({
-  amountUsd: z.string().trim().superRefine((s, ctx) => {
-    const n = Number(s);
-    if (!s || !Number.isFinite(n)) ctx.addIssue({ code: 'custom', message: 'Enter an amount in USD' });
-    else if (n < 0.01) ctx.addIssue({ code: 'custom', message: 'Enter at least 0.01 USD' });
-    else if (n > MAX_USD) ctx.addIssue({ code: 'custom', message: `The most you can ask for is ${MAX_USD} USD` });
+const target = {
+  scope: y.string<Scope>().defined(),
+  target: y.string().trim().required('Enter who or what the limit is for.').when('scope', ([scope], s) => {
+    if (scope === 'person') return s.matches(/^[^@\s]+@[^@\s]+$/, "Enter the person's email.");
+    return scope === 'app' ? s.max(60, 'Enter the app or portal id, e.g. crm.') : s;
   }),
-  reason: z.string().trim()
-    .min(10, 'Say what you need it for in at least 10 characters')
-    .max(500, 'The reason can be 500 characters at most'),
-});
-export type RequestForm = z.input<typeof requestSchema>;
+};
+const none = y.number().nullable().default(null).transform(() => null);
+/** What can be done about a limit, each with its own form. */
+export const limitSchemas = {
+  set: y.object({
+    ...target,
+    limitUsd: usd(0).nullable().default(null).when('unlimited', { is: true, then: () => none }),
+    limitTokens: tokens.when('unlimited', { is: true, then: () => none }),
+    unlimited: y.boolean().defined(), note,
+  }),
+  extra: y.object({ ...target, amountUsd: usd(0.01).required('Enter an amount.'), note }),
+  block: y.object({ ...target, note }),
+  reset: y.object(target),
+};
 
-export const decisionSchema = z.object({
-  approve: z.boolean(),
-  amountUsd: z.string(),
-  mode: z.enum(['this-period', 'always']),
-  note: NOTE,
-}).superRefine((v, ctx) => {
-  if (v.approve) {
-    const n = Number(v.amountUsd);
-    if (!v.amountUsd.trim() || !Number.isFinite(n)) ctx.addIssue({ code: 'custom', path: ['amountUsd'], message: 'Enter a number.' });
-    else if (n < 0.01) ctx.addIssue({ code: 'custom', path: ['amountUsd'], message: 'Enter 0.01 or more.' });
-    else if (n > MAX_USD) ctx.addIssue({ code: 'custom', path: ['amountUsd'], message: `Enter ${MAX_USD} or less.` });
-  } else if (!v.note.trim()) {
-    ctx.addIssue({ code: 'custom', path: ['note'], message: 'Say why you decline.' });
-  }
-});
-export type DecisionForm = z.input<typeof decisionSchema>;
-
-export const targetSchema = z.object({
-  scope: z.enum(['person', 'channel', 'app']),
-  target: z.string().trim().min(1, 'Enter who or what the limit is for.'),
-}).superRefine((v, ctx) => {
-  if (v.scope === 'person' && !/^[^@\s]+@[^@\s]+$/.test(v.target)) ctx.addIssue({ code: 'custom', path: ['target'], message: "Enter the person's email." });
-  if (v.scope === 'app' && v.target.length > 60) ctx.addIssue({ code: 'custom', path: ['target'], message: 'Enter the app or portal id, e.g. crm.' });
+export const requestSchema = y.object({
+  amountUsd: y.number().typeError('Enter an amount in USD').required('Enter an amount in USD').min(0.01, 'Enter at least 0.01 USD').max(MAX_USD, `The most you can ask for is ${MAX_USD} USD`),
+  reason: y.string().trim().required('Say what you need it for in at least 10 characters').min(10, 'Say what you need it for in at least 10 characters').max(500),
 });
 
-export const settingsSchema = z.object({
-  enabled: z.boolean(),
-  period: z.enum(['day', 'week', 'month']),
-  defaultPersonUsd: amount(0, true),
-  defaultPersonTokens: z.string().trim().refine((s) => !s || (Number.isInteger(Number(s)) && Number(s) >= 1), 'Enter a whole number of 1 or more.'),
-  defaultChannelUsd: amount(0, true),
-  exemptFeatures: z.string(),
-  emailAdmins: z.boolean(),
-  emailPeople: z.boolean(),
-  alertEmails: z.string().refine(
-    (s) => s.split(/[\s,]+/).filter(Boolean).every((e) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)),
-    'Enter email addresses separated by commas.',
-  ),
-  utcOffsetMinutes: z.string().trim().refine((s) => /^-?\d+$/.test(s) && Number(s) >= -720 && Number(s) <= 840, 'Enter minutes from UTC between -720 and 840, e.g. 330 for India.'),
-  keepCallsDays: z.string().trim().refine((s) => /^\d+$/.test(s) && Number(s) >= 35 && Number(s) <= 730, 'Enter a whole number of days from 35 to 730.'),
-  keepTexts: z.boolean(),
+export const decisionSchema = y.object({
+  answer: y.string<'give' | 'decline'>().defined(),
+  amountUsd: y.number().when('answer', { is: 'give', then: () => usd(0.01).required('Enter a number.'), otherwise: (s) => s.transform(() => undefined) }),
+  mode: y.string<'this-period' | 'always'>().defined(),
+  note: note.when('answer', { is: 'decline', then: (s) => s.required('Say why you decline.') }),
 });
-export type SettingsForm = z.input<typeof settingsSchema>;
 
-/** A prompt of the library. */
-export const promptSchema = z.object({
-  title: z.string().trim().min(1, 'Give it a title.').max(200, 'Use 200 characters at most.'),
-  kind: z.enum(['feature', 'library']),
-  key: z.string().trim().refine((s) => !s || /^[a-z][a-z0-9_.-]{1,63}$/.test(s), 'Use lowercase letters, digits, dots, dashes or underscores.'),
-  role: z.enum(['system', 'user']),
-  category: z.string(),
-  description: z.string().trim().max(2000, 'Use 2000 characters at most.'),
-  model: z.string().trim().max(120, 'Use 120 characters at most.'),
-  status: z.enum(['draft', 'approved']),
-  tags: z.string(),
-  prompt: z.string().trim().min(1, 'Write the prompt.').max(20000, 'Use 20000 characters at most.'),
+const EMAILS = 'Enter email addresses separated by commas.';
+export const settingsSchema = y.object({
+  enabled: y.boolean().defined(),
+  period: y.string().defined(),
+  defaultPersonUsd: usd(0).required('Enter an amount.'),
+  defaultPersonTokens: tokens,
+  defaultChannelUsd: usd(0).required('Enter an amount.'),
+  exemptFeatures: list(/[\s,]+/),
+  emailAdmins: y.boolean().defined(),
+  emailPeople: y.boolean().defined(),
+  alertEmails: list(/[\s,]+/).test('emails', EMAILS, (all) => all.every((e) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e))),
+  utcOffsetMinutes: rules.whole(-720, 840, 'Enter minutes from UTC between -720 and 840, e.g. 330 for India.'),
+  keepCallsDays: rules.whole(35, 730, 'Enter a whole number of days from 35 to 730.'),
+  keepTexts: y.boolean().defined(),
 });
-export type PromptForm = z.input<typeof promptSchema>;
-/** A new one: an AI feature finds its prompt by the key. */
-export const newPromptSchema = promptSchema.refine((p) => p.kind === 'library' || p.key, { path: ['key'], message: 'Give the key the AI feature reads it by.' });
 
+/** A prompt of the library. A new one for an AI feature needs the key it is found by; the key of an old one stays. */
+export const promptSchema = (isNew: boolean) => y.object({
+  title: rules.text(200).required('Give it a title.'),
+  kind: y.string().defined(),
+  key: y.string().trim().nullable().defined()
+    .transform((key: string) => key || null)
+    .matches(/^[a-z][a-z0-9_.-]{1,63}$/, 'Use lowercase letters, digits, dots, dashes or underscores.')
+    .when('kind', ([kind], s) => (isNew && kind === 'feature' ? s.required('Give the key the AI feature reads it by.') : s)),
+  role: y.string().defined(),
+  category: y.string().defined(),
+  description: rules.text(2000),
+  model: rules.text(120),
+  status: y.string().defined(),
+  tags: list(/,/),
+  prompt: rules.text(20000).required('Write the prompt.'),
+});
+
+const price = y.number().typeError('Enter a number').required('Enter a number').min(0, 'Cannot be negative');
 /** A rate card: USD per million tokens. */
-export const rateSchema = z.object({
-  model: z.string().trim().min(1, 'Model is required').max(120, 'Use 120 characters at most.'),
-  provider: z.string(),
-  inputPer1m: z.string().trim().superRefine((s, ctx) => {
-    if (!s || !Number.isFinite(Number(s))) ctx.addIssue({ code: 'custom', message: 'Enter a number' });
-    else if (Number(s) < 0) ctx.addIssue({ code: 'custom', message: 'Cannot be negative' });
-  }),
-  outputPer1m: z.string().trim().superRefine((s, ctx) => {
-    if (!s || !Number.isFinite(Number(s))) ctx.addIssue({ code: 'custom', message: 'Enter a number' });
-    else if (Number(s) < 0) ctx.addIssue({ code: 'custom', message: 'Cannot be negative' });
-  }),
-});
-export type RateForm = z.input<typeof rateSchema>;
+export const rateSchema = y.object({ model: rules.text(120).required('Model is required'), provider: y.string().defined(), inputPer1m: price, outputPer1m: price });
 
+const pointsOf = (text: string) => text.split('\n').map((l) => l.trim()).filter(Boolean);
+/** A picture to have checked. */
+export const pictureSchema = y.object({
+  image: y.array(y.mixed<{ id: string; name: string; mime: string; size: number }>().defined()).defined().min(1, 'Choose a picture.'),
+  folder: rules.text(200),
+});
 /** The upload notice people see, and the prompt the image check uses. */
-export const monitoringSchema = z.object({
-  chipEnabled: z.boolean(),
-  chipLabel: z.string().trim().max(80, 'Use 80 characters at most.'),
-  dialogTitle: z.string().trim().max(160, 'Use 160 characters at most.'),
-  dialogIntro: z.string().trim().max(1000, 'Use 1000 characters at most.'),
-  dialogPoints: z.string().superRefine((s, ctx) => {
-    const lines = s.split('\n').map((l) => l.trim()).filter(Boolean);
-    if (lines.length > 12) ctx.addIssue({ code: 'custom', message: 'Use 12 points at most.' });
-    else if (lines.some((l) => l.length > 300)) ctx.addIssue({ code: 'custom', message: 'Keep each point to 300 characters.' });
-  }),
-  dialogFootnote: z.string().trim().max(500, 'Use 500 characters at most.'),
-  dismissLabel: z.string().trim().max(60, 'Use 60 characters at most.'),
-  scanModel: z.string().trim().max(120, 'Use 120 characters at most.'),
-  imagePromptText: z.string().trim()
-    .min(1, 'Write the prompt the image check uses.')
-    .min(20, 'Use at least 20 characters.')
-    .max(20000, 'Use 20000 characters at most.'),
+export const monitoringSchema = y.object({
+  chipEnabled: y.boolean().defined(),
+  chipLabel: rules.text(80),
+  dialogTitle: rules.text(160),
+  dialogIntro: rules.text(1000),
+  dialogPoints: y.string().defined()
+    .test('count', 'Use 12 points at most.', (s) => pointsOf(s).length <= 12)
+    .test('length', 'Keep each point to 300 characters.', (s) => pointsOf(s).every((l) => l.length <= 300)),
+  dialogFootnote: rules.text(500),
+  dismissLabel: rules.text(60),
+  scanModel: rules.textOrNull(120),
+  imagePromptText: rules.text(20000).required('Write the prompt the image check uses.').min(20),
 });
-export type MonitoringForm = z.input<typeof monitoringSchema>;
 
-export const newFlowSchema = z.object({
-  name: z.string().trim().min(1, 'Name the flow').max(120, 'Use 120 characters at most.'),
-  channel: z.enum(['whatsapp', 'email']),
-  description: z.string().trim().max(1000, 'Use 1000 characters at most.'),
+export const flowSchema = y.object({ name: rules.text(120).required('Name the flow'), channel: y.string<Channel>().defined(), description: rules.textOrNull(1000) });
+
+export const testSchema = y.object({
+  contactName: rules.text(120),
+  contactEmail: rules.email(),
+  contactPhone: y.string().trim().defined(),
+  subject: y.string().trim().defined(),
+  text: rules.text(4000).required('Write the test message.'),
+  replies: list(/\n/),
 });
-export type NewFlowForm = z.input<typeof newFlowSchema>;
 
-export const testSchema = z.object({
-  contactName: z.string().trim().max(120, 'Use 120 characters at most.'),
-  contactEmail: z.string().trim().refine((s) => !s || /^[^@\s]+@[^@\s]+$/.test(s), 'Enter an email address.'),
-  contactPhone: z.string().trim(),
-  subject: z.string().trim(),
-  text: z.string().trim().min(1, 'Write the test message.').max(4000, 'Use 4000 characters at most.'),
-  replies: z.string(),
-});
-export type TestForm = z.input<typeof testSchema>;
+export const runSchema = y.object({ contactName: rules.text(120), contactEmail: rules.email().required('Enter an email address.'), text: rules.text(4000) });
 
-export const runSchema = testSchema.pick({ contactName: true }).extend({
-  contactEmail: z.string().trim().regex(/^[^@\s]+@[^@\s]+\.[^@\s]+$/, 'Enter an email address.'),
-  text: z.string().trim().max(4000, 'Use 4000 characters at most.'),
-});
-export type RunForm = z.input<typeof runSchema>;
-
-export const testContactsSchema = z.object({ testContacts: z.array(z.string()).max(50, 'List 50 contacts at most.') });
+export const testModeSchema = y.object({ testMode: y.boolean().defined(), testContacts: list(/\n/).max(50, 'List 50 contacts at most.') });

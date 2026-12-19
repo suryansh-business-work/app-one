@@ -337,7 +337,13 @@ export type OwnTools = {
   byTool: ToolGroup[];
 };
 export type Subscriptions = { rangeDays: number; totals: Totals; daily: Day[]; byPerson: Group[]; byModel: Group[]; tools: OwnTools };
-export type Models = { rangeDays: number; totals: Totals; allTime: { calls: number; totalTokens: number; costUsd: number }; daily: Day[]; byTask: Group[]; byModel: Group[]; unpricedModels: string[]; rates: PortalRecord[] };
+/** The limit that stopped a call. */
+export type Refusal = {
+  scope: 'person' | 'channel' | 'app'; key: string; reason: 'usd' | 'tokens' | 'blocked'; limitUsd: number | null; limitTokens: number | null; usedUsd: number; usedTokens: number;
+  period: 'day' | 'week' | 'month'; resetsAt: string; message: string;
+};
+
+export type Models = { rangeDays: number; totals: Totals; allTime: { calls: number; totalTokens: number; costUsd: number }; daily: Day[]; byTask: Group[]; byModel: Group[]; unpricedModels: string[]; rates: PortalRecord[]; providerPrices: Record<string, { input: number; output: number }> };
 
 export type TestStep = { node: string; kind: string; exit: string | null; note: string; at?: string };
 export type TestRun = { status: string; steps: TestStep[]; vars: Record<string, string>; error: string | null };
@@ -362,6 +368,10 @@ export const featuresPath = (org: string, n: number) => `${api(org)}/features/da
 export const featurePath = (org: string, id: string, n: number) => `${api(org)}/features/${encodeURIComponent(id)}${days(n)}`;
 export const libraryPath = (org: string, n: number) => `${api(org)}/prompts/dashboard${days(n)}`;
 export const limitsPath = (org: string) => `${api(org)}/limits`;
+/** Has the AI look at the picture of an upload check again. */
+export const lookAgain = (org: string, check: string) => request<PortalRecord>(`${api(org)}/checks/${encodeURIComponent(check)}/look`, { method: 'POST', body: {} });
+export const settleCheck = (org: string, check: string, allow: boolean) => request<PortalRecord>(`${api(org)}/checks/${encodeURIComponent(check)}/settle`, { method: 'POST', body: { allow } });
+export const followProvider = (org: string, rate: string) => request<PortalRecord>(`${api(org)}/rates/${encodeURIComponent(rate)}/provider`, { method: 'POST', body: {} });
 export const myLimitPath = (org: string) => `${api(org)}/limits/me`;
 export const historyPath = (org: string, n: number, filters: Record<string, string> = {}) => query(`${api(org)}/limits/history`, { days: n, ...filters });
 export const personPath = (org: string, email: string, n: number) => query(`${api(org)}/limits/person`, { email, days: n });

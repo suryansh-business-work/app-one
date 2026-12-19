@@ -65,6 +65,18 @@ describe('Profile', () => {
     expect(closed).toHaveBeenCalledOnce();
   });
 
+  it('asks for a reason first when the organization wants one', async () => {
+    const api = mockApi({ ...base, [`GET ${API}/users/u-1`]: { status: 422, body: { error: 'Check the highlighted fields.', fields: { reason: 'Say why' } } } });
+    show(<Profile actor="u-1" onClose={vi.fn()} />);
+    const why = await screen.findByRole('textbox', { name: 'Why do you open this person?' });
+    api.set(`GET ${API}/users/u-1`, profile);
+    await userEvent.type(why, 'Ticket 118');
+    await userEvent.click(screen.getByRole('button', { name: 'Open' }));
+    expect(await screen.findByText('Email · newsletter')).toBeInTheDocument();
+    expect(api.to(`GET ${API}/users/u-1`).at(-1)!.query.get('reason')).toBe('Ticket 118');
+    await waitFor(() => expect(api.to(`GET ${API}/event-list`)[0]!.query.get('reason')).toBe('Ticket 118'));
+  });
+
   it('does not let members delete', async () => {
     mockApi(base);
     show(<Profile actor="u-1" onClose={vi.fn()} />, member);

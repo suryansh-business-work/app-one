@@ -116,6 +116,9 @@ export function useAct(): (what: () => Promise<unknown>, done: string) => Promis
 
 /* ------------------------------------------------------------------ numbers */
 
+/** For a text field that takes a number: the phone shows its digits. */
+export const DECIMAL = { htmlInput: { inputMode: 'decimal' } } as const;
+
 /** "$0.000360" for fractions of a cent, "$12.34" otherwise. */
 export function usd(n: number | null | undefined): string {
   if (n === null || n === undefined) return '—';

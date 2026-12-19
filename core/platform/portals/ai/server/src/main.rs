@@ -15,11 +15,13 @@ mod library;
 mod limits;
 mod mcp;
 mod monitor;
+mod prices;
 mod prompts;
 mod reports;
 mod reviews;
 mod routes;
 mod runs;
+mod scan;
 mod stats;
 #[cfg(test)]
 mod tests;
@@ -67,11 +69,17 @@ impl Extension for Ai {
         Box::pin(intake::on_event(records, ev))
     }
 
+    /// The help knows the pages of every portal from what the portals say they are made of.
+    fn definitions(&self) -> bool {
+        true
+    }
+
     fn before_write<'a>(
         &'a self,
         records: &'a Records,
         draft: &'a mut Draft,
     ) -> BoxFuture<'a, ApiResult<()>> {
+        prices::before_write(draft);
         Box::pin(library::before_write(records, draft))
     }
 
@@ -88,13 +96,16 @@ impl Extension for Ai {
         vec![
             Schedule::every("ai.tidy-calls", day, calls::tidy),
             Schedule::every("ai.flow-runs", Duration::from_secs(60), runs::resume),
+            Schedule::every("ai.upload-checks", Duration::from_secs(60), scan::waiting),
         ]
     }
 
     fn ai_prompts(&self) -> Vec<PromptDef> {
         let mut all = reviews::ai_prompts();
         all.extend(assistant::turn::ai_prompts());
+        all.extend(assistant::help::ai_prompts());
         all.extend(runs::ai_prompts());
+        all.extend(scan::ai_prompts());
         all
     }
 

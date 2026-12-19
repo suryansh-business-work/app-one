@@ -2,9 +2,9 @@
 //! cookie is read, a website's key works only from its own domain, and a visitor who asked not to be tracked is not.
 
 use crate::health::{self, Left, Tally};
+use crate::history;
 use crate::ingest;
 use crate::routes::{KEY_PREFIX, hash_key};
-use crate::settings;
 use crate::store::{self, KEYS};
 use crate::visit;
 use axum::Json;
@@ -120,9 +120,9 @@ pub async fn ingest_batch(
         }
     };
     let sent = batch.events.len();
-    let rules = settings::load(db, org).await?;
+    let plan = history::load(db, org).await?;
     let mut tally = Tally::default();
-    let untracked = if !rules.collecting {
+    let untracked = if !plan.settings.collecting {
         Some(Left::Off)
     } else {
         asks_not_to_be_tracked(&headers).then_some(Left::Asked)
@@ -140,7 +140,7 @@ pub async fn ingest_batch(
         let why = if robot && matches!(e.platform.as_str(), "web" | "mweb") {
             Some(Left::Robot)
         } else {
-            rules.leaves(org, e)
+            plan.leaves(org, e, now)
         };
         if let Some(why) = why {
             *tally.left.entry(why).or_default() += 1;

@@ -4,6 +4,7 @@
 //! key. Everything else is read by the portal's pages: the product views (computed from stored events and sessions),
 //! the business dashboards, ingestion keys, alert checks and the mail schedule.
 
+use crate::access::{self, Right, holder};
 use crate::alerts;
 use crate::audit;
 use crate::boards;
@@ -22,6 +23,8 @@ use crate::metrics::OWN_FIGURE;
 use crate::notes;
 use crate::paths;
 use crate::period::{self, PeriodQuery, Window, day_key, iso};
+use crate::plan;
+use crate::predictions;
 use crate::product::{self, Ev};
 use crate::reports;
 use crate::settings::{self, Settings};
@@ -45,6 +48,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
+
+/// What the right to people lets somebody do, for a refusal.
+pub const PEOPLE: &str = "single people, their visits and events";
 
 pub const KEY_PREFIX: &str = "pak_";
 
@@ -88,6 +94,9 @@ pub fn router() -> Router<AppState> {
             "/o/{org}/analytics/mail-subscribers/{id}/send",
             post(send_mail),
         )
+        .merge(access::router())
+        .merge(plan::router())
+        .merge(predictions::router())
         .merge(explorer::router())
         .merge(paths::router())
         .merge(health::router())
@@ -100,8 +109,37 @@ pub fn router() -> Router<AppState> {
         .merge(notes::router())
 }
 
-fn can_manage(user: &User, access: &OrgAccess) -> bool {
+pub fn can_manage(user: &User, access: &OrgAccess) -> bool {
     user.admin || matches!(access.role.as_str(), "owner" | "admin")
+}
+
+/// Whether the caller may look at single people here (access.rs).
+async fn sees_people(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<bool> {
+    let (user, access) = state.org(headers, org).await?;
+    access::people(&state.records.db, org, &user, &access).await
+}
+
+/// An answer without its lists of people: a list whose rows say who they are about is emptied.
+fn without_people(mut v: Value) -> Value {
+    match &mut v {
+        Value::Array(rows) if rows.iter().any(|r| r.get("actor").is_some()) => rows.clear(),
+        Value::Array(rows) => {
+            for r in rows {
+                *r = without_people(r.take());
+            }
+        }
+        Value::Object(of) => {
+            for (key, r) in of.iter_mut() {
+                // Who pressed an element, as counts by person.
+                *r = match r.take() {
+                    Value::Array(_) if key == "people" => json!([]),
+                    other => without_people(other),
+                };
+            }
+        }
+        _ => {}
+    }
+    v
 }
 
 /// The caller, when they are an owner or admin; else a refusal that says what only those can do.
@@ -289,7 +327,7 @@ async fn save_tracking_settings(
     Path(org): Path<String>,
     Json(body): Json<Settings>,
 ) -> ApiResult<Json<Settings>> {
-    let user = manager(&state, &headers, &org, "change how visits are tracked").await?;
+    let user = holder(&state, &headers, &org, Right::Settings, plan::CHANGE).await?;
     Ok(Json(
         settings::save(&state.records, &org, &user.email, body).await?,
     ))
@@ -357,12 +395,11 @@ async fn live_view(
     Path(org): Path<String>,
     Query(q): Query<PeriodQuery>,
 ) -> ApiResult<Json<Value>> {
-    state.org(&headers, &org).await?;
+    let people = sees_people(&state, &headers, &org).await?;
     let db = &state.records.db;
     let (_, narrow) = scope(db, &org, &q).await?;
-    Ok(Json(
-        live::now_active(db, &org, &narrow, store::now()).await?,
-    ))
+    let all = live::now_active(db, &org, &narrow, store::now()).await?;
+    Ok(Json(if people { all } else { without_people(all) }))
 }
 
 // ---- Product ----
@@ -424,8 +461,9 @@ async fn events(
     Query(q): Query<PeriodQuery>,
     Query(n): Query<NameQuery>,
 ) -> ApiResult<Json<Value>> {
-    state.org(&headers, &org).await?;
-    Ok(Json(events_of(&state.records.db, &org, &q, n.name).await?))
+    let people = sees_people(&state, &headers, &org).await?;
+    let all = events_of(&state.records.db, &org, &q, n.name).await?;
+    Ok(Json(if people { all } else { without_people(all) }))
 }
 
 pub async fn events_of(
@@ -521,7 +559,7 @@ async fn sessions(
     Query(q): Query<PeriodQuery>,
     Query(s): Query<SessionQuery>,
 ) -> ApiResult<Json<Value>> {
-    state.org(&headers, &org).await?;
+    holder(&state, &headers, &org, Right::People, PEOPLE).await?;
     Ok(Json(sessions_of(&state.records.db, &org, &q, &s).await?))
 }
 
@@ -602,7 +640,7 @@ async fn session(
     headers: HeaderMap,
     Path((org, id)): Path<(String, String)>,
 ) -> ApiResult<Json<Value>> {
-    state.org(&headers, &org).await?;
+    holder(&state, &headers, &org, Right::People, PEOPLE).await?;
     let db = &state.records.db;
     let found = store::coll(db, SESSIONS)
         .find_one(doc! { "orgId": &org, "sessionId": &id })
@@ -677,10 +715,9 @@ async fn elements(
     Query(q): Query<PeriodQuery>,
     Query(e): Query<ElementQuery>,
 ) -> ApiResult<Json<Value>> {
-    state.org(&headers, &org).await?;
-    Ok(Json(
-        elements_of(&state.records.db, &org, &q, Some(e)).await?,
-    ))
+    let people = sees_people(&state, &headers, &org).await?;
+    let all = elements_of(&state.records.db, &org, &q, Some(e)).await?;
+    Ok(Json(if people { all } else { without_people(all) }))
 }
 
 pub async fn elements_of(
@@ -916,8 +953,9 @@ async fn time_spent(
     Path(org): Path<String>,
     Query(q): Query<PeriodQuery>,
 ) -> ApiResult<Json<Value>> {
-    state.org(&headers, &org).await?;
-    Ok(Json(time_spent_of(&state.records.db, &org, &q).await?))
+    let people = sees_people(&state, &headers, &org).await?;
+    let all = time_spent_of(&state.records.db, &org, &q).await?;
+    Ok(Json(if people { all } else { without_people(all) }))
 }
 
 pub async fn time_spent_of(db: &Database, org: &str, q: &PeriodQuery) -> ApiResult<Value> {
@@ -943,7 +981,7 @@ async fn users(
     Query(q): Query<PeriodQuery>,
     Query(s): Query<SearchQuery>,
 ) -> ApiResult<Json<Value>> {
-    state.org(&headers, &org).await?;
+    holder(&state, &headers, &org, Right::People, PEOPLE).await?;
     Ok(Json(users_of(&state.records.db, &org, &q, s).await?))
 }
 
@@ -993,10 +1031,26 @@ async fn user_profile(
     headers: HeaderMap,
     Path((org, actor)): Path<(String, String)>,
     Query(q): Query<PeriodQuery>,
+    Query(why): Query<access::Why>,
 ) -> ApiResult<Json<Value>> {
-    state.org(&headers, &org).await?;
+    let user = holder(&state, &headers, &org, Right::People, PEOPLE).await?;
     let db = &state.records.db;
-    Ok(Json(profile_of(db, &org, &actor, &q).await?))
+    let reason = access::asked_why(db, &org, &why).await?;
+    let profile = profile_of(db, &org, &actor, &q).await?;
+    if let Some(reason) = reason {
+        let about = (actor.as_str(), "Tracking data of one person");
+        let told = json!({ "person": actor, "reason": reason });
+        audit::publish(
+            &state.records,
+            &org,
+            &user.email,
+            "person-data.opened",
+            about,
+            told,
+        )
+        .await;
+    }
+    Ok(Json(profile))
 }
 
 pub async fn profile_of(
@@ -1063,7 +1117,12 @@ async fn board(
     Query(q): Query<PeriodQuery>,
     Query(s): Query<SuiteQuery>,
 ) -> ApiResult<Json<Value>> {
-    let (user, _) = state.org(&headers, &org).await?;
+    let (user, access) = state.org(&headers, &org).await?;
+    if area == boards::WORK && !can_manage(&user, &access) {
+        return Err(ApiError::forbidden(
+            "Everybody’s working time is for the organization’s owners and admins.",
+        ));
+    }
     if area == "testing" && !user.admin {
         return Err(ApiError::forbidden(
             "Test runs are for dashapp's platform team.",

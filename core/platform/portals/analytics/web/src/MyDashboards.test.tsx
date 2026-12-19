@@ -300,17 +300,21 @@ describe('the figures on it', () => {
   });
 
   it('says what is wrong with one, and counts an event nobody sent yet', async () => {
-    const api = start({ [`POST ${API}/metrics/read`]: { status: 400, body: { error: 'Choose an event.' } }, [`PUT ${ONE}`]: { status: 422, body: { error: 'Check the fields', fields: { 'widgets.1': 'Choose a snake_case name.' } } } });
+    const api = start({ [`POST ${API}/metrics/read`]: { status: 400, body: { error: 'No events yet.' } }, [`PUT ${ONE}`]: { status: 422, body: { error: 'Check the fields', fields: { 'widgets.1': 'Choose a snake_case name.' } } } });
     openOne();
     await userEvent.click(await screen.findByRole('button', { name: 'Add a figure' }));
     await userEvent.click(await screen.findByLabelText('Count'));
     await userEvent.click(await screen.findByRole('option', { name: 'Events of our apps and websites' }));
     await userEvent.click(screen.getByRole('button', { name: 'Show it' }));
     expect(await screen.findByText('Choose an event.')).toBeInTheDocument();
-    await userEvent.type(screen.getByLabelText('Event'), 'Sign Up');
-    expect(screen.queryByText('Choose an event.')).not.toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('Event'), 'Sign');
+    await waitFor(() => expect(screen.queryByText('Choose an event.')).not.toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: 'Show it' }));
+    expect(await screen.findByText('No events yet.')).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('Event'), ' Up');
+    expect(screen.queryByText('No events yet.')).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByText('Choose a snake_case name.')).toBeInTheDocument();
+    expect(await screen.findByText(/Choose a snake_case name\./)).toBeInTheDocument();
     api.set(`POST ${API}/metrics/read`, { window: window2, reading: reading({ label: 'sign_up', value: 0, previous: 0 }) });
     await userEvent.click(screen.getByRole('button', { name: 'Show it' }));
     expect(await screen.findByRole('region', { name: 'Preview' })).toBeInTheDocument();

@@ -77,11 +77,9 @@ pub fn instant_ms(iso: &str) -> Option<i64> {
         .map(DateTime::timestamp_millis)
 }
 
-/// The ISO 8601 form of a moment.
+/// The ISO 8601 form of a moment; these texts sort by time.
 pub fn iso(ms: i64) -> String {
-    DateTime::from_millis(ms)
-        .try_to_rfc3339_string()
-        .unwrap_or_default()
+    portal_engine::values::stamp(DateTime::from_millis(ms))
 }
 
 /// Now, in milliseconds since 1970.
@@ -124,7 +122,7 @@ mod tests {
         let ms = instant_ms("2026-11-30T20:00:00Z").unwrap();
         assert_eq!(day_of(ms, 330), "2026-12-01");
         assert_eq!(day_of(ms, 0), "2026-11-30");
-        assert_eq!(iso(midnight("2026-12-01", 330)), "2026-11-30T18:30:00Z");
+        assert_eq!(iso(midnight("2026-12-01", 330)), "2026-11-30T18:30:00.000Z");
     }
 
     #[test]

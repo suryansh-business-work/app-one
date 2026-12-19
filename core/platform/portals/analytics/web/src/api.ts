@@ -320,6 +320,56 @@ export type TrackingSettings = {
   goalEvents: string[];
   utcOffsetMinutes: number | null;
   retentionDays: number | null;
+  /** Plain members may look at single people; off, only with a grant. */
+  membersSeePeople: boolean;
+  /** Who opens one person's page says why; the audit log keeps it. */
+  reasonToOpenPeople: boolean;
+};
+
+export type TrackingRule = {
+  id: string;
+  scope: 'everyone' | 'platform' | 'version' | 'person' | 'screen' | 'page' | 'event' | 'element';
+  match: string;
+  platform: string;
+  action: 'leave-out' | 'sample' | 'track';
+  percent: number | null;
+  enabled: boolean;
+  startsAt: string | null;
+  endsAt: string | null;
+  reason: string;
+  updatedBy: string;
+  updatedAt: string;
+  state: 'active' | 'waiting' | 'ended' | 'off';
+};
+export type RulesAnswer = { rules: TrackingRule[] };
+export type TrackingVerdict = { tracked: boolean; percent: number; because: string[] };
+
+/** One change of the tracking settings and rules. `action` is settings, rules, imported, reset, started or "restored 3". */
+export type PlanVersion = { version: number; at: string; by: string; action: string; reason: string; changes: string[]; settings: TrackingSettings; rules: string[] };
+export type VersionsAnswer = { current: number; versions: PlanVersion[] };
+export type ImportPreview = { changes: string[]; deletesOlder: boolean };
+
+/** Access to tracking data beyond the reports, for a while. */
+export type DataGrant = { id: string; email: string; rights: string[]; reason: string; by: string; at: string; endsAt: string; endedAt: string | null; endedBy: string | null; holds: boolean };
+export type GrantsAnswer = { grants: DataGrant[]; members: string[] };
+
+/** An estimate about one person: chances in percent, and what they are made of. */
+export type Estimate = { actor: string; leaving: number; goal: number; reasons: string[]; lastSeenAt: string };
+export type LookBack = { picked: number; cameTrue: number; cameTrueRate: number | null; others: number; othersRate: number | null };
+export type PredictionsAnswer = {
+  enough: boolean;
+  people: number;
+  needed: number;
+  goals: string[];
+  truncated: boolean;
+  looksAtDays: number;
+  aheadDays: number;
+  likelyFrom: number;
+  leaving?: number;
+  reaching?: number;
+  lookBack?: { leaving: LookBack; reaching: LookBack };
+  mayLeave?: Estimate[];
+  mayReach?: Estimate[];
 };
 
 export type AlertState = {

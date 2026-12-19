@@ -1,6 +1,5 @@
-import { canManage, check, FormDialog, notifySuccess, request, usePortal, z } from '@dashapp/platform-ui';
+import { canManage, FormDialog, FormText, notifySuccess, request, usePortal, useSchemaForm, y } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { analyticsApi, type Tile } from './api.ts';
@@ -15,10 +14,9 @@ const UNITS: Partial<Record<Tile['format'], { label: string; scale: number }>> =
 };
 const scaleOf = (tile: Tile) => UNITS[tile.format]?.scale ?? 1;
 
+const FROM_ZERO = 'Use a number from 0 up, or leave it empty for no target';
 /** Empty takes the target away. */
-export const targetSchema = z.object({
-  value: z.string().trim().refine((v) => v === '' || (Number.isFinite(Number(v)) && Number(v) >= 0), 'Use a number from 0 up, or leave it empty for no target'),
-});
+const schema = y.object({ value: y.number().nullable().default(null).typeError(FROM_ZERO).min(0, FROM_ZERO) });
 
 /** "Target at least 700: met" under a figure: it reads without its colour. */
 export function TargetLine({ tile }: Readonly<{ tile: Tile }>) {
@@ -32,19 +30,16 @@ export function TargetLine({ tile }: Readonly<{ tile: Tile }>) {
 function TargetDialog({ tile, onClose, onSaved }: Readonly<{ tile: Tile; onClose: () => void; onSaved: () => void }>) {
   const { org } = usePortal();
   const scale = scaleOf(tile);
-  const [value, setValue] = useState(tile.target ? String(tile.target.goal / scale) : '');
-  const [errors, setErrors] = useState<Record<string, string>>({});
   const unit = UNITS[tile.format]?.label;
-  const save = async () => {
-    const parsed = check(targetSchema, { value });
-    setErrors(parsed.errors);
-    if (!parsed.ok) return;
-    const next = parsed.value.value === '' ? null : Number(parsed.value.value) * scale;
-    await request(analyticsApi(org.slug, `targets/${encodeURIComponent(tile.key)}`), { method: 'PUT', body: { value: next } });
-    notifySuccess(next === null ? 'Target removed.' : 'Target saved.');
-    onClose();
-    onSaved();
-  };
+  const form = useSchemaForm(schema, {
+    defaultValues: { value: tile.target ? tile.target.goal / scale : null },
+    onSubmit: async ({ value }) => {
+      await request(analyticsApi(org.slug, `targets/${encodeURIComponent(tile.key)}`), { method: 'PUT', body: { value: value === null ? null : value * scale } });
+      notifySuccess(value === null ? 'Target removed.' : 'Target saved.');
+      onClose();
+      onSaved();
+    },
+  });
   return (
     <FormDialog
       title={`Target for ${tile.label}`}
@@ -52,17 +47,13 @@ function TargetDialog({ tile, onClose, onSaved }: Readonly<{ tile: Tile; onClose
         ? 'Set it for a month of 30 days; a shorter or longer period is measured against its share.'
         : 'The same for every period.'}
       maxWidth="xs"
-      onSubmit={save}
-      onFieldErrors={setErrors}
+      form={form}
       onClose={onClose}
     >
-      <TextField
-        autoFocus
+      <FormText
+        name="value" autoFocus
         label={[tile.monthly ? 'Target a month' : 'Target', unit && `(${unit})`].filter(Boolean).join(' ')}
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-        error={!!errors.value}
-        helperText={errors.value ?? `${tile.higherIsBetter ? 'Met at this figure or above' : 'Met at this figure or below'}. Leave empty for no target.`}
+        hint={`${tile.higherIsBetter ? 'Met at this figure or above' : 'Met at this figure or below'}. Leave empty for no target.`}
         slotProps={{ htmlInput: { inputMode: 'decimal' } }}
       />
     </FormDialog>

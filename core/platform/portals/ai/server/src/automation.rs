@@ -79,8 +79,11 @@ impl Desk {
             e.extra = Some(("issues", json!(issues)));
             return Err(e);
         }
-        let change = json!({ "status": status, "issues": issues.len() });
-        self.patch("flows", &flow, obj(change)).await
+        let mut change = obj(json!({ "status": status, "issues": issues.len() }));
+        if status == "active" {
+            change.insert("runsAs".into(), self.email.clone().into());
+        }
+        self.patch("flows", &flow, change).await
     }
 
     /// A test run: walks the flow against a sample message and keeps the transcript as a test run record. Nothing is
