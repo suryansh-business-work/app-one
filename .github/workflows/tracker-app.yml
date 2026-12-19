@@ -1,0 +1,111 @@
+name: tracker app
+# The desktop app of the Time Tracker (core/tracker-app).
+# A change is checked on Linux: lint, types, all tests with complete coverage, known problems in its packages.
+# By hand, with a version: the installers for Windows, macOS and Linux as files of the run, each with its sha256.
+# Nothing is published and no secret is used, so the installers are not signed; core/tracker-app/README.md says how they
+# get signed and how a release reaches the portal's download page.
+on:
+  push:
+    branches: [staging]
+    paths: &paths
+      - core/tracker-app/**
+      - .github/workflows/tracker-app.yml
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version of the installers, like 1.2.0
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: tracker-app-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+defaults:
+  run:
+    shell: bash
+    working-directory: core/tracker-app
+
+jobs:
+  check:
+    name: Lint, types, tests and audit
+    # A pull request of staging itself was checked when it was pushed.
+    if: github.event_name != 'pull_request' || github.head_ref != 'staging'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: core/tracker-app/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run coverage
+      - run: npm audit --audit-level=high
+
+  build:
+    name: Installers for ${{ matrix.system }}
+    if: github.event_name == 'workflow_dispatch'
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: windows, runner: windows-latest }
+          - { system: macos, runner: macos-latest }
+          - { system: linux, runner: ubuntu-latest }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ inputs.version }}
+      # No certificate is searched for in the machine's key chain.
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: core/tracker-app/package-lock.json
+      - name: Set the version
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::A version looks like 1.2.0"; exit 1; }
+          npm version "$VERSION" --no-git-tag-version --allow-same-version
+      - run: npm ci --ignore-scripts
+      - run: npm run package
+      - name: Write the sha256 of each installer
+        working-directory: core/tracker-app/release
+        run: |
+          shopt -s nullglob
+          files=(*.exe *.dmg *.AppImage *.deb)
+          [ "${#files[@]}" -gt 0 ] || { echo "::error::No installer was built"; exit 1; }
+          node -e '
+            const { createHash } = require("node:crypto");
+            const { readFileSync, writeFileSync } = require("node:fs");
+            for (const file of process.argv.slice(1)) {
+              const data = readFileSync(file);
+              const sum = createHash("sha256").update(data).digest("hex");
+              writeFileSync(`${file}.sha256`, `${sum}  ${file}\n`);
+              console.log(`- \`${file}\`, ${data.length} bytes, sha256 \`${sum}\``);
+            }' "${files[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: time-tracker-${{ inputs.version }}-${{ matrix.system }}
+          path: |
+            core/tracker-app/release/*.exe
+            core/tracker-app/release/*.dmg
+            core/tracker-app/release/*.AppImage
+            core/tracker-app/release/*.deb
+            core/tracker-app/release/*.sha256
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
