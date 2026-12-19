@@ -342,6 +342,16 @@ impl<'a> Api<'a> {
             .map(|_| ())
     }
 
+    /// Answers a delivery that failed: the courier tries again, or brings the parcel back.
+    pub async fn undelivered(&mut self, awb: &str, back: bool, words: &str) -> Result<(), String> {
+        let path = format!("/ndr/{}/action", crate::storage::encode(awb));
+        let action = if back { "return" } else { "re-attempt" };
+        let body = json!({ "action": action, "comments": words });
+        self.call(Method::POST, &path, &[], Some(&body))
+            .await
+            .map(|_| ())
+    }
+
     pub async fn track(&mut self, awb: &str, shipment: &str) -> Result<Tracking, String> {
         let path = if awb.is_empty() {
             format!(

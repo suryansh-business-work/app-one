@@ -134,6 +134,7 @@ A portal that holds orders asks a courier with an event; it never sees the couri
 | `rates` | `toPostcode`, `weightKg` | `fromPostcode` (else the pickup address), `lengthCm`, `widthCm`, `heightCm` (10 each), `cod` |
 | `book` | `order`, `weightKg`, `to` `{ name, phone, email, line1, line2, city, state, postcode, country }`, `items` `[{ name, sku, hsn, quantity, price, tax }]` | `value` (else the sum of the items), the sizes, `cod` (what is collected at the door), `orderDate`, `courier` (an id from the rates), `pickup` (the name of the pickup address) |
 | `cancel`, `label`, `track` | `order` | |
+| `retry`, `return` | `order` | `note`, `date`: only for a parcel with the status `failed-delivery` |
 
 `to` and `items` may be objects or JSON text. A request older than 15 minutes is refused, not carried out.
 
@@ -290,7 +291,7 @@ Reading connections and `attention` is open to members; everything else asks for
 | `GET /connections/{id}/models`, `PUT /connections/{id}/model` | The models of an AI key; `{"model"}` chooses one |
 | `GET /ai-models`, `POST /ai-models/sync` | The catalogue with the defaults and limits (members may read); read it from the providers now |
 | `PUT /ai-models/{id}/price`, `PUT /ai-model-limits`, `PUT /ai-defaults` | An own price or end date; when a model counts as dear and how early its end is told; the model per kind of question |
-| `POST /connections/{id}/rates`, `POST /shipments/{id}/{track,label,cancel}` | What a courier asks; where a parcel is, its label, calling it back |
+| `POST /connections/{id}/rates`, `POST /shipments/{id}/{track,label,cancel,retry,return}` | What a courier asks; where a parcel is, its label, calling it back, another try or the way back after a failed delivery |
 | `POST /connections/{id}/mail` | Read the inbox now; `{told, busy, started}` |
 | `GET /connections/{id}/number`, `POST /connections/{id}/preflight` | How a WhatsApp number stands; check a message (the body of `/send`) |
 | `GET /whatsapp-cost?category=&to=&count=` | What messages cost by the price list (members) |

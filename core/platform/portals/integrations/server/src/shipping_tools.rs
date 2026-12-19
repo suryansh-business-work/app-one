@@ -42,7 +42,7 @@ pub fn tools(ext: &Arc<Integrations>) -> Vec<McpTool> {
     let on = |name: &'static str, about: &'static str, todo: Act| {
         let ext = ext.clone();
         McpTool::write(name, about, move |call: ToolCall, a: ParcelArgs| {
-            let ext = ext.clone();
+            let (ext, todo) = (ext.clone(), todo.clone());
             async move { shipping::act_on(&ext, &call.state.records, &call.org, &a.parcel, todo).await }
         })
     };

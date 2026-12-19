@@ -47,6 +47,10 @@ async fn courier() -> (crate::http::Ctx, Arc<Mutex<Vec<Seen>>>, Replies) {
             ok(json!({ "label_url": "https://files.example/label.pdf" })),
         ),
         ("/v1/external/orders/cancel", ok(json!({ "message": "ok" }))),
+        (
+            "/v1/external/ndr/AWB1/action",
+            ok(json!({ "message": "ok" })),
+        ),
         ("/v1/external/orders", ok(json!({ "data": [] }))),
         track("PICKED UP", "2026-12-20 15:00:00"),
     ])
@@ -430,6 +434,42 @@ async fn a_cancelled_order_can_be_booked_anew() {
     assert_eq!(a["data"]["status"], "booked", "{a}");
     let made = asked(&seen, "/orders/create/adhoc");
     assert_eq!(made[1].json()["order_id"], "A-1-2");
+    h.drop().await;
+}
+
+#[tokio::test]
+async fn a_failed_delivery_is_tried_again_or_sent_back() {
+    let (ctx, seen, replies) = courier().await;
+    let (h, _) = harness_with(ctx).await;
+    connected(&h).await;
+    let order = |kind: &str| json!({ "status": "queued", "kind": kind, "order": "A-1" });
+    ask(&h, "b1", &parcel(json!({}))).await;
+    let a = ask(&h, "r0", &order("retry")).await;
+    assert!(a["error"].as_str().unwrap().contains("could not be"), "{a}");
+    let (path, reply) = track("UNDELIVERED", "2026-12-21 15:00:00");
+    answer(&replies, path, reply);
+    let a = ask(&h, "t1", &order("track")).await;
+    assert_eq!(a["data"]["status"], "failed-delivery", "{a}");
+    let mut again = order("retry");
+    again["note"] = json!("Call first.");
+    again["date"] = json!("2026-12-23");
+    let a = ask(&h, "r1", &again).await;
+    assert_eq!(a["data"]["status"], "in-transit", "{a}");
+    let a = ask(&h, "t2", &order("track")).await;
+    assert_eq!(a["data"]["status"], "failed-delivery", "{a}");
+    let a = ask(&h, "r2", &order("return")).await;
+    assert_eq!(a["data"]["status"], "returning", "{a}");
+    let asked: Vec<Value> = asked(&seen, "/ndr/AWB1/action")
+        .iter()
+        .map(|r| r.json())
+        .collect();
+    assert_eq!(
+        asked,
+        [
+            json!({ "action": "re-attempt", "comments": "Call first. Preferred day: 2026-12-23." }),
+            json!({ "action": "return", "comments": "Please bring it back." }),
+        ]
+    );
     h.drop().await;
 }
 

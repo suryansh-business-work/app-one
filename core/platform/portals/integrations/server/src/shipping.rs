@@ -701,11 +701,15 @@ async fn go_on(
 
 /* ---------------------------- label, track, cancel ------------------------- */
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Act {
     Label,
     Track,
     Cancel,
+    /// Another try for a parcel that could not be delivered, with words for the courier.
+    Retry(String),
+    /// Such a parcel comes back to the shop.
+    Return(String),
 }
 
 impl Act {
@@ -714,7 +718,24 @@ impl Act {
             "label" => Some(Self::Label),
             "track" => Some(Self::Track),
             "cancel" => Some(Self::Cancel),
+            "retry" => Some(Self::Retry("Please try again.".into())),
+            "return" => Some(Self::Return("Please bring it back.".into())),
             _ => None,
+        }
+    }
+
+    /// The same with what the portal wrote for the courier: a note, and the day it would like.
+    fn saying(self, v: &Values) -> Self {
+        let mut words = s(v, "note");
+        let date = s(v, "date");
+        if !date.is_empty() {
+            words = format!("{words} Preferred day: {date}.");
+        }
+        let words = crate::http::truncate(words.trim(), 250);
+        match self {
+            Self::Retry(_) if !words.is_empty() => Self::Retry(words),
+            Self::Return(_) if !words.is_empty() => Self::Return(words),
+            other => other,
         }
     }
 }
@@ -747,6 +768,8 @@ pub async fn act(
             Act::Label => "label",
             Act::Track => "track",
             Act::Cancel => "cancel",
+            Act::Retry(_) => "retry",
+            Act::Return(_) => "return",
         };
         let todo = do_it(&mut api, records, &c, &old, act);
         let out = logged(records, &conn, purpose, todo).await;
@@ -780,6 +803,26 @@ async fn do_it(
             )
             .await?;
             Ok(parcel_json(&r))
+        }
+        Act::Retry(ref words) | Act::Return(ref words) => {
+            if was != "failed-delivery" {
+                return Err(
+                    "Only a parcel that could not be delivered is tried again or sent back.".into(),
+                );
+            }
+            let back = matches!(act, Act::Return(_));
+            api.undelivered(&text("awb"), back, words).await?;
+            let (status, said) = if back {
+                ("returning", "Coming back to the shop")
+            } else {
+                ("in-transit", "The courier tries again")
+            };
+            let news = [
+                ("status", json!(status)),
+                ("statusText", json!(said)),
+                ("error", json!("")),
+            ];
+            Ok(parcel_json(&keep(records, c, None, &news).await?))
         }
         Act::Cancel => {
             if rank(&was) >= 2 {
@@ -924,7 +967,7 @@ pub async fn on_request(
             return Err("the request waited too long and was not done. Ask again.".into());
         }
         if let Some(todo) = Act::read(&kind) {
-            return act(ext, records, &w, &order_of(&values)?, todo).await;
+            return act(ext, records, &w, &order_of(&values)?, todo.saying(&values)).await;
         }
         if !matches!(kind.as_str(), "rates" | "book") {
             return Err(format!("Unknown kind of request \"{kind}\"."));
