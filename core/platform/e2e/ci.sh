@@ -25,26 +25,8 @@ portals() {
   else node -p 'require("../catalog/apps.json").apps.map((app) => app.id).join("\n")'; fi
 }
 
-# The server and the web app out of one portal image, without starting it.
-unpack() {
-  local id=$1 image=${PORTAL_IMAGES//'{id}'/$1} box
-  # The registry answers with a 502 now and then: that says nothing about the portals.
-  for wait in 5 15 45 0; do
-    docker pull --quiet "$image" >/dev/null && break
-    [ "$wait" != 0 ] || return 1
-    sleep "$wait"
-  done
-  box=$(docker create "$image")
-  mkdir -p "$WORK/$id"
-  docker cp --quiet "$box:/app/portal" "$WORK/$id/portal"
-  docker cp --quiet "$box:/app/web" "$WORK/$id/web"
-  docker rm "$box" >/dev/null
-}
-
 if [ -n "${PORTAL_IMAGES:-}" ]; then
-  export WORK PORTAL_IMAGES
-  export -f unpack
-  portals | xargs -P 6 -I '{}' bash -euo pipefail -c 'unpack "$1"' _ '{}'
+  portals | xargs bash unpack.sh "$WORK"
   export PORTAL_BIN="$WORK/{id}/portal" PORTAL_WEB="$WORK/{id}/web"
 elif [ -z "${PORTAL_BIN:-}" ] && [ -d "$OUT" ]; then
   # Only what this build made; and a download of an artifact loses the right to run.
