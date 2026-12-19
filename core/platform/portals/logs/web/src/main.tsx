@@ -6,6 +6,6 @@ import { custom } from './custom.tsx';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <PortalApp definition={portal as PortalDefinition} custom={custom} />
+    <PortalApp definition={portal as PortalDefinition} custom={custom} errorsTo="own-errors" />
   </StrictMode>,
 );

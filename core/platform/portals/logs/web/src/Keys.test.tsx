@@ -8,7 +8,7 @@ import { Keys } from './Keys.tsx';
 
 const PATH = `${API}/log-keys`;
 const key = (more: Partial<LogKey>): LogKey => ({
-  id: 'k1', name: 'Web shop', may: 'write', ends: 'ab12', by: 'olga@acme.com', createdAt: '2026-12-01T10:00:00Z', usedAt: '2026-12-12T09:00:00Z', revokedAt: null, logs: 1200, ...more,
+  id: 'k1', name: 'Web shop', may: 'write', ends: 'ab12', by: 'olga@acme.com', createdAt: '2026-12-01T10:00:00Z', usedAt: '2026-12-12T09:00:00Z', revokedAt: null, logs: 1200, sites: ['https://shop.example'], ...more,
 });
 const copied = (writeText: () => Promise<void>) => Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
 
@@ -26,7 +26,7 @@ describe('Keys', () => {
     api.set(`GET ${PATH}`, { items: [key({ name: 'Reports', may: 'read' })] });
     await userEvent.click(screen.getByRole('button', { name: 'Make the key' }));
     expect(await screen.findByText('dlk_secret')).toBeInTheDocument();
-    expect(api.to(`POST ${PATH}`)[0]?.body).toEqual({ name: 'Reports', may: 'read' });
+    expect(api.to(`POST ${PATH}`)[0]?.body).toEqual({ name: 'Reports', may: 'read', sites: [] });
     expect(await screen.findByRole('row', { name: 'Reports' })).toHaveTextContent('Works');
 
     const write = vi.fn(() => Promise.resolve());
@@ -39,15 +39,17 @@ describe('Keys', () => {
   }, 20_000);
 
   it('closes the form without a key, and says when the copy is refused', async () => {
-    mockApi({ [`GET ${PATH}`]: { items: [] }, [`POST ${PATH}`]: { ...key({}), key: 'dlk_secret' } });
+    const api = mockApi({ [`GET ${PATH}`]: { items: [] }, [`POST ${PATH}`]: { ...key({}), key: 'dlk_secret' } });
     renderPage(<Keys title="API keys" />, asOwner);
     await userEvent.click(await screen.findByRole('button', { name: 'New key' }));
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await userEvent.click(screen.getByRole('button', { name: 'New key' }));
     await userEvent.type(screen.getByLabelText('What uses it'), 'Shop');
+    await userEvent.type(screen.getByLabelText('Websites it works on (optional)'), 'https://shop.example{enter}https://www.shop.example');
     await userEvent.click(screen.getByRole('button', { name: 'Make the key' }));
     await screen.findByText('dlk_secret');
+    expect(api.to(`POST ${PATH}`)[0]?.body).toMatchObject({ sites: ['https://shop.example', 'https://www.shop.example'] });
     copied(() => Promise.reject(new Error('The browser refused.')));
     await userEvent.click(screen.getByRole('button', { name: 'Copy' }));
     expect(await screen.findByText('The browser refused.')).toBeInTheDocument();
@@ -60,6 +62,7 @@ describe('Keys', () => {
     const panel = await screen.findByRole('dialog');
     expect(panel).toHaveTextContent('ab12');
     expect(panel).toHaveTextContent('1,200');
+    expect(panel).toHaveTextContent('https://shop.example');
     const revoke = async (answer: string) => {
       await userEvent.click(await within(panel).findByRole('button', { name: 'Revoke this key' }));
       const ask = (await screen.findByText('Revoke Web shop?')).closest('[role=dialog]') as HTMLElement;
@@ -77,7 +80,7 @@ describe('Keys', () => {
   }, 20_000);
 
   it('shows a revoked key that was never used', async () => {
-    mockApi({ [`GET ${PATH}`]: { items: [key({ may: 'read', usedAt: null, revokedAt: '2026-12-12T09:00:00Z' })] } });
+    mockApi({ [`GET ${PATH}`]: { items: [key({ may: 'read', usedAt: null, revokedAt: '2026-12-12T09:00:00Z' }), key({ id: 'k2', name: 'Server', sites: [] })] } });
     renderPage(<Keys title="API keys" />, asOwner);
     await userEvent.click(await screen.findByRole('row', { name: 'Web shop' }));
     const panel = await screen.findByRole('dialog');
@@ -85,6 +88,8 @@ describe('Keys', () => {
     expect(within(panel).queryByRole('button', { name: 'Revoke this key' })).not.toBeInTheDocument();
     await userEvent.click(within(panel).getByRole('button', { name: /close/i }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(screen.getByRole('row', { name: 'Server' }));
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Every website and server');
   });
 
   it('keeps keys from members, and says when they cannot be read', async () => {

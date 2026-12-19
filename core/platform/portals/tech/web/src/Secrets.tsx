@@ -81,7 +81,7 @@ function SecretsTable({ title, org }: Readonly<{ title: string; org: string }>) 
                     <TableCell>Key</TableCell>
                     <TableCell>Fingerprint</TableCell>
                     <TableCell>File</TableCell>
-                    <TableCell />
+                    <TableCell align="right">Value</TableCell>
                   </TableRow>
                 </TableHead>
                 <TableBody>

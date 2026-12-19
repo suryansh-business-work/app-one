@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { fromForm, stepsText, toForm } from './CaseDialog.tsx';
 import { Cases } from './Cases.tsx';
-import { API, casePage, caseRecord, definition, M, member, owner, page, PROJECTS, STAFF } from './fixtures.ts';
+import { API, casePage, caseRecord, definition, M, member, owner, page, PROJECTS, settings, STAFF } from './fixtures.ts';
 
 const open = (path = '/o/acme/cases', session = member) => renderPage(<Cases title="Test cases" />, { definition, session, path });
 const PAGE = `GET ${API}/cases/c1/page`;
@@ -122,6 +122,32 @@ describe('Test cases', () => {
       expect(await screen.findByText('Before you start')).toBeInTheDocument();
     });
 
+    it('asks before a full column takes one more card', async () => {
+      const limits = { ...settings, settings: { ...settings.settings, columnLimits: { ready: 1, 'to-write': 10 } } };
+      const api = mockApi({ ...PROJECTS, [BOARD]: board, [`GET ${API}/tests-settings`]: limits, [`PUT ${M('cases')}/c2`]: bare });
+      open(path);
+      const card = await screen.findByRole('article', { name: 'Open the shop' });
+      expect(await screen.findByText('1 of 1')).toBeInTheDocument();
+      expect(screen.getByText('12 of 10')).toBeInTheDocument();
+      const move = async (answer: string) => {
+        fireEvent.mouseDown(within(card).getByRole('combobox', { name: 'Move to' }));
+        await userEvent.click(await screen.findByRole('option', { name: 'Ready' }));
+        const dialog = await screen.findByRole('dialog', { name: 'Ready is full' });
+        await userEvent.click(within(dialog).getByRole('button', { name: answer }));
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      };
+      await move('Cancel');
+      expect(api.to(`PUT ${M('cases')}/c2`)).toHaveLength(0);
+      await move('Move anyway');
+      await waitFor(() => expect(api.to(`PUT ${M('cases')}/c2`)).toHaveLength(1));
+    });
+
+    it('shows a column that has room with its limit', async () => {
+      mockApi({ ...PROJECTS, [BOARD]: board, [`GET ${API}/tests-settings`]: { ...settings, settings: { ...settings.settings, columnLimits: { ready: 5 } } } });
+      open(path);
+      expect(await screen.findByText('1 of 5')).toBeInTheDocument();
+    });
+
     it('says when the board cannot be read', async () => {
       mockApi({ ...PROJECTS, [BOARD]: { status: 500, body: { error: 'No board now.' } } });
       open(path);
@@ -163,6 +189,32 @@ describe('One test case', () => {
     expect(await screen.findByRole('link', { name: 'Release 5' })).toHaveAttribute('href', '/o/acme/manual-runs?run=m1');
     expect(screen.getByRole('link', { name: 'A deleted run' })).toBeInTheDocument();
     expect(screen.getByText('No receipt')).toBeInTheDocument();
+  });
+
+  it('tells who changed what', async () => {
+    const CHANGES = `GET ${API}/cases/c1/changes`;
+    const api = mockApi({ [PAGE]: casePage(), [CHANGES]: { status: 500, body: { error: 'Try later.' } } });
+    open(path('changes'));
+    expect(await screen.findByText('Try later.')).toBeInTheDocument();
+    const change = { at: '2026-12-10T10:00:00Z', by: 'asha@acme.com' };
+    api.set(CHANGES, {
+      items: [
+        { ...change, id: '3', what: 'merged', changes: [{ field: 'Suite', from: 'Checkout', to: '' }, { field: 'Steps', from: '', to: 'Press Pay' }] },
+        { ...change, id: '2', what: 'updated', changes: [] },
+        { ...change, id: '1', what: 'created', changes: [{ field: 'Title', from: null, to: 'Pay' }] },
+      ],
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    const [last, , first] = within(await screen.findByRole('list', { name: 'Changes' })).getAllByRole('listitem');
+    expect(within(last!).getByText('asha@acme.com changed it')).toBeInTheDocument();
+    expect(within(last!).getAllByText('Empty')).toHaveLength(2);
+    expect(within(first!).getByText('asha@acme.com wrote this case')).toBeInTheDocument();
+  });
+
+  it('says when no change was noted', async () => {
+    mockApi({ [PAGE]: casePage(), [`GET ${API}/cases/c1/changes`]: { items: [] } });
+    open(path('changes'));
+    expect(await screen.findByText(/No change was noted yet/)).toBeInTheDocument();
   });
 
   it('takes comments, and lets a person delete their own', async () => {

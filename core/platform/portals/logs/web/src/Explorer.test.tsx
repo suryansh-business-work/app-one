@@ -11,7 +11,7 @@ const LIST = SEARCH('telemetry');
 const crash = record({
   summary: 'Checkout / Pay', level: 'error', environment: 'production', platform: 'web', app: 'shop', page: 'Checkout', component: 'Pay',
   errorName: 'TypeError', message: 'x is undefined', stack: 'at pay (pay.ts:3)', data: '{"kind":"network","code":"E_TIMEOUT"}',
-  userEmail: 'ravi@shop.in', os: 'Android 15', logId: 'L-1', occurredAt: '2026-12-12T09:00:00Z',
+  userEmail: 'ravi@shop.in', os: 'Android 15', logId: 'L-1', group: 'g1', occurredAt: '2026-12-12T09:00:00Z',
 }, { id: 'log1' });
 const page = (items = [crash]) => found(items);
 
@@ -40,6 +40,7 @@ describe('Logs explorer', () => {
     expect(screen.getByLabelText('Stack trace')).toHaveTextContent('at pay (pay.ts:3)');
     expect(screen.getByLabelText('Data')).toHaveTextContent('"kind": "network"');
     expect(screen.getByText('Log id L-1')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'All errors of this kind' })).toHaveAttribute('href', '/o/acme/error-groups?error=g1');
 
     await userEvent.click(screen.getByRole('button', { name: 'Back to the logs' }));
     expect(window.location.search).not.toContain('log=');

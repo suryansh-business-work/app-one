@@ -2,7 +2,7 @@
  * The forms' rules: the same limits and messages the Tech server checks, so a request it would refuse is caught here
  * first.
  */
-import { z } from '@dashapp/platform-ui';
+import { y, z } from '@dashapp/platform-ui';
 
 const tooLong = (max: number) => `Use at most ${max} characters.`;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -108,6 +108,10 @@ const ipList = z.string().superRefine((v, ctx) => {
   if (bad) ctx.addIssue({ code: 'custom', message: `"${bad}" is not an IP address or range.` });
 });
 
+const days = (min: number, max: number, unit = 'days') => {
+  const say = `Use a whole number of ${unit} from ${min} to ${max}.`;
+  return z.coerce.number().int(say).min(min, say).max(max, say);
+};
 export const rateLimitSettingsSchema = z.object({
   enabled: z.boolean(),
   monitorOnly: z.boolean(),
@@ -115,6 +119,10 @@ export const rateLimitSettingsSchema = z.object({
   allowIps: ipList,
   blockIps: ipList,
   defaultMessage: z.string().trim().min(1, 'Write what a blocked caller is told.').max(300, tooLong(300)),
+  headers: z.boolean(),
+  logBlocks: z.boolean(),
+  logDays: days(1, 365),
+  alertAfter: days(1, 100_000, 'refusals'),
 });
 
 export const authSettingsSchema = z
@@ -123,10 +131,6 @@ export const authSettingsSchema = z
 
 export const RETENTION_MIN = 1;
 export const RETENTION_MAX = 365;
-const days = (min: number, max: number, unit = 'days') => {
-  const say = `Use a whole number of ${unit} from ${min} to ${max}.`;
-  return z.coerce.number().int(say).min(min, say).max(max, say);
-};
 export const deletionSettingsSchema = z
   .object({
     retentionDays: days(RETENTION_MIN, RETENTION_MAX),
@@ -196,6 +200,25 @@ export const INCIDENT_STEPS = ['investigating', 'identified', 'monitoring', 'res
 const NEWS = 'Say what is known, in at most 2000 characters.';
 export const updateSchema = z.object({ status: z.string(), message: z.string().trim().min(1, NEWS).max(2000, NEWS) });
 
-export const KEY_USES: Record<string, string> = { flags: 'Read feature flags', releases: 'Add releases', 'sign-ins': 'Report sign-ins and ask about exceptions' };
+export const KEY_USES: Record<string, string> = { flags: 'Read feature flags', releases: 'Add releases', 'sign-ins': 'Report sign-ins and ask about exceptions', limits: 'Ask the rate limiter' };
 const KEY_NAME = 'Say what it is for, in at most 80 characters.';
 export const keySchema = z.object({ name: z.string().trim().min(1, KEY_NAME).max(80, KEY_NAME), use: z.string() });
+
+// ---- Lists filled from what exists ----
+
+const named = (what: string) => y.string().trim().required(`Name the ${what}.`).max(80, `Name the ${what}, in at most 80 characters.`);
+const environment = y.string().oneOf(ENVIRONMENTS).required();
+export const manifestSchema = y.object({ project: named('project'), text: y.string().trim().required('Paste the whole file.') });
+
+/** The names in an example file (`NAME=value`, also after `export`), each once; what is behind the = is dropped. */
+export const keyNamesIn = (text: string) => [...new Set([...text.matchAll(/^[ \t]*(?:export[ \t]+)?([A-Z][A-Z0-9_]*)[ \t]*=/gm)].map((m) => m[1]!))];
+export const keyNamesSchema = y.object({
+  service: named('service'),
+  environment,
+  text: y.string().defined().test('names', 'Paste lines such as DATABASE_URL=, at most 500 names.', (v) => {
+    const { length } = keyNamesIn(v);
+    return length > 0 && length <= 500;
+  }),
+  present: y.boolean().defined(),
+});
+export const compareKeysSchema = y.object({ environment });

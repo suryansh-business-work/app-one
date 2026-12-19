@@ -101,11 +101,11 @@ function SectionForm<K extends keyof All, D>({
 }
 
 function RateLimitForm({ initial, disabled, onSaved }: Readonly<{ initial: RateLimitSettings; disabled: boolean; onSaved: () => void }>) {
-  const [draft, setDraft] = useState({ ...initial, exemptRoles: initial.exemptRoles.join(', ') });
+  const [draft, setDraft] = useState({ ...initial, exemptRoles: initial.exemptRoles.join(', '), logDays: String(initial.logDays), alertAfter: String(initial.alertAfter) });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const body = { ...draft, exemptRoles: draft.exemptRoles.split(',').map((r) => r.trim()).filter(Boolean) };
-  const text = (key: 'allowIps' | 'blockIps' | 'defaultMessage' | 'exemptRoles', label: string, help: string, multiline = false) => (
-    <TextField label={label} value={draft[key]} onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))} error={Boolean(errors[key])} helperText={errors[key] ?? help} multiline={multiline} minRows={multiline ? 2 : undefined} disabled={disabled} size="small" fullWidth />
+  const text = (key: 'allowIps' | 'blockIps' | 'defaultMessage' | 'exemptRoles' | 'logDays' | 'alertAfter', label: string, help: string, multiline = false, type = 'text') => (
+    <TextField label={label} type={type} value={draft[key]} onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))} error={Boolean(errors[key])} helperText={errors[key] ?? help} multiline={multiline} minRows={multiline ? 2 : undefined} disabled={disabled} size="small" fullWidth />
   );
   return (
     <SectionForm section="rate-limits" title="Rate limiting" draft={body} schema={rateLimitSettingsSchema} disabled={disabled} onSaved={onSaved} setErrors={setErrors}>
@@ -115,6 +115,10 @@ function RateLimitForm({ initial, disabled, onSaved }: Readonly<{ initial: RateL
       {text('allowIps', 'Always allowed', 'IP addresses or ranges, one per line.', true)}
       {text('blockIps', 'Always blocked', 'IP addresses or ranges, one per line.', true)}
       {text('defaultMessage', 'Message', 'What a blocked caller is told when the rule has no message of its own.')}
+      <FormControlLabel control={<Switch checked={draft.headers} disabled={disabled} onChange={(_, v) => setDraft((d) => ({ ...d, headers: v }))} />} label="Tell callers how much is left (RateLimit headers)" />
+      <FormControlLabel control={<Switch checked={draft.logBlocks} disabled={disabled} onChange={(_, v) => setDraft((d) => ({ ...d, logBlocks: v }))} />} label="Write down who is blocked" />
+      {text('logDays', 'Days a finished block is kept', 'From 1 to 365.', false, 'number')}
+      {text('alertAfter', 'Refusals in an hour before the team hears', 'Only for rules that notify the team. The alert is an event that the alert rules in Logs can send on.', false, 'number')}
     </SectionForm>
   );
 }

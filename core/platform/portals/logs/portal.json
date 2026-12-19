@@ -227,6 +227,12 @@
           "type": "text"
         },
         {
+          "key": "group",
+          "label": "Error group",
+          "type": "text",
+          "help": "Errors that are the same one share this. See Error groups."
+        },
+        {
           "key": "logId",
           "label": "Log id",
           "type": "text",
@@ -761,10 +767,19 @@
               "label": "Logs of the apps"
             },
             {
+              "value": "groups",
+              "label": "One kind of error"
+            },
+            {
+              "value": "new-errors",
+              "label": "New kinds of errors"
+            },
+            {
               "value": "messages",
               "label": "Messages that fail"
             }
-          ]
+          ],
+          "help": "One kind of error counts the error seen most. New kinds also counts resolved errors that came back. Ignored errors never count."
         },
         {
           "key": "pattern",
@@ -797,7 +812,7 @@
           "key": "environment",
           "label": "Environment",
           "type": "select",
-          "help": "Only for logs. Empty for every environment.",
+          "help": "Only for logs and errors. Empty for every environment.",
           "options": [
             {
               "value": "production",
@@ -817,7 +832,7 @@
           "key": "app",
           "label": "App",
           "type": "text",
-          "help": "Only for logs. Empty for every app."
+          "help": "Only for logs and errors. Empty for every app."
         },
         {
           "key": "when",
@@ -1396,6 +1411,12 @@
       "group": "Telemetry"
     },
     {
+      "id": "error-groups",
+      "label": "Error groups",
+      "kind": "custom",
+      "group": "Telemetry"
+    },
+    {
       "id": "error-logs",
       "label": "Error logs",
       "kind": "custom",
@@ -1459,6 +1480,13 @@
       "label": "Settings",
       "kind": "custom",
       "group": "Settings"
+    },
+    {
+      "id": "own-errors",
+      "label": "DashApp's own errors",
+      "kind": "custom",
+      "group": "Platform",
+      "admin": true
     }
   ],
   "subscribe": [

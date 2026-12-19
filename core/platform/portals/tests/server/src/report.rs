@@ -3,11 +3,15 @@
 //!
 //! ```json
 //! { "tests": [{ "name": "adds to the basket", "suite": "basket.spec.ts", "status": "failed", "durationMs": 120,
-//!               "message": "expected 2, got 1", "details": "at basket.spec.ts:14" }],
+//!               "message": "expected 2, got 1", "details": "at basket.spec.ts:14",
+//!               "steps": [{ "name": "Open the basket", "status": "passed" }], "links": [{ "label": "Video", "url": "https://…" }] }],
 //!   "metrics": { "p95Ms": 320, "errorRatePercent": 0.4 }, "status": "passed", "startedAt": "2026-01-31T10:00:00Z" }
 //! ```
+//!
+//! A load test adds `timeline` and `endpoints` (`load`).
 
-use serde::Deserialize;
+use crate::load::{self, Endpoint, Timeline};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 
@@ -17,6 +21,8 @@ pub const MAX_NAME: usize = 300;
 pub const MAX_MESSAGE: usize = 1_000;
 pub const MAX_DETAILS: usize = 8_000;
 pub const MAX_METRICS: usize = 30;
+const MAX_STEPS: usize = 100;
+const MAX_LINKS: usize = 10;
 
 pub const PASSED: &str = "passed";
 pub const FAILED: &str = "failed";
@@ -35,6 +41,26 @@ pub struct TestCase {
     pub details: String,
     /// It failed first and passed when it was tried again.
     pub flaky: bool,
+    pub steps: Vec<Step>,
+    pub links: Vec<Link>,
+}
+
+/// One thing a test does, in the words of its writer.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Step {
+    pub name: String,
+    #[serde(default)]
+    pub status: String,
+}
+
+/// Where the CI keeps more of a test: its video, a screenshot of the failure, a trace.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Link {
+    #[serde(default)]
+    pub label: String,
+    pub url: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -43,6 +69,8 @@ pub struct Report {
     pub started_at: Option<String>,
     pub duration_ms: Option<i64>,
     pub metrics: BTreeMap<String, f64>,
+    pub timeline: Option<Timeline>,
+    pub endpoints: Vec<Endpoint>,
     /// What the sender says about the whole run, for a run without single tests.
     pub status: Option<&'static str>,
 }
@@ -133,6 +161,10 @@ struct JsonTest {
     details: String,
     #[serde(default)]
     flaky: bool,
+    #[serde(default)]
+    steps: Vec<Step>,
+    #[serde(default)]
+    links: Vec<Link>,
 }
 
 #[derive(Deserialize)]
@@ -142,6 +174,10 @@ struct JsonReport {
     tests: Vec<JsonTest>,
     #[serde(default)]
     metrics: BTreeMap<String, f64>,
+    #[serde(default)]
+    timeline: Option<Timeline>,
+    #[serde(default)]
+    endpoints: Vec<Endpoint>,
     #[serde(default)]
     status: Option<String>,
     #[serde(default)]
@@ -169,24 +205,79 @@ fn status_of(s: &str) -> Option<&'static str> {
     }
 }
 
+fn steps_of(test: &str, steps: Vec<Step>) -> Result<Vec<Step>, String> {
+    if steps.len() > MAX_STEPS {
+        return Err(format!("\"{test}\" has more than {MAX_STEPS} steps."));
+    }
+    steps
+        .into_iter()
+        .map(|s| {
+            let status = match s.status.as_str() {
+                "" => "",
+                said => status_of(said).ok_or_else(|| {
+                    format!(
+                        "A step of \"{test}\" has a status that is not passed, failed or skipped."
+                    )
+                })?,
+            };
+            Ok(Step {
+                name: clean_line(&s.name, MAX_NAME),
+                status: status.to_owned(),
+            })
+        })
+        .filter(|s| !matches!(s, Ok(s) if s.name.is_empty()))
+        .collect()
+}
+
+fn links_of(test: &str, links: Vec<Link>) -> Result<Vec<Link>, String> {
+    if links.len() > MAX_LINKS {
+        return Err(format!("\"{test}\" has more than {MAX_LINKS} links."));
+    }
+    links
+        .into_iter()
+        .map(|l| {
+            let url = clean_line(&l.url, 2000);
+            if !(url.starts_with("https://") || url.starts_with("http://")) {
+                return Err(format!(
+                    "A link of \"{test}\" does not start with https://."
+                ));
+            }
+            let label = match clean_line(&l.label, 60) {
+                empty if empty.is_empty() => "Open".to_owned(),
+                label => label,
+            };
+            Ok(Link { label, url })
+        })
+        .collect()
+}
+
+/// The figures of a run, under names the database can keep.
+fn metrics_of(raw: BTreeMap<String, f64>) -> Result<BTreeMap<String, f64>, String> {
+    if raw.len() > MAX_METRICS {
+        return Err(format!("Send at most {MAX_METRICS} metrics."));
+    }
+    raw.into_iter()
+        .map(|(name, v)| {
+            let name = clean_line(&name, 60);
+            // MongoDB keys hold no dots or dollar signs.
+            if name.is_empty() || name.contains(['.', '$']) {
+                return Err("A metric needs a name without dots, such as p95Ms.".into());
+            }
+            Ok((name, v))
+        })
+        .collect()
+}
+
 pub fn from_json(text: &str) -> Result<Report, String> {
     let raw: JsonReport =
         serde_json::from_str(text).map_err(|e| format!("This JSON is not a test report: {e}"))?;
-    if raw.tests.is_empty() && raw.metrics.is_empty() {
+    let measured = raw.timeline.is_some() || !raw.endpoints.is_empty();
+    if raw.tests.is_empty() && raw.metrics.is_empty() && !measured {
         return Err("Send tests, metrics or both.".into());
     }
-    if raw.metrics.len() > MAX_METRICS {
-        return Err(format!("Send at most {MAX_METRICS} metrics."));
-    }
-    let mut metrics = BTreeMap::new();
-    for (name, v) in raw.metrics {
-        let name = clean_line(&name, 60);
-        // MongoDB keys hold no dots or dollar signs.
-        if name.is_empty() || name.contains(['.', '$']) {
-            return Err("A metric needs a name without dots, such as p95Ms.".into());
-        }
-        metrics.insert(name, v);
-    }
+    let metrics = metrics_of(raw.metrics)?;
+    let timeline = raw.timeline.map(Timeline::check).transpose()?;
+    let endpoints = load::check_endpoints(raw.endpoints)?;
     let status = match raw.status.as_deref() {
         None => None,
         Some(s) => Some(
@@ -224,6 +315,8 @@ pub fn from_json(text: &str) -> Result<Report, String> {
                 String::new()
             },
             flaky: t.flaky && status == PASSED,
+            steps: steps_of(&name, t.steps)?,
+            links: links_of(&name, t.links)?,
             name,
         });
     }
@@ -232,6 +325,8 @@ pub fn from_json(text: &str) -> Result<Report, String> {
         started_at: raw.started_at,
         duration_ms: raw.duration_ms.map(ms),
         metrics,
+        timeline,
+        endpoints,
         status,
     })
 }
@@ -324,6 +419,35 @@ mod tests {
     }
 
     #[test]
+    fn a_test_brings_its_steps_and_links() {
+        let r = read(br#"{"tests":[{"name":"pays","status":"failed","steps":[{"name":"Open","status":"ok"},{"name":" "},{"name":"Pay","status":"failed"}],
+            "links":[{"label":"Video","url":"https://ci.example/v.webm"},{"url":"https://ci.example/t"}]}],
+            "timeline":{"seconds":[0,5],"series":{"users":[1,2]}},"endpoints":[{"name":"GET /a","count":2,"errors":1,"p95Ms":9}]}"#)
+        .unwrap();
+        let t = &r.tests[0];
+        let steps: Vec<_> = t
+            .steps
+            .iter()
+            .map(|s| (s.name.as_str(), s.status.as_str()))
+            .collect();
+        assert_eq!(steps, [("Open", PASSED), ("Pay", FAILED)]);
+        let links: Vec<_> = t.links.iter().map(|l| l.label.as_str()).collect();
+        assert_eq!(links, ["Video", "Open"]);
+        assert!(r.timeline.is_some() && r.endpoints.len() == 1);
+        let step = serde_json::json!({ "name": "x" });
+        let link = serde_json::json!({ "url": "https://ci.example" });
+        for (field, one, n) in [
+            ("steps", step, MAX_STEPS + 1),
+            ("links", link, MAX_LINKS + 1),
+        ] {
+            let mut t = serde_json::json!({ "name": "a", "status": "ok" });
+            t[field] = serde_json::json!(vec![one; n]);
+            let e = from_json(&serde_json::json!({ "tests": [t] }).to_string()).unwrap_err();
+            assert!(e.contains("more than"), "{e}");
+        }
+    }
+
+    #[test]
     fn bad_json_says_why() {
         for (text, part) in [
             ("", "empty"),
@@ -343,6 +467,14 @@ mod tests {
                 "passed or failed",
             ),
             (r#"{"metrics":{"a.b":1}}"#, "without dots"),
+            (
+                r#"{"tests":[{"name":"a","status":"ok","steps":[{"name":"x","status":"odd"}]}]}"#,
+                "A step of",
+            ),
+            (
+                r#"{"tests":[{"name":"a","status":"ok","links":[{"url":"file:///x"}]}]}"#,
+                "https://",
+            ),
             (r#"{"tests":[],"extra":1}"#, "unknown field"),
         ] {
             let e = read(text.as_bytes()).unwrap_err();

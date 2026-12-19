@@ -7,7 +7,7 @@ import { definition, member, options, TECH } from './fixtures.ts';
 import { parseExpiry, Settings, TableApi } from './Settings.tsx';
 
 const settings: All = {
-  'rate-limits': { enabled: true, monitorOnly: false, exemptRoles: [], allowIps: '', blockIps: '', defaultMessage: 'Too many requests. Please slow down and try again shortly.' },
+  'rate-limits': { enabled: true, monitorOnly: false, exemptRoles: [], allowIps: '', blockIps: '', defaultMessage: 'Too many requests. Please slow down and try again shortly.', headers: true, logBlocks: true, logDays: 30, alertAfter: 10 },
   authentication: { jwtExpiresIn: '12h', jwtNoExpiry: false },
   deletions: { retentionDays: 30, places: ['Shop'], autoComplete: false },
   'sign-ins': { keepDays: 180, logDays: 365, exceptionHours: 24 },
@@ -71,9 +71,15 @@ describe('Settings', () => {
     expect(await screen.findByText('"example.com" is not an IP address or range.')).toBeInTheDocument();
     await userEvent.clear(screen.getByLabelText('Always allowed'));
     await userEvent.type(screen.getByLabelText('Always allowed'), '10.0.0.0/8');
+    for (const name of [/RateLimit headers/, 'Write down who is blocked']) await userEvent.click(screen.getByRole('switch', { name }));
+    fireEvent.change(screen.getByLabelText('Days a finished block is kept'), { target: { value: '400' } });
+    fireEvent.change(screen.getByLabelText('Refusals in an hour before the team hears'), { target: { value: '25' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Use a whole number of days from 1 to 365.')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Days a finished block is kept'), { target: { value: '60' } });
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
-    expect(api.to(`PUT ${TECH}/settings/rate-limits`)[0]?.body).toMatchObject({ allowIps: '10.0.0.0/8', enabled: true });
+    expect(api.to(`PUT ${TECH}/settings/rate-limits`)[0]?.body).toMatchObject({ allowIps: '10.0.0.0/8', enabled: true, headers: false, logBlocks: false, logDays: 60, alertAfter: 25 });
 
     await userEvent.click(screen.getByRole('tab', { name: 'Authentication' }));
     expect(screen.getByLabelText('Duration')).toHaveValue(12);

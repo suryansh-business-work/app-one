@@ -24,7 +24,7 @@ export const SIGNALS: Record<SignalId, string> = {
   automated: 'Automated tests', coverage: 'Coverage', manual: 'Manual tests', bugs: 'Open bugs', stability: 'Stable tests', regression: 'Nothing new broke',
 };
 
-function Verdicted({ verdict }: Readonly<{ verdict: Verdict }>) {
+export function Verdicted({ verdict }: Readonly<{ verdict: Verdict }>) {
   const level = LEVEL[verdict.level];
   return (
     <Stack direction="row" sx={{ gap: 0.75, flexWrap: 'wrap' }}>
@@ -50,7 +50,7 @@ function Blockers({ items }: Readonly<{ items: readonly string[] }>) {
 function Runs({ runs }: Readonly<{ runs: readonly Brief[] }>) {
   const link = useLink();
   const kinds = useChoices('test-runs', 'kind');
-  if (runs.length === 0) return <Empty>No run on the main branch yet. <To href={link('ci')}>Connect your CI</To> to send results.</Empty>;
+  if (runs.length === 0) return <Empty>No run on the main branch yet. <To inText href={link('ci')}>Connect your CI</To> to send results.</Empty>;
   return (
     <Rows label="Newest runs" heads={['Kind', 'Run', 'Status', 'Pass rate', 'When']}>
       {runs.map((run) => (
@@ -126,7 +126,7 @@ function All({ title }: Readonly<{ title: string }>) {
       <SectionHeader title={title} description="How ready each project is, from its newest tests, coverage, manual run and open bugs." />
       {error && <Problem error={error} retry={reload} />}
       {!data && !error && <Loading />}
-      {data?.items.length === 0 && <Empty>Add the first project under <To href={link('projects')}>Projects</To>, then connect your CI.</Empty>}
+      {data?.items.length === 0 && <Empty>Add the first project under <To inText href={link('projects')}>Projects</To>, then connect your CI.</Empty>}
       <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 1.5 }}>
         {data?.items.map((v) => (
           <Card key={v.project.id} title={v.project.name} action={<Button onClick={() => url.set({ project: v.project.id })} aria-label={`Open ${v.project.name}`}>Open</Button>}>

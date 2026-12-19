@@ -277,7 +277,7 @@ pub fn tools(net: &Net) -> Vec<McpTool> {
             "Make an API key. The answer shows it once; give it to the user and keep it nowhere else",
             |c: ToolCall, a: KeyArgs| async move {
                 let new = NewKey { name: a.name, usage: a.usage };
-                keys::create(&c.state.records, &c.org, &new, &c.actor.email).await
+                keys::create(&c.state.records, &c.org, &new, &c.actor.email, false).await
             },
         )
         .confirmed(),

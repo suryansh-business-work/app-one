@@ -2,6 +2,7 @@
 //!
 //! - `POST /ci/results`: JUnit XML or the portal's JSON (`report`);
 //! - `POST /ci/coverage`: lcov, Istanbul's summary or plain percentages (`coverage`);
+//! - `POST /ci/quality`: what a code scanner such as SonarQube found (`code`);
 //! - `GET /ci/check`: says whether the token works.
 //!
 //! What the report is about is in the query: `run` (the CI's own id of the run), `branch`, `commit`, `link`, `kind`,
@@ -16,7 +17,7 @@ use crate::coverage::{self, Coverage};
 use crate::report::{self, FAILED, PASSED, Report, TestCase, clean_line};
 use crate::tokens::{self, Caller};
 use crate::util::{Values, busy, change, field, float, int, is_duplicate, number, text};
-use crate::{bugs, runs, settings};
+use crate::{bugs, code, load, runs, settings};
 use axum::body::Bytes;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -51,6 +52,7 @@ pub fn router() -> Router<AppState> {
         .route("/ci/check", get(check))
         .route("/ci/results", post(results))
         .route("/ci/coverage", post(coverage_of))
+        .route("/ci/quality", post(quality))
 }
 
 /// What the query says about a report.
@@ -235,6 +237,42 @@ async fn coverage_of(
     body: Bytes,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     take(&s, &headers, &q, body, "coverage").await
+}
+
+/// A code report: no run of tests, so it has an answer of its own.
+async fn quality(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let caller = enter(&s, &headers).await?;
+    let about = about(&q)?;
+    if about.chunks > 0 {
+        return Err(field("chunk", "A code report is sent in one piece."));
+    }
+    let found =
+        code::read(&body).map_err(|e| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, e))?;
+    let content = hex::encode(Sha256::digest(&body));
+    let named = [&about.run, &about.commit, &content]
+        .into_iter()
+        .find(|n| !n.is_empty());
+    let project = &caller.project.id;
+    let key = hash(&[&caller.org, project, "quality", named.unwrap_or(&content)]);
+    let of = (caller.org.as_str(), project.as_str());
+    let created = code::store(&s.records, of, &key, &about, &found).await?;
+    let code = if created {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok((
+        code,
+        Json(json!({
+            "url": format!("{}/o/{}/code?project={project}", s.cfg.public_origin, caller.org),
+            "tool": found.tool, "gate": found.gate, "issues": found.issues.len(),
+        })),
+    ))
 }
 
 /// What one upload holds.
@@ -451,8 +489,9 @@ fn part_row(about: &About, run: &Run, report: &Report) -> Document {
     for (k, v) in &report.metrics {
         metrics.insert(k.clone(), *v);
     }
+    let kept = |v: Value| mongodb::bson::to_bson(&v).unwrap_or(Bson::Null);
     doc! {
-        "name": &about.part, "hash": &run.content,
+        "name": &about.part, "hash": &run.content, "timeline": kept(json!(report.timeline)), "endpoints": kept(json!(report.endpoints)),
         "durationMs": report.duration_ms.filter(|d| *d > 0).unwrap_or(own),
         "startedAt": started(report.started_at.as_deref()),
         "status": report.status, "metrics": metrics,
@@ -544,7 +583,10 @@ async fn store(
         &parts,
     );
     describe(&mut values, caller, about, run);
+    let (timelines, endpoints) = load::merge(&parts);
     extra.insert("metrics", metrics);
+    extra.insert("timelines", timelines);
+    extra.insert("endpoints", endpoints);
     extra.insert("parts", parts);
     runs::extra(records)
         .replace_one(doc! { "_id": &run.key, "orgId": org }, &extra)
@@ -680,6 +722,8 @@ async fn replace_tests(
                     "run": &run.key, "part": &about.part, "kind": &run.kind, "commit": &about.commit, "at": at,
                     "key": &t.key, "name": &t.name, "suite": &t.suite, "file": &t.file, "status": t.status,
                     "durationMs": t.duration_ms, "message": &t.message, "details": &t.details, "flaky": t.flaky,
+                    "steps": t.steps.iter().map(|s| doc! { "name": &s.name, "status": &s.status }).collect::<Vec<_>>(),
+                    "links": t.links.iter().map(|l| doc! { "label": &l.label, "url": &l.url }).collect::<Vec<_>>(),
                 }
             })
             .collect();

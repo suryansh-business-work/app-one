@@ -4,6 +4,7 @@
 use crate::alerts;
 use crate::figures::{self, Period};
 use crate::find::{self, Cond, Search, Wipe};
+use crate::groups::{self, BugAsk, Decision, Wanted};
 use crate::intake::{self, NewKey};
 use crate::settings::{self, Settings};
 use portal_engine::error::ApiError;
@@ -75,7 +76,80 @@ struct OneId {
     id: String,
 }
 
+#[derive(Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "portal_engine::mcp::schemars")]
+#[serde(deny_unknown_fields)]
+struct DecideError {
+    /// The error's id, from error_groups.
+    id: String,
+    /// open, resolved (opens again by itself when it happens again) or ignored (stays quiet, keeps counting).
+    status: String,
+    /// Why, or what fixed it.
+    #[serde(default)]
+    note: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "portal_engine::mcp::schemars")]
+#[serde(deny_unknown_fields)]
+struct ErrorBug {
+    /// The error's id, from error_groups.
+    id: String,
+    /// What the bug is called; the error's own line when left out.
+    #[serde(default)]
+    title: String,
+    /// low, medium (when left out), high or critical.
+    #[serde(default)]
+    severity: String,
+    /// What somebody should know.
+    #[serde(default)]
+    description: String,
+}
+
+fn error_tools() -> Vec<McpTool> {
+    vec![
+        McpTool::read(
+            "error_groups",
+            "The errors the apps reported, the same ones together: how often, first and last, how many people, in which releases, and whether each is open, resolved or ignored",
+            |c: ToolCall, w: Wanted| async move { groups::list(&c.state.records, &c.org, &w).await },
+        )
+        .for_members(),
+        McpTool::read(
+            "error_group",
+            "One error with its stack trace, how often it happened on each of the last 30 days and its newest logs",
+            |c: ToolCall, a: OneId| async move {
+                groups::detail(&c.state.records, &c.org, &a.id).await
+            },
+        )
+        .for_members(),
+        McpTool::write(
+            "decide_error_group",
+            "Mark an error as resolved, ignored or open again",
+            |c: ToolCall, a: DecideError| async move {
+                let d = Decision { status: a.status, note: a.note };
+                groups::decide(&c.state.records, &c.org, &a.id, &d, &c.actor.email).await
+            },
+        )
+        .for_members(),
+        McpTool::write(
+            "open_error_bug",
+            "Open a bug in the Tests portal for an error, once until it is resolved and happens again",
+            |c: ToolCall, a: ErrorBug| async move {
+                let ask = BugAsk { title: a.title, severity: a.severity, description: a.description };
+                groups::ask_for_bug(&c.state.records, (&c.org, &c.org), &a.id, &ask, &c.actor.email).await
+            },
+        )
+        .for_members(),
+    ]
+}
+
 pub fn tools() -> Vec<McpTool> {
+    let mut all = error_tools();
+    all.extend(log_tools());
+    all
+}
+
+fn log_tools() -> Vec<McpTool> {
     vec![
         McpTool::read(
             "search_logs",

@@ -1,8 +1,9 @@
 //! Alert rules that tell somebody. Once a minute every enabled rule counts what it watches over its last minutes: events
-//! of any portal, logs apps sent, or messages that failed. Too many, or many more than usual, raise an alert
+//! of any portal, logs apps sent, one kind of error, new kinds of errors, or messages that failed. Too many, or many more than usual, raise an alert
 //! (`alert-messages`, whose event the Communications portal sends on), and the rule stays quiet for a while.
 
 use crate::find::{self, LOGS, MESSAGES, within};
+use crate::groups;
 use crate::monitor::topic_matches;
 use futures::TryStreamExt;
 use mongodb::bson::{Bson, DateTime, Document, doc};
@@ -95,6 +96,34 @@ impl Rule {
         }
     }
 
+    /// The app and environment it watches, in words.
+    fn place(&self) -> String {
+        let part = |word: &str, value: &str| {
+            if value.is_empty() {
+                String::new()
+            } else {
+                format!(" {word} {value}")
+            }
+        };
+        part("of", &self.app) + &part("in", &self.environment)
+    }
+
+    /// The logs it watches: of one level, and of its app and environment when it names them.
+    fn logs(&self, org: &str, level: &str, from: i64, to: i64) -> Document {
+        let mut found = within("occurredAt", Some(from), Some(to));
+        found.insert("orgId", org);
+        for (key, value) in [
+            ("level", level),
+            ("environment", &self.environment),
+            ("app", &self.app),
+        ] {
+            if !value.is_empty() {
+                found.insert(format!("values.{key}"), value);
+            }
+        }
+        found
+    }
+
     /// What it counts, in words.
     fn what(&self) -> String {
         match self.watch.as_str() {
@@ -104,18 +133,10 @@ impl Rule {
                 } else {
                     "errors"
                 };
-                let app = if self.app.is_empty() {
-                    String::new()
-                } else {
-                    format!(" of {}", self.app)
-                };
-                let place = if self.environment.is_empty() {
-                    String::new()
-                } else {
-                    format!(" in {}", self.environment)
-                };
-                format!("{kind}{app}{place}")
+                format!("{kind}{}", self.place())
             }
+            "groups" => format!("errors of one kind{}", self.place()),
+            "new-errors" => format!("new kinds of errors{}", self.place()),
             "messages" => "messages that failed".into(),
             _ => format!("events like {}", self.pattern),
         }
@@ -132,19 +153,10 @@ async fn count(records: &Records, org: &str, rule: &Rule, from: i64, to: i64) ->
     let span = doc! { "$gt": DateTime::from_millis(from), "$lte": DateTime::from_millis(to) };
     match rule.watch.as_str() {
         "logs" => {
-            let mut found = within("occurredAt", Some(from), Some(to));
-            found.insert("orgId", org);
-            for (key, value) in [
-                ("level", &rule.level),
-                ("environment", &rule.environment),
-                ("app", &rule.app),
-            ] {
-                if !value.is_empty() {
-                    found.insert(format!("values.{key}"), value);
-                }
-            }
+            let found = rule.logs(org, &rule.level, from, to);
             Ok(records.coll(LOGS).count_documents(found).await?)
         }
+        "new-errors" => groups::fresh(records, org, (&rule.app, &rule.environment), from, to).await,
         "messages" => {
             let failed = doc! { "orgId": org, "updatedAt": span, "values.status": { "$in": ["failed", "bounced"] } };
             Ok(records.coll(MESSAGES).count_documents(failed).await?)
@@ -175,10 +187,54 @@ async fn count(records: &Records, org: &str, rule: &Rule, from: i64, to: i64) ->
     }
 }
 
+/// The kind of error that happened most from `from` until `to`, and how often.
+async fn loudest(
+    records: &Records,
+    org: &str,
+    rule: &Rule,
+    from: i64,
+    to: i64,
+) -> ApiResult<Option<(String, u64)>> {
+    let mut found = rule.logs(org, "error", from, to);
+    let quiet = groups::ignored(records, org).await?;
+    found.insert("values.group", doc! { "$nin": quiet, "$type": "string" });
+    let rows: Vec<Document> = records
+        .coll(LOGS)
+        .aggregate([
+            doc! { "$match": found },
+            doc! { "$group": { "_id": "$values.group", "count": { "$sum": 1 } } },
+            doc! { "$sort": { "count": -1, "_id": 1 } },
+            doc! { "$limit": 1 },
+        ])
+        .await?
+        .try_collect()
+        .await?;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    Ok(rows.first().and_then(|r| {
+        let group = r.get_str("_id").ok()?.to_owned();
+        Some((group, find::number(r, "count") as u64))
+    }))
+}
+
+/// How often one kind of error happened from `from` until `to`.
+async fn of_group(
+    records: &Records,
+    org: &str,
+    rule: &Rule,
+    group: &str,
+    (from, to): (i64, i64),
+) -> ApiResult<u64> {
+    let mut found = rule.logs(org, "error", from, to);
+    found.insert("values.group", group);
+    Ok(records.coll(LOGS).count_documents(found).await?)
+}
+
 /// What a rule sees at `now`.
 pub struct Reading {
     count: u64,
     usual: f64,
+    /// The kind of error it is about, for a rule that watches each on its own.
+    group: Option<String>,
     /// When it last raised an alert.
     raised: Option<i64>,
     quiet: bool,
@@ -193,18 +249,25 @@ async fn read(
 ) -> ApiResult<Reading> {
     let period = rule.minutes * MINUTE;
     let start = (now - period).max(raised.unwrap_or(0));
-    let count = count(records, org, rule, start, now).await?;
-    #[allow(clippy::cast_precision_loss)]
-    let usual = if rule.rise {
-        let first = now - period;
-        let before = self::count(records, org, rule, first - BEFORE * period, first).await?;
-        before as f64 / BEFORE as f64
+    let (group, count) = if rule.watch == "groups" {
+        let most = loudest(records, org, rule, start, now).await?;
+        most.map_or((None, 0), |(group, n)| (Some(group), n))
     } else {
-        0.0
+        (None, count(records, org, rule, start, now).await?)
     };
+    let first = now - period;
+    let span = (first - BEFORE * period, first);
+    let before = match &group {
+        _ if !rule.rise => 0,
+        Some(group) => of_group(records, org, rule, group, span).await?,
+        None => self::count(records, org, rule, span.0, span.1).await?,
+    };
+    #[allow(clippy::cast_precision_loss)]
+    let usual = before as f64 / BEFORE as f64;
     Ok(Reading {
         count,
         usual,
+        group,
         raised,
         quiet: raised.is_some_and(|at| now < at + rule.quiet * MINUTE),
     })
@@ -294,8 +357,12 @@ pub async fn check(records: &Records, org: &str, now: i64) -> ApiResult<usize> {
         } else {
             String::new()
         };
+        let which = match &seen.group {
+            Some(group) => format!("\n\n{}", groups::title(records, org, group).await),
+            None => String::new(),
+        };
         let body = format!(
-            "{} {what} in {}.{usual}\n\nOpen the Logs portal to see them.",
+            "{} {what} in {}.{usual}{which}\n\nOpen the Logs portal to see them.",
             seen.count,
             period(rule.minutes)
         );
@@ -465,6 +532,14 @@ mod tests {
             "messages that failed"
         );
         assert_eq!(rule(json!({ "watch": "logs" })).what(), "errors");
+        assert_eq!(
+            rule(json!({ "watch": "groups", "app": "shop" })).what(),
+            "errors of one kind of shop"
+        );
+        assert_eq!(
+            rule(json!({ "watch": "new-errors", "environment": "staging" })).what(),
+            "new kinds of errors in staging"
+        );
         assert_eq!(period(60), "the last hour");
         assert_eq!(period(1440), "the last day");
         assert_eq!(period(15), "the last 15 minutes");

@@ -92,9 +92,9 @@ export function useLink(): (section: string, query?: Record<string, string>) => 
   return (section, query = {}) => withQuery(sectionPath(org.slug, section), new URLSearchParams(query).toString());
 }
 
-/** A link to a page of this portal. */
-export function To({ href, children }: Readonly<{ href: string; children: ReactNode }>) {
-  return <Link component={RouterLink} to={href} underline="hover">{children}</Link>;
+/** A link to a page of this portal. One inside a sentence (`inText`) is underlined, so colour is not all that marks it. */
+export function To({ href, inText = false, children }: Readonly<{ href: string; inText?: boolean; children: ReactNode }>) {
+  return <Link component={RouterLink} to={href} underline={inText ? 'always' : 'hover'}>{children}</Link>;
 }
 
 /** The organization's projects, for pickers. */
@@ -123,7 +123,7 @@ export function WithProject({ children }: Readonly<{ children: (project: PortalR
   if (error) return <Problem error={error} retry={reload} />;
   if (!data) return <Loading />;
   const project = data.items.find((p) => p.id === url.get('project')) ?? data.items[0];
-  if (!project) return <Empty>Add the first project under <To href={link('projects')}>Projects</To>: everything else belongs to one.</Empty>;
+  if (!project) return <Empty>Add the first project under <To inText href={link('projects')}>Projects</To>: everything else belongs to one.</Empty>;
   return children(project, <SelectField label="Project" width={220} options={projectOptions(data.items)} value={project.id} onChange={(id) => url.set({ project: id })} />);
 }
 

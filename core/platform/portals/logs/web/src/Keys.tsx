@@ -114,7 +114,8 @@ function KeyPanel({ shown: k, onRevoked }: Readonly<{ shown: LogKey; onRevoked: 
       <KeyValues
         items={[
           ['Ends with', k.ends], ['Made by', k.by], ['Made', formatDateTime(k.createdAt)], ['Last used', k.usedAt ? formatDateTime(k.usedAt) : 'Never'],
-          ['Logs sent', k.may === 'write' && formatValue(k.logs, 'number')], ['Revoked', k.revokedAt && formatDateTime(k.revokedAt)],
+          ['Logs sent', k.may === 'write' && formatValue(k.logs, 'number')], ['Works on', k.may === 'write' && (k.sites.join(', ') || 'Every website and server')],
+          ['Revoked', k.revokedAt && formatDateTime(k.revokedAt)],
         ]}
       />
       {!k.revokedAt && <Button color="error" variant="outlined" onClick={() => void revoke()}>Revoke this key</Button>}
@@ -126,19 +127,26 @@ function NewKey({ onClose, onMade }: Readonly<{ onClose: () => void; onMade: (ke
   const { org } = usePortal();
   const [name, setName] = useState('');
   const [may, setMay] = useState('write');
+  const [sites, setSites] = useState('');
   const [wrong, setWrong] = useState<Record<string, string>>({});
   return (
     <FormDialog
       title="New key" submitLabel="Make the key" onClose={onClose} onFieldErrors={setWrong}
       onSubmit={async () => {
         if (!name.trim()) return { fields: { name: 'Say what uses it.' } };
-        onMade((await makeKey(org.slug, { name: name.trim(), may })).key);
+        onMade((await makeKey(org.slug, { name: name.trim(), may, sites: may === 'write' ? sites.split(/\s+/).filter(Boolean) : [] })).key);
       }}
     >
       <TextField label="What uses it" value={name} onChange={(e) => setName(e.target.value)} error={Boolean(wrong.name)} helperText={wrong.name ?? 'Such as "Web shop". Logs without an app get this name.'} slotProps={{ htmlInput: { maxLength: 80 } }} fullWidth autoFocus />
       <RadioGroup aria-label="What it may do" value={may} onChange={(e) => setMay(e.target.value)}>
         {Object.entries(MAY).map(([value, label]) => <FormControlLabel key={value} value={value} control={<Radio />} label={label} />)}
       </RadioGroup>
+      {may === 'write' && (
+        <TextField
+          label="Websites it works on (optional)" value={sites} onChange={(e) => setSites(e.target.value)} multiline minRows={2} fullWidth
+          error={Boolean(wrong.sites)} helperText={wrong.sites ?? 'One on each line, such as https://shop.example. Leave it empty for an app or a server.'}
+        />
+      )}
     </FormDialog>
   );
 }

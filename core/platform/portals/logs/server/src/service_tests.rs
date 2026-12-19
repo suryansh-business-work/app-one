@@ -18,31 +18,38 @@ const FIND: &str = "/logs/telemetry/search";
 const DELETE: &str = "/logs/telemetry/delete";
 
 impl World {
-    async fn ok(&self, method: Method, path: &str, body: Option<Value>) -> Value {
+    pub async fn ok(&self, method: Method, path: &str, body: Option<Value>) -> Value {
         let (s, v) = self.call(&self.owner, method, path, body).await;
         assert!(s.is_success(), "{path}: {s} {v}");
         v
     }
 
+    /// The organization lets its members use AI apps too.
+    pub async fn ai_for_everyone(&self) {
+        let who = json!({ "keys": [], "connections": [], "settings": [{ "org": ORG, "who": "everyone", "version": 1 }] });
+        let ev = Envelope::new("mcp.access.snapshot", "mcp", "platform", "", 0, who);
+        self.h.send(ev).await;
+    }
+
     /// The status a call is answered with.
-    async fn code(&self, who: &str, method: Method, path: &str, body: Value) -> StatusCode {
+    pub async fn code(&self, who: &str, method: Method, path: &str, body: Value) -> StatusCode {
         let body = (method != Method::GET).then_some(body);
         self.call(who, method, path, body).await.0
     }
 
-    async fn find(&self, module: &str, body: Value) -> Value {
+    pub async fn find(&self, module: &str, body: Value) -> Value {
         let path = format!("/logs/{module}/search");
         self.ok(Method::POST, &path, Some(body)).await
     }
 
     /// A new key's text.
-    async fn key(&self, may: &str) -> String {
+    pub async fn key(&self, may: &str) -> String {
         let body = json!({ "name": "Web shop", "may": may });
         let made = self.ok(Method::POST, "/log-keys", Some(body)).await;
         made["key"].as_str().unwrap().to_owned()
     }
 
-    async fn ingest(&self, key: &str, body: Value) -> (StatusCode, Value) {
+    pub async fn ingest(&self, key: &str, body: Value) -> (StatusCode, Value) {
         let headers = [("x-api-key", key), ("x-real-ip", "203.0.113.9")];
         let path = "/api/logs/v1/ingest";
         self.h
@@ -50,7 +57,7 @@ impl World {
             .await
     }
 
-    async fn feed(&self, key: &str, query: &str) -> (StatusCode, Value) {
+    pub async fn feed(&self, key: &str, query: &str) -> (StatusCode, Value) {
         let bearer = format!("Bearer {key}");
         let path = format!("/api/logs/v1/logs?{query}");
         let headers = [("authorization", bearer.as_str())];
@@ -60,7 +67,7 @@ impl World {
     }
 
     /// The values of the events this portal published of one kind.
-    async fn told(&self, kind: &str) -> Vec<Value> {
+    pub async fn told(&self, kind: &str) -> Vec<Value> {
         let outbox = self.h.records.db.collection::<Document>(OUTBOX);
         let rows: Vec<Document> = outbox
             .find(doc! {})
@@ -87,7 +94,7 @@ impl World {
         coll.update_many(rows, set).await.unwrap();
     }
 
-    async fn alerts(&self) -> Vec<Value> {
+    pub async fn alerts(&self) -> Vec<Value> {
         let page = self.ok(Method::GET, "/m/alert-messages", None).await;
         let items = page["items"].as_array().unwrap();
         items.iter().map(|i| i["values"].clone()).collect()
@@ -99,7 +106,7 @@ impl World {
         self.seed("telemetry", values).await;
     }
 
-    async fn rule(&self, more: Value) {
+    pub async fn rule(&self, more: Value) {
         let mut v =
             json!({ "name": "Errors", "severity": "info", "channel": "email", "enabled": true });
         for (k, x) in more.as_object().unwrap() {
@@ -108,7 +115,7 @@ impl World {
         self.seed("alert-rules", v).await;
     }
 
-    async fn check(&self, at: i64) -> usize {
+    pub async fn check(&self, at: i64) -> usize {
         alerts::check(&self.h.records, ORG, at).await.unwrap()
     }
 }
@@ -123,7 +130,7 @@ fn named<'a>(list: &'a Value, name: &str) -> &'a Value {
 }
 
 /// An owner of another organization, who may open this portal there.
-async fn stranger(w: &World) -> String {
+pub async fn stranger(w: &World) -> String {
     w.h.send(org_event("beta", 1, "Beta")).await;
     w.h.send(member_event("beta", "bea@beta.com", "owner", &["logs"], 1))
         .await;
@@ -668,16 +675,7 @@ async fn figures_of_any_period_with_the_one_before() {
 #[tokio::test]
 async fn ai_apps_do_what_their_person_may() {
     let w = world().await;
-    let who = json!({ "keys": [], "connections": [], "settings": [{ "org": ORG, "who": "everyone", "version": 1 }] });
-    w.h.send(Envelope::new(
-        "mcp.access.snapshot",
-        "mcp",
-        "platform",
-        "",
-        0,
-        who,
-    ))
-    .await;
+    w.ai_for_everyone().await;
     w.log("error", "shop").await;
     w.log("info", "shop").await;
     let org = || json!({ "org": ORG });

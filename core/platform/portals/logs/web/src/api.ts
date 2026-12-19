@@ -27,7 +27,20 @@ export type Monitoring = {
 /** What the organization aims for; null where it has no target. */
 export type Targets = { errorsPerDay: number | null; deliveryRate: number | null; paymentSuccess: number | null; blockedPerDay: number | null };
 export type LogSettings = { levels: Record<string, { on: boolean; days: number }>; messageDays: number; targets: Targets };
-export type LogKey = { id: string; name: string; may: 'write' | 'read'; ends: string; by: string; createdAt: string; usedAt: string | null; revokedAt: string | null; logs: number };
+/** Errors that are the same one. */
+export type ErrorState = 'open' | 'resolved' | 'ignored';
+export type ErrorGroup = {
+  id: string; title: string | null; errorName: string | null; message: string | null; app: string | null; platform: string | null; page: string | null;
+  component: string | null; status: ErrorState; note: string | null; count: number; people: number; returns: number; releases: string[];
+  environments: string[]; firstSeenAt: string; lastSeenAt: string; statusAt: string | null; statusBy: string | null; againAt: string | null;
+  bugAt: string | null; bugBy: string | null;
+};
+export type ErrorList = { items: ErrorGroup[]; total: number; page: number; pageSize: number; states: Record<ErrorState, number>; apps: string[] };
+export type ErrorDetail = ErrorGroup & {
+  stack: string | null; days: Array<{ day: string; count: number }>;
+  logs: Array<{ id: string; at: string; page: string | null; environment: string | null; release: string | null }>;
+};
+export type LogKey = { id: string; name: string; may: 'write' | 'read'; ends: string; by: string; createdAt: string; usedAt: string | null; revokedAt: string | null; logs: number; sites: string[] };
 export type AlertNow = {
   id: string; name: string; what: string; severity: string; state: 'off' | 'quiet' | 'watching'; minutes: number; rise: boolean; threshold: number;
   count: number; usual: number | null; raisedAt: string | null; channel: string; to: string;
@@ -62,7 +75,7 @@ export const deleteLogs = (org: string, module: string, body: object) =>
 export const settingsPath = (org: string) => `${orgApi(org)}/log-settings`;
 export const saveSettings = (org: string, body: LogSettings) => request<LogSettings>(settingsPath(org), { method: 'PUT', body });
 export const keysPath = (org: string) => `${orgApi(org)}/log-keys`;
-export const makeKey = (org: string, body: { name: string; may: string }) => request<LogKey & { key: string }>(keysPath(org), { method: 'POST', body });
+export const makeKey = (org: string, body: { name: string; may: string; sites: string[] }) => request<LogKey & { key: string }>(keysPath(org), { method: 'POST', body });
 export const revokeKey = (org: string, id: string) => request(`${keysPath(org)}/${id}`, { method: 'DELETE' });
 export const alertsPath = (org: string) => `${orgApi(org)}/alerts/now`;
 export const testAlert = (org: string, id: string) => request<{ to: string }>(`${orgApi(org)}/alerts/${id}/test`, { method: 'POST', body: {} });

@@ -65,7 +65,7 @@ impl World {
         format!("/api/t/{}", url.rsplit_once("/s/").unwrap().1)
     }
 
-    async fn told(&self, kind: &str) -> usize {
+    pub async fn told(&self, kind: &str) -> usize {
         use futures::TryStreamExt;
         let outbox = self
             .h

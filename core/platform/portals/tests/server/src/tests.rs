@@ -13,16 +13,16 @@ use std::sync::Arc;
 use tower::ServiceExt;
 
 const DEFINITION: &str = include_str!("../../portal.json");
-const ORG: &str = "acme";
+pub const ORG: &str = "acme";
 
-struct World {
-    h: Harness,
-    owner: String,
-    member: String,
+pub struct World {
+    pub h: Harness,
+    pub owner: String,
+    pub member: String,
     stranger: String,
 }
 
-async fn world() -> World {
+pub async fn world() -> World {
     let h = Harness::with_ext(DEFINITION, true, true, Some(Arc::new(Tests))).await;
     h.send(org_event(ORG, 1, "Acme")).await;
     h.send(org_event("other", 1, "Other")).await;
@@ -43,7 +43,7 @@ async fn world() -> World {
 }
 
 impl World {
-    async fn call(
+    pub async fn call(
         &self,
         who: &str,
         method: Method,
@@ -56,7 +56,7 @@ impl World {
             .await
     }
 
-    async fn get(&self, path: &str) -> Value {
+    pub async fn get(&self, path: &str) -> Value {
         let (s, v) = self
             .call(&self.member, Method::GET, path, json!(null))
             .await;
@@ -64,14 +64,14 @@ impl World {
         v
     }
 
-    async fn post(&self, path: &str, body: Value) -> Value {
+    pub async fn post(&self, path: &str, body: Value) -> Value {
         let (s, v) = self.call(&self.member, Method::POST, path, body).await;
         assert!(s.is_success(), "{path}: {v}");
         v
     }
 
     /// A record made through the generic API; its id.
-    async fn add(&self, module: &str, values: Value) -> String {
+    pub async fn add(&self, module: &str, values: Value) -> String {
         let (s, v) = self
             .call(
                 &self.member,
@@ -84,12 +84,12 @@ impl World {
         v["id"].as_str().unwrap().to_owned()
     }
 
-    async fn project(&self, name: &str) -> String {
+    pub async fn project(&self, name: &str) -> String {
         self.add("projects", json!({ "name": name })).await
     }
 
     /// A new token of a project: `(id, secret)`.
-    async fn token(&self, project: &str) -> (String, String) {
+    pub async fn token(&self, project: &str) -> (String, String) {
         let (s, v) = self
             .call(
                 &self.owner,
@@ -106,7 +106,7 @@ impl World {
     }
 
     /// What a CI sends.
-    async fn ci(&self, token: &str, path: &str, body: impl Into<Body>) -> (StatusCode, Value) {
+    pub async fn ci(&self, token: &str, path: &str, body: impl Into<Body>) -> (StatusCode, Value) {
         let method = if path.starts_with("check") {
             Method::GET
         } else {
@@ -136,7 +136,7 @@ impl World {
     }
 
     /// A run of tests given as `(name, status)`; the answer.
-    async fn run(&self, token: &str, query: &str, tests: &[(&str, &str)]) -> Value {
+    pub async fn run(&self, token: &str, query: &str, tests: &[(&str, &str)]) -> Value {
         let (s, v) = self
             .ci(token, &format!("results?{query}"), report(tests))
             .await;
@@ -144,7 +144,7 @@ impl World {
         v
     }
 
-    async fn rows(&self, coll: &str) -> u64 {
+    pub async fn rows(&self, coll: &str) -> u64 {
         self.h
             .records
             .db
@@ -718,7 +718,7 @@ async fn runs_are_searched_compared_and_followed() {
     w.h.drop().await;
 }
 
-async fn save(w: &World, edit: impl Fn(&mut Value)) -> Value {
+pub async fn save(w: &World, edit: impl Fn(&mut Value)) -> Value {
     let mut saved = w.get("/tests-settings").await;
     edit(&mut saved["settings"]);
     let (s, v) = w
@@ -1579,6 +1579,29 @@ async fn nobody_reaches_another_organization() {
             "/manual-runs".into(),
             json!({ "name": "x", "project": project }),
         ),
+        (get.clone(), format!("/cases/{case}/changes"), json!(null)),
+        (get.clone(), "/front".into(), json!(null)),
+        (get.clone(), "/screens".into(), json!(null)),
+        (
+            get.clone(),
+            format!("/code-quality?project={project}"),
+            json!(null),
+        ),
+        (
+            get.clone(),
+            format!("/scenarios?project={project}"),
+            json!(null),
+        ),
+        (
+            get.clone(),
+            format!("/figures?project={project}"),
+            json!(null),
+        ),
+        (
+            get.clone(),
+            format!("/speed?project={project}"),
+            json!(null),
+        ),
         (get, format!("/manual-runs/{manual}"), json!(null)),
         (
             Method::PUT,
@@ -1676,7 +1699,7 @@ async fn an_ai_client_does_what_the_pages_do() {
         .map(|t| t["name"].as_str().unwrap().to_owned())
         .filter(|n| n.starts_with("tests_"))
         .collect();
-    assert_eq!(names.len(), 23, "{names:?}");
+    assert_eq!(names.len(), 30, "{names:?}");
     macro_rules! tool {
         ($name:literal, $args:tt) => {{
             let mut args = json!($args);
@@ -1793,7 +1816,10 @@ async fn an_ai_client_does_what_the_pages_do() {
 fn the_extension_names_its_parts() {
     let t = Arc::new(Tests);
     assert_eq!(t.clone().schedules().len(), 1);
-    assert_eq!(t.mcp_tools().len(), 23);
+    assert_eq!(t.clone().mcp_tools().len(), 30);
+    let heard = t.bindings();
+    assert!(heard.contains(&"logs.error-reports.created".to_owned()));
+    assert!(heard.contains(&"tests.cases.*".to_owned()));
 }
 
 #[tokio::test]
@@ -1839,6 +1865,7 @@ async fn an_error_of_an_app_becomes_one_bug() {
         .unwrap()
         .values;
     assert_eq!(b["occurrences"], 2, "the same event twice counts once");
+    assert_eq!(b["found"], "error");
     assert_eq!(
         (&b["severity"], &b["build"], &b["status"]),
         (&json!("high"), &json!("1.4.0"), &json!("open"))

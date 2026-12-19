@@ -2,22 +2,23 @@
 //! token opens (`/api/tech/table/{org}/{module}`). Records stay in the portal's modules; these routes add the checks,
 //! calculations and workflows the plain module API cannot do.
 
-use crate::Tech;
 use crate::clock::{flag, format, now_ms, parse, text, today};
-use crate::dns::{self, CERTIFICATE, DOMAIN, Rec};
+use crate::dns::{self, CERTIFICATE, DOMAIN, Pair, PairState, Rec};
 use crate::domains;
 use crate::flags::{self, Flag, FlagInput, Subject};
+use crate::limits::{Live, RULES};
 use crate::packages;
 use crate::ratelimit::{self, Request, Rule, RuleInput};
 use crate::runtime::{self, Event};
 use crate::schedule;
 use crate::settings;
 use crate::store;
+use crate::upkeep::{self, PACKAGES};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use portal_engine::auth::User;
 use portal_engine::catalog::catalog;
 use portal_engine::error::{ApiError, ApiResult};
@@ -25,12 +26,11 @@ use portal_engine::http::{AppState, limited, list_query};
 use portal_engine::records::{Actor, Outcome, RecordView, Records};
 use portal_engine::tenancy::OrgAccess;
 use portal_engine::values::FieldErrors;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
 
-pub fn router(_ext: Arc<Tech>) -> Router<AppState> {
+pub fn router(live: Live) -> Router<AppState> {
     let t = "/o/{org}/tech";
     Router::new()
         .route(&format!("{t}/flags"), get(list_flags).post(create_flag))
@@ -45,13 +45,12 @@ pub fn router(_ext: Arc<Tech>) -> Router<AppState> {
         .route(&format!("{t}/expiry"), get(expiry))
         .route(&format!("{t}/dns/staging"), get(staging))
         .route(&format!("{t}/dns/staging/sync"), post(sync_staging))
+        .route(&format!("{t}/dns/staging/sync-all"), post(sync_all))
         .route(&format!("{t}/dns/routes"), get(port_map))
         .route(&format!("{t}/rate-limits/rules"), post(create_rule))
         .route(&format!("{t}/rate-limits/rules/{{id}}"), put(update_rule))
         .route(&format!("{t}/rate-limits/test"), post(test_request))
         .route(&format!("{t}/rate-limits/simulate"), post(simulate))
-        .route(&format!("{t}/rate-limits/systems"), get(systems))
-        .route(&format!("{t}/blocked/{{id}}/lift"), post(lift_block))
         .route(&format!("{t}/settings"), get(get_settings))
         .route(&format!("{t}/settings/{{section}}"), put(put_settings))
         .route(&format!("{t}/backups/summary"), get(backup_summary))
@@ -59,7 +58,6 @@ pub fn router(_ext: Arc<Tech>) -> Router<AppState> {
         .route(&format!("{t}/runtime"), get(runtime_health))
         .route(&format!("{t}/runtime/failures"), get(route_failures))
         .route(&format!("{t}/packages"), get(package_report))
-        .route(&format!("{t}/packages/refresh"), post(refresh_packages))
         .route(&format!("{t}/packages/check"), post(check_package))
         .route(&format!("{t}/environments"), get(environments))
         .route(
@@ -67,6 +65,7 @@ pub fn router(_ext: Arc<Tech>) -> Router<AppState> {
             get(token_info).post(rotate_token).delete(revoke_token),
         )
         .route("/tech/table/{org}/{module}", get(table_api))
+        .layer(Extension(live))
 }
 
 // ---- Shared helpers ----
@@ -83,7 +82,7 @@ pub fn refuse(message: impl Into<String>) -> ApiError {
     ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message)
 }
 
-fn clash(message: impl Into<String>) -> ApiError {
+pub fn clash(message: impl Into<String>) -> ApiError {
     ApiError::new(StatusCode::CONFLICT, message)
 }
 
@@ -209,10 +208,10 @@ async fn all_settings(state: &AppState, org: &str) -> ApiResult<Map<String, Valu
 }
 
 #[derive(Deserialize)]
-struct Versioned<T> {
-    version: i64,
+pub struct Versioned<T> {
+    pub version: i64,
     #[serde(flatten)]
-    input: T,
+    pub input: T,
 }
 
 // ---- Feature flags ----
@@ -651,22 +650,90 @@ struct SyncInput {
     name: String,
 }
 
+/// A domain with its DNS records, as they are stored and as they are compared.
+struct Zone {
+    id: String,
+    name: String,
+    all: Vec<RecordView>,
+    recs: Vec<Rec>,
+}
+
+async fn zone(records: &Records, org: &str, id: &str) -> ApiResult<Zone> {
+    let d = live_record(records, org, "domains", id, "Domain not found").await?;
+    let all = domain_records(records, org, &d.id).await?;
+    Ok(Zone {
+        name: text(&d.values, "domain").unwrap_or_default(),
+        recs: all.iter().map(Rec::from_record).collect(),
+        id: d.id,
+        all,
+    })
+}
+
+/// How many staging records were written over, added and removed.
+#[derive(Default, Serialize)]
+struct Synced {
+    updated: usize,
+    created: usize,
+    removed: usize,
+}
+
 /// Makes one host's staging records hold exactly production's values.
+async fn sync_pair(
+    records: &Records,
+    org: &str,
+    zone: &Zone,
+    pair: &Pair,
+    email: &str,
+) -> ApiResult<Synced> {
+    let staging: Vec<Rec> = zone
+        .recs
+        .iter()
+        .filter(|r| r.kind == pair.kind && r.name == pair.staging_name)
+        .cloned()
+        .collect();
+    let plan = dns::sync_plan(pair, &staging);
+    let actor = Actor::person(email);
+    for (id, value) in &plan.update {
+        if let Some(r) = zone.all.iter().find(|r| &r.id == id) {
+            let mut changes = Map::new();
+            changes.insert("value".into(), json!(value));
+            set(records, org, "dns-records", r, changes, email).await?;
+        }
+    }
+    for value in &plan.create {
+        let mut v = Map::new();
+        v.insert("domain".into(), json!(zone.id));
+        v.insert("type".into(), json!(pair.kind.to_lowercase()));
+        v.insert("name".into(), json!(pair.staging_name));
+        v.insert("value".into(), json!(value));
+        if let Some(ttl) = pair.ttl {
+            v.insert("ttl".into(), json!(ttl));
+        }
+        records.create(org, "dns-records", &v, None, &actor).await?;
+    }
+    for id in &plan.remove {
+        records
+            .set_deleted(org, "dns-records", id, true, None, &actor)
+            .await?;
+    }
+    Ok(Synced {
+        updated: plan.update.len(),
+        created: plan.create.len(),
+        removed: plan.remove.len(),
+    })
+}
+
 async fn sync_staging(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(org): Path<String>,
     Json(input): Json<SyncInput>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<Synced>> {
     let user = platform(&state, &headers, &org).await?;
-    let records = &state.records;
-    let d = live_record(records, &org, "domains", &input.domain, "Domain not found").await?;
-    let all = domain_records(records, &org, &d.id).await?;
-    let recs: Vec<Rec> = all.iter().map(Rec::from_record).collect();
-    let domain = text(&d.values, "domain").unwrap_or_default();
+    let zone = zone(&state.records, &org, &input.domain).await?;
     let kind = input.kind.to_uppercase();
     let name = input.name.trim().to_lowercase();
-    let pair = dns::host_pairs(&recs, &domain)
+    let pair = dns::host_pairs(&zone.recs, &zone.name)
         .into_iter()
         .find(|p| p.kind == kind && p.name == name)
         .ok_or_else(|| ApiError::not_found("That host has no records to compare."))?;
@@ -675,41 +742,33 @@ async fn sync_staging(
             "Production has no record for this host, so there is nothing to copy to staging.",
         ));
     }
-    let staging: Vec<Rec> = recs
-        .iter()
-        .filter(|r| r.kind == kind && r.name == pair.staging_name)
-        .cloned()
+    sync_pair(&state.records, &org, &zone, &pair, &user.email)
+        .await
+        .map(Json)
+}
+
+#[derive(Deserialize)]
+struct SyncAll {
+    domain: String,
+}
+
+/// Every host of a domain that production has and staging lacks or holds otherwise.
+async fn sync_all(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Json(input): Json<SyncAll>,
+) -> ApiResult<Json<Value>> {
+    let user = platform(&state, &headers, &org).await?;
+    let zone = zone(&state.records, &org, &input.domain).await?;
+    let pairs: Vec<Pair> = dns::host_pairs(&zone.recs, &zone.name)
+        .into_iter()
+        .filter(|p| p.fixable && p.state != PairState::Matched)
         .collect();
-    let plan = dns::sync_plan(&pair, &staging);
-    let actor = Actor::person(&user.email);
-    for (id, value) in &plan.update {
-        if let Some(r) = all.iter().find(|r| &r.id == id) {
-            let mut changes = Map::new();
-            changes.insert("value".into(), json!(value));
-            set(records, &org, "dns-records", r, changes, &user.email).await?;
-        }
+    for pair in &pairs {
+        sync_pair(&state.records, &org, &zone, pair, &user.email).await?;
     }
-    for value in &plan.create {
-        let mut v = Map::new();
-        v.insert("domain".into(), json!(d.id));
-        v.insert("type".into(), json!(kind.to_lowercase()));
-        v.insert("name".into(), json!(pair.staging_name));
-        v.insert("value".into(), json!(value));
-        if let Some(ttl) = pair.ttl {
-            v.insert("ttl".into(), json!(ttl));
-        }
-        records
-            .create(&org, "dns-records", &v, None, &actor)
-            .await?;
-    }
-    for id in &plan.remove {
-        records
-            .set_deleted(&org, "dns-records", id, true, None, &actor)
-            .await?;
-    }
-    Ok(Json(
-        json!({ "updated": plan.update.len(), "created": plan.create.len(), "removed": plan.remove.len() }),
-    ))
+    Ok(Json(json!({ "hosts": pairs.len() })))
 }
 
 async fn port_map(
@@ -729,8 +788,6 @@ async fn port_map(
 
 // ---- Rate limits ----
 
-const RULES: &str = "rate-limit-rules";
-
 async fn rules_of(records: &Records, org: &str) -> ApiResult<Vec<Rule>> {
     Ok(every(records, org, RULES)
         .await?
@@ -741,6 +798,7 @@ async fn rules_of(records: &Records, org: &str) -> ApiResult<Vec<Rule>> {
 
 async fn create_rule(
     State(state): State<AppState>,
+    Extension(live): Extension<Live>,
     headers: HeaderMap,
     Path(org): Path<String>,
     Json(input): Json<RuleInput>,
@@ -751,11 +809,13 @@ async fn create_rule(
         .records
         .create(&org, RULES, &values, None, &Actor::person(&user.email))
         .await?;
+    live.forget(&org);
     Ok(created("rule", &made))
 }
 
 async fn update_rule(
     State(state): State<AppState>,
+    Extension(live): Extension<Live>,
     headers: HeaderMap,
     Path((org, id)): Path<(String, String)>,
     Json(body): Json<Versioned<RuleInput>>,
@@ -773,6 +833,7 @@ async fn update_rule(
         &user.email,
     )
     .await?;
+    live.forget(&org);
     Ok(Json(json!({ "rule": view(&saved) })))
 }
 
@@ -839,52 +900,6 @@ async fn simulate(
     ))
 }
 
-async fn systems(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(org): Path<String>,
-) -> ApiResult<Json<Value>> {
-    platform(&state, &headers, &org).await?;
-    let rules = rules_of(&state.records, &org).await?;
-    let blocked = every(&state.records, &org, "blocked-clients").await?;
-    Ok(Json(
-        json!({ "systems": ratelimit::systems(&rules, &blocked) }),
-    ))
-}
-
-async fn lift_block(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((org, id)): Path<(String, String)>,
-) -> ApiResult<Json<Value>> {
-    let user = platform(&state, &headers, &org).await?;
-    let r = live_record(
-        &state.records,
-        &org,
-        "blocked-clients",
-        &id,
-        "Blocked client not found",
-    )
-    .await?;
-    if text(&r.values, "status").as_deref() != Some("blocked") {
-        return Err(clash("This client is no longer blocked."));
-    }
-    let mut changes = Map::new();
-    changes.insert("status".into(), json!("lifted"));
-    changes.insert("liftedBy".into(), json!(user.email));
-    changes.insert("liftedAt".into(), json!(format(now_ms())));
-    let saved = set(
-        &state.records,
-        &org,
-        "blocked-clients",
-        &r,
-        changes,
-        &user.email,
-    )
-    .await?;
-    Ok(Json(json!({ "client": view(&saved) })))
-}
-
 // ---- Settings ----
 
 /// The settings `user` sees: the platform team's sections are left out for everyone else.
@@ -907,6 +922,7 @@ async fn get_settings(
 
 async fn put_settings(
     State(state): State<AppState>,
+    Extension(live): Extension<Live>,
     headers: HeaderMap,
     Path((org, section)): Path<(String, String)>,
     Json(input): Json<Value>,
@@ -922,6 +938,7 @@ async fn put_settings(
     }
     let value = settings::check(&section, &input).map_err(ApiError::invalid)?;
     store::save_section(&state.records.db, &org, &section, &value, &user.email).await?;
+    live.forget(&org);
     Ok(Json(
         json!({ "settings": shown_settings(&state, &org, &user).await? }),
     ))
@@ -1057,8 +1074,6 @@ async fn route_failures(
 
 // ---- Package updates ----
 
-const PACKAGES: &str = "package-updates";
-
 fn grade(r: &RecordView) -> packages::UpdateType {
     packages::update_type(
         &text(&r.values, "range").unwrap_or_default(),
@@ -1097,31 +1112,9 @@ async fn package_report(
     Ok(Json(json!({
         "counts": counts,
         "projects": projects.into_iter().map(|(project, (total, outdated, major))| json!({ "project": project, "total": total, "outdated": outdated, "major": major })).collect::<Vec<_>>(),
+        "drift": upkeep::drift(&rs),
         "items": items,
     })))
-}
-
-/// Grades every package again from its declared range and latest version; returns how many changed.
-async fn refresh_packages(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(org): Path<String>,
-) -> ApiResult<Json<Value>> {
-    let user = platform(&state, &headers, &org).await?;
-    let rs = every(&state.records, &org, PACKAGES).await?;
-    let now = format(now_ms());
-    let mut changed = 0;
-    for r in &rs {
-        let g = grade(r);
-        let mut changes = Map::new();
-        changes.insert("checkedAt".into(), json!(now));
-        if text(&r.values, "updateType").as_deref() != Some(g.value()) {
-            changes.insert("updateType".into(), json!(g.value()));
-            changed += 1;
-        }
-        set(&state.records, &org, PACKAGES, r, changes, &user.email).await?;
-    }
-    Ok(Json(json!({ "checked": rs.len(), "changed": changed })))
 }
 
 #[derive(Deserialize)]

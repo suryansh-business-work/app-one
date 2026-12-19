@@ -2,7 +2,7 @@
 import type { PortalDefinition, PortalRecord } from '@dashapp/platform-ui';
 import { record, sessionAs } from '@dashapp/platform-ui/testing';
 import type {
-  Brief, CasePage, CaseResult, CiTokens, Comparison, DiffPart, FlakyRow, HistoryAnswer, ManualRun, RunDetailAnswer, SavedSettings, TestPage, TestRow, Verdict,
+  AppError, Brief, CasePage, CaseResult, CiTokens, CodeReport, Comparison, DiffPart, FlakyRow, Front, HistoryAnswer, ManualRun, RunDetailAnswer, SavedSettings, ScreenRow, TestPage, TestRow, Verdict,
 } from './api.ts';
 import portal from '../../portal.json';
 
@@ -30,6 +30,20 @@ export const verdict = (over: Partial<Verdict> = {}): Verdict => ({
     { id: 'manual', score: null, weight: 15, note: 'No manual run has results yet.' },
   ],
   project: { id: 'p1', name: 'Shop', mainBranch: 'main' }, runs: [brief()], coverage: 81.5, openBugs: { high: 2 }, ...over,
+});
+
+export const appError = (over: Partial<AppError> = {}): AppError => ({
+  fingerprint: 'f1', title: 'Cannot read total', status: 'open', component: 'Cart', release: '5.0.1', environment: 'production', total: 9, people: 3, lastSeenAt: '2026-12-10T10:00:00Z', bug: null, ...over,
+});
+export const screenRow = (over: Partial<ScreenRow> = {}): ScreenRow => ({
+  app: 'shop-web', page: '/checkout', kinds: 1, total: 9, people: 3, firstSeenAt: '2026-12-09T10:00:00Z', lastSeenAt: '2026-12-10T10:00:00Z', errors: [appError()], ...over,
+});
+export const codeReport = (over: Partial<CodeReport> = {}): CodeReport => ({
+  id: 'q1', project: 'p1', projectName: 'Shop', tool: 'SonarQube', gate: 'failed', branch: 'main', commit: 'abcdef1234567', link: 'https://ci.example.com/scan/1', at: '2026-12-10T10:00:00Z',
+  bugs: 2, vulnerabilities: 1, hotspots: 0, smells: 40, duplicationPercent: 1.2, coveragePercent: 88, lines: 5000, debtMinutes: 4, issues: [], ...over,
+});
+export const front = (over: Partial<Front> = {}): Front => ({
+  days: 14, runs: { passed: 8, failed: 1 }, openBugs: { critical: 1, high: 2, low: 4 }, failed: [], crashed: 1, screens: [screenRow()], manual: { open: 0, items: [] }, code: [], ...over,
 });
 
 export const choices = { mainBranch: 'main', branches: ['main', 'feature'], kinds: ['unit', 'e2e'] };
@@ -86,6 +100,7 @@ export const tokens = (over: Partial<CiTokens> = {}): CiTokens => ({
 export const settings: SavedSettings = {
   settings: {
     weights: { automated: 35, coverage: 15, manual: 15, bugs: 20, stability: 5, regression: 10 }, high: 85, medium: 60, minCoverage: 0, autoBugs: false, keepDays: 90,
+    errorBugs: 5, codeGate: true, columnLimits: {},
   },
   version: 3, updatedBy: 'asha@acme.com', updatedAt: '2026-12-01T10:00:00Z',
 };

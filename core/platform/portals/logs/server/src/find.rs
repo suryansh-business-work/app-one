@@ -103,7 +103,7 @@ pub fn module<'a>(records: &'a Records, id: &str) -> ApiResult<&'a Module> {
 }
 
 /// Text made safe to look for as it is written.
-fn literal(text: &str) -> String {
+pub fn literal(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 4);
     for c in text.chars().take(200) {
         if c.is_ascii() && !c.is_ascii_alphanumeric() && !c.is_ascii_whitespace() {

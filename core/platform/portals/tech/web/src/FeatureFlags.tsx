@@ -155,7 +155,7 @@ export function FeatureFlags({ title }: Readonly<{ title: string }>) {
                   <TableCell>Environments</TableCell>
                   <TableCell>State</TableCell>
                   <TableCell align="right">On</TableCell>
-                  <TableCell />
+                  <TableCell align="right">Change</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>

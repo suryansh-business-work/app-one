@@ -15,10 +15,23 @@ import {
   change, duration, numberOf, percent, textOf, type Brief, type Comparison, type DiffPart, type DiffPartId, type RunDetailAnswer, type TestPage, type TestRow,
 } from './api.ts';
 import { BugChip, BugDialog, Chip, SelectField, useAct, useLink, useUrl } from './common.tsx';
+import { Endpoints, Timelines } from './Figures.tsx';
 import { HistoryDrawer } from './History.tsx';
+import { TestLinks, TestSteps } from './Scenarios.tsx';
 
 const STATUSES = [{ value: 'failed', label: 'Failed' }, { value: 'flaky', label: 'Passed on a retry' }, { value: 'passed', label: 'Passed' }, { value: 'skipped', label: 'Skipped' }];
 const SORTS = [{ value: '', label: 'Failed first' }, { value: 'slowest', label: 'Slowest first' }];
+
+/** What the CI told of one test besides its result. */
+function More({ test }: Readonly<{ test: TestRow }>) {
+  const { steps = [], details } = test;
+  return (
+    <Stack spacing={1}>
+      {steps.length > 0 && <TestSteps steps={steps} />}
+      {details && <CodeBlock label="Details" text={details} />}
+    </Stack>
+  );
+}
 
 function Test({ test, onHistory, onBug }: Readonly<{ test: TestRow; onHistory: () => void; onBug: () => void }>) {
   const [open, setOpen] = useState(false);
@@ -35,8 +48,9 @@ function Test({ test, onHistory, onBug }: Readonly<{ test: TestRow; onHistory: (
         {test.status === 'failed' && !test.bug && <Button color="inherit" variant="outlined" onClick={onBug}>Raise bug</Button>}
       </Stack>
       {test.message && <Typography variant="body2" color="error" sx={{ mt: 0.5, overflowWrap: 'anywhere' }}>{test.message}</Typography>}
-      {test.details && <Button color="inherit" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide details' : 'Show details'}</Button>}
-      {open && <CodeBlock label="Details" text={test.details} />}
+      {test.links && test.links.length > 0 && <TestLinks links={test.links} />}
+      {(test.details || test.steps?.length) && <Button color="inherit" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide details' : 'Show details'}</Button>}
+      {open && <More test={test} />}
     </Box>
   );
 }
@@ -166,6 +180,21 @@ function Coverage({ answer }: Readonly<{ answer: RunDetailAnswer }>) {
   );
 }
 
+/** The run's own figures, and how they went while it ran. */
+function Metrics({ answer }: Readonly<{ answer: RunDetailAnswer }>) {
+  const metrics = Object.entries(answer.metrics ?? {});
+  const lines = answer.timelines ?? [];
+  if (metrics.length === 0 && lines.length === 0) {
+    return <Empty>No figures were sent. A performance run can send its own, such as p95Ms or errorRate, under &quot;metrics&quot; in the JSON report.</Empty>;
+  }
+  return (
+    <Stack spacing={1.5}>
+      {metrics.length > 0 && <KeyValues columns={3} items={metrics.map(([name, value]) => [name, String(value)])} />}
+      <Timelines items={lines} />
+    </Stack>
+  );
+}
+
 export function RunDetail({ id }: Readonly<{ id: string }>) {
   const { org, session } = usePortal();
   const url = useUrl();
@@ -187,7 +216,7 @@ export function RunDetail({ id }: Readonly<{ id: string }>) {
   const { run } = data;
   const t = (key: string) => textOf(run, key);
   const n = (key: string) => numberOf(run, key);
-  const metrics = Object.entries(data.metrics ?? {});
+  const endpoints = data.endpoints ?? [];
   return (
     <DetailPage
       backTo={link('runs')} backLabel="All runs"
@@ -218,12 +247,8 @@ export function RunDetail({ id }: Readonly<{ id: string }>) {
         { value: 'compare', label: 'Compare', content: <Compare head={id} project={t('project')} kind={t('kind')} /> },
         { value: 'suites', label: 'Suites', count: data.suites.length, content: <Suites rows={data.suites} /> },
         { value: 'coverage', label: 'Coverage', content: <Coverage answer={data} /> },
-        {
-          value: 'metrics', label: 'Metrics', count: metrics.length,
-          content: metrics.length === 0
-            ? <Empty>No figures were sent. A performance run can send its own, such as p95Ms or errorRate, under "metrics" in the JSON report.</Empty>
-            : <KeyValues columns={3} items={metrics.map(([name, value]) => [name, String(value)])} />,
-        },
+        { value: 'metrics', label: 'Metrics', count: Object.keys(data.metrics ?? {}).length, content: <Metrics answer={data} /> },
+        ...(endpoints.length > 0 ? [{ value: 'endpoints', label: 'Addresses', count: endpoints.length, content: <Endpoints rows={endpoints} /> }] : []),
       ]}
       side={
         <Card title="About this run">

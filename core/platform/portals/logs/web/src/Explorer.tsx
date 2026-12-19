@@ -4,8 +4,8 @@
  * load a logs file and delete logs; anyone can save the logs found as a file.
  */
 import {
-  canManage, CodeBlock, displayValue, downloadBlob, errorMessage, fetchAllRows, formatDateTime, KeyValues, recordApi, SectionHeader, StatusChip,
-  useApi, useOrgStream, usePortal, type ColumnFilter, type DataColumn, type Module, type PortalRecord, type TableQuery,
+  canManage, CodeBlock, displayValue, downloadBlob, errorMessage, fetchAllRows, formatDateTime, KeyValues, recordApi, SectionHeader, sectionPath, StatusChip,
+  useApi, useOrgStream, usePortal, withQuery, type ColumnFilter, type DataColumn, type Module, type PortalRecord, type TableQuery,
 } from '@dashapp/platform-ui';
 import ArrowBack from '@mui/icons-material/ArrowBack';
 import Download from '@mui/icons-material/Download';
@@ -14,6 +14,7 @@ import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
+import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useMemo, useRef, useState, type ReactNode } from 'react';
@@ -87,6 +88,7 @@ export function LogPage({ module, id, onBack }: Readonly<{ module: Module; id: s
         <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
           {chip('level')}{chip('environment')}{chip('platform')}
           <Typography variant="body2" color="text.secondary">{formatDateTime(str(v.occurredAt) || record.createdAt)}</Typography>
+          {str(v.group) && <Link variant="body2" href={withQuery(sectionPath(org.slug, 'error-groups'), `error=${str(v.group)}`)}>All errors of this kind</Link>}
         </Stack>
       </Stack>
       {GROUPS.map((g) => <Group key={g.title} title={g.title} items={rows(g.keys)} />)}

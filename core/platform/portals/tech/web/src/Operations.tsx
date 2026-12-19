@@ -23,6 +23,7 @@ import {
 } from './api.ts';
 import { EmbeddedModule, Empty, Loaded, Loading, message, Problem, Rows, Stats, Status } from './common.tsx';
 import { ENVIRONMENT_LABELS } from './schemas.ts';
+import { CompareKeys, DriftCard, ImportKeys, ImportPackages } from './Upkeep.tsx';
 
 export const WINDOWS: Array<[number, string]> = [[1, 'Last hour'], [6, 'Last 6 hours'], [24, 'Last 24 hours'], [72, 'Last 3 days'], [168, 'Last 7 days'], [720, 'Last 30 days']];
 
@@ -193,6 +194,8 @@ export function PackageUpdates({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
   const data = useApi<PackageReport>(packagesPath(org.slug));
   const [notice, setNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [busy, setBusy] = useState(false);
   if (data.loading && !data.data) return <Loading />;
   if (data.error && !data.data) return <Problem error={data.error} retry={data.reload} />;
   const r = data.data!;
@@ -200,12 +203,14 @@ export function PackageUpdates({ title }: Readonly<{ title: string }>) {
   const outdated = r.items.filter((i) => ['major', 'minor', 'patch'].includes(i.grade));
   const stale = r.items.filter((i) => i.stale).length;
   const refresh = async () => {
+    setBusy(true);
     try {
       const x = await refreshPackages(org.slug);
-      setNotice({ tone: 'success', text: `Checked ${x.checked} packages; ${x.changed} changed grade.` });
+      setNotice({ tone: 'success', text: `Asked about ${x.checked} packages: ${x.changed} changed, ${x.unanswered} got no answer.` });
     } catch (e) {
       setNotice({ tone: 'error', text: message(e) });
     }
+    setBusy(false);
     data.reload();
   };
   return (
@@ -213,10 +218,15 @@ export function PackageUpdates({ title }: Readonly<{ title: string }>) {
       <SectionHeader
         title={title}
         description="A declared range that already installs the newest version is up to date, whatever floor it names. Internal packages are never graded."
-        actions={<Button variant="outlined" color="inherit" onClick={() => void refresh()}>Grade again</Button>}
+        actions={(
+          <>
+            <Button variant="outlined" color="inherit" disabled={busy} onClick={() => void refresh()}>{busy ? 'Asking…' : 'Ask the registries'}</Button>
+            <Button variant="contained" color="inherit" onClick={() => setImporting(true)}>Import a project</Button>
+          </>
+        )}
       />
       {notice && <Alert severity={notice.tone} onClose={() => setNotice(null)}>{notice.text}</Alert>}
-      {stale > 0 && <Alert severity="info">{stale} {stale === 1 ? 'package has' : 'packages have'} a stored grade that no longer matches: grade again to save the new ones.</Alert>}
+      {stale > 0 && <Alert severity="info">{stale} {stale === 1 ? 'package has' : 'packages have'} a stored grade that no longer matches: ask the registries to save the new ones.</Alert>}
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, 1fr)' }, gap: 1.5 }}>
         <Stat label="Major behind" value={count('major')} />
         <Stat label="Minor behind" value={count('minor')} />
@@ -268,7 +278,9 @@ export function PackageUpdates({ title }: Readonly<{ title: string }>) {
           </ScrollBox>
         )}
       </Card>
+      <DriftCard drift={r.drift} />
       <EmbeddedModule module="package-updates" title="All packages" />
+      {importing && <ImportPackages onClose={() => setImporting(false)} onDone={(text) => { setImporting(false); setNotice({ tone: 'success', text }); data.reload(); }} />}
     </Stack>
   );
 }
@@ -277,12 +289,24 @@ export function PackageUpdates({ title }: Readonly<{ title: string }>) {
 export function Environments({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
   const data = useApi<EnvMatrix>(environmentsPath(org.slug));
+  const [open, setOpen] = useState<'file' | 'server' | null>(null);
+  const [notice, setNotice] = useState('');
   if (data.loading && !data.data) return <Loading />;
   if (data.error && !data.data) return <Problem error={data.error} retry={data.reload} />;
   const m = data.data!;
+  const dialog = { onClose: () => setOpen(null), onDone: (text: string) => { setOpen(null); setNotice(text); data.reload(); } };
   return (
     <Stack spacing={2}>
-      <SectionHeader title={title} description="Which configuration keys each service reads, listed by name. Secret values stay on the servers and never appear here." />
+      <SectionHeader
+        title={title} description="Which configuration keys each service reads, listed by name. Secret values stay on the servers and never appear here."
+        actions={(
+          <>
+            <Button variant="outlined" color="inherit" onClick={() => setOpen('server')}>Compare with this server</Button>
+            <Button variant="contained" color="inherit" onClick={() => setOpen('file')}>Add from a file</Button>
+          </>
+        )}
+      />
+      {notice && <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}
       {m.missing > 0 && <Alert severity="warning">{m.missing === 1 ? '1 required key has' : `${m.missing} required keys have`} no value set.</Alert>}
       <Card>
         {m.rows.length === 0 ? <Empty>No keys recorded yet.</Empty> : (
@@ -316,6 +340,8 @@ export function Environments({ title }: Readonly<{ title: string }>) {
         )}
       </Card>
       <EmbeddedModule module="env-keys" title="All keys" />
+      {open === 'file' && <ImportKeys {...dialog} />}
+      {open === 'server' && <CompareKeys {...dialog} />}
     </Stack>
   );
 }

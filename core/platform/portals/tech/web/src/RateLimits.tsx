@@ -2,7 +2,7 @@
  * Rate limits: the rules (in the order the limiter asks them) with their editor, a tester that shows which rules
  * would count a request, a simulator that plays requests against one rule, the calling systems, and blocked clients.
  */
-import { Card, check, FormDialog, formatDateTime, ScrollBox, SectionHeader, StatusChip, useApi, usePortal } from '@dashapp/platform-ui';
+import { Card, check, FormDialog, formatDateTime, ScrollBox, SectionHeader, StatusChip, useApi, useConfirm, usePortal } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import FormControlLabel from '@mui/material/FormControlLabel';
@@ -19,10 +19,11 @@ import Typography from '@mui/material/Typography';
 import type { PortalRecord } from '@dashapp/platform-ui';
 import { useState } from 'react';
 import {
-  createRule, liftBlock, list, modulePage, num, simulateRule, str, systemsPath, testRequest, updateRule,
-  type Page, type Simulation, type System, type TestAnswer,
+  createRule, deleteRule, liftAll, liftBlock, limitStatsPath, list, modulePage, num, simulateRule, str, switchRule, systemsPath, testRequest, updateRule,
+  type LimitStats, type Page, type Simulation, type System, type TestAnswer,
 } from './api.ts';
-import { EmbeddedModule, Empty, Loading, message, Problem, Status } from './common.tsx';
+import { EmbeddedModule, Empty, Loading, message, Problem, Status, useAct } from './common.tsx';
+import { Last24Hours } from './LimitStats.tsx';
 import { ALGORITHMS, CHANNELS, KEYS, METHODS, ruleSchema, simulateSchema, SURFACES, type RuleDraft } from './schemas.ts';
 
 const KEY_LABELS: Record<RuleDraft['keyBy'], string> = {
@@ -57,10 +58,22 @@ const rulesPath = (org: string) => modulePage(org, 'rate-limit-rules', '&sort=pr
 export function RateLimits({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
   const rules = useApi<Page>(rulesPath(org.slug));
+  const stats = useApi<LimitStats>(limitStatsPath(org.slug));
+  const confirm = useConfirm();
+  const { busy, act } = useAct();
   const [editing, setEditing] = useState<PortalRecord | 'new' | null>(null);
   if (rules.loading && !rules.data) return <Loading />;
   if (rules.error && !rules.data) return <Problem error={rules.error} retry={rules.reload} />;
   const items = rules.data!.items;
+  const hits = (r: PortalRecord) => {
+    const x = stats.data?.rules.find((of) => of.name === r.id);
+    return x ? `${x.refused + x.watched} of ${x.requests}` : '—';
+  };
+  const turn = (r: PortalRecord, on: boolean) => act(() => switchRule(org.slug, r.id, on, r.version).finally(rules.reload), on ? 'The rule is on.' : 'The rule is off.');
+  const remove = async (r: PortalRecord) => {
+    const sure = await confirm({ title: `Delete ${str(r.values.name)}?`, message: 'It stops limiting at once, and the callers it blocked may come in again.', confirmLabel: 'Delete', destructive: true });
+    if (sure) await act(() => deleteRule(org.slug, r.id).then(rules.reload), 'Deleted.');
+  };
   return (
     <Stack spacing={2}>
       <SectionHeader
@@ -68,6 +81,7 @@ export function RateLimits({ title }: Readonly<{ title: string }>) {
         description="Lower priorities are asked first. A rule in monitor mode counts without blocking anyone."
         actions={<Button variant="contained" color="inherit" onClick={() => setEditing('new')}>New rule</Button>}
       />
+      {stats.data && <Last24Hours stats={stats.data} />}
       <Card title="Rules">
         {items.length === 0 ? <Empty>No rules yet: nothing is limited.</Empty> : (
           <ScrollBox label="Rules">
@@ -79,18 +93,27 @@ export function RateLimits({ title }: Readonly<{ title: string }>) {
                   <TableCell>Applies to</TableCell>
                   <TableCell>Limit</TableCell>
                   <TableCell>Mode</TableCell>
-                  <TableCell />
+                  <TableCell>Over the limit (24 h)</TableCell>
+                  <TableCell>On</TableCell>
+                  <TableCell align="right">Change</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
                 {items.map((r) => (
                   <TableRow key={r.id}>
                     <TableCell>{num(r.values.priority) ?? '—'}</TableCell>
-                    <TableCell>{str(r.values.name)}{r.values.enabled === false && <> <StatusChip label="Off" /></>}</TableCell>
+                    <TableCell>{str(r.values.name)}</TableCell>
                     <TableCell>{str(r.values.surface)} · {str(r.values.app) || '*'} · {str(r.values.channel)}</TableCell>
                     <TableCell>{num(r.values.limit)} per {num(r.values.windowSeconds)} s by {KEY_LABELS[str(r.values.keyBy) as RuleDraft['keyBy']] ?? str(r.values.keyBy)}</TableCell>
                     <TableCell>{r.values.mode === 'monitor' ? <StatusChip label="Monitor" tone="info" /> : <StatusChip label="Enforce" tone="warn" />}</TableCell>
-                    <TableCell align="right"><Button size="small" color="inherit" onClick={() => setEditing(r)}>Edit</Button></TableCell>
+                    <TableCell>{hits(r)}</TableCell>
+                    <TableCell><Switch checked={r.values.enabled !== false} disabled={busy} onChange={(_, on) => void turn(r, on)} slotProps={{ input: { 'aria-label': `${str(r.values.name)} is on` } }} /></TableCell>
+                    <TableCell align="right">
+                      <Stack direction="row" sx={{ justifyContent: 'flex-end' }}>
+                        <Button size="small" color="inherit" aria-label={`Edit ${str(r.values.name)}`} onClick={() => setEditing(r)}>Edit</Button>
+                        <Button size="small" color="error" aria-label={`Delete ${str(r.values.name)}`} disabled={busy} onClick={() => void remove(r)}>Delete</Button>
+                      </Stack>
+                    </TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -329,7 +352,7 @@ function Simulator({ rules }: Readonly<{ rules: PortalRecord[] }>) {
   );
 }
 
-/** Every calling system (surface and app) with its breaches, active blocks and the rules that govern it. */
+/** Every calling system (surface and app) with what it asked in the last 24 hours, its breaches, active blocks and the rules that govern it. */
 export function Systems({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
   const data = useApi<{ systems: System[] }>(systemsPath(org.slug));
@@ -338,15 +361,17 @@ export function Systems({ title }: Readonly<{ title: string }>) {
   const systems = data.data!.systems;
   return (
     <Stack spacing={2}>
-      <SectionHeader title={title} description="The surfaces and apps that call in, from the rules that name them and the clients they blocked." />
+      <SectionHeader title={title} description="The surfaces and apps that call in, with what they asked in the last 24 hours and the clients that were blocked." />
       <Card>
-        {systems.length === 0 ? <Empty>No system has a rule of its own or a blocked client yet.</Empty> : (
+        {systems.length === 0 ? <Empty>No system has asked the limiter, has a rule of its own or a blocked client yet.</Empty> : (
           <ScrollBox label="Systems">
             <Table size="small" aria-label="Systems">
               <TableHead>
                 <TableRow>
                   <TableCell>Surface</TableCell>
                   <TableCell>App</TableCell>
+                  <TableCell align="right">Requests (24 h)</TableCell>
+                  <TableCell align="right">Refused (24 h)</TableCell>
                   <TableCell align="right">Rules</TableCell>
                   <TableCell align="right">Breaches</TableCell>
                   <TableCell align="right">Blocked now</TableCell>
@@ -358,6 +383,8 @@ export function Systems({ title }: Readonly<{ title: string }>) {
                   <TableRow key={`${s.surface}/${s.app}`}>
                     <TableCell>{s.surface}</TableCell>
                     <TableCell>{s.app}</TableCell>
+                    <TableCell align="right">{s.requests}</TableCell>
+                    <TableCell align="right">{s.refused}</TableCell>
                     <TableCell align="right">{s.ruleCount}</TableCell>
                     <TableCell align="right">{s.breaches}</TableCell>
                     <TableCell align="right">{s.blocked}</TableCell>
@@ -377,6 +404,8 @@ export function Systems({ title }: Readonly<{ title: string }>) {
 export function BlockedClients({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
   const data = useApi<Page>(modulePage(org.slug, 'blocked-clients', '&f.status=blocked'));
+  const confirm = useConfirm();
+  const { busy, act } = useAct();
   const [error, setError] = useState('');
   if (data.loading && !data.data) return <Loading />;
   if (data.error && !data.data) return <Problem error={data.error} retry={data.reload} />;
@@ -390,11 +419,15 @@ export function BlockedClients({ title }: Readonly<{ title: string }>) {
     }
     data.reload();
   };
+  const everybody = async () => {
+    const sure = await confirm({ title: 'Lift every block?', message: 'Everybody who waits can call again at once. The rules keep counting.', confirmLabel: 'Lift all', destructive: true });
+    if (sure) await act(() => liftAll(org.slug).then(data.reload), 'Lifted.');
+  };
   return (
     <Stack spacing={2}>
       <SectionHeader title={title} description="Lifting a block lets the client in again at once; the rule still counts its next requests." />
       {error && <Alert severity="error">{error}</Alert>}
-      <Card title="Blocked now">
+      <Card title="Blocked now" action={items.length > 1 && <Button variant="outlined" color="inherit" disabled={busy} onClick={() => void everybody()}>Lift all {data.data!.total}</Button>}>
         {items.length === 0 ? <Empty>Nobody is blocked.</Empty> : (
           <ScrollBox label="Blocked now">
             <Table size="small" aria-label="Blocked now">

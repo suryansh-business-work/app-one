@@ -24,14 +24,53 @@ export type BugLink = { id: string; title: string; status: string; severity: str
 export type TestRow = {
   key: string; name: string; suite: string; file: string; status: string; durationMs: number; message: string; details: string; flaky: boolean;
   bug: BugLink | null;
+  /** What the test did, and where the CI keeps its video or screenshots. */
+  steps?: TestStep[]; links?: TestLink[];
 };
+export type TestStep = { name: string; status: string };
+export type TestLink = { label: string; url: string };
 export type TestPage = { items: TestRow[]; total: number; page: number; pageSize: number };
 export type SuiteRow = { suite: string; total: number; failed: number; skipped: number; durationMs: number };
 export type RunDetailAnswer = {
   run: PortalRecord; projectName: string | null; metrics: Record<string, number> | null;
   files: Array<{ file: string; lines: number | null; uncovered: number }> | null;
   suites: SuiteRow[]; previous: Brief | null;
+  /** What a load test measured: figures over the run, and every address of the API. */
+  timelines?: Timeline[] | null; endpoints?: Endpoint[] | null;
 };
+export type Timeline = { part: string; seconds: number[]; series: Record<string, number[]> };
+export type Endpoint = { name: string; count: number; errors: number; p50Ms: number | null; p95Ms: number | null; p99Ms: number | null };
+export type SpeedRow = Endpoint & { before: Endpoint | null };
+export type SpeedAnswer = { run: Brief | null; before: Brief | null; items: SpeedRow[] };
+export type FiguresAnswer = { items: Array<{ id: string; title: string; at: string; status: string; metrics: Record<string, number> }> };
+
+export type Scenario = Omit<TestRow, 'details' | 'flaky'> & {
+  kind: string; at: string; runs: number; failed: number; run: string; case: { id: string; title: string } | null; steps: TestStep[]; links: TestLink[];
+};
+export type ScenarioAnswer = { items: Scenario[]; runs: number; more: boolean; lost: Array<{ test: string; case: { id: string; title: string } }> };
+
+export type AppError = {
+  fingerprint: string; title: string; status: string; component: string; release: string; environment: string; total: number; people: number; lastSeenAt: string;
+  bug: BugLink | null;
+};
+export type ScreenRow = { app: string; page: string; kinds: number; total: number; people: number; firstSeenAt: string; lastSeenAt: string; errors: AppError[] };
+export type ScreensAnswer = { items: ScreenRow[]; apps: string[] };
+
+export type CodeIssue = { type: string; severity: string; message: string; rule: string; file: string; line: number | null; link: string };
+export type CodeReport = {
+  id: string; project: string; projectName?: string; tool: string; gate: string; branch: string; commit: string; link: string; at: string;
+  bugs: number | null; vulnerabilities: number | null; hotspots: number | null; smells: number | null; duplicationPercent: number | null;
+  coveragePercent: number | null; lines: number | null; debtMinutes: number | null; issues: CodeIssue[];
+};
+export type CodeAnswer = { newest: CodeReport[]; history: CodeReport[]; branches: string[] };
+
+export type Front = {
+  days: number; runs: { passed: number; failed: number }; openBugs: Record<string, number>; failed: Brief[]; crashed: number; screens: ScreenRow[];
+  manual: { open: number; items: Array<{ id: string; name: string; dueDate: string; total: number; left: number; failed: number; projectName: string | null }> };
+  code: CodeReport[];
+};
+
+export type CaseChanges = { items: Array<{ id: string; what: string; by: string; at: string; changes: Array<{ field: string; from: string | null; to: string }> }> };
 export type DiffItem = { key: string; name: string; suite: string; message: string; durationMs: number; before: { status: string; durationMs: number } | null };
 export type DiffPart = { count: number; items: DiffItem[] };
 export type DiffPartId = 'newFailures' | 'stillFailing' | 'fixed' | 'added' | 'removed' | 'slower';
@@ -59,6 +98,7 @@ export type CiTokens = { items: CiToken[]; manages: boolean; address: string; ch
 
 export type TestsSettings = {
   weights: Record<SignalId, number>; high: number; medium: number; minCoverage: number; autoBugs: boolean; keepDays: number;
+  errorBugs: number; codeGate: boolean; columnLimits: Record<string, number>;
 };
 export type SavedSettings = { settings: TestsSettings; version: number; updatedBy: string | null; updatedAt: string | null };
 

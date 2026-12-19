@@ -2,6 +2,7 @@
 //! reason; deleting a run and revoking a token also need `confirm: true`.
 
 use crate::bugs::NewBug;
+use crate::errors::{self, ScreenQuery};
 use crate::manual::{self, Assign, Executed, NewRun};
 use crate::routes::{Failure, raise};
 use crate::runs::{self, Pick, TestQuery};
@@ -9,7 +10,7 @@ use crate::settings::{self, Save, Settings};
 use crate::steps::Mark;
 use crate::tokens::{self, NewToken};
 use crate::util::Who;
-use crate::{confidence, desk};
+use crate::{case_log, code, confidence, desk, load, overview, scenarios};
 use portal_engine::mcp::{McpTool, ToolCall, schemars};
 use serde::Deserialize;
 use serde_json::json;
@@ -40,6 +41,17 @@ args!(PickArgs {
     #[serde(default)]
     branch: String,
     /// Trend only: how many days back, 30 by default.
+    #[serde(default)]
+    days: Option<i64>,
+});
+args!(ScreensArgs {
+    /// An app's name; leave out for every app.
+    #[serde(default)]
+    app: String,
+    /// Only screens a part of which stopped working.
+    #[serde(default)]
+    crashed: bool,
+    /// How many days back, 30 by default.
     #[serde(default)]
     days: Option<i64>,
 });
@@ -198,6 +210,7 @@ fn who(call: &ToolCall) -> Who {
 
 pub fn tools() -> Vec<McpTool> {
     let mut all = automated();
+    all.extend(lately());
     all.extend(by_hand());
     all.extend(setup());
     all
@@ -298,6 +311,59 @@ fn automated() -> Vec<McpTool> {
     ]
 }
 
+fn lately() -> Vec<McpTool> {
+    vec![
+        McpTool::read(
+            "tests_overview",
+            "The last seven days over every project: passed and failed runs, open bugs, screens that stopped working, open manual runs and the code scanner's gates.",
+            |call: ToolCall, _: NoArgs| async move {
+                overview::page(&call.state.records, &call.org).await
+            },
+        ),
+        McpTool::read(
+            "tests_error_screens",
+            "The screens of the organization's apps that had errors, the most first, with each error, how often, how many people, and its bug. Told by the Logs portal.",
+            |call: ToolCall, a: ScreensArgs| async move {
+                let q = ScreenQuery {
+                    app: a.app,
+                    crashed: a.crashed,
+                    days: a.days.unwrap_or(30),
+                };
+                errors::screens(&call.state.records, &call.org, &q).await
+            },
+        ),
+        McpTool::read(
+            "tests_scenarios",
+            "Every automated test of a project with its last result, how often it ran and failed, its bug and the manual case that says the same.",
+            |call: ToolCall, a: PickArgs| async move {
+                scenarios::list(&call.state.records, &call.org, &a.pick()).await
+            },
+        ),
+        McpTool::read(
+            "tests_figures",
+            "The figures the runs of a project sent, such as p95Ms of a load test, run by run, oldest first.",
+            |call: ToolCall, a: PickArgs| async move {
+                let days = a.days.unwrap_or(30);
+                load::figures(&call.state.records, &call.org, &a.pick(), days).await
+            },
+        ),
+        McpTool::read(
+            "tests_api_speed",
+            "Each address of a project's API in the newest load test that measured them: calls, errors and times, beside the one before.",
+            |call: ToolCall, a: PickArgs| async move {
+                load::speed(&call.state.records, &call.org, &a.pick()).await
+            },
+        ),
+        McpTool::read(
+            "tests_code_quality",
+            "What the code scanner found in a project: the gate, bugs, security, duplicated code and the worst findings, with the reports before it.",
+            |call: ToolCall, a: PickArgs| async move {
+                code::of_project(&call.state.records, &call.org, &a.project, &a.branch).await
+            },
+        ),
+    ]
+}
+
 fn by_hand() -> Vec<McpTool> {
     vec![
         McpTool::read(
@@ -305,6 +371,13 @@ fn by_hand() -> Vec<McpTool> {
             "One manual test case: its steps, how it went in manual runs, its bugs, its automated test and the comments.",
             |call: ToolCall, a: CaseArgs| async move {
                 desk::case(&call.state.records, &call.org, &a.case).await
+            },
+        ),
+        McpTool::read(
+            "tests_case_changes",
+            "Who changed what on a test case, newest first.",
+            |call: ToolCall, a: CaseArgs| async move {
+                case_log::list(&call.state.records, &call.org, &a.case).await
             },
         ),
         McpTool::write(

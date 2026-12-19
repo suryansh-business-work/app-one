@@ -4,12 +4,13 @@
 
 use crate::bugs::{self, NewBug};
 use crate::desk::{self, NewComment};
+use crate::errors::{self, ScreenQuery};
 use crate::manual::{self, Assign, EditRun, Executed, NewRun};
 use crate::runs::{self, Pick, TestQuery};
 use crate::settings::{self, Save};
 use crate::tokens::{self, NewToken};
 use crate::util::{Who, who};
-use crate::{confidence, intake};
+use crate::{case_log, code, confidence, intake, load, overview, scenarios};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{delete, get, post, put};
@@ -26,7 +27,13 @@ type Made = ApiResult<(StatusCode, Json<Value>)>;
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .route("/o/{org}/front", get(front))
         .route("/o/{org}/quality", get(quality))
+        .route("/o/{org}/code-quality", get(code_quality))
+        .route("/o/{org}/screens", get(screens))
+        .route("/o/{org}/scenarios", get(scenario_list))
+        .route("/o/{org}/figures", get(figures))
+        .route("/o/{org}/speed", get(speed))
         .route("/o/{org}/run-choices", get(choices))
         .route("/o/{org}/trend", get(trend))
         .route("/o/{org}/flaky", get(flaky))
@@ -42,6 +49,7 @@ pub fn router() -> Router<AppState> {
             get(read_settings).put(save_settings),
         )
         .route("/o/{org}/cases/{id}/page", get(case))
+        .route("/o/{org}/cases/{id}/changes", get(case_changes))
         .route("/o/{org}/cases/{id}/comments", post(comment))
         .route("/o/{org}/cases/{id}/comments/{comment}", delete(uncomment))
         .route("/o/{org}/manual-runs", post(start))
@@ -79,6 +87,81 @@ async fn quality(
         "" => confidence::of_all(&s.records, &org).await?,
         id => confidence::of_project(&s.records, &org, id).await?,
     }))
+}
+
+async fn front(State(s): State<AppState>, h: HeaderMap, Path(org): Path<String>) -> Answer {
+    who(&s, &h, &org).await?;
+    Ok(Json(overview::page(&s.records, &org).await?))
+}
+
+async fn code_quality(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path(org): Path<String>,
+    Query(q): Params,
+) -> Answer {
+    who(&s, &h, &org).await?;
+    let (project, branch) = (param(&q, "project"), param(&q, "branch"));
+    Ok(Json(
+        code::of_project(&s.records, &org, project, branch).await?,
+    ))
+}
+
+async fn screens(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path(org): Path<String>,
+    Query(q): Params,
+) -> Answer {
+    who(&s, &h, &org).await?;
+    let query = ScreenQuery {
+        app: param(&q, "app").to_owned(),
+        crashed: param(&q, "crashed") == "true",
+        days: param(&q, "days").parse().unwrap_or(30),
+    };
+    Ok(Json(errors::screens(&s.records, &org, &query).await?))
+}
+
+async fn scenario_list(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path(org): Path<String>,
+    Query(q): Params,
+) -> Answer {
+    who(&s, &h, &org).await?;
+    Ok(Json(scenarios::list(&s.records, &org, &pick(&q)).await?))
+}
+
+async fn figures(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path(org): Path<String>,
+    Query(q): Params,
+) -> Answer {
+    who(&s, &h, &org).await?;
+    let days = param(&q, "days").parse().unwrap_or(30);
+    Ok(Json(
+        load::figures(&s.records, &org, &pick(&q), days).await?,
+    ))
+}
+
+async fn speed(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path(org): Path<String>,
+    Query(q): Params,
+) -> Answer {
+    who(&s, &h, &org).await?;
+    Ok(Json(load::speed(&s.records, &org, &pick(&q)).await?))
+}
+
+async fn case_changes(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+) -> Answer {
+    who(&s, &h, &org).await?;
+    Ok(Json(case_log::list(&s.records, &org, &id).await?))
 }
 
 async fn choices(

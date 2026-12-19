@@ -392,10 +392,15 @@ fn before(input: &Input, from: &str, until: &str) -> Before {
 fn matched(rule: &Rule, logs: &[&Log], msgs: &[&Message], events: &[&Event]) -> u64 {
     let fits = |want: &str, is: &str| want.is_empty() || want == is;
     match rule.watch.as_str() {
-        "logs" => logs
+        kind @ ("logs" | "groups" | "new-errors") => logs
             .iter()
             .filter(|l| {
-                l.level == rule.level
+                let level = if kind == "logs" {
+                    rule.level.as_str()
+                } else {
+                    "error"
+                };
+                l.level == level
                     && fits(&rule.environment, &l.environment)
                     && fits(&rule.app, &l.app)
             })

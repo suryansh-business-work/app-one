@@ -15,7 +15,7 @@ const example = (what: string, body: object) =>
   `POST ${window.location.origin}/api/tech/v1/${what}\nAuthorization: Bearer YOUR_KEY\nContent-Type: application/json\n\n${JSON.stringify(body)}`;
 
 export function ApiKeys({ title }: Readonly<{ title: string }>) {
-  const { org } = usePortal();
+  const { org, session } = usePortal();
   return (
     <Stack spacing={2}>
       <SectionHeader title={title} description="Each key opens one thing only and belongs to this organization. Keep it on your servers; revoke it when somebody who knew it leaves." />
@@ -25,6 +25,7 @@ export function ApiKeys({ title }: Readonly<{ title: string }>) {
           <CodeBlock label={KEY_USES.flags!} text={example('flags', { email: 'ana@example.com', environment: 'production' })} />
           <CodeBlock label={KEY_USES['sign-ins']!} text={example('sign-ins', { email: 'ana@example.com', outcome: 'failed', method: 'location', app: 'Web shop', ip: '203.0.113.7', locationError: 'Outside the office' })} />
           <CodeBlock label={KEY_USES.releases!} text={example('releases', { release: '1.4.0', environment: 'production' })} />
+          {session.user.admin && <CodeBlock label={KEY_USES.limits!} text={example('limits/check', { channel: 'rest', surface: 'website', app: 'shop', method: 'POST', path: '/login', ip: '203.0.113.7', userId: 'ana@example.com' })} />}
         </Stack>
       </Card>
     </Stack>
@@ -70,7 +71,9 @@ function Keys({ keys, canManage, reload }: Readonly<{ keys: ApiKey[]; canManage:
 }
 
 function NewKey({ onClose, onDone }: Readonly<{ onClose: () => void; onDone: (key: string) => void }>) {
-  const { org } = usePortal();
+  const { org, session } = usePortal();
+  // Only the platform team's servers ask the limiter.
+  const uses = Object.entries(KEY_USES).filter(([use]) => use !== 'limits' || session.user.admin);
   const [draft, setDraft] = useState({ name: '', use: 'flags' });
   const [errors, setErrors] = useState<Record<string, string>>({});
   return (
@@ -84,7 +87,7 @@ function NewKey({ onClose, onDone }: Readonly<{ onClose: () => void; onDone: (ke
     >
       <TextField label="What it is for" value={draft.name} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} error={Boolean(errors.name)} helperText={errors.name ?? 'Such as "Web shop" or "Build server".'} fullWidth />
       <TextField select label="It may" value={draft.use} onChange={(e) => setDraft((d) => ({ ...d, use: e.target.value }))} fullWidth>
-        {Object.entries(KEY_USES).map(([use, label]) => <MenuItem key={use} value={use}>{label}</MenuItem>)}
+        {uses.map(([use, label]) => <MenuItem key={use} value={use}>{label}</MenuItem>)}
       </TextField>
     </FormDialog>
   );

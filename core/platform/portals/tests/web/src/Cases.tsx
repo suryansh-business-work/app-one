@@ -1,6 +1,6 @@
 /** Manual test cases: a table, a board whose cards are dragged from column to column, and one case with `?case=`. */
 import {
-  listQuery, Loading, moduleApi, ModuleDataTable, Problem, recordApi, request, SectionHeader, StatusChip, UrlTabs, useApi, useChoices, useDebounced, usePortal,
+  listQuery, Loading, moduleApi, ModuleDataTable, orgApi, Problem, recordApi, request, SectionHeader, StatusChip, UrlTabs, useApi, useChoices, useConfirm, useDebounced, usePortal,
   withQuery, type Board as BoardAnswer, type PortalRecord,
 } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
@@ -11,7 +11,7 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
-import { textOf } from './api.ts';
+import { textOf, type SavedSettings } from './api.ts';
 import { CaseDetail } from './CaseDetail.tsx';
 import { CaseDialog } from './CaseDialog.tsx';
 import { ProjectFilter, SelectField, Severity, useAct, useUrl } from './common.tsx';
@@ -28,7 +28,7 @@ function Table() {
   );
 }
 
-/** The board: a column per stage (the organization's own list). A card is dragged, or moved with its select. */
+/** The board: a column per stage (the organization's own list), which may have a limit. A card is dragged, or moved with its select. */
 function Board() {
   const { org } = usePortal();
   const url = useUrl();
@@ -38,12 +38,22 @@ function Board() {
   const [dragged, setDragged] = useState<PortalRecord | null>(null);
   const search = useDebounced(q, 300);
   const { busy, act } = useAct();
+  const confirm = useConfirm();
+  const limits = useApi<SavedSettings>(`${orgApi(org.slug)}/tests-settings`).data?.settings.columnLimits ?? {};
   const { data, error, reload } = useApi<BoardAnswer>(
     withQuery(`${moduleApi(org.slug, 'cases')}/board`, listQuery({ q: search, filters: { project: url.get('project'), priority, retired: 'false' } })),
   );
   const move = async (card: PortalRecord, stage: string) => {
     setDragged(null);
     if (textOf(card, 'stage') === stage) return;
+    const to = data?.columns.find((c) => c.value === stage);
+    const limit = limits[stage];
+    if (to && limit && to.total >= limit) {
+      const go = await confirm({
+        title: `${to.label} is full`, message: `It has ${to.total} cards and should hold ${limit}. Finish one of them first, or move this one anyway.`, confirmLabel: 'Move anyway',
+      });
+      if (!go) return;
+    }
     await act(() => request(recordApi(org.slug, 'cases', card.id), { method: 'PUT', body: { version: card.version, values: { ...card.values, stage } } }), 'Moved.');
     reload();
   };
@@ -66,7 +76,7 @@ function Board() {
           >
             <Stack direction="row" sx={{ justifyContent: 'space-between', mb: 1 }}>
               <Typography variant="subtitle2">{column.label}</Typography>
-              <StatusChip label={String(column.total)} />
+              <Count total={column.total} limit={limits[column.value]} />
             </Stack>
             <Stack spacing={1}>
               {column.items.map((card) => (
@@ -90,6 +100,12 @@ function Board() {
       </Box>
     </Stack>
   );
+}
+
+/** How many cards a column has, of how many it should hold. */
+function Count({ total, limit }: Readonly<{ total: number; limit: number | undefined }>) {
+  if (!limit) return <StatusChip label={String(total)} />;
+  return <StatusChip label={`${total} of ${limit}`} tone={total > limit ? 'bad' : total === limit ? 'warn' : 'neutral'} />;
 }
 
 export function Cases({ title }: Readonly<{ title: string }>) {

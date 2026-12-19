@@ -2,6 +2,7 @@
 //! the Monitoring page measures against. A clean-up once a day deletes what is older.
 
 use crate::find::{self, LOGS, MESSAGES};
+use crate::{groups, own};
 use mongodb::bson::{DateTime, Document, doc, from_document, to_document};
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::mcp::schemars;
@@ -161,6 +162,9 @@ async fn sweep(records: &Records, org: &str) -> ApiResult<()> {
         rows.insert("values.level", name);
         gone += records.coll(LOGS).delete_many(rows).await?.deleted_count;
     }
+    if let Some(level) = s.levels.get("error") {
+        groups::forget(records, org, level.days).await?;
+    }
     let why = "Older than the log settings keep";
     find::tell_deleted(records, org, records.module(LOGS)?, gone, "logs", why).await?;
     if s.message_days > 0 {
@@ -182,5 +186,7 @@ pub async fn clean_up(records: Records) -> Result<(), String> {
             tracing::error!(org, error = %e.message, "the logs clean-up failed");
         }
     }
-    Ok(())
+    groups::forget(&records, groups::OWN, own::DAYS)
+        .await
+        .map_err(|e| e.message)
 }

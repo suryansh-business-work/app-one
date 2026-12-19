@@ -1,9 +1,9 @@
 /**
  * Monitoring: one page over every log of the period, against the period before and the organization's targets. It shows
  * errors and the ones seen most, messages per channel, payments, blocked requests, events by portal and what each alert
- * rule matched.
+ * rule matched. The cards are each person's own: they can be moved, resized and saved as a picture.
  */
-import { Card, dates, DayBars, formatMoney, formatValue, ScrollBox, SectionHeader, sectionPath, Stat, StatusChip, useApi, usePortal } from '@dashapp/platform-ui';
+import { DashboardGrid, dates, DayBars, formatMoney, formatValue, ScrollBox, SectionHeader, sectionPath, Stat, StatusChip, useApi, usePortal, type DashboardWidget } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -24,7 +24,7 @@ const pct = (v: number | null) => (v === null ? '—' : formatValue(v, 'percent'
 const n = (v: number) => formatValue(v, 'number');
 
 /** What a rule counts when it is not events of a pattern. */
-const WATCHED: Record<string, string> = { logs: 'Logs of the apps', messages: 'Messages that fail' };
+const WATCHED: Record<string, string> = { logs: 'Logs of the apps', groups: 'One kind of error', 'new-errors': 'New kinds of errors', messages: 'Messages that fail' };
 const PERIODS: Array<[id: string, label: string]> = [
   ['1', 'Last day'], ['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 90 days'], ['month', 'This month'], ['last-month', 'Last month'],
   ['year', 'Last 12 months'], ['dates', 'Other dates'],
@@ -73,19 +73,16 @@ export function changeText(current: number, previous: number): string {
 }
 
 /** One bar per day: errors in red, warnings in amber, the rest grey. */
-function LevelBars({ days }: Readonly<{ days: Day[] }>) {
-  const bars = barsOf(days);
-  const label = bars === days ? 'Logs per day' : 'Logs per month';
+function LevelBars({ label, bars }: Readonly<{ label: string; bars: Day[] }>) {
+  if (bars.length === 0) return <Typography variant="body2" color="text.secondary">No logs in this period.</Typography>;
   return (
-    <Card title={label}>
-      <DayBars
-        label={label}
-        bars={bars.map((d) => ({
-          key: d.day, text: `${d.day}: ${d.error} errors, ${d.warn} warnings, ${d.info + d.debug} other`,
-          parts: [{ value: d.info + d.debug, color: 'action.disabled' }, { value: d.warn, color: 'warning.main' }, { value: d.error, color: 'error.main' }],
-        }))}
-      />
-    </Card>
+    <DayBars
+      label={label}
+      bars={bars.map((d) => ({
+        key: d.day, text: `${d.day}: ${d.error} errors, ${d.warn} warnings, ${d.info + d.debug} other`,
+        parts: [{ value: d.info + d.debug, color: 'action.disabled' }, { value: d.warn, color: 'warning.main' }, { value: d.error, color: 'error.main' }],
+      }))}
+    />
   );
 }
 
@@ -109,6 +106,74 @@ const named = (list: Named[]) => list.map((x) => [x.name, n(x.count)]);
 
 const CHANNELS: Record<string, string> = { email: 'Email', sms: 'SMS', otp: 'OTP', whatsapp: 'WhatsApp' };
 
+/** The cards under the figures; each person can move and resize them, and save them as a picture. */
+function widgetsOf(m: Figures, slug: string): DashboardWidget[] {
+  const all = (section: string, label: string) => <Button href={sectionPath(slug, section)}>{label}</Button>;
+  const bars = barsOf(m.telemetry.total > 0 ? m.telemetry.perDay : []);
+  const label = bars.length === 0 || bars === m.telemetry.perDay ? 'Logs per day' : 'Logs per month';
+  return [
+    { id: 'days', title: label, w: 12, h: 3, render: () => <LevelBars label={label} bars={bars} /> },
+    {
+      id: 'errors', title: 'Errors seen most', w: 6, h: 5, actions: all('error-groups', 'All errors'),
+      render: () => (
+        <SimpleTable
+          label="Errors seen most" head={['Error', 'Times', 'Last seen']} empty="No errors in this period."
+          rows={m.telemetry.topErrors.map((e) => [
+            <Stack key="e" spacing={0.25}><Link href={`${sectionPath(slug, 'explorer')}?log=${e.id}`} variant="body2" sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{e.errorName || e.summary}</Link><Typography variant="caption" color="text.secondary">{e.page}</Typography></Stack>,
+            n(e.count), e.lastSeen.slice(0, 10),
+          ])}
+        />
+      ),
+    },
+    {
+      id: 'messages', title: 'Messages', w: 6, h: 5, actions: all('message-logs', 'All messages'),
+      render: () => (
+        <SimpleTable
+          label="Messages per channel" head={['Channel', 'Sent', 'Delivered', 'Failed', 'Delivered of sent']} empty="No messages in this period."
+          rows={m.messages.map((c) => [CHANNELS[c.channel] ?? c.channel, n(c.sent), n(c.delivered), n(c.failed), pct(c.rate)])}
+        />
+      ),
+    },
+    {
+      id: 'payments', title: 'Payments', w: 6, h: 3, actions: all('payment-logs', 'All payments'),
+      render: () => (
+        <Stack direction="row" spacing={3} sx={{ flexWrap: 'wrap' }}>
+          <Stat label="Captured" value={formatMoney(m.payments.capturedAmount)} hint={`${n(m.payments.captured)} payments`} />
+          <Stat label="Failed" value={n(m.payments.failed)} />
+          <Stat label="Refunded" value={n(m.payments.refunded)} />
+          <Stat label="Success rate" value={pct(m.payments.successRate)} />
+        </Stack>
+      ),
+    },
+    {
+      id: 'blocked', title: 'Blocked requests', w: 6, h: 3, actions: all('blocked-requests', 'All of them'),
+      render: () => (
+        <Stack spacing={1}>
+          <Typography variant="body2">{n(m.blocked.enforced)} refused, {n(m.blocked.monitored)} only watched</Typography>
+          <SimpleTable label="Blocking rules" head={['Rule', 'Times']} rows={named(m.blocked.topRules)} empty="Nothing was blocked." />
+        </Stack>
+      ),
+    },
+    {
+      id: 'events', title: 'Events by portal', w: 6, h: 5, actions: all('events', 'All events'),
+      render: () => <SimpleTable label="Events by portal" head={['Portal', 'Events']} rows={named(m.events.bySource)} empty="No events in this period." />,
+    },
+    {
+      id: 'alerts', title: 'Alert rules', w: 6, h: 5, actions: all('alert-rules', 'All rules'),
+      render: () => (
+        <SimpleTable
+          label="Alert rules" head={['Rule', 'Severity', 'Matched', 'Told']} empty="No alert rules are on."
+          rows={m.alerts.map((a) => [
+            <Stack key="a" spacing={0.25}><Typography variant="body2" sx={{ fontWeight: 600 }}>{a.name}</Typography><Typography variant="caption" color="text.secondary" sx={{ fontFamily: 'monospace' }}>{WATCHED[a.watch] ?? a.pattern}</Typography></Stack>,
+            <StatusChip key="s" label={a.severity} tone={a.severity === 'critical' ? 'bad' : a.severity === 'warning' ? 'warn' : 'info'} />,
+            n(a.matched), n(a.raised),
+          ])}
+        />
+      ),
+    },
+  ];
+}
+
 export function Monitoring({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
   const [choice, setChoice] = useState('7');
@@ -121,7 +186,6 @@ export function Monitoring({ title }: Readonly<{ title: string }>) {
   const sent = m ? m.messages.reduce((all, c) => all + c.sent, 0) : 0;
   const arrived = m ? m.messages.reduce((all, c) => all + c.delivered, 0) : 0;
   const blocked = m ? m.blocked.enforced + m.blocked.monitored : 0;
-  const all = (section: string, label: string) => <Button href={sectionPath(org.slug, section)}>{label}</Button>;
   const day = (label: string, value: string, onChange: (v: string) => void) => (
     <TextField type="date" label={label} value={value} onChange={(e) => onChange(e.target.value)} slotProps={{ inputLabel: { shrink: true } }} sx={{ flex: '1 1 150px' }} />
   );
@@ -154,63 +218,7 @@ export function Monitoring({ title }: Readonly<{ title: string }>) {
         <Stat label="Payment success" value={m ? pct(m.payments.successRate) : '—'} hint={m ? hints(`${pct(m.before.paymentRate)} before`, targetText(m.payments.successRate, m.targets.paymentSuccess, 'least')) : undefined} />
         <Stat label="Blocked" value={m ? n(blocked) : '—'} hint={m ? hints(`${n(m.before.blocked)} before`, targetText(blocked / m.days, m.targets.blockedPerDay, 'most')) : undefined} />
       </Box>
-      {t && t.total > 0 && <LevelBars days={t.perDay} />}
-
-      {m && (
-        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2 }}>
-          <Card title="Errors seen most" action={all('error-logs', 'All errors')}>
-            <SimpleTable
-              label="Errors seen most"
-              head={['Error', 'Times', 'Last seen']}
-              rows={m.telemetry.topErrors.map((e) => [
-                <Stack key="e" spacing={0.25}><Link href={`${sectionPath(org.slug, 'explorer')}?log=${e.id}`} variant="body2" sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{e.errorName || e.summary}</Link><Typography variant="caption" color="text.secondary">{e.page}</Typography></Stack>,
-                n(e.count),
-                e.lastSeen.slice(0, 10),
-              ])}
-              empty="No errors in this period."
-            />
-          </Card>
-          <Card title="Messages" action={all('message-logs', 'All messages')}>
-            <SimpleTable
-              label="Messages per channel"
-              head={['Channel', 'Sent', 'Delivered', 'Failed', 'Delivered of sent']}
-              rows={m.messages.map((c) => [CHANNELS[c.channel] ?? c.channel, n(c.sent), n(c.delivered), n(c.failed), pct(c.rate)])}
-              empty="No messages in this period."
-            />
-          </Card>
-          <Card title="Payments" action={all('payment-logs', 'All payments')}>
-            <Stack direction="row" spacing={3} sx={{ flexWrap: 'wrap' }}>
-              <Stat label="Captured" value={formatMoney(m.payments.capturedAmount)} hint={`${n(m.payments.captured)} payments`} />
-              <Stat label="Failed" value={n(m.payments.failed)} />
-              <Stat label="Refunded" value={n(m.payments.refunded)} />
-              <Stat label="Success rate" value={pct(m.payments.successRate)} />
-            </Stack>
-          </Card>
-          <Card title="Blocked requests" action={all('blocked-requests', 'All of them')}>
-            <Stack spacing={1}>
-              <Typography variant="body2">
-                {n(m.blocked.enforced)} refused, {n(m.blocked.monitored)} only watched
-              </Typography>
-              <SimpleTable label="Blocking rules" head={['Rule', 'Times']} rows={named(m.blocked.topRules)} empty="Nothing was blocked." />
-            </Stack>
-          </Card>
-          <Card title="Events by portal">
-            <SimpleTable label="Events by portal" head={['Portal', 'Events']} rows={named(m.events.bySource)} empty="No events in this period." />
-          </Card>
-          <Card title="Alert rules" action={all('alert-rules', 'All rules')}>
-            <SimpleTable
-              label="Alert rules"
-              head={['Rule', 'Severity', 'Matched', 'Told']}
-              rows={m.alerts.map((a) => [
-                <Stack key="a" spacing={0.25}><Typography variant="body2" sx={{ fontWeight: 600 }}>{a.name}</Typography><Typography variant="caption" color="text.secondary" sx={{ fontFamily: 'monospace' }}>{WATCHED[a.watch] ?? a.pattern}</Typography></Stack>,
-                <StatusChip key="s" label={a.severity} tone={a.severity === 'critical' ? 'bad' : a.severity === 'warning' ? 'warn' : 'info'} />,
-                n(a.matched), n(a.raised),
-              ])}
-              empty="No alert rules are on."
-            />
-          </Card>
-        </Box>
-      )}
+      {m && <DashboardGrid dashboardId="logs-monitoring" title="Details" exportName={title} widgets={widgetsOf(m, org.slug)} />}
     </Stack>
   );
 }

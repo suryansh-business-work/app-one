@@ -16,7 +16,11 @@ mod errors;
 mod flags;
 mod incidents;
 mod keys;
+#[cfg(test)]
+mod limit_tests;
+mod limits;
 mod lookups;
+mod manifest;
 mod mcp;
 mod monitors;
 mod packages;
@@ -33,6 +37,7 @@ mod routes;
 mod runtime;
 mod schedule;
 mod secrets;
+mod server;
 mod settings;
 mod signins;
 mod status;
@@ -43,6 +48,7 @@ mod store;
 mod tests;
 mod traces;
 mod trail;
+mod upkeep;
 
 use portal_engine::error::ApiResult;
 use portal_engine::events::Envelope;
@@ -63,6 +69,10 @@ pub struct Tech {
     pub payments: payments::Payments,
     /// How monitors and domain checks reach the internet.
     pub net: probe::Net,
+    /// The rate limiter of this process.
+    pub limits: limits::Live,
+    /// The machine this runs on.
+    pub machine: server::Machine,
 }
 
 impl Extension for Tech {
@@ -75,6 +85,8 @@ impl Extension for Tech {
             incidents::ensure_indexes(db).await.map_err(said)?;
             errors::ensure_indexes(db).await.map_err(said)?;
             keys::ensure_indexes(db).await.map_err(said)?;
+            limits::ensure_indexes(db).await.map_err(said)?;
+            server::ensure_indexes(db).await.map_err(said)?;
             trail::ensure_indexes(db).await.map_err(said)?;
             signins::ensure_indexes(db).await.map_err(said)
         })
@@ -117,6 +129,8 @@ impl Extension for Tech {
     fn schedules(self: Arc<Self>) -> Vec<Schedule> {
         let (checks, domains) = (self.net.clone(), self.net.clone());
         let day = Duration::from_secs(86_400);
+        let limits = self.limits.clone();
+        let (lists, machine) = (self.net.clone(), self.machine.clone());
         vec![
             Schedule::every("tech.monitors", Duration::from_secs(60), move |records| {
                 let net = checks.clone();
@@ -125,6 +139,19 @@ impl Extension for Tech {
                     monitors::sweep(&records, &net).await
                 }
             }),
+            Schedule::every("tech.limits", Duration::from_secs(60), move |records| {
+                let live = limits.clone();
+                async move { limits::sweep(&records, &live).await }
+            }),
+            Schedule::every("tech.server", server::EVERY, move |records| {
+                let machine = machine.clone();
+                async move { server::keep(&records, &machine).await }
+            }),
+            Schedule::every("tech.upkeep", day, move |records| {
+                let net = lists.clone();
+                async move { upkeep::sweep(&records, &net).await }
+            })
+            .lease(Duration::from_secs(3600)),
             Schedule::every("tech.domains", day, move |records| {
                 let net = domains.clone();
                 async move {
@@ -155,6 +182,7 @@ impl Extension for Tech {
 
     fn public_routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
         keys::public_router()
+            .merge(limits::public_router(self.limits.clone()))
             .merge(signins::public_router())
             .merge(reports::public_router())
     }
@@ -163,7 +191,10 @@ impl Extension for Tech {
         let secrets = self.secrets.clone();
         let payments = self.payments.clone();
         let net = self.net.clone();
-        routes::router(self)
+        routes::router(self.limits.clone())
+            .merge(limits::router(self.limits.clone()))
+            .merge(upkeep::router(net.clone(), secrets.clone()))
+            .merge(server::router(self.machine.clone()))
             .merge(secrets::router(secrets))
             .merge(payments::router(payments))
             .merge(lookups::router(net.clone()))
@@ -181,6 +212,8 @@ fn main() -> ExitCode {
         secrets: secrets::SecretsFile(std::env::var_os("TECH_SECRETS_FILE").map(Into::into)),
         payments: payments::Payments::from_env(),
         net: probe::Net::default(),
+        limits: limits::Live::default(),
+        machine: server::Machine::default(),
     };
     portal_engine::run_with(DEFINITION, Some(Arc::new(tech)))
 }

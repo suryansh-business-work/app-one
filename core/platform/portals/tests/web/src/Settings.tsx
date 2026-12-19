@@ -1,5 +1,5 @@
-/** How release confidence is worked out, whether failing tests raise bugs, and how long runs are kept. */
-import { canManage, Card, errorMessage, formatDateTime, Loading, notifySuccess, orgApi, Problem, request, SectionHeader, useApi, usePortal, ApiError } from '@dashapp/platform-ui';
+/** How release confidence is worked out, what raises bugs by itself, the limits of the board, and how long runs are kept. */
+import { canManage, Card, errorMessage, formatDateTime, Loading, notifySuccess, orgApi, Problem, request, SectionHeader, useApi, useChoices, usePortal, ApiError } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -25,6 +25,7 @@ const HELP: Record<SignalId, string> = {
 function Form({ saved, reload }: Readonly<{ saved: SavedSettings; reload: () => void }>) {
   const { org, session } = usePortal();
   const locked = !canManage(session, org);
+  const stages = useChoices('cases', 'stage').offered();
   const [form, setForm] = useState<TestsSettings>(saved.settings);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [problem, setProblem] = useState<{ text: string; conflict: boolean } | null>(null);
@@ -37,6 +38,10 @@ function Form({ saved, reload }: Readonly<{ saved: SavedSettings; reload: () => 
       onChange={(e) => onChange(Math.max(0, Math.round(Number(e.target.value))))} slotProps={{ htmlInput: { min: 0 } }}
     />
   );
+  const limit = (stage: string, n: number) => {
+    const { [stage]: _, ...others } = form.columnLimits;
+    set({ columnLimits: n > 0 ? { ...others, [stage]: n } : others });
+  };
   const grid = { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 1.5 };
 
   const save = async (event: FormEvent) => {
@@ -83,9 +88,23 @@ function Form({ saved, reload }: Readonly<{ saved: SavedSettings; reload: () => 
           control={<Switch checked={form.autoBugs} disabled={locked} onChange={(e) => set({ autoBugs: e.target.checked })} />}
           label="Raise a bug by itself when a test fails on the main branch"
         />
+        <FormControlLabel
+          control={<Switch checked={form.codeGate} disabled={locked} onChange={(e) => set({ codeGate: e.target.checked })} />}
+          label="A failed gate of the code scanner stands in the way of a release"
+        />
         <Box sx={{ ...grid, mt: 1 }}>
+          {number('errorBugs', 'Times an app shows an error before it becomes a bug', form.errorBugs, (errorBugs) => set({ errorBugs }), '0 for never. Logs tells of the errors of your apps.')}
           {number('keepDays', 'Days to keep runs from CI', form.keepDays, (keepDays) => set({ keepDays }), '0 keeps them for ever. Bugs always stay.')}
         </Box>
+      </Card>
+      <Card title="Board columns">
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+          How many cards each column of the test case board should hold. A full column asks before it takes one more. The columns themselves are under Lists.
+        </Typography>
+        <Box sx={grid}>
+          {stages.map((s) => number(`columnLimits.${s.value}`, s.label, form.columnLimits[s.value] ?? 0, (n) => limit(s.value, n), '0 for no limit.'))}
+        </Box>
+        {errors.columnLimits && <Typography variant="body2" color="error" role="alert" sx={{ mt: 1 }}>{errors.columnLimits}</Typography>}
       </Card>
       <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
         {!locked && <Button type="submit" variant="contained" disabled={busy}>{busy ? 'Saving…' : 'Save'}</Button>}

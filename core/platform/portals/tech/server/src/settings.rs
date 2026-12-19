@@ -43,6 +43,10 @@ pub fn defaults() -> Map<String, Value> {
             "allowIps": "",
             "blockIps": "",
             "defaultMessage": DEFAULT_MESSAGE,
+            "headers": true,
+            "logBlocks": true,
+            "logDays": 30,
+            "alertAfter": 10,
         }),
     );
     m.insert(
@@ -227,6 +231,10 @@ pub fn check(section: &str, input: &Value) -> Result<Value, FieldErrors> {
                 "allowIps": ip_list(o, "allowIps", &mut e),
                 "blockIps": ip_list(o, "blockIps", &mut e),
                 "defaultMessage": message,
+                "headers": boolean(o, "headers", &mut e),
+                "logBlocks": boolean(o, "logBlocks", &mut e),
+                "logDays": whole(o, "logDays", 1, 365, "Use a whole number of days from 1 to 365.", &mut e),
+                "alertAfter": whole(o, "alertAfter", 1, 100_000, "Use a whole number from 1 to 100000.", &mut e),
             })
         }
         "authentication" => {
@@ -348,6 +356,25 @@ pub fn global(all: &Map<String, Value>) -> Global {
 
 fn int(s: &Map<String, Value>, key: &str, or: i64) -> i64 {
     s.get(key).and_then(Value::as_i64).unwrap_or(or)
+}
+
+/// What the limiter answers and keeps besides its decision.
+pub struct Limits {
+    pub headers: bool,
+    pub log: bool,
+    pub log_days: i64,
+    /// Refusals of one rule in an hour before the team hears of it.
+    pub alert_after: u64,
+}
+
+pub fn limits(all: &Map<String, Value>) -> Limits {
+    let s = section(all, "rate-limits");
+    Limits {
+        headers: crate::clock::flag(s, "headers"),
+        log: crate::clock::flag(s, "logBlocks"),
+        log_days: int(s, "logDays", 30),
+        alert_after: int(s, "alertAfter", 10).unsigned_abs(),
+    }
 }
 
 /// How account deletions go: the days a request waits, the places to clear, and whether a due request with every
@@ -505,7 +532,7 @@ mod tests {
     fn rate_limit_lists_take_addresses_and_ranges_only() {
         let ok = check(
             "rate-limits",
-            &json!({ "enabled": true, "allowIps": "10.0.0.1\n10.0.0.0/8, ::1", "blockIps": "", "defaultMessage": "Slow down" }),
+            &json!({ "enabled": true, "allowIps": "10.0.0.1\n10.0.0.0/8, ::1", "blockIps": "", "defaultMessage": "Slow down", "headers": true, "logDays": 7, "alertAfter": 3 }),
         )
         .unwrap();
         assert_eq!(ok["allowIps"], "10.0.0.1\n10.0.0.0/8\n::1");

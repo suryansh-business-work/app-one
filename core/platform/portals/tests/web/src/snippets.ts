@@ -51,11 +51,33 @@ export const githubActions = (address: string, chunkBytes: number): string => `-
     send results junit.xml
     send coverage coverage/lcov.info`;
 
+/** What a code scanner found. The scanner's own address and token stay in the CI. */
+export const curlQuality = (address: string): string => `curl --fail-with-body -X POST "${address}/quality" \\
+  -H "Authorization: Bearer $TESTS_TOKEN" \\
+  --url-query "branch=$BRANCH" \\
+  --url-query "commit=$COMMIT" \\
+  --url-query "link=$RUN_URL" \\
+  --data-binary @sonar.json`;
+
+/** The JSON of a code report. Only `gate` or one of the counts is needed. */
+export const CODE_REPORT = JSON.stringify({
+  tool: 'SonarQube', gate: 'OK', bugs: 0, vulnerabilities: 1, hotspots: 2, smells: 40, duplicationPercent: 1.2, coveragePercent: 88, lines: 52_000, debtMinutes: 240,
+  issues: [{ type: 'vulnerability', severity: 'major', message: 'Check who may read this.', rule: 'ts:S1', file: 'src/cart.ts', line: 12, link: 'https://sonar.example.com/issue/1' }],
+}, null, 2);
+
+/** What a load test may add to the JSON report. */
+export const LOAD_REPORT = JSON.stringify({
+  status: 'passed', metrics: { p95Ms: 320, errorRate: 0.4 },
+  timeline: { seconds: [0, 10, 20], series: { users: [10, 50, 100], p95Ms: [120, 180, 320] } },
+  endpoints: [{ name: 'GET /orders', count: 900, errors: 4, p50Ms: 40, p95Ms: 320, p99Ms: 700 }],
+}, null, 2);
+
 /** The JSON a CI may send in place of JUnit XML. */
 export const JSON_REPORT = JSON.stringify({
   tests: [
     { name: 'adds the tax', suite: 'cart', file: 'src/cart.test.ts', status: 'passed', durationMs: 12 },
-    { name: 'empties the cart', suite: 'cart', status: 'failed', durationMs: 40, message: 'expected 0, got 1', details: 'at src/cart.test.ts:21' },
+    { name: 'empties the cart', suite: 'cart', status: 'failed', durationMs: 40, message: 'expected 0, got 1', details: 'at src/cart.test.ts:21',
+      steps: [{ name: 'Open the cart', status: 'passed' }, { name: 'Press Empty', status: 'failed' }], links: [{ label: 'Video', url: 'https://ci.example.com/video/7' }] },
   ],
   metrics: { p95Ms: 320, errorRate: 0.4, requestsPerSecond: 180 },
 }, null, 2);

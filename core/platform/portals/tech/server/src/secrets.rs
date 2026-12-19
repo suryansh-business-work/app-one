@@ -109,6 +109,9 @@ fn note_of(name: &str) -> Option<&'static str> {
         "BANK_TRANSIT_KEY" => Some(
             "Seals a new bank account number on its way from the Employee portal to HR; both hold it.",
         ),
+        "PAYOUT_TRANSIT_KEY" => Some(
+            "Seals the bank account of a payout on its way from Finance to Integrations; both hold it.",
+        ),
         "INTEGRATIONS_KEY" => Some(
             "Seals provider keys in Integrations. Lost: every provider must be connected again.",
         ),
@@ -156,6 +159,12 @@ fn read(file: &SecretsFile) -> ApiResult<Option<(Vec<Secret>, Option<String>)>> 
                 .unwrap_or_default()
         });
     Ok(Some((parse(&text), written)))
+}
+
+/// The service, the name and whether there is a value, of every key; never the value itself.
+pub fn names(file: &SecretsFile) -> ApiResult<Option<Vec<(String, String, bool)>>> {
+    let named = |s: Secret| (service_of(&s.source), s.name, !s.value.is_empty());
+    Ok(read(file)?.map(|(all, _)| all.into_iter().map(named).collect()))
 }
 
 /// `GET /o/{org}/tech/secrets`: every key with its service, fingerprint and length (no values), and the last reveals.

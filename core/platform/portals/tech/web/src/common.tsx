@@ -99,6 +99,13 @@ export function useAct() {
   return { busy, act };
 }
 
+const UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
+/** A size as people read it, up to terabytes. */
+export function byteText(bytes: number) {
+  const step = Math.min(UNITS.length - 1, Math.floor(Math.log2(Math.max(bytes, 1)) / 10));
+  return `${Number((bytes / 1024 ** step).toFixed(1))} ${UNITS[step]}`;
+}
+
 export const copy = async (text: string) => {
   await navigator.clipboard.writeText(text);
 };

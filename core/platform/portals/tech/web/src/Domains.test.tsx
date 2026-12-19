@@ -21,6 +21,7 @@ describe('Staging hosts', () => {
     const api = mockApi({
       [`GET ${TECH}/dns/staging`]: (call: { query: URLSearchParams }) => (call.query.get('domain') ? { domains, domain: domains[0], compare } : { domains, compare: null }),
       [`POST ${TECH}/dns/staging/sync`]: { updated: 0, created: 1, removed: 0 },
+      [`POST ${TECH}/dns/staging/sync-all`]: { hosts: 2 },
     });
     renderPage(<StagingHosts title="Staging hosts" />, options());
     await userEvent.click(await screen.findByLabelText('Domain'));
@@ -31,6 +32,9 @@ describe('Staging hosts', () => {
     await userEvent.click(within(api1).getByRole('button', { name: 'Sync staging' }));
     expect(await screen.findByText(/staging\.api\.example\.com now matches production/)).toBeInTheDocument();
     expect(api.to(`POST ${TECH}/dns/staging/sync`)[0]?.body).toEqual({ domain: 'd1', type: 'A', name: 'api' });
+    await userEvent.click(screen.getByRole('button', { name: 'Sync all 2' }));
+    expect(await screen.findByText('2 hosts now match production.')).toBeInTheDocument();
+    expect(api.to(`POST ${TECH}/dns/staging/sync-all`)[0]?.body).toEqual({ domain: 'd1' });
   });
 });
 

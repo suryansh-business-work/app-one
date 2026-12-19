@@ -1,12 +1,15 @@
 //! The Logs API (under /api/o/{org}). Every member of the portal may look: search, figures, how the alert rules stand.
-//! Only owners and admins delete, import, set what is kept, make keys and send a test alert.
+//! Every member also sorts out errors: resolves, ignores, opens a bug. Only owners and admins delete, import, set what is
+//! kept, make keys and send a test alert. DashApp's own errors are for platform admins.
 
 use crate::alerts;
 use crate::figures::{self, Period};
 use crate::find::{self, LOGS, Search, Wipe};
+use crate::groups::{self, BugAsk, Decision, OWN, Wanted};
 use crate::import;
 use crate::intake::{self, NewKey};
 use crate::monitor::Monitoring;
+use crate::own;
 use crate::settings::{self, Settings};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -35,6 +38,15 @@ pub fn router() -> Router<AppState> {
         .route("/o/{org}/log-keys/{id}", delete(revoke_key))
         .route("/o/{org}/alerts/now", get(alerts_now))
         .route("/o/{org}/alerts/{id}/test", post(test_alert))
+        .route("/o/{org}/error-groups", get(list_groups))
+        .route(
+            "/o/{org}/error-groups/{id}",
+            get(one_group).put(decide_group),
+        )
+        .route("/o/{org}/error-groups/{id}/bug", post(group_bug))
+        .route("/o/{org}/own-errors", get(list_own).post(own::report))
+        .route("/o/{org}/own-errors/{id}", get(one_own).put(decide_own))
+        .route("/o/{org}/own-errors/{id}/bug", post(own_bug))
 }
 
 /// The owner, admin or platform admin who is asking; a plain member is refused.
@@ -148,6 +160,89 @@ async fn test_alert(
 ) -> Answer {
     manager(&state, &headers, &org).await?;
     Ok(Json(alerts::test(&state.records, &org, &id).await?))
+}
+
+async fn list_groups(
+    State(state): State<AppState>,
+    Path(org): Path<String>,
+    headers: HeaderMap,
+    Query(w): Query<Wanted>,
+) -> Answer {
+    state.org(&headers, &org).await?;
+    Ok(Json(groups::list(&state.records, &org, &w).await?))
+}
+
+async fn one_group(
+    State(state): State<AppState>,
+    Path((org, id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Answer {
+    state.org(&headers, &org).await?;
+    Ok(Json(groups::detail(&state.records, &org, &id).await?))
+}
+
+async fn decide_group(
+    State(state): State<AppState>,
+    Path((org, id)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(d): Json<Decision>,
+) -> Answer {
+    let (user, _) = state.org(&headers, &org).await?;
+    let done = groups::decide(&state.records, &org, &id, &d, &user.email).await?;
+    Ok(Json(done))
+}
+
+async fn group_bug(
+    State(state): State<AppState>,
+    Path((org, id)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(ask): Json<BugAsk>,
+) -> Answer {
+    let (user, _) = state.org(&headers, &org).await?;
+    let done = groups::ask_for_bug(&state.records, (&org, &org), &id, &ask, &user.email).await?;
+    Ok(Json(done))
+}
+
+async fn list_own(
+    State(state): State<AppState>,
+    Path(org): Path<String>,
+    headers: HeaderMap,
+    Query(w): Query<Wanted>,
+) -> Answer {
+    own::admin(&state, &headers, &org).await?;
+    Ok(Json(groups::list(&state.records, OWN, &w).await?))
+}
+
+async fn one_own(
+    State(state): State<AppState>,
+    Path((org, id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Answer {
+    own::admin(&state, &headers, &org).await?;
+    Ok(Json(groups::detail(&state.records, OWN, &id).await?))
+}
+
+async fn decide_own(
+    State(state): State<AppState>,
+    Path((org, id)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(d): Json<Decision>,
+) -> Answer {
+    let by = own::admin(&state, &headers, &org).await?;
+    let done = groups::decide(&state.records, OWN, &id, &d, &by).await?;
+    Ok(Json(done))
+}
+
+/// The bug goes to the Tests portal of the organization the admin has open.
+async fn own_bug(
+    State(state): State<AppState>,
+    Path((org, id)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(ask): Json<BugAsk>,
+) -> Answer {
+    let by = own::admin(&state, &headers, &org).await?;
+    let done = groups::ask_for_bug(&state.records, (OWN, &org), &id, &ask, &by).await?;
+    Ok(Json(done))
 }
 
 async fn import_logs(

@@ -461,8 +461,8 @@ async fn staging_hosts_sync_and_expiry() {
     w.call(
         &w.root,
         Method::POST,
-        "/dns/staging/sync",
-        Some(json!({ "domain": d, "type": "A", "name": "api" })),
+        "/dns/staging/sync-all",
+        Some(json!({ "domain": d })),
     )
     .await;
     let (_, c) = w
@@ -553,7 +553,7 @@ async fn rate_limit_rules_tester_simulator_and_systems() {
             &w.root,
             Method::PUT,
             "/settings/rate-limits",
-            Some(json!({ "enabled": false, "defaultMessage": "Slow down" })),
+            Some(json!({ "enabled": false, "defaultMessage": "Slow down", "headers": true, "logBlocks": true, "logDays": 30, "alertAfter": 10 })),
         )
         .await;
     assert_eq!(s, StatusCode::OK);
@@ -587,7 +587,12 @@ async fn rate_limit_rules_tester_simulator_and_systems() {
 
 #[tokio::test]
 async fn runtime_packages_backups_and_environments() {
-    let w = world().await;
+    let (net, _) = crate::probe::tests::internet().await;
+    let w = world_of(Tech {
+        net,
+        ..Tech::default()
+    })
+    .await;
     let now = now_ms();
     w.seed("runtime-errors", json!({ "message": "boom", "level": "error", "crash": true, "app": "shop", "page": "/cart", "occurredAt": format(now - 60_000) })).await;
     w.seed("runtime-errors", json!({ "message": "old", "level": "error", "app": "shop", "occurredAt": format(now - 3 * 86_400_000) })).await;
@@ -900,12 +905,17 @@ async fn the_platforms_own_pages_are_closed_to_organizations() {
     for (method, path) in [
         (Method::GET, "/dns/staging"),
         (Method::POST, "/dns/staging/sync"),
+        (Method::POST, "/dns/staging/sync-all"),
         (Method::GET, "/dns/routes"),
         (Method::POST, "/rate-limits/rules"),
         (Method::PUT, "/rate-limits/rules/r1"),
         (Method::POST, "/rate-limits/test"),
         (Method::POST, "/rate-limits/simulate"),
         (Method::GET, "/rate-limits/systems"),
+        (Method::GET, "/rate-limits/stats"),
+        (Method::POST, "/rate-limits/rules/r1/switch"),
+        (Method::DELETE, "/rate-limits/rules/r1"),
+        (Method::POST, "/blocked/lift-all"),
         (Method::POST, "/blocked/b1/lift"),
         (Method::GET, "/backups/summary"),
         (Method::POST, "/backups/prune"),
@@ -913,12 +923,26 @@ async fn the_platforms_own_pages_are_closed_to_organizations() {
         (Method::GET, "/packages"),
         (Method::POST, "/packages/refresh"),
         (Method::POST, "/packages/check"),
+        (Method::POST, "/packages/import"),
+        (Method::POST, "/certificates/check"),
+        (Method::POST, "/environments/names"),
+        (Method::POST, "/environments/server"),
+        (Method::GET, "/server"),
+        (Method::GET, "/database"),
         (Method::GET, "/environments"),
         (Method::GET, "/secrets"),
         (Method::GET, "/payments"),
     ] {
         let body = match path {
             "/dns/staging/sync" => Some(json!({ "domain": "d", "type": "A", "name": "app" })),
+            "/dns/staging/sync-all" => Some(json!({ "domain": "d" })),
+            "/rate-limits/rules/r1/switch" => Some(json!({ "enabled": true, "version": 1 })),
+            "/packages/import" => Some(json!({ "project": "web", "text": "{}" })),
+            "/certificates/check" => Some(json!({})),
+            "/environments/names" => {
+                Some(json!({ "service": "a", "environment": "staging", "names": ["A"] }))
+            }
+            "/environments/server" => Some(json!({ "environment": "staging" })),
             "/rate-limits/simulate" => Some(json!({ "ruleId": "r1", "offsets": [0] })),
             "/packages/check" => Some(json!({ "range": "1", "latest": "1" })),
             "/rate-limits/rules" => Some(rule("Login")),

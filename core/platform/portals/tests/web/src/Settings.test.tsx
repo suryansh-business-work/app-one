@@ -20,23 +20,29 @@ describe('Settings', () => {
     write('Medium from', '70');
     write('Coverage a release needs (%)', '75');
     write('Days to keep runs from CI', '-5');
+    write('Times an app shows an error before it becomes a bug', '3');
+    write('To write', '8');
+    write('Ready', '4');
+    write('Ready', '0');
+    await userEvent.click(screen.getByRole('switch', { name: /A failed gate/ }));
     await userEvent.click(screen.getByRole('switch', { name: /Raise a bug by itself/ }));
     api.set(GET, { ...settings, version: 4, updatedAt: null });
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
     expect(api.to(PUT)[0]?.body).toEqual({
       version: 3,
-      settings: { weights: { ...settings.settings.weights, coverage: 20 }, high: 90, medium: 70, minCoverage: 75, autoBugs: true, keepDays: 0 },
+      settings: { weights: { ...settings.settings.weights, coverage: 20 }, high: 90, medium: 70, minCoverage: 75, autoBugs: true, keepDays: 0, errorBugs: 3, codeGate: false, columnLimits: { 'to-write': 8 } },
     });
     await waitFor(() => expect(screen.queryByText(/Changed .* by/)).not.toBeInTheDocument());
   });
 
   it('shows what is wrong beside the field, and offers to reload after a conflict', async () => {
-    const api = mockApi({ [GET]: settings, [PUT]: { status: 422, body: { error: 'Check the form.', fields: { high: 'High is above medium.', weights: 'Give at least one a weight.' } } } });
+    const api = mockApi({ [GET]: settings, [PUT]: { status: 422, body: { error: 'Check the form.', fields: { high: 'High is above medium.', weights: 'Give at least one a weight.', columnLimits: 'This column is gone.' } } } });
     open();
     await userEvent.click(await screen.findByRole('button', { name: 'Save' }));
     expect(await screen.findByText('High is above medium.')).toBeInTheDocument();
     expect(screen.getByText('Give at least one a weight.')).toBeInTheDocument();
+    expect(screen.getByText('This column is gone.')).toBeInTheDocument();
     api.set(PUT, { status: 409, body: { error: 'Someone else changed the settings.' } });
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Reload' }));

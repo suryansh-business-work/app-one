@@ -31,10 +31,15 @@ describe('Test runs', () => {
   });
 
   it('draws the trend of one kind and branch', async () => {
-    const api = mockApi({ ...PROJECTS, [`GET ${API}/run-choices`]: choices, [`GET ${API}/trend`]: { items: [brief(), brief({ id: 'r2', passRate: null, lineCoverage: null })] } });
+    const sent = { id: 'r1', title: 'Load', at: '2026-12-10T10:00:00Z', status: 'passed' };
+    const api = mockApi({
+      ...PROJECTS, [`GET ${API}/run-choices`]: choices, [`GET ${API}/trend`]: { items: [brief(), brief({ id: 'r2', passRate: null, lineCoverage: null })] },
+      [`GET ${API}/figures`]: { items: [{ ...sent, metrics: { p95Ms: 320, errorRate: 0.4 } }, { ...sent, id: 'r2', metrics: { p95Ms: 300 } }] },
+    });
     open('/o/acme/runs?selectedtab=trend');
     expect(await screen.findByText('Duration in seconds')).toBeInTheDocument();
     expect(await screen.findByText(`[["${formatDate('2026-12-10')}"],[0.815]]`)).toBeInTheDocument();
+    expect(await screen.findByText(`[["${formatDate('2026-12-10')}","${formatDate('2026-12-10')}"],[320,300]]`)).toBeInTheDocument();
     await pick('Kind', 'End to end');
     await pick('Branch', 'All branches');
     await pick('Period', '90 days');
@@ -44,12 +49,13 @@ describe('Test runs', () => {
   });
 
   it('says when the trend or its choices cannot be read', async () => {
-    const api = mockApi({ ...PROJECTS, [`GET ${API}/run-choices`]: { status: 500, body: { error: 'No choices.' } }, [`GET ${API}/trend`]: { status: 500, body: { error: 'No trend.' } } });
+    const api = mockApi({ ...PROJECTS, [`GET ${API}/run-choices`]: { status: 500, body: { error: 'No choices.' } }, [`GET ${API}/trend`]: { status: 500, body: { error: 'No trend.' } }, [`GET ${API}/figures`]: { items: [] } });
     open('/o/acme/runs?selectedtab=trend');
     expect(await screen.findByText('No choices.')).toBeInTheDocument();
     api.set(`GET ${API}/run-choices`, { mainBranch: 'main', branches: [], kinds: [] });
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByText('No trend.')).toBeInTheDocument();
+    expect(await screen.findByText(/sent figures of its own/)).toBeInTheDocument();
   });
 });
 
@@ -165,6 +171,32 @@ describe('One run', () => {
     await userEvent.click(screen.getByRole('tab', { name: /Metrics/ }));
     expect(await screen.findByText('p95Ms')).toBeInTheDocument();
     expect(screen.getByText('320')).toBeInTheDocument();
+  });
+
+  it('draws how a load test went, and lists its addresses', async () => {
+    const line = (part: string, more: object = {}) => ({ part, seconds: [0, 30, 125], series: { users: [10, 50, 100], ...more } });
+    mockApi({
+      ...base, [RUN]: runDetail({
+        metrics: null, timelines: [line('first', { p95Ms: [1, 2, 3] }), line('second')], endpoints: [{ name: 'GET /orders', count: 200, errors: 1, p50Ms: 40, p95Ms: 320, p99Ms: null }],
+      }),
+    });
+    open(path('metrics'));
+    const first = await screen.findByRole('region', { name: 'During the run: first' });
+    expect(await within(first).findByText('[["0 s","30 s","2 min 5 s"],[10,50,100]]')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'During the run: second' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: /Addresses/ }));
+    const table = await screen.findByRole('table', { name: 'Addresses' });
+    expect(within(table).getByText('0.5%')).toBeInTheDocument();
+  });
+
+  it('shows the steps and the video of a test', async () => {
+    const steps = [{ name: 'Open the cart', status: 'passed' }];
+    mockApi({ ...base, [`${RUN}/tests`]: tests([row({ steps, links: [{ label: 'Video', url: 'https://ci.example.com/v/1' }] })]) });
+    open(path());
+    const line = await screen.findByRole('listitem', { name: 'adds the tax' });
+    expect(within(line).getByRole('link', { name: 'Video' })).toHaveAttribute('href', 'https://ci.example.com/v/1');
+    await userEvent.click(within(line).getByRole('button', { name: 'Show details' }));
+    expect(within(line).getByText('Open the cart')).toBeInTheDocument();
   });
 
   it('says what a bare run lacks', async () => {

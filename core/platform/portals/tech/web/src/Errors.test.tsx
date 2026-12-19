@@ -1,4 +1,4 @@
-import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
+import { mockApi, record, renderPage, sessionAs } from '@dashapp/platform-ui/testing';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
@@ -128,6 +128,19 @@ describe('API keys', () => {
     await userEvent.click(screen.getByRole('button', { name: 'New key' }));
     await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('offers the rate limiter to the platform team alone', async () => {
+    mockApi({ [`GET ${KEYS}`]: { items, canManage: true } });
+    for (const admin of [false, true]) {
+      const { unmount } = renderPage(<ApiKeys title="API keys" />, options(sessionAs('tech', 'owner', 'olga@acme.com', admin)));
+      await userEvent.click(await screen.findByRole('button', { name: 'New key' }));
+      expect(screen.queryAllByText(/v1\/limits\/check/)).toHaveLength(admin ? 1 : 0);
+      await userEvent.click(within(await screen.findByRole('dialog')).getByLabelText('It may'));
+      await screen.findByRole('option', { name: 'Add releases' });
+      expect(screen.queryAllByRole('option', { name: 'Ask the rate limiter' })).toHaveLength(admin ? 1 : 0);
+      unmount();
+    }
   });
 
   it('shows a member the keys only', async () => {

@@ -5,13 +5,15 @@
 //! - `GET /api/logs/v1/logs`: another tool reads them, oldest first, from where it stopped (a key that may `read`;
 //!   keep it on a server).
 //!
-//! Logs are evidence, not a form: a missing page or an unknown platform is filled in, never refused. Values that look
-//! like passwords, tokens or card numbers are struck out before anything is stored. Every different error also goes to
-//! the Tech portal as one `logs.error-reports.created`, however often it came in one call.
+//! Logs are evidence, not a form: a missing page or an unknown platform is filled in, never refused. Passwords, tokens,
+//! emails in web addresses and card numbers are struck out before anything is stored (`mask.rs`). Every error is counted
+//! on its group (`groups.rs`), and every different one also goes to the Tech and Tests portals as one
+//! `logs.error-reports.created`, however often it came in one call.
 
 use crate::find::{self, Cond, LOGS, instant, iso, now_ms};
+use crate::groups::{self, fingerprint};
 use crate::import::{MAX_PER_CALL, to_values};
-use crate::settings;
+use crate::{mask, settings};
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
@@ -35,22 +37,8 @@ const TABLE: &str = "logs_keys";
 const MAX_KEYS: u64 = 25;
 /// Calls a minute: from one address, and for one organization.
 const CALLS: Limit = Limit::per_minute(300, 6000);
-const STRUCK: &str = "[hidden]";
-/// Parts of a name that say its value is a secret.
-const SECRET: [&str; 12] = [
-    "password",
-    "passwd",
-    "secret",
-    "token",
-    "authorization",
-    "cookie",
-    "apikey",
-    "otp",
-    "cvv",
-    "cardnumber",
-    "accountnumber",
-    "privatekey",
-];
+/// Websites one key may name.
+const MAX_SITES: usize = 20;
 
 fn keys(records: &Records) -> Collection<Document> {
     records.db.collection(TABLE)
@@ -76,6 +64,24 @@ pub struct NewKey {
     pub name: String,
     /// write (send logs) or read (read logs).
     pub may: String,
+    /// For a key that sends from web pages: the websites it works on, such as https://shop.example. Empty for anywhere.
+    #[serde(default)]
+    pub sites: Vec<String>,
+}
+
+/// A website as browsers name it (`https://shop.example`), or None when it is no such address.
+fn site(text: &str) -> Option<String> {
+    let text = text.trim().trim_end_matches('/').to_lowercase();
+    let (scheme, host) = text.split_once("://")?;
+    let named = |c: char| c.is_ascii_alphanumeric() || "-.:".contains(c);
+    let good = ["http", "https"].contains(&scheme) && !host.is_empty() && host.chars().all(named);
+    good.then_some(text)
+}
+
+fn sites_of(row: &Document) -> Vec<&str> {
+    let sites = row.get_array("sites").map(Vec::as_slice);
+    let sites = sites.unwrap_or_default().iter();
+    sites.filter_map(Bson::as_str).collect()
 }
 
 fn shown(row: &Document) -> Value {
@@ -83,7 +89,7 @@ fn shown(row: &Document) -> Value {
     json!({
         "id": row.get_str("id").ok(), "name": row.get_str("name").ok(), "may": row.get_str("may").ok(),
         "ends": row.get_str("ends").ok(), "by": row.get_str("by").ok(), "createdAt": moment("at"),
-        "usedAt": moment("usedAt"), "revokedAt": moment("revokedAt"), "logs": find::number(row, "logs"),
+        "usedAt": moment("usedAt"), "revokedAt": moment("revokedAt"), "logs": find::number(row, "logs"), "sites": sites_of(row),
     })
 }
 
@@ -110,6 +116,30 @@ pub async fn make_key(records: &Records, org: &str, new: &NewKey, by: &str) -> A
     if !["write", "read"].contains(&new.may.as_str()) {
         wrong.insert("may".into(), "Choose write or read.".into());
     }
+    let mut sites: Vec<String> = Vec::new();
+    for text in new.sites.iter().filter(|s| !s.trim().is_empty()) {
+        match site(text) {
+            Some(_) if new.may == "read" => {
+                let say = "Only a key that sends can be limited to websites.";
+                wrong.insert("sites".into(), say.into());
+            }
+            Some(one) if !sites.contains(&one) => sites.push(one),
+            Some(_) => {}
+            None => {
+                let say = format!(
+                    "\"{}\" is not a website like https://shop.example.",
+                    text.trim()
+                );
+                wrong.insert("sites".into(), say);
+            }
+        }
+    }
+    if sites.len() > MAX_SITES {
+        wrong.insert(
+            "sites".into(),
+            format!("Name at most {MAX_SITES} websites."),
+        );
+    }
     let open = doc! { "org": org, "revokedAt": Bson::Null };
     if wrong.is_empty() && keys(records).count_documents(open).await? >= MAX_KEYS {
         let full = format!("An organization has at most {MAX_KEYS} keys. Revoke one first.");
@@ -121,7 +151,7 @@ pub async fn make_key(records: &Records, org: &str, new: &NewKey, by: &str) -> A
     let key = format!("dlk_{}", seal::token(30));
     let ends: String = key.chars().skip(key.len() - 4).collect();
     let row = doc! { "_id": token_hash(&key), "id": seal::token(9), "org": org, "name": name, "may": &new.may, "ends": ends,
-    "by": by, "at": DateTime::now(), "logs": 0_i64 };
+    "by": by, "at": DateTime::now(), "logs": 0_i64, "sites": sites };
     keys(records).insert_one(&row).await?;
     let mut answer = shown(&row);
     answer["key"] = json!(key);
@@ -137,6 +167,26 @@ pub async fn revoke_key(records: &Records, org: &str, id: &str, by: &str) -> Api
         Some(_) => Ok(json!({ "revoked": id })),
         None => Err(ApiError::not_found("There is no working key like that.")),
     }
+}
+
+/// May this key be used from where the call comes? A browser names the page's website in `Origin`: a key that reads
+/// never works from a web page, where everybody could copy it, and a key for some websites works on those only.
+fn from_its_place(row: &Document, headers: &HeaderMap) -> ApiResult<()> {
+    let origin = headers.get("origin").and_then(|v| v.to_str().ok());
+    let sites = sites_of(row);
+    let say = match origin {
+        Some(_) if row.get_str("may") == Ok("read") => {
+            "Read logs from a server: in a web page everybody can copy the key."
+        }
+        Some(at)
+            if !sites.is_empty() && !site(at).is_some_and(|at| sites.contains(&at.as_str())) =>
+        {
+            "This key does not work on this website. Add a key for it in Logs."
+        }
+        None if !sites.is_empty() => "This key only works on the websites it was made for.",
+        _ => return Ok(()),
+    };
+    Err(ApiError::forbidden(say))
 }
 
 /// The key of a call: its row, when it works, may do this and its organization is active.
@@ -166,10 +216,11 @@ async fn caller(state: &AppState, headers: &HeaderMap, may: &str) -> ApiResult<D
     let active =
         doc! { "_id": org, "$or": [{ "status": "active" }, { "status": { "$exists": false } }] };
     let orgs = state.records.db.collection::<Document>(tenancy::ORGS);
-    match orgs.find_one(active).await? {
-        Some(_) => Ok(row.clone()),
-        None => Err(refuse()),
+    if orgs.find_one(active).await?.is_none() {
+        return Err(refuse());
     }
+    from_its_place(row, headers)?;
+    Ok(row.clone())
 }
 
 async fn used(records: &Records, row: &Document, logs: i64) -> ApiResult<()> {
@@ -180,48 +231,6 @@ async fn used(records: &Records, row: &Document, logs: i64) -> ApiResult<()> {
 }
 
 // ---- Sending ----
-
-/// Is the value under this name a secret? `apiKey`, `api_key` and `API-KEY` are the same name.
-fn secret(name: &str) -> bool {
-    let plain: String = name
-        .chars()
-        .filter(char::is_ascii_alphanumeric)
-        .collect::<String>()
-        .to_lowercase();
-    SECRET.iter().any(|s| plain.contains(s))
-}
-
-/// Strikes out secrets, however deep they sit.
-fn strike(v: &mut Value) {
-    match v {
-        Value::Object(map) => {
-            for (name, inner) in map.iter_mut() {
-                if secret(name) && !inner.is_null() {
-                    *inner = json!(STRUCK);
-                } else {
-                    strike(inner);
-                }
-            }
-        }
-        Value::Array(list) => list.iter_mut().for_each(strike),
-        _ => {}
-    }
-}
-
-/// An address without the secrets in its query.
-fn clean_url(url: &str) -> String {
-    let Some((page, query)) = url.split_once('?') else {
-        return url.to_owned();
-    };
-    let parts: Vec<String> = query
-        .split('&')
-        .map(|p| match p.split_once('=') {
-            Some((name, _)) if secret(name) => format!("{name}={STRUCK}"),
-            _ => p.to_owned(),
-        })
-        .collect();
-    format!("{page}?{}", parts.join("&"))
-}
 
 /// The level an app's own word stands for; other words are refused.
 fn level(word: &str) -> Option<&'static str> {
@@ -245,6 +254,7 @@ struct Sender<'a> {
 /// One log as it came, ready to store: names filled in, secrets struck out. None when it cannot be read as a log.
 fn receive(raw: &Value, from: &Sender<'_>) -> Option<Map<String, Value>> {
     let mut raw = raw.as_object()?.clone();
+    mask::log(&mut raw);
     let said = |raw: &Map<String, Value>, k: &str| {
         raw.get(k)
             .and_then(Value::as_str)
@@ -275,21 +285,6 @@ fn receive(raw: &Value, from: &Sender<'_>) -> Option<Map<String, Value>> {
     }
     if let (None, None, Some(page)) = (said(&raw, "summary"), said(&raw, "component"), page) {
         raw.insert("summary".into(), json!(page));
-    }
-    // Structured data may come as an object or as its text.
-    if let Some(data) = raw.remove("data").filter(|d| !d.is_null()) {
-        let read = data
-            .as_str()
-            .and_then(|s| serde_json::from_str::<Value>(s).ok());
-        let mut data = read.unwrap_or(data);
-        strike(&mut data);
-        let text = data
-            .as_str()
-            .map_or_else(|| data.to_string(), str::to_owned);
-        raw.insert("data".into(), json!(text));
-    }
-    if let Some(url) = said(&raw, "url") {
-        raw.insert("url".into(), json!(clean_url(&url)));
     }
     for (key, value) in [("ip", from.ip.as_deref()), ("userAgent", from.agent)] {
         if let (None, Some(v)) = (said(&raw, key), value) {
@@ -374,11 +369,14 @@ async fn ingest(
         .collect();
     let by = format!("key:{}", from.app);
     let mut rows = Vec::new();
-    let mut kept = Vec::new();
-    for values in read {
+    let mut kept: Vec<Kept> = Vec::new();
+    for mut values in read {
         let id = word(&values, "logId");
         if !keeps.keeps(&word(&values, "level")) || (!id.is_empty() && !seen.insert(id)) {
             continue;
+        }
+        if word(&values, "level") == "error" {
+            values.insert("group".into(), json!(fingerprint(&values)));
         }
         let row = seal::token(18);
         let at = DateTime::from_millis(from.now);
@@ -405,34 +403,19 @@ async fn ingest(
     ))
 }
 
-/// The same failure has the same fingerprint: numbers and ids in its message do not make it another one.
-fn fingerprint(v: &Map<String, Value>) -> String {
-    let word = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default();
-    let mut shape = String::new();
-    for part in word("message").split_whitespace().take(40) {
-        let varies = part.chars().any(|c| c.is_ascii_digit());
-        shape.push_str(if varies { "#" } else { part });
-        shape.push(' ');
-    }
-    let what = format!(
-        "{}|{}|{}|{shape}",
-        word("app"),
-        word("errorName"),
-        word("component")
-    );
-    token_hash(&what)[..32].to_owned()
-}
-
 /// A saved log: its id and its values.
-type Kept = (String, Map<String, Value>);
+pub type Kept = (String, Map<String, Value>);
 
-/// Tells the Tech portal which errors came, the same ones together.
+/// Counts the errors that came on their groups and tells the Tech and Tests portals, the same ones together.
 async fn report_errors(records: &Records, org: &str, kept: &[Kept], by: &str) -> ApiResult<()> {
-    let mut groups: BTreeMap<String, Vec<&Kept>> = BTreeMap::new();
-    for log in kept.iter().filter(|(_, v)| v["level"] == "error") {
-        groups.entry(fingerprint(&log.1)).or_default().push(log);
+    let mut same: BTreeMap<&str, Vec<&Kept>> = BTreeMap::new();
+    for log in kept {
+        if let Some(group) = log.1.get("group").and_then(Value::as_str) {
+            same.entry(group).or_default().push(log);
+        }
     }
-    for (fingerprint, logs) in groups {
+    for (fingerprint, logs) in same {
+        let stands = groups::count(records, org, fingerprint, &logs).await?;
         let mut when: Vec<&str> = logs
             .iter()
             .filter_map(|(_, v)| v["occurredAt"].as_str())
@@ -440,7 +423,8 @@ async fn report_errors(records: &Records, org: &str, kept: &[Kept], by: &str) ->
         when.sort_unstable();
         let (id, last) = logs[logs.len() - 1];
         let mut values = json!({ "fingerprint": fingerprint, "count": logs.len(), "logId": id, "release": last["appVersion"],
-            "firstSeenAt": when.first(), "lastSeenAt": when.last() });
+            "firstSeenAt": when.first(), "lastSeenAt": when.last(), "total": stands.total, "people": stands.people, "status": stands.status,
+            "new": stands.new, "again": stands.again });
         for k in [
             "errorName",
             "message",
@@ -571,16 +555,18 @@ mod tests {
     }
 
     #[test]
-    fn secrets_are_struck_out_wherever_they_sit() {
-        let mut v = json!({ "user": { "API_Key": "k", "name": "Asha" }, "list": [{ "accessToken": 5 }], "password": null });
-        strike(&mut v);
-        let hidden = json!({ "user": { "API_Key": STRUCK, "name": "Asha" }, "list": [{ "accessToken": STRUCK }], "password": null });
-        assert_eq!(v, hidden);
+    fn websites_are_written_as_browsers_say_them() {
         assert_eq!(
-            clean_url("https://a.co/x?token=1&page=2&flag"),
-            "https://a.co/x?token=[hidden]&page=2&flag"
+            site(" https://Shop.example/ ").unwrap(),
+            "https://shop.example"
         );
-        assert_eq!(clean_url("https://a.co/x"), "https://a.co/x");
+        assert_eq!(
+            site("http://localhost:3000").unwrap(),
+            "http://localhost:3000"
+        );
+        for bad in ["shop.example", "ftp://a.co", "https://", "https://a.co/x"] {
+            assert!(site(bad).is_none(), "{bad}");
+        }
     }
 
     #[test]
@@ -622,15 +608,5 @@ mod tests {
         assert!(listed(json!({ "logs": 1 })).is_err());
         assert!(listed(json!({ "logs": [] })).is_err());
         assert_eq!(listed(json!({ "message": "x" })).unwrap().len(), 1);
-    }
-
-    #[test]
-    fn numbers_do_not_make_another_error() {
-        let print = |message: &str, app: &str| {
-            let v = json!({ "message": message, "app": app, "errorName": "E" });
-            fingerprint(v.as_object().unwrap())
-        };
-        assert_eq!(print("Order 17 failed", "a"), print("Order 9 failed", "a"));
-        assert_ne!(print("Order 17 failed", "a"), print("Order 17 failed", "b"));
     }
 }

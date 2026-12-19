@@ -1,6 +1,6 @@
 /** One manual test case: its steps, what happened when people ran it, its comments, bugs and automated test. */
 import {
-  canManage, Card, DetailHero, DetailPage, Empty, formatDateTime, KeyValues, orgApi, recordApi, request, StatusChip, useApi, useChoices, useConfirm, usePortal, withQuery,
+  canManage, Card, DetailHero, DetailPage, Empty, formatDateTime, KeyValues, Loading, orgApi, Problem, recordApi, request, StatusChip, useApi, useChoices, useConfirm, usePortal, withQuery,
 } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -11,7 +11,7 @@ import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
-import { numberOf, textOf, type CasePage } from './api.ts';
+import { numberOf, textOf, type CaseChanges, type CasePage } from './api.ts';
 import { CaseDialog } from './CaseDialog.tsx';
 import { BugChip, Chip, Files, filesOf, Plain, Rows, Severity, To, useAct, useLink, useUrl } from './common.tsx';
 
@@ -34,7 +34,7 @@ function Steps({ page }: Readonly<{ page: CasePage }>) {
 
 function History({ page }: Readonly<{ page: CasePage }>) {
   const link = useLink();
-  if (page.history.length === 0) return <Empty>Nobody has run this case yet. Start a run under <To href={link('manual-runs')}>Manual runs</To>.</Empty>;
+  if (page.history.length === 0) return <Empty>Nobody has run this case yet. Start a run under <To inText href={link('manual-runs')}>Manual runs</To>.</Empty>;
   return (
     <Rows label="History" heads={['Run', 'Result', 'Note', 'By', 'When']}>
       {page.history.map((h) => (
@@ -47,6 +47,34 @@ function History({ page }: Readonly<{ page: CasePage }>) {
         </TableRow>
       ))}
     </Rows>
+  );
+}
+
+const WHAT: Record<string, string> = { created: 'wrote this case', deleted: 'deleted it', restored: 'put it back', updated: 'changed it' };
+
+/** Who changed what, the newest first. */
+function Changes({ id }: Readonly<{ id: string }>) {
+  const { org } = usePortal();
+  const { data, error, reload } = useApi<CaseChanges>(`${orgApi(org.slug)}/cases/${id}/changes`);
+  if (error) return <Problem error={error} retry={reload} />;
+  if (!data) return <Loading />;
+  if (data.items.length === 0) return <Empty>No change was noted yet. Changes show here a moment after they are saved.</Empty>;
+  return (
+    <Stack component="ul" aria-label="Changes" spacing={1.5} sx={{ listStyle: 'none', m: 0, p: 0 }}>
+      {data.items.map((c) => (
+        <Box component="li" key={c.id} sx={{ borderBottom: 1, borderColor: 'divider', pb: 1 }}>
+          <Typography variant="body2">{c.by} {WHAT[c.what] ?? 'changed it'}</Typography>
+          <Typography variant="caption" color="text.secondary" component="div">{formatDateTime(c.at)}</Typography>
+          {c.changes.map((x) => (
+            <Box key={x.field} sx={{ mt: 0.75 }}>
+              <Typography variant="subtitle2">{x.field}</Typography>
+              {x.from !== null && <Box component="del" sx={{ display: 'block', color: 'text.secondary' }}><Plain>{x.from || 'Empty'}</Plain></Box>}
+              <Box component="ins" sx={{ display: 'block', textDecoration: 'none' }}><Plain>{x.to || 'Empty'}</Plain></Box>
+            </Box>
+          ))}
+        </Box>
+      ))}
+    </Stack>
   );
 }
 
@@ -134,6 +162,7 @@ export function CaseDetail({ id }: Readonly<{ id: string }>) {
           { value: 'steps', label: 'Steps', count: data.steps.length, content: <Steps page={data} /> },
           { value: 'history', label: 'History', count: data.history.length, content: <History page={data} /> },
           { value: 'comments', label: 'Comments', count: data.comments.length, content: <Comments id={id} page={data} reload={reload} /> },
+          { value: 'changes', label: 'Changes', content: <Changes key={record.version} id={id} /> },
         ]}
         side={
           <>

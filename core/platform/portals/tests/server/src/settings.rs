@@ -12,10 +12,23 @@ use portal_engine::mcp::schemars;
 use portal_engine::records::{Actor, Records};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::collections::BTreeMap;
 
 const SETTINGS: &str = "tests_settings";
 /// Runs one clean-up removes per organization; the rest wait for the next one.
 const CLEAN_BATCH: i64 = 300;
+
+/// Columns with a limit, and the most cards one may ask for.
+const MAX_COLUMNS: usize = 50;
+const MAX_CARDS: u32 = 1000;
+
+fn error_bugs() -> u32 {
+    5
+}
+
+fn yes() -> bool {
+    true
+}
 
 /// How much each signal counts. Only their proportions matter; a signal without data is left out.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -77,6 +90,15 @@ pub struct Settings {
     pub min_coverage: u32,
     /// Raise a bug by itself when a test fails on the project's main branch.
     pub auto_bugs: bool,
+    /// An error of an app that Logs tells of becomes a bug by itself once it was seen this often; 0 for never.
+    #[serde(default = "error_bugs")]
+    pub error_bugs: u32,
+    /// A failed gate of the code scanner stands in the way of a release.
+    #[serde(default = "yes")]
+    pub code_gate: bool,
+    /// How many cards a column of the test case board should hold, by the column's value; none is no limit.
+    #[serde(default)]
+    pub column_limits: BTreeMap<String, u32>,
     /// Days a test run from CI is kept; 0 keeps them for ever.
     pub keep_days: u32,
 }
@@ -96,6 +118,9 @@ impl Default for Settings {
             medium: 60,
             min_coverage: 0,
             auto_bugs: false,
+            error_bugs: error_bugs(),
+            code_gate: yes(),
+            column_limits: BTreeMap::new(),
             keep_days: 180,
         }
     }
@@ -126,6 +151,16 @@ impl Settings {
         }
         if self.min_coverage > 100 {
             return Err(field("minCoverage", "Use a percentage from 0 to 100."));
+        }
+        if self.error_bugs > 1_000_000 {
+            return Err(field("errorBugs", "Use a number up to 1,000,000, or 0."));
+        }
+        let limits = &self.column_limits;
+        if limits.len() > MAX_COLUMNS || limits.values().any(|n| !(1..=MAX_CARDS).contains(n)) {
+            return Err(field(
+                "columnLimits",
+                format!("A column holds 1 to {MAX_CARDS} cards. Leave it out for no limit."),
+            ));
         }
         if self.keep_days != 0 && !(7..=3650).contains(&self.keep_days) {
             return Err(field(
@@ -231,6 +266,7 @@ async fn clean_org(records: &Records, org: &str) -> ApiResult<()> {
         )
         .await?;
     }
+    crate::code::clean_up(records, org, i64::from(keep)).await?;
     if !old.is_empty() {
         tracing::info!(org, runs = old.len(), "old test runs were deleted");
     }
@@ -266,6 +302,22 @@ mod tests {
         assert!(bad(|s| s.high = 101)["high"].is_string());
         assert!(bad(|s| s.min_coverage = 101)["minCoverage"].is_string());
         assert!(bad(|s| s.keep_days = 3)["keepDays"].is_string());
+        assert!(bad(|s| s.error_bugs = 2_000_000)["errorBugs"].is_string());
+        assert!(
+            bad(|s| s.column_limits = BTreeMap::from([("ready".into(), 0)]))["columnLimits"]
+                .is_string()
+        );
         assert_eq!(Settings::default().weights.of("other"), 0);
+    }
+
+    #[test]
+    fn settings_saved_before_a_new_one_existed_still_count() {
+        let mut old = json!(Settings::default());
+        for new in ["errorBugs", "codeGate", "columnLimits"] {
+            old.as_object_mut().unwrap().remove(new);
+        }
+        old["high"] = json!(90);
+        let s: Settings = serde_json::from_value(old).unwrap();
+        assert_eq!((s.high, s.error_bugs, s.code_gate), (90, 5, true));
     }
 }

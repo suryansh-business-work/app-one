@@ -2554,6 +2554,23 @@
           "filter": true
         },
         {
+          "key": "registry",
+          "label": "Registry",
+          "type": "select",
+          "options": [
+            {
+              "value": "npm",
+              "label": "npm"
+            },
+            {
+              "value": "crates",
+              "label": "crates.io"
+            }
+          ],
+          "defaultValue": "npm",
+          "filter": true
+        },
+        {
           "key": "range",
           "label": "Declared",
           "type": "text",
@@ -3061,6 +3078,20 @@
     {
       "id": "portal-health",
       "label": "Portal health",
+      "kind": "custom",
+      "group": "Engineering",
+      "admin": true
+    },
+    {
+      "id": "server",
+      "label": "Server",
+      "kind": "custom",
+      "group": "Engineering",
+      "admin": true
+    },
+    {
+      "id": "database",
+      "label": "Database",
       "kind": "custom",
       "group": "Engineering",
       "admin": true

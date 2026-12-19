@@ -5,18 +5,26 @@
 //! executes anything it is sent or opens a link it is given.
 
 mod bugs;
+mod case_log;
+mod code;
 mod confidence;
 mod coverage;
 mod desk;
+mod errors;
 mod intake;
 mod junit;
+mod load;
 mod manual;
 mod mcp;
+mod overview;
 mod report;
 mod routes;
 mod runs;
+mod scenarios;
 mod settings;
 mod steps;
+#[cfg(test)]
+mod story_tests;
 #[cfg(test)]
 mod tests;
 mod tokens;
@@ -58,17 +66,18 @@ impl Extension for Tests {
         ev: &'a Envelope,
     ) -> BoxFuture<'a, Result<(), String>> {
         Box::pin(async move {
-            if ev.kind == bugs::REQUESTED {
-                bugs::requested(records, ev)
-                    .await
-                    .map_err(|e| format!("{e:?}"))?;
-            }
-            Ok(())
+            let done = async {
+                case_log::on_event(records, ev).await?;
+                errors::on_event(records, ev).await
+            };
+            done.await.map_err(|e| format!("{e:?}"))
         })
     }
 
     fn bindings(&self) -> Vec<String> {
-        vec![bugs::REQUESTED.into()]
+        let mut all = errors::bindings();
+        all.push(case_log::HEARD.into());
+        all
     }
 
     fn routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {

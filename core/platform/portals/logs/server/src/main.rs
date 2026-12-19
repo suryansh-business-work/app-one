@@ -1,15 +1,20 @@
 //! The Logs portal (logs.dashapp.cloud). The definition (`../portal.json`) holds the records and receives every event
 //! (`subscribe: ["#"]`, `store: "audit"`); its reactions fill the message and payment logs from Integrations and
 //! Finance. This crate adds what happens to logs: apps send them with a key, people search and delete them, old ones are
-//! cleaned up, alert rules watch them, and the Monitoring page counts them.
+//! cleaned up, errors that are the same one are kept together, alert rules watch them, and the Monitoring page counts them.
 
 mod alerts;
 mod figures;
 mod find;
+#[cfg(test)]
+mod group_tests;
+mod groups;
 mod import;
 mod intake;
+mod mask;
 mod mcp;
 mod monitor;
+mod own;
 mod routes;
 #[cfg(test)]
 mod service_tests;
@@ -19,6 +24,7 @@ mod tests;
 
 use axum::Router;
 use portal_engine::error::ApiResult;
+use portal_engine::events::Envelope;
 use portal_engine::extension::{BoxFuture, Draft, Extension};
 use portal_engine::http::AppState;
 use portal_engine::mcp::McpTool;
@@ -34,9 +40,12 @@ impl Extension for Logs {
     /// Indexes, and account numbers the log kept in full before the portals sealed them: only the last four digits stay.
     fn init<'a>(&'a self, records: &'a Records) -> BoxFuture<'a, Result<(), String>> {
         Box::pin(async move {
-            intake::ensure_indexes(records)
-                .await
-                .map_err(|e| e.to_string())?;
+            let indexes = async {
+                intake::ensure_indexes(records).await?;
+                groups::ensure_indexes(records).await?;
+                own::ensure_indexes(records).await
+            };
+            indexes.await.map_err(|e| e.to_string())?;
             portal_engine::events::mask_audit(&records.db)
                 .await
                 .map(|_| ())
@@ -50,6 +59,14 @@ impl Extension for Logs {
         draft: &'a mut Draft,
     ) -> BoxFuture<'a, ApiResult<()>> {
         Box::pin(async move { alerts::before_write(draft) })
+    }
+
+    fn on_event<'a>(
+        &'a self,
+        records: &'a Records,
+        ev: &'a Envelope,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move { own::on_event(records, ev).await.map_err(|e| e.message) })
     }
 
     fn routes(self: Arc<Self>) -> Router<AppState> {

@@ -234,7 +234,7 @@ async fn make_key(
     Json(new): Json<NewKey>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let user = manager(&s, &h, &org).await?;
-    let made = keys::create(&s.records, &org, &new, &user.email).await?;
+    let made = keys::create(&s.records, &org, &new, &user.email, user.admin).await?;
     Ok((StatusCode::CREATED, Json(made)))
 }
 

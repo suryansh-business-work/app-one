@@ -5,6 +5,7 @@ import Stack from '@mui/material/Stack';
 import { useState } from 'react';
 import type { Brief, RunChoices } from './api.ts';
 import { SelectField } from './common.tsx';
+import { FigureTrend } from './Figures.tsx';
 
 const DAYS = [{ value: '7', label: '7 days' }, { value: '30', label: '30 days' }, { value: '90', label: '90 days' }, { value: '365', label: 'A year' }];
 
@@ -62,6 +63,7 @@ function Filled({ project, choices }: Readonly<{ project: string; choices: RunCh
       </Stack>
       {error && <Problem error={error} retry={reload} />}
       {data ? <Charts items={data.items} /> : !error && <Loading />}
+      <FigureTrend project={project} kind={kind} branch={branch} days={days} />
     </Stack>
   );
 }

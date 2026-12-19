@@ -2,18 +2,25 @@ import { describe, expect, it } from 'vitest';
 import { change, duration, percent } from './api.ts';
 import { Cases } from './Cases.tsx';
 import { Ci } from './Ci.tsx';
+import { Code } from './Code.tsx';
 import { custom } from './custom.tsx';
 import { definition } from './fixtures.ts';
 import { Flaky } from './Flaky.tsx';
 import { ManualRuns } from './ManualRuns.tsx';
+import { Overview } from './Overview.tsx';
 import { Quality } from './Quality.tsx';
 import { Runs } from './Runs.tsx';
+import { Scenarios } from './Scenarios.tsx';
+import { Screens } from './Screens.tsx';
 import { Settings } from './Settings.tsx';
+import { Speed } from './Speed.tsx';
 
 describe('custom sections', () => {
   it('gives every custom section of portal.json its page', () => {
-    expect(custom).toEqual({ quality: Quality, runs: Runs, flaky: Flaky, ci: Ci, cases: Cases, 'manual-runs': ManualRuns, settings: Settings });
-    expect(definition.sections.filter((s) => s.kind === 'custom').map((s) => s.id)).toEqual(Object.keys(custom));
+    expect(custom).toEqual({
+      overview: Overview, quality: Quality, runs: Runs, scenarios: Scenarios, flaky: Flaky, speed: Speed, code: Code, ci: Ci, cases: Cases, 'manual-runs': ManualRuns, screens: Screens, settings: Settings,
+    });
+    expect(definition.sections.filter((s) => s.kind === 'custom' || s.kind === 'overview').map((s) => s.id)).toEqual(Object.keys(custom));
   });
 });
 

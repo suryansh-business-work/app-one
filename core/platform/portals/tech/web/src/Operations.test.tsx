@@ -39,6 +39,7 @@ describe('Package updates', () => {
   const report: PackageReport = {
     counts: { major: 1, internal: 1 },
     projects: [{ project: 'web', total: 2, outdated: 1, major: 1 }],
+    drift: [],
     items: [
       { ...record({ package: 'react', project: 'web', range: '^18.2.0', latest: '19.2.0', updateType: 'unknown' }, { id: 'p1' }), grade: 'major', stale: true },
       { ...record({ package: '@acme/ui', project: 'web', range: 'workspace:*', updateType: 'internal' }, { id: 'p2' }), grade: 'internal', stale: false },
@@ -46,14 +47,14 @@ describe('Package updates', () => {
   };
 
   it('lists what is behind and grades again', async () => {
-    const api = mockApi({ [`GET ${TECH}/packages`]: report, [`POST ${TECH}/packages/refresh`]: { checked: 2, changed: 1 }, [`GET ${M}/package-updates`]: emptyPage });
+    const api = mockApi({ [`GET ${TECH}/packages`]: report, [`POST ${TECH}/packages/refresh`]: { checked: 2, changed: 1, unanswered: 0 }, [`GET ${M}/package-updates`]: emptyPage });
     renderPage(<PackageUpdates title="Package updates" />, options());
     const behind = await screen.findByRole('table', { name: 'Behind' });
     expect(within(behind).getByText('react')).toBeInTheDocument();
     expect(within(behind).queryByText('@acme/ui')).not.toBeInTheDocument();
     expect(screen.getByText(/1 package has a stored grade that no longer matches/)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Grade again' }));
-    expect(await screen.findByText('Checked 2 packages; 1 changed grade.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Ask the registries' }));
+    expect(await screen.findByText('Asked about 2 packages: 1 changed, 0 got no answer.')).toBeInTheDocument();
     expect(api.to(`POST ${TECH}/packages/refresh`)).toHaveLength(1);
   });
 });
@@ -158,7 +159,7 @@ describe('Operations: every state', () => {
 
   it('says when no package is recorded, and shows a failed grading', async () => {
     mockApi({
-      [`GET ${TECH}/packages`]: { counts: {}, projects: [], items: [] },
+      [`GET ${TECH}/packages`]: { counts: {}, projects: [], drift: [], items: [] },
       [`POST ${TECH}/packages/refresh`]: { status: 500, body: { error: 'The registry did not answer.' } },
       [`GET ${M}/package-updates`]: emptyPage,
     });
@@ -166,7 +167,7 @@ describe('Operations: every state', () => {
     expect(await screen.findByText('No packages recorded yet.')).toBeInTheDocument();
     expect(screen.getByText('Everything is up to date.')).toBeInTheDocument();
     expect(screen.queryByText(/stored grade/)).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Grade again' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Ask the registries' }));
     expect(await screen.findByText('The registry did not answer.')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(screen.queryByText('The registry did not answer.')).not.toBeInTheDocument();
@@ -175,7 +176,7 @@ describe('Operations: every state', () => {
   it('counts several stale packages and projects with nothing major', async () => {
     const stale = (id: string, grade: string) => ({ ...record({ package: id, project: 'api', range: '^1.0.0', latest: '1.2.0' }, { id }), grade, stale: true });
     mockApi({
-      [`GET ${TECH}/packages`]: { counts: { minor: 1, patch: 1 }, projects: [{ project: 'api', total: 2, outdated: 2, major: 0 }], items: [stale('zod', 'minor'), stale('vite', 'patch')] },
+      [`GET ${TECH}/packages`]: { counts: { minor: 1, patch: 1 }, projects: [{ project: 'api', total: 2, outdated: 2, major: 0 }], drift: [], items: [stale('zod', 'minor'), stale('vite', 'patch')] },
       [`GET ${M}/package-updates`]: emptyPage,
     });
     renderPage(<PackageUpdates title="Package updates" />, options());

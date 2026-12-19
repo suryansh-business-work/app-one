@@ -3,7 +3,7 @@
 An audit trail of every change in every portal, the apps' telemetry and errors, blocked requests, message and payment logs, and alerts when something happens too often (logs.dashapp.cloud).
 
 - `portal.json`: the records. It subscribes to every event (`subscribe: ["#"]`, `store: "audit"`), so the Events page shows every change in every portal. Modules: telemetry logs, blocked requests, message logs, payment logs, alert rules and raised alerts.
-- `server/`: the `portal-logs` crate. The engine plus an extension: `find.rs` (search and delete), `intake.rs` (keys and the public API), `settings.rs` (what is kept, the daily clean-up), `alerts.rs` (the rules, every minute), `figures.rs` and `monitor.rs` (Monitoring), `import.rs` (a logs file), `mcp.rs` (tools).
+- `server/`: the `portal-logs` crate. The engine plus an extension: `find.rs` (search and delete), `intake.rs` (keys and the public API), `mask.rs` (what must not be kept), `groups.rs` (errors that are the same one), `own.rs` (DashApp's own errors), `settings.rs` (what is kept, the daily clean-up), `alerts.rs` (the rules, every minute), `figures.rs` and `monitor.rs` (Monitoring), `import.rs` (a logs file), `mcp.rs` (tools).
 - `web/`: the portal's pages. The custom sections are in `web/src/`; every list of logs is one table, `LogsTable.tsx`.
 
 ## Reactions
@@ -21,7 +21,11 @@ An audit trail of every change in every portal, the apps' telemetry and errors, 
 | `POST logs/{module}/delete` | `{ ids }` (at most 1,000), or the words and filters of a search with its `at` as `before`: logs that came in later stay. Payments cannot be deleted. Owners and admins. |
 | `POST telemetry/import` | Load a logs file (the explorer's export, `{ dashapp_logs_export: 1, ... }`, or a plain list) into telemetry. Logs keep their `logId`, so the same file loads once; a file with one unreadable log is refused whole. Owners and admins. |
 | `GET log-settings`, `PUT log-settings` | Which levels are kept and for how many days (0 is for ever), how long message logs stay, and the targets of Monitoring. Members read; owners and admins save. |
-| `GET log-keys`, `POST log-keys`, `DELETE log-keys/{id}` | The organization's API keys, at most 25. A key is shown once, when it is made; only its hash is kept. Owners and admins. |
+| `GET log-keys`, `POST log-keys`, `DELETE log-keys/{id}` | The organization's API keys, at most 25. A key is shown once, when it is made; only its hash is kept. A key that sends may name the `sites` it works on. Owners and admins. |
+| `GET error-groups?status=&q=&app=&environment=&sort=&page=`, `GET error-groups/{id}` | Errors that are the same one: how often, first and last, how many people, releases, state; one with its stack, its last 30 days and its newest logs. Any member. |
+| `PUT error-groups/{id}` `{ status, note }`, `POST error-groups/{id}/bug` `{ title, severity, description }` | Resolve, ignore or open again; ask the Tests portal for a bug, once until it is resolved and comes back (409). Any member. |
+| `POST own-errors` | What broke on a page of this portal, from its own web app. Any member, 20 calls a minute. |
+| `GET own-errors`, `GET`, `PUT own-errors/{id}`, `POST own-errors/{id}/bug` | DashApp's own errors, like error groups. Platform admins only. |
 | `GET alerts/now` | Every rule with what it counts now, what is usual and when it last told somebody. Any member. |
 | `POST alerts/{id}/test` | Sends one rule's message now, marked as a test. Owners and admins. |
 
@@ -31,8 +35,18 @@ The key goes in `x-api-key` or `Authorization: Bearer`. It decides the organizat
 
 | Route | What it does |
 | --- | --- |
-| `POST /api/logs/v1/ingest` | `{ logs: [...] }` from an app or a web page, with a key that sends. Answers 202 `{ saved, skipped, refused }`. Values that look like secrets (passwords, tokens, card numbers) in the structured data and the web address are struck out, a `logId` is saved once, and levels that are off are dropped. |
-| `GET /api/logs/v1/logs` | Logs for another tool, with a key that reads: `q`, `level`, `environment`, `app`, `since`, `until`, `limit` and `after` (the `next` of the answer before). |
+| `POST /api/logs/v1/ingest` | `{ logs: [...] }` from an app or a web page, with a key that sends. Answers 202 `{ saved, skipped, refused }`. A `logId` is saved once, and levels that are off are dropped. A call holds 500 logs and 256 KB; 300 calls a minute from one address and 6,000 for one organization. A key with `sites` works on those websites only (`Origin`). |
+| `GET /api/logs/v1/logs` | Logs for another tool, with a key that reads, never from a web page: `q`, `level`, `environment`, `app`, `since`, `until`, `limit` and `after` (the `next` of the answer before). |
+
+## What is never kept
+
+Before a log is stored, also from an imported file, `mask.rs` strikes out: values under names such as password, token, cookie or API key, in structured data and in text (`password=…`); sign-in headers, signed tokens, private keys and keys of well-known services; emails, sign-ins and secrets in web addresses; card numbers.
+
+## Error groups
+
+Every error an app sends gets a fingerprint of its app, name, component and message without numbers, and is counted on its group: times, people (only a hash of each), releases, environments, first and last. A group is `open`, `resolved` or `ignored`. A resolved one that happens after it was resolved opens again by itself; an ignored one keeps counting, but no rule minds it. Groups go when their last error is older than errors are kept. Imported files make no groups.
+
+DashApp's own errors are groups too, in a place of their own that only platform admins see. They come from this portal's pages (`POST own-errors`) and from `<portal>.screen-errors.created` events of other portals: `{ values: { errors: [{ name, message, stack, component, page, release }], person } }`, where `person` is a hash and the event's organization is `platform`. They stay 90 days.
 
 ## What is kept
 
@@ -40,11 +54,13 @@ Until an organization saves its own settings, logs of the apps stay 365 days and
 
 ## Alerts
 
-A rule watches events that fit a pattern, logs of the apps (by level, environment and app), or messages that fail. It tells when it counts so many within 5 minutes to a day, or when the count rises by so many percent over the average of the 24 periods before. Then it stays quiet for as long as the rule says. An alert is an `alert-messages` row in the state `queued`, one for each address (`copy` marks all but the first): the Communications portal sends it and reports back. The portal's own alert events are never counted.
+A rule watches events that fit a pattern, logs of the apps (by level, environment and app), one kind of error (the one seen most), new kinds of errors (also resolved ones that came back), or messages that fail. It tells when it counts so many within 5 minutes to a day, or when the count rises by so many percent over the average of the 24 periods before. Then it stays quiet for as long as the rule says. An alert is an `alert-messages` row in the state `queued`, one for each address (`copy` marks all but the first): the Communications portal sends it and reports back. The portal's own alert events are never counted.
 
 ## Events it publishes
 
-- `logs.error-reports.created`: a kind of error an app sent, once per fingerprint in a call.
+- `logs.error-reports.created`: a kind of error an app sent, once per fingerprint in a call, with `count` in this call, and the group's `total`, `people`, `status`, and whether it is `new` or came back (`again`).
+- `logs.error-decisions.created`: somebody resolved, ignored or opened an error again.
+- `logs.bug-requests.created`: somebody asks for a bug of an error; the Tests portal opens it.
 - `logs.alert-messages.created`: an alert to send.
 - `logs.cleanups.created`: who deleted how many logs, and which.
 - `logs.settings.created`: somebody changed what is kept.
@@ -54,7 +70,7 @@ A rule watches events that fit a pattern, logs of the apps (by level, environmen
 
 | Tool | Who |
 | --- | --- |
-| `search_logs`, `log_figures`, `alerts_now`, `log_settings` | Every member |
+| `search_logs`, `log_figures`, `alerts_now`, `log_settings`, `error_groups`, `error_group`, `decide_error_group`, `open_error_bug` | Every member |
 | `send_test_alert`, `log_keys`, `make_log_key` | Owners and admins |
 | `delete_logs`, `save_log_settings`, `revoke_log_key` | Owners and admins, with `confirm: true` |
 
@@ -64,5 +80,5 @@ Telemetry, message logs, payment logs and raised alerts are `"writes": "extensio
 
 ## Tests
 
-- Rust (`server/src/tests.rs`, `service_tests.rs`): importing, monitoring and its periods, searching and deleting (filters, other organizations, members), keys and the public API, settings and the clean-up, alert rules, their quiet time and tests, and the MCP tools.
+- Rust (`server/src/tests.rs`, `service_tests.rs`, `group_tests.rs`): error groups and DashApp's own errors, importing, monitoring and its periods, searching and deleting (filters, other organizations, members), keys and the public API, settings and the clean-up, alert rules, their quiet time and tests, and the MCP tools.
 - Web: every page and state, 100% covered (`npx vitest run --coverage`).

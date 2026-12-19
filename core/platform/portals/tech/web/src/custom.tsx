@@ -14,6 +14,7 @@ import { Payments } from './Payments.tsx';
 import { Releases } from './Releases.tsx';
 import { Reports } from './Reports.tsx';
 import { Secrets } from './Secrets.tsx';
+import { Database, Server } from './Server.tsx';
 import { Settings } from './Settings.tsx';
 import { SignIns } from './SignIns.tsx';
 import { StatusPage } from './StatusPage.tsx';
@@ -24,6 +25,8 @@ export const custom: CustomSections = {
   releases: Releases,
   'runtime-health': RuntimeHealth,
   'portal-health': PortalHealth,
+  server: Server,
+  database: Database,
   'status-page': StatusPage,
   monitors: Monitors,
   incidents: Incidents,

@@ -3,7 +3,9 @@
 //! - `POST /api/tech/v1/flags`: which feature flags a visitor gets (a key for `flags`; it may sit in a web page, it
 //!   only reads whether flags are on);
 //! - `POST /api/tech/v1/releases`: a deploy reports its release (a key for `releases`; keep it in the CI's secrets);
-//! - `POST /api/tech/v1/sign-ins...`: an app reports who signed in (a key for `sign-ins`, server side only; `signins.rs`).
+//! - `POST /api/tech/v1/sign-ins...`: an app reports who signed in (a key for `sign-ins`, server side only; `signins.rs`);
+//! - `POST /api/tech/v1/limits/check`: a server asks whether a request may pass (a key for `limits`, which only
+//!   dashapp's platform team makes; `limits.rs`).
 //!
 //! A key reads `dtk_<id>_<secret>`: the id finds its row, the secret proves it. It is shown once; only a hash stays.
 
@@ -29,7 +31,7 @@ use serde_json::{Map, Value, json};
 
 const KEYS: &str = "tech_api_keys";
 const PREFIX: &str = "dtk_";
-const USES: [&str; 3] = ["flags", "releases", "sign-ins"];
+const USES: [&str; 4] = ["flags", "releases", "sign-ins", "limits"];
 const MAX_WORKING: u64 = 20;
 const PER_ADDRESS: Limit = Limit::per_minute(120, u32::MAX);
 const PER_ORG: Limit = Limit::per_minute(u32::MAX, 3000);
@@ -78,7 +80,13 @@ pub struct NewKey {
 }
 
 /// A new key; the answer's `key` is the only time it is shown.
-pub async fn create(records: &Records, org: &str, new: &NewKey, by: &str) -> ApiResult<Value> {
+pub async fn create(
+    records: &Records,
+    org: &str,
+    new: &NewKey,
+    by: &str,
+    platform: bool,
+) -> ApiResult<Value> {
     let name = new.name.trim();
     if name.is_empty() || name.chars().count() > 80 {
         return Err(field_error(
@@ -88,6 +96,11 @@ pub async fn create(records: &Records, org: &str, new: &NewKey, by: &str) -> Api
     }
     if !USES.contains(&new.usage.as_str()) {
         return Err(field_error("use", "Choose what it opens."));
+    }
+    if new.usage == "limits" && !platform {
+        return Err(ApiError::forbidden(
+            "Only dashapp's platform team makes keys for rate limits.",
+        ));
     }
     let working = doc! { "orgId": org, "revokedAt": Bson::Null };
     if table(records).count_documents(working).await? >= MAX_WORKING {
@@ -122,15 +135,28 @@ pub async fn revoke(records: &Records, org: &str, id: &str, by: &str) -> ApiResu
     Ok(())
 }
 
-/// The organization and name behind a request's key. Every bad key hears the same, so nothing is learned by trying.
+/// The organization and name behind a request's key, at the pace people and apps ask.
 pub async fn opened(
     state: &AppState,
     headers: &HeaderMap,
     usage: &str,
 ) -> ApiResult<(String, String)> {
+    opened_at(state, headers, usage, PER_ADDRESS, PER_ORG).await
+}
+
+/// The organization and name behind a request's key. Every bad key hears the same, so nothing is learned by trying.
+pub async fn opened_at(
+    state: &AppState,
+    headers: &HeaderMap,
+    usage: &str,
+    per_address: Limit,
+    per_org: Limit,
+) -> ApiResult<(String, String)> {
+    let ip = client_ip(headers);
+    let scope = format!("tech-keys-{usage}");
     state
         .limiter
-        .check("tech-keys", client_ip(headers).as_deref(), "-", PER_ADDRESS)?;
+        .check(&scope, ip.as_deref(), "-", per_address)?;
     let no = || {
         ApiError::new(
             StatusCode::UNAUTHORIZED,
@@ -162,7 +188,7 @@ pub async fn opened(
     if place.get_str("status").is_ok_and(|s| s != "active") {
         return Err(no());
     }
-    state.limiter.check("tech-keys-org", None, &org, PER_ORG)?;
+    state.limiter.check(&scope, None, &org, per_org)?;
     // Once a minute is enough to see that a key is in use.
     if now_ms() - whole(&row, "lastUsedAt") > crate::clock::MINUTE_MS {
         let used = doc! { "$set": { "lastUsedAt": DateTime::now() } };

@@ -42,7 +42,7 @@ export function VerificationRequests({ title }: Readonly<{ title: string }>) {
                   <TableCell>Why it failed</TableCell>
                   <TableCell>Asked for</TableCell>
                   <TableCell>Status</TableCell>
-                  <TableCell />
+                  <TableCell align="right">Change</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>

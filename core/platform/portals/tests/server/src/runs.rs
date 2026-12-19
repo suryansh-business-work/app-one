@@ -62,6 +62,16 @@ pub async fn ensure_indexes(db: &Database) -> Result<(), mongodb::error::Error> 
     c(crate::desk::COMMENTS)
         .create_index(index(doc! { "orgId": 1, "caseId": 1, "at": 1 }))
         .await?;
+    c(crate::errors::ERRORS)
+        .create_indexes([
+            index(doc! { "orgId": 1, "app": 1, "lastSeenAt": -1 }),
+            expire("lastSeenAt", 180 * 24 * 3600),
+        ])
+        .await?;
+    c(crate::case_log::LOG)
+        .create_index(index(doc! { "orgId": 1, "caseId": 1, "at": -1 }))
+        .await?;
+    crate::code::ensure_indexes(db).await?;
     db.collection::<Document>("bugs")
         .create_index(index(doc! { "orgId": 1, "values.testKey": 1 }))
         .await?;
@@ -203,7 +213,12 @@ pub async fn choices(records: &Records, org: &str, project: &str) -> ApiResult<V
 
 fn test_row(d: &Document) -> Value {
     let s = |k: &str| d.get_str(k).unwrap_or_default();
+    let list = |k: &str| {
+        d.get(k)
+            .map_or(json!([]), |v| v.clone().into_relaxed_extjson())
+    };
     json!({
+        "steps": list("steps"), "links": list("links"),
         "key": s("key"), "name": s("name"), "suite": s("suite"), "file": s("file"), "status": s("status"),
         "durationMs": number(d.get("durationMs")), "message": s("message"), "details": s("details"),
         "flaky": d.get_bool("flaky").unwrap_or(false),
@@ -231,6 +246,8 @@ pub async fn detail(records: &Records, org: &str, id: &str) -> ApiResult<Value> 
         "projectName": names.get(&project).map(|(t, _)| t),
         "metrics": get("metrics"),
         "files": get("files"),
+        "timelines": get("timelines"),
+        "endpoints": get("endpoints"),
         "suites": suites(records, org, key(&run)).await?,
         "previous": previous.as_ref().map(brief),
     }))

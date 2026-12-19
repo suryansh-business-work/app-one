@@ -7,7 +7,7 @@ use crate::coverage::round;
 use crate::runs::{self, Brief, Pick, brief};
 use crate::settings::{self, Settings};
 use crate::util::{Values, int, live, text};
-use crate::{bugs, manual};
+use crate::{bugs, code, manual};
 use futures::{StreamExt, TryStreamExt, stream};
 use mongodb::bson::{Document, doc};
 use portal_engine::error::ApiResult;
@@ -32,6 +32,8 @@ pub struct Facts {
     pub flaky: usize,
     /// Tests that passed in the run before and fail now.
     pub broken: usize,
+    /// The scanner whose newest report on the main branch did not pass its gate.
+    pub failed_gate: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -195,6 +197,9 @@ pub fn judge(f: &Facts, s: &Settings) -> Verdict {
     if bug("critical") > 0 {
         blockers.push(format!("{} open.", plural(bug("critical"), "critical bug")));
     }
+    if let Some(tool) = f.failed_gate.as_ref().filter(|_| s.code_gate) {
+        blockers.push(format!("The quality gate of {tool} failed."));
+    }
     if let Some((name, _, failed, blocked)) = &f.manual {
         if *failed > 0 {
             blockers.push(format!("{name}: {} failed.", plural(*failed, "case")));
@@ -287,7 +292,12 @@ async fn facts(records: &Records, org: &str, project: &RecordView) -> ApiResult<
             .as_array()
             .map_or(0, Vec::len)
     };
+    let on = HashMap::from([(project.id.clone(), branch.to_owned())]);
+    let scan = code::newest(records, org, &on).await?.remove(&project.id);
     Ok(Facts {
+        failed_gate: scan
+            .filter(|s| s["gate"] == "failed")
+            .and_then(|s| s["tool"].as_str().map(str::to_owned)),
         runs: latest.iter().map(brief).collect(),
         coverage: covered.first().and_then(|r| brief(r).line_coverage),
         manual: manual::newest_result(records, org, &project.id).await?,

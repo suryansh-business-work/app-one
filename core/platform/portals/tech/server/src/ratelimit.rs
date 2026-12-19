@@ -7,6 +7,7 @@ use portal_engine::values::FieldErrors;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
+use std::net::IpAddr;
 
 pub const SURFACES: [&str; 8] = [
     "native",
@@ -53,6 +54,8 @@ pub struct Rule {
     pub exempt_roles: Vec<String>,
     pub exempt_ips: Vec<String>,
     pub message: Option<String>,
+    /// Tell the team when it refuses many requests in an hour.
+    pub notify_team: bool,
 }
 
 impl Default for Rule {
@@ -80,6 +83,7 @@ impl Default for Rule {
             exempt_roles: vec![],
             exempt_ips: vec![],
             message: None,
+            notify_team: false,
         }
     }
 }
@@ -119,6 +123,7 @@ impl Rule {
             exempt_roles: list(v, "exemptRoles"),
             exempt_ips: list(v, "exemptIps"),
             message: text(v, "message"),
+            notify_team: crate::clock::flag(v, "notifyTeam"),
         }
     }
 }
@@ -310,12 +315,31 @@ pub fn is_exempt(rule: &Rule, req: &Request, global_roles: &[String]) -> bool {
     {
         return true;
     }
-    rule.exempt_ips.iter().any(|p| glob_matches(p, &req.ip))
+    !req.ip.is_empty() && ip_listed(&rule.exempt_ips, &req.ip)
 }
 
-/// Is this address on a list? Globs allowed, so a /24 is `10.1.2.*`.
+/// Is this address on a list? Ranges are written `10.1.2.0/24` or `10.1.2.*`.
 pub fn ip_listed(list: &[String], ip: &str) -> bool {
-    list.iter().any(|p| glob_matches(p, ip))
+    list.iter().any(|p| match p.trim().split_once('/') {
+        Some((net, bits)) => in_range(net, bits, ip).unwrap_or(false),
+        None => glob_matches(p, ip),
+    })
+}
+
+/// Do the first `bits` of both addresses agree? None when one is no address, or they are of different kinds.
+fn in_range(net: &str, bits: &str, ip: &str) -> Option<bool> {
+    let bits: u32 = bits.parse().ok()?;
+    let (net, ip, size) = match (net.parse().ok()?, ip.trim().parse().ok()?) {
+        (IpAddr::V4(a), IpAddr::V4(b)) => (
+            u128::from(u32::from(a)) << 96,
+            u128::from(u32::from(b)) << 96,
+            32,
+        ),
+        (IpAddr::V6(a), IpAddr::V6(b)) => (u128::from(a), u128::from(b), 128),
+        _ => return None,
+    };
+    let differ = net ^ ip;
+    Some(bits <= size && (bits == 0 || differ >> (128 - bits) == 0))
 }
 
 // ---- Counting (the in-process engine, as a pure walk over request times) ----
@@ -431,6 +455,23 @@ impl Counter {
                     exceeded: count > limit,
                 }
             }
+        }
+    }
+}
+
+impl Counter {
+    /// Is anything in it still running at `now`?
+    pub fn in_use(&self, now: i64) -> bool {
+        self.entries.values().any(|e| e.expires_at > now)
+    }
+
+    /// Drops what no longer matters: windows that ended, and times beyond the first refusal.
+    pub fn trim(&mut self, limit: i64, now: i64) {
+        self.entries.retain(|_, e| e.expires_at > now);
+        let keep = usize::try_from(limit).unwrap_or(0) + 1;
+        for e in self.entries.values_mut() {
+            let more = e.stamps.len().saturating_sub(keep);
+            e.stamps.drain(..more);
         }
     }
 }
@@ -785,8 +826,13 @@ pub fn check_rule(input: &RuleInput) -> Result<Map<String, Value>, FieldErrors> 
     Ok(v)
 }
 
-/// Requests and blocks per calling system (surface and app), from the blocked clients, with how many rules name it.
-pub fn systems(rules: &[Rule], blocked: &[RecordView]) -> Vec<Value> {
+/// Requests and blocks per calling system (surface and app): what it asked lately (`asked`, requests and refusals by
+/// `surface/app`), its blocked clients, and how many rules name it.
+pub fn systems(
+    rules: &[Rule],
+    blocked: &[RecordView],
+    asked: &HashMap<String, (i64, i64)>,
+) -> Vec<Value> {
     let mut rows: HashMap<(String, String), (i64, i64, Option<String>)> = HashMap::new();
     for b in blocked {
         let surface = text(&b.values, "surface").unwrap_or_else(|| "unknown".into());
@@ -799,6 +845,12 @@ pub fn systems(rules: &[Rule], blocked: &[RecordView]) -> Vec<Value> {
         let at = text(&b.values, "blockedAt");
         if at > entry.2 {
             entry.2 = at;
+        }
+    }
+    for system in asked.keys() {
+        if let Some((surface, app)) = system.split_once('/') {
+            rows.entry((surface.to_owned(), app.to_owned()))
+                .or_insert((0, 0, None));
         }
     }
     for r in rules {
@@ -815,17 +867,16 @@ pub fn systems(rules: &[Rule], blocked: &[RecordView]) -> Vec<Value> {
                 .iter()
                 .filter(|r| r.enabled && (r.surface == "all" || r.surface == probe.surface) && glob_matches(&r.app, &probe.app))
                 .count();
-            json!({ "surface": surface, "app": app, "breaches": breaches, "blocked": active, "ruleCount": rule_count, "lastBlockedAt": last })
+            let (requests, refused) = asked.get(&format!("{surface}/{app}")).copied().unwrap_or_default();
+            json!({ "surface": surface, "app": app, "requests": requests, "refused": refused, "breaches": breaches, "blocked": active, "ruleCount": rule_count, "lastBlockedAt": last })
         })
         .collect();
     out.sort_by(|a, b| {
-        b["breaches"]
-            .as_i64()
-            .cmp(&a["breaches"].as_i64())
-            .then_with(|| {
-                (a["surface"].as_str(), a["app"].as_str())
-                    .cmp(&(b["surface"].as_str(), b["app"].as_str()))
-            })
+        let busy = |v: &Value| (v["requests"].as_i64(), v["breaches"].as_i64());
+        busy(b).cmp(&busy(a)).then_with(|| {
+            (a["surface"].as_str(), a["app"].as_str())
+                .cmp(&(b["surface"].as_str(), b["app"].as_str()))
+        })
     });
     out
 }

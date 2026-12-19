@@ -15,7 +15,7 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
 import { useState } from 'react';
-import { checkDomains, expiryPath, routesPath, stagingPath, syncStaging, type Expiry, type ExpiryRow, type Pair, type Route, type Staging } from './api.ts';
+import { checkCertificates, checkDomains, expiryPath, routesPath, stagingPath, syncAllStaging, syncStaging, type CertificateCheck, type Expiry, type ExpiryRow, type Pair, type Route, type Staging } from './api.ts';
 import { EmbeddedModule, Empty, Loaded, Loading, message, Problem, Rows, Status, useAct } from './common.tsx';
 
 export function StagingHosts({ title }: Readonly<{ title: string }>) {
@@ -30,11 +30,10 @@ export function StagingHosts({ title }: Readonly<{ title: string }>) {
   const domains = data.data!.domains;
   const c = domain ? data.data!.compare : null;
 
-  const sync = async (p: Pair) => {
-    setBusy(p.id);
+  const run = async (what: string, change: () => Promise<string>) => {
+    setBusy(what);
     try {
-      const r = await syncStaging(org.slug, { domain, type: p.type, name: p.name });
-      setNotice({ tone: 'success', text: `${p.stagingHost} now matches production (${r.updated} changed, ${r.created} added, ${r.removed} removed).` });
+      setNotice({ tone: 'success', text: await change() });
     } catch (e) {
       setNotice({ tone: 'error', text: message(e) });
     } finally {
@@ -42,6 +41,12 @@ export function StagingHosts({ title }: Readonly<{ title: string }>) {
     }
     data.reload();
   };
+  const sync = (p: Pair) => run(p.id, async () => {
+    const r = await syncStaging(org.slug, { domain, type: p.type, name: p.name });
+    return `${p.stagingHost} now matches production (${r.updated} changed, ${r.created} added, ${r.removed} removed).`;
+  });
+  const syncAll = () => run('all', async () => `${(await syncAllStaging(org.slug, domain)).hosts} hosts now match production.`);
+  const behind = c ? c.pairs.filter((p) => p.state !== 'matched' && p.fixable).length : 0;
 
   return (
     <Stack spacing={2}>
@@ -61,7 +66,7 @@ export function StagingHosts({ title }: Readonly<{ title: string }>) {
             <Stat label="Values differ" value={c.differs} />
           </Box>
           {c.inSync && <Alert severity="success">Staging matches production for every {c.pairedTypes.join(', ')} host.</Alert>}
-          <Card title="Hosts">
+          <Card title="Hosts" action={behind > 1 && <Button variant="outlined" color="inherit" disabled={busy !== null} onClick={() => void syncAll()}>Sync all {behind}</Button>}>
             {c.pairs.length === 0 ? <Empty>This domain has no {c.pairedTypes.join(', ')} records.</Empty> : (
               <ScrollBox label="Hosts">
                 <Table size="small" aria-label="Hosts">
@@ -71,7 +76,7 @@ export function StagingHosts({ title }: Readonly<{ title: string }>) {
                       <TableCell>Production</TableCell>
                       <TableCell>Staging</TableCell>
                       <TableCell>State</TableCell>
-                      <TableCell />
+                      <TableCell align="right">Change</TableCell>
                     </TableRow>
                   </TableHead>
                   <TableBody>
@@ -212,6 +217,30 @@ function ExpiryTable({ rows, label }: Readonly<{ rows: ExpiryRow[]; label: strin
   );
 }
 
+/** Opens the hosts themselves: the dates and the issuer come from the certificate each one shows. */
+function LiveCertificates({ reload }: Readonly<{ reload: () => void }>) {
+  const { org } = usePortal();
+  const { busy, act } = useAct();
+  const [seen, setSeen] = useState<CertificateCheck | null>(null);
+  const look = (find: boolean) => act(async () => {
+    setSeen(await checkCertificates(org.slug, find));
+    reload();
+  }, 'Checked.');
+  return (
+    <Card title="Look at the hosts">
+      <Stack spacing={1.5}>
+        <span>Each host is opened once a day, and its certificate written down here. A wildcard is kept by hand.</span>
+        <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 1 }}>
+          <Button variant="outlined" color="inherit" disabled={busy} onClick={() => void look(false)}>Check now</Button>
+          <Button variant="outlined" color="inherit" disabled={busy} onClick={() => void look(true)}>Find hosts from DNS</Button>
+        </Stack>
+        {seen && <Alert severity={seen.failed.length > 0 ? 'warning' : 'success'}>{seen.checked} hosts opened, {seen.changed} certificates changed, {seen.skipped} wildcards left as they are.</Alert>}
+        {seen && seen.failed.length > 0 && <Rows label="Without a certificate" head={['Host', 'Why']} empty="" rows={seen.failed.map((f) => ({ key: f.host, cells: [f.host, f.why] }))} />}
+      </Stack>
+    </Card>
+  );
+}
+
 /** Certificates and domain registrations by days left, then the certificate records themselves. */
 export function Certificates({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
@@ -224,6 +253,7 @@ export function Certificates({ title }: Readonly<{ title: string }>) {
     <Stack spacing={2}>
       <SectionHeader title={title} description="Certificates need renewing inside 30 days and urgently inside 14; domains inside 90 and 30." />
       {urgent > 0 && <Alert severity="error">{urgent === 1 ? '1 certificate or domain needs' : `${urgent} certificates or domains need`} renewing now.</Alert>}
+      <LiveCertificates reload={data.reload} />
       <Card title="Certificates"><ExpiryTable rows={e.certificates} label="Certificates" /></Card>
       <Card title="Domain registrations"><ExpiryTable rows={e.domains} label="Domains" /></Card>
       <EmbeddedModule module="ssl-certificates" />

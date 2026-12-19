@@ -17,7 +17,7 @@ import Typography from '@mui/material/Typography';
 import { useState, type ReactNode } from 'react';
 import type { CiToken, CiTokens } from './api.ts';
 import { Chip, Rows, SelectField, useAct, WithProject } from './common.tsx';
-import { checkToken, curlCoverage, curlResults, githubActions, JSON_REPORT, PARAMS } from './snippets.ts';
+import { checkToken, CODE_REPORT, curlCoverage, curlQuality, curlResults, githubActions, JSON_REPORT, LOAD_REPORT, PARAMS } from './snippets.ts';
 
 const LASTS = [{ value: '30', label: '30 days' }, { value: '90', label: '90 days' }, { value: '365', label: 'A year' }];
 
@@ -144,6 +144,11 @@ function HowTo({ address, chunkBytes }: Readonly<{ address: string; chunkBytes: 
               <Stack spacing={1.5}>
                 <Typography variant="body2">Most test tools write JUnit XML. If yours does not, send this JSON. Figures under metrics are shown with the run, so a load test can send its response times.</Typography>
                 <Snippet label="JSON report" text={JSON_REPORT} />
+                <Typography variant="body2">A load test can also send how its figures went over time, and every address it called.</Typography>
+                <Snippet label="Load test" text={LOAD_REPORT} />
+                <Typography variant="body2">What SonarQube or another scanner found goes to its own address, after the scan. Send the worst findings first, at most 200.</Typography>
+                <Snippet label="Send a code report" text={curlQuality(address)} />
+                <Snippet label="Code report" text={CODE_REPORT} />
                 <Rows label="Values in the address" heads={['Value', 'What it is for']}>
                   {PARAMS.map(([name, use]) => <TableRow key={name}><TableCell sx={{ fontFamily: 'monospace' }}>{name}</TableCell><TableCell>{use}</TableCell></TableRow>)}
                 </Rows>

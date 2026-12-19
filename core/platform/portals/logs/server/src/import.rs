@@ -79,7 +79,9 @@ pub fn parse(file: &Value) -> Result<Vec<Map<String, Value>>, String> {
         {
             return Err(missing());
         }
-        out.push(to_values(raw)?);
+        let mut raw = raw.clone();
+        crate::mask::log(&mut raw);
+        out.push(to_values(&raw)?);
     }
     Ok(out)
 }
@@ -223,6 +225,14 @@ mod tests {
         assert!(!v.contains_key("url"), "only web links are kept");
         assert!(!v.contains_key("stack"), "blank is not present");
         assert!(!v.contains_key("host"), "only text is carried");
+    }
+
+    #[test]
+    fn a_file_loses_its_secrets_too() {
+        let file = json!({ "logs": [entry(json!({ "message": "password=open", "data": { "token": "x" } }))] });
+        let v = &parse(&file).unwrap()[0];
+        assert_eq!(v["message"], "password=[hidden]");
+        assert_eq!(v["data"], "{\"token\":\"[hidden]\"}");
     }
 
     #[test]
