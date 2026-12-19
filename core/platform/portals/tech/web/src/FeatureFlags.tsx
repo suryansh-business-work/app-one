@@ -3,10 +3,12 @@
  * a look-up by words, group or state, export and import as a JSON file (with a preview of what would change), and a
  * check of what one person gets. A protected flag is changed and deleted by owners and admins only.
  */
-import { Card, check, FormDialog, ScrollBox, SectionHeader, StatusChip, useApi, useConfirm, usePortal } from '@dashapp/platform-ui';
+import {
+  Card, check, Form, FormDate, FormDialog, FormNumber, FormSelect, FormSubmit, FormSwitch, FormText, ScrollBox, SectionHeader, StatusChip, useApi, useConfirm, usePortal,
+  useSchemaForm,
+} from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import Switch from '@mui/material/Switch';
@@ -23,7 +25,7 @@ import {
   type Decision, type FlagRow, type PlanRow,
 } from './api.ts';
 import { Empty, Loading, message, Problem, Rows as PlainTable, Status } from './common.tsx';
-import { ENVIRONMENT_LABELS, ENVIRONMENTS, evaluateSchema, flagSchema, type FlagDraft } from './schemas.ts';
+import { ENVIRONMENT_LABELS, ENVIRONMENTS, evaluateSchema, flagSchema } from './schemas.ts';
 
 type Rows = { items: FlagRow[] };
 
@@ -210,93 +212,44 @@ export function FeatureFlags({ title }: Readonly<{ title: string }>) {
   );
 }
 
+const ENVIRONMENT_OPTIONS = ENVIRONMENTS.map((value) => ({ value, label: ENVIRONMENT_LABELS[value]! }));
 const CHANGES: Record<string, string> = { name: 'Name', description: 'Description', enabled: 'On or off', rolloutPercent: 'Rollout', group: 'Group' };
 
-function draftOf(f: FlagRow | null): FlagDraft {
+function valuesOf(f: FlagRow | null) {
   const v = f?.values ?? {};
   return {
-    key: str(v.key),
-    name: str(v.name),
-    description: str(v.description),
-    enabled: v.enabled === true,
-    group: str(v.group) || null,
-    rolloutPercent: num(v.rolloutPercent) ?? 100,
-    environments: list(v.environments) as FlagDraft['environments'],
-    includeEmails: str(v.includeEmails),
-    includeDomains: list(v.includeDomains),
-    excludeEmails: str(v.excludeEmails),
-    owner: str(v.owner),
-    removeBy: str(v.removeBy),
-    protected: v.protected === true,
+    key: str(v.key), name: str(v.name), description: str(v.description), enabled: v.enabled === true, group: str(v.group),
+    rolloutPercent: String(num(v.rolloutPercent) ?? 100), environments: list(v.environments), includeEmails: str(v.includeEmails),
+    includeDomains: list(v.includeDomains).join(', '), excludeEmails: str(v.excludeEmails), owner: str(v.owner), removeBy: str(v.removeBy), protected: v.protected === true,
   };
 }
 
 export function FlagDialog({ flag, groups, onClose, onDone }: Readonly<{ flag: FlagRow | null; groups: FlagRow[]; onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
-  const [draft, setDraft] = useState<FlagDraft>(() => draftOf(flag));
-  const [domains, setDomains] = useState(() => draftOf(flag).includeDomains.join(', '));
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  // A bad domain is reported at its place in the list ("includeDomains.1"); the server may name the whole field.
-  const domainError = errors.includeDomains ?? Object.entries(errors).find(([k]) => k.startsWith('includeDomains.'))?.[1];
-  const set = <K extends keyof FlagDraft>(key: K, value: FlagDraft[K]) => setDraft((d) => ({ ...d, [key]: value }));
-  const text = (key: 'key' | 'name' | 'description' | 'includeEmails' | 'excludeEmails' | 'owner', label: string, extra: object = {}) => (
-    <TextField label={label} value={draft[key]} onChange={(e) => set(key, e.target.value)} error={Boolean(errors[key])} helperText={errors[key]} size="small" fullWidth {...extra} />
-  );
+  const form = useSchemaForm(flagSchema, {
+    defaultValues: valuesOf(flag),
+    onSubmit: async ({ key, ...values }) => {
+      if (flag) await updateFlag(org.slug, flag.id, flag.version, values);
+      else await createFlag(org.slug, { key, ...values });
+      onDone();
+    },
+  });
 
   return (
-    <FormDialog
-      title={flag ? `Edit ${str(flag.values.key)}` : 'New feature flag'}
-      submitLabel={flag ? 'Save' : 'Create'}
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const input = { ...draft, includeDomains: domains.split(/[\s,]+/).filter(Boolean) };
-        const checked = check(flagSchema, input);
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        const body = { ...checked.value, removeBy: checked.value.removeBy };
-        if (flag) await updateFlag(org.slug, flag.id, flag.version, { ...body, key: undefined });
-        else await createFlag(org.slug, body);
-        onDone();
-      }}
-    >
-      {text('key', 'Key', { disabled: Boolean(flag), helperText: errors.key ?? (flag ? 'A flag’s key cannot change.' : 'What the code checks, such as new-checkout.') })}
-      {text('name', 'Name')}
-      {text('description', 'Description', { multiline: true, minRows: 2 })}
-      <FormControlLabel control={<Switch checked={draft.enabled} onChange={(_, v) => set('enabled', v)} />} label="On" />
-      <TextField select label="Group" value={draft.group ?? ''} onChange={(e) => set('group', e.target.value || null)} error={Boolean(errors.group)} helperText={errors.group} size="small" fullWidth>
-        <MenuItem value="">No group</MenuItem>
-        {groups.map((g) => <MenuItem key={g.id} value={g.id}>{str(g.values.name)} ({str(g.values.key)})</MenuItem>)}
-      </TextField>
-      <TextField
-        label="Rollout %"
-        type="number"
-        value={Number.isNaN(draft.rolloutPercent) ? '' : draft.rolloutPercent}
-        onChange={(e) => set('rolloutPercent', e.target.value === '' ? Number.NaN : Number(e.target.value))}
-        error={Boolean(errors.rolloutPercent)}
-        helperText={errors.rolloutPercent ?? 'The share of signed-in people who get it.'}
-        size="small"
-        fullWidth
-      />
-      <TextField
-        select
-        label="Environments"
-        value={draft.environments}
-        // A multiple select always answers with the list of values.
-        onChange={(e) => set('environments', e.target.value as unknown as FlagDraft['environments'])}
-        slotProps={{ select: { multiple: true } }}
-        helperText="Leave empty for every environment."
-        size="small"
-        fullWidth
-      >
-        {ENVIRONMENTS.map((e) => <MenuItem key={e} value={e}>{ENVIRONMENT_LABELS[e]}</MenuItem>)}
-      </TextField>
-      {text('includeEmails', 'Always on for', { multiline: true, minRows: 2, helperText: errors.includeEmails ?? 'One email per line.' })}
-      <TextField label="Always on for domains" value={domains} onChange={(e) => setDomains(e.target.value)} error={Boolean(domainError)} helperText={domainError ?? 'Such as example.com, separated by commas.'} size="small" fullWidth />
-      {text('excludeEmails', 'Always off for', { multiline: true, minRows: 2, helperText: errors.excludeEmails ?? 'Wins over everything else.' })}
-      {text('owner', 'Owner')}
-      <TextField label="Remove by" type="date" value={draft.removeBy} onChange={(e) => set('removeBy', e.target.value)} error={Boolean(errors.removeBy)} helperText={errors.removeBy} size="small" fullWidth slotProps={{ inputLabel: { shrink: true } }} />
-      <FormControlLabel control={<Switch checked={draft.protected} onChange={(_, v) => set('protected', v)} />} label="Protected: only owners and admins change or delete it" />
+    <FormDialog form={form} title={flag ? `Edit ${str(flag.values.key)}` : 'New feature flag'} submitLabel={flag ? 'Save' : 'Create'} onClose={onClose}>
+      <FormText name="key" label="Key" hint={flag ? 'A flag’s key cannot change.' : 'What the code checks, such as new-checkout.'} disabled={Boolean(flag)} />
+      <FormText name="name" label="Name" />
+      <FormText name="description" label="Description" multiline minRows={2} />
+      <FormSwitch name="enabled" label="On" />
+      <FormSelect name="group" label="Group" none="No group" options={groups.map((g) => ({ value: g.id, label: `${str(g.values.name)} (${str(g.values.key)})` }))} />
+      <FormNumber name="rolloutPercent" label="Rollout %" hint="The share of signed-in people who get it." />
+      <FormSelect name="environments" label="Environments" hint="Leave empty for every environment." options={ENVIRONMENT_OPTIONS} slotProps={{ select: { multiple: true } }} />
+      <FormText name="includeEmails" label="Always on for" hint="One email per line." multiline minRows={2} />
+      <FormText name="includeDomains" label="Always on for domains" hint="Such as example.com, separated by commas." />
+      <FormText name="excludeEmails" label="Always off for" hint="Wins over everything else." multiline minRows={2} />
+      <FormText name="owner" label="Owner" />
+      <FormDate name="removeBy" label="Remove by" />
+      <FormSwitch name="protected" label="Protected: only owners and admins change or delete it" />
     </FormDialog>
   );
 }
@@ -304,33 +257,20 @@ export function FlagDialog({ flag, groups, onClose, onDone }: Readonly<{ flag: F
 /** What one person gets, flag by flag, and why. */
 function Evaluate() {
   const { org } = usePortal();
-  const [email, setEmail] = useState('');
-  const [environment, setEnvironment] = useState('');
-  const [error, setError] = useState('');
   const [decisions, setDecisions] = useState<Decision[] | null>(null);
-  const run = async () => {
-    const checked = check(evaluateSchema, { email, environment });
-    if (!checked.ok) {
-      setError(checked.errors.email);
-      return;
-    }
-    setError('');
-    try {
-      setDecisions((await evaluateFlags(org.slug, checked.value)).decisions);
-    } catch (e) {
-      setError(message(e));
-    }
-  };
+  const form = useSchemaForm(evaluateSchema, {
+    defaultValues: { email: '', environment: '' },
+    onSubmit: async (person) => setDecisions((await evaluateFlags(org.slug, person)).decisions),
+  });
   return (
     <Card title="Check a person">
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ mb: 1 }}>
-        <TextField label="Email" value={email} onChange={(e) => setEmail(e.target.value)} error={Boolean(error)} helperText={error} size="small" />
-        <TextField select label="Environment" value={environment} onChange={(e) => setEnvironment(e.target.value)} size="small" sx={{ minWidth: 180 }}>
-          <MenuItem value="">Any</MenuItem>
-          {ENVIRONMENTS.map((e) => <MenuItem key={e} value={e}>{ENVIRONMENT_LABELS[e]}</MenuItem>)}
-        </TextField>
-        <Button variant="outlined" color="inherit" onClick={() => void run()}>Check</Button>
-      </Stack>
+      <Form form={form} sx={{ mb: 1 }}>
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: 'flex-start' }}>
+          <FormText name="email" label="Email" fullWidth={false} />
+          <FormSelect name="environment" label="Environment" none="Any" options={ENVIRONMENT_OPTIONS} fullWidth={false} sx={{ minWidth: 180 }} />
+          <FormSubmit variant="outlined" busyLabel="Checking…">Check</FormSubmit>
+        </Stack>
+      </Form>
       {decisions && (decisions.length === 0 ? <Empty>No flags to check.</Empty> : (
         <ScrollBox label="Decisions">
           <Table size="small" aria-label="Decisions">

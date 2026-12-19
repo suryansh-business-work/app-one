@@ -1,12 +1,12 @@
 //! MCP tools of Logs: what its pages do, for a person's AI app. Reading is for every member of the portal; deleting,
 //! settings and keys are for owners and admins, with a reason, and with `confirm: true` where nothing brings it back.
 
-use crate::alerts;
 use crate::figures::{self, Period};
 use crate::find::{self, Cond, Search, Wipe};
 use crate::groups::{self, BugAsk, Decision, Wanted};
 use crate::intake::{self, NewKey};
 use crate::settings::{self, Settings};
+use crate::{alerts, blocked};
 use portal_engine::error::ApiError;
 use portal_engine::mcp::{McpTool, ToolCall, schemars};
 use serde::Deserialize;
@@ -167,6 +167,12 @@ fn log_tools() -> Vec<McpTool> {
                 let period = Period { days: a.days, from: a.from, to: a.to, today: None };
                 figures::read(&c.state.records, &c.org, &period).await
             },
+        )
+        .for_members(),
+        McpTool::read(
+            "blocked_traffic",
+            "What the rate limits refused in the last 24 hours, and what watching rules would have refused: per hour, by rule, by caller and by portal",
+            |c: ToolCall, _: NoArgs| async move { blocked::stats(&c.state.records, &c.org).await },
         )
         .for_members(),
         McpTool::read(

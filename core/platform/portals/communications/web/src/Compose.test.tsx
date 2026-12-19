@@ -89,20 +89,26 @@ describe('New message', () => {
   });
 
   it('writes what is wrong under the fields, and any change asks for a new check', async () => {
-    const errors = { to: 'Say who gets it', subject: 'Write a subject', body: 'Write a message', category: 'Choose a category from the list', fragment: 'Choose another', files: 'At most 7 MB' };
+    const errors = { to: 'Not usable: nobody', subject: 'No value for name', body: 'Fill in name', category: 'Choose a category from the list', fragment: 'Choose another', files: 'At most 7 MB' };
     const api = mockApi({ ...base, [CHECK]: checked({ ready: false, errors, people: 0, reach: 0 }) });
     open();
     await screen.findByLabelText('To');
+    await check();
+    for (const text of ['Say who gets it', 'Write a subject', 'Write a message']) expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(api.to(CHECK)).toHaveLength(0);
+    type('To', 'nobody');
+    type('Subject', '{{name}}');
+    type('Text', '{{name}}');
     await check();
     expect(await screen.findByText('Not ready yet. What is wrong is written under the fields.')).toBeInTheDocument();
     for (const text of Object.values(errors)) expect(screen.getByText(text)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Send to/ })).not.toBeInTheDocument();
     type('To', 'a@x.com');
-    expect(screen.queryByText(/^Not ready yet/)).not.toBeInTheDocument();
+    expect(screen.queryByText('Nobody would get this')).not.toBeInTheDocument();
 
-    api.set(CHECK, { status: 422, body: { error: 'Please correct the fields.', fields: { to: 'Not usable: nobody' } } });
+    api.set(CHECK, { status: 422, body: { error: 'Please correct the fields.', fields: { to: 'Not usable: somebody' } } });
     await check();
-    expect(await screen.findByText('Not usable: nobody')).toBeInTheDocument();
+    expect(await screen.findByText('Not usable: somebody')).toBeInTheDocument();
     expect(screen.getByText('Please correct the fields.')).toBeInTheDocument();
     api.set(CHECK, () => { throw new Error('The connection was lost.'); });
     await check();
@@ -146,16 +152,19 @@ describe('New message', () => {
     const api = mockApi({ ...base, [CHECK]: checked({ ready: false, errors: { vars: 'Fill in the value of link', template: 'This template is switched off' } }) });
     open();
     await screen.findByLabelText('To');
+    type('To', 'asha@acme.com');
     await choose('Start from', 'welcome');
     type('Value of name', 'Asha');
+    type('Value of extra', 'x');
     await check();
     expect(await screen.findByText('Fill in the value of link')).toBeInTheDocument();
     expect(screen.getByText('This template is switched off')).toBeInTheDocument();
     expect(screen.getByLabelText('Value of name')).toBeValid();
     expect(screen.getByLabelText('Value of link')).toBeInvalid();
-    api.set(CHECK, checked({ ready: false, errors: { body: 'The text is too long' } }));
+    type('Value of link', 'https://acme.com');
+    api.set(CHECK, checked({ ready: false, errors: { body: 'The text is too long', vars: 'A value is too long' } }));
     await check();
-    expect(await screen.findByText('The text is too long')).toBeInTheDocument();
+    expect(await screen.findByText(/The text is too long A value is too long$/)).toBeInTheDocument();
     api.set(CHECK, checked({ reach: 0, optedOut: ['asha@acme.com'] }));
     await check();
     expect(await screen.findByText('Nobody would get this')).toBeInTheDocument();

@@ -16,7 +16,13 @@ node ../scripts/coverage.mjs ui   # the CI gate: 100% lines, statements, functio
 `<PortalApp definition={definition} custom={{ leads: LeadsPage }} />` loads the session and routes
 `/`, `/o/:org`, `/o/:org/:section` and everything under a section (`/o/:org/:section/*`), so a custom section owns its
 own detail pages and tabs (`/o/acme/leads/l42?tab=notes`). The first Tab stop of every page is "Skip to content". It mounts a `ConfirmProvider` and a `ToastHost` once, so
-`useConfirm()` and `notify()` work on every page. `renderPage(ui)` from `/testing` does the same in tests.
+`useConfirm()` and `notify()` work on every page.
+
+The frame also brings, without any code in a portal: the portal's background jobs in the header (`HeaderJobs`: a ring with
+the progress while one runs, Cancel, Retry, and Undo after deleting many records); guided tours (below); and, for owners
+and admins, "Who may do what" in the account menu (`AccessDrawer`: a member only reads, or opens only some pages). With
+`limits` on the session's organization the menu shows only the pages someone may open, every module is shown read-only to
+someone who only reads, and the header says "Read only". The server refuses the rest whatever a page shows. `renderPage(ui)` from `/testing` does the same in tests.
 
 ## Building blocks
 
@@ -30,7 +36,7 @@ say so; the routes are in "Engine contract" below.
 | Confirm dialog | `ConfirmProvider, useConfirm, useConfirmOrNative` | `if (await confirm({ title: 'Delete Asha?', destructive: true, confirmLabel: 'Delete' })) …` (`useConfirmOrNative` falls back to `window.confirm` outside a provider) |
 | Toasts | `notify, notifySuccess, notifyError, notifyWarning, useNotify, ToastHost` | `notify('Saved', { action: { label: 'Undo', onClick: undo } })`; toasts queue and show one at a time |
 | Bell of the header | `NoticeBell, noticesChanged, useNoticesChanged` | `custom = { …pages, header: Bell }` puts a portal's own component in the header of every page; `Bell` returns `<NoticeBell path={…} read={(answer) => ({ items, unread })} onSeen={(answer) => markAll()} onOpen={(n) => markOne(n.id)} page="/o/acme/alerts" />`. It shows how many are new, opens a panel with the latest eight, and looks again every minute. The portal's page of notices calls `noticesChanged()` after marking some as read and `useNoticesChanged(reload)`, so both stay the same |
-| Error reports | `PortalApp errorsTo` | `<PortalApp definition={…} custom={…} errorsTo="own-errors" />`: a crashed panel and errors nobody caught go to `POST /api/o/:org/own-errors` `{ errors: [{ name, message, stack, component, page }] }` with the signed-in session; each once, ten a page at most, without emails, long numbers, ids or queries. Off when it is left out (`src/feedback/errorReports.ts`) |
+| Error reports | `PortalApp errorsTo` | `<PortalApp definition={…} custom={…} errorsTo="own-errors" />`: a crashed panel and errors nobody caught go to `POST /api/o/:org/own-errors` `{ errors: [{ name, message, stack, component, page }] }` with the signed-in session; each once, ten a page at most, without emails, long numbers, ids or queries. Left out, they go to the engine's `screen-errors`, and from there to the Logs portal (`src/feedback/errorReports.ts`) |
 | Polling | `usePolling` | `usePolling(reload, { intervalMs: 5000, enabled: running })`: pauses while the tab is hidden |
 
 ### Data table
@@ -195,6 +201,13 @@ For a language written from right to left the page gets `dir="rtl"` and every st
 `styled` (not the `style` attribute) for anything with a left or right. Charts, the code editor and widget dragging
 stay left to right.
 
+### Guided tours
+
+Tours come from `portal.json` (`tours`, see `core/platform/README.md`); every portal also has the short one, `start`. To
+point a step at a part of your page, give that part `data-tour="filters"` and the step `"target": "filters"`; a step whose
+part is not on the screen shows in the middle. `playTour(id)` plays one again, as the account menu does. In tests the
+session says which ones were taken (`tours: ['start']`).
+
 ### Engine client hooks
 
 | Hook | Import | Use |
@@ -203,6 +216,9 @@ stay left to right.
 | Saved views | `useTableViews, listViews, createView, updateView, deleteView` | `const views = useTableViews<State>('crm-leads')` → `{ views, create, update, remove, reload }` |
 | Live push | `useOrgStream, useEventStream, subscribeStream` | `useOrgStream({ record: (e) => … }, { onResync: reload })`: one shared `EventSource` per URL; `onResync` runs on `resync` and after every reconnect |
 | Jobs | `useJobs, useJob, cancelJob, retryJob, dismissJob, dismissFinishedJobs` | `const jobs = useJobs({ kind: 'lead-rescore' })`; `const { job } = useJob(id, { onDone: reload })` |
+| Deleting many | `useBulkDelete, undoBulkDelete, canUndo` | `<DataTable … selectable bulkActions={useBulkDelete(module)} />`: deletes the ticked rows, a range or everything found as a job, after a confirm; `ModuleSection` and `ModuleDataTable` have it already |
+| Change log | `ChangeLogButton, ChangeLogDrawer` | `<ChangeLogButton module={module} view={query} />`: who changed what in the list on screen; on every module table already (`changeLog={false}` leaves it out) |
+| Told on this page | `jobStarted, recordsChanged, onRecordsChanged` | `jobStarted(job)` shows a job you started in the header at once; `onRecordsChanged('leads', reload)` hears that a job changed a module's records |
 | Staff | `useStaffSearch, searchStaff, staffByEmails` | `const { items } = useStaffSearch(query)` (debounced 250 ms) |
 | The organization's lists | `useChoices` | `const types = useChoices('leads', 'type')` → `{ options, label(value), offered(current?), initial(preferred) }`, with the options this organization added, renamed or hid |
 | Organization | `useOrgSlug, asError` | the open organization's slug (or a given one) |
@@ -219,6 +235,10 @@ building blocks"). All paths are under the open organization, with the cookie se
 | `DashboardGrid`, `useSavedLayout` | `GET /api/o/:org/layouts/:board` → `{ board, layout, updatedAt }` (`layout: null` when never saved); `PUT` `{ layout }` (64 KB at most); `DELETE` → 204 (back to the default) |
 | `useOrgStream`, `useJobs`, `useJob` | `GET /api/o/:org/live` (server-sent events): `ready`, `job` (a `Job` with `mine` and `canCancel` for the viewer), `record` `{ module, id, action, version, by }`, `resync`, and extensions' own `<portal>.<name>` events |
 | `JobsDrawer`, `useJobs`, `useJob` | `GET /api/o/:org/jobs?kind=&status=&mine=1&pageSize=` → `{ items, total, page, pageSize }`; `GET …/jobs/:id`; `POST …/jobs/:id/cancel` → `Job`; `POST …/jobs/:id/retry` → 201 new `Job`; `POST …/jobs/:id/dismiss` → 204; `POST …/jobs/dismiss-finished` → `{ dismissed }` |
+| `useBulkDelete`, the header's jobs | `POST /api/o/:org/bulk-delete/:module` `{ ids }` or `{ view, from?, to?, count? }` → 201 `Job`; `POST /api/o/:org/jobs/:id/undo` → 201 `Job` |
+| `ChangeLogDrawer` | `GET /api/o/:org/changes/:module?record=&field=&action=&by=&page=&pageSize=` → `{ items, total, page, pageSize }` |
+| `AccessDrawer` | `GET /api/o/:org/access?q=`; `PUT /api/o/:org/access/:email` `{ readOnly, pages }` |
+| `Tours` | `PUT /api/tours/:id` → 204 |
 | `StaffPicker`, `useStaffSearch` | `GET /api/o/:org/staff?q=&limit=` (1 to 50) and `?emails=a,b` (100 at most) → `{ items: Array<{ email, name, role }> }` |
 | `PortalApp`, the language menu | `GET /api/o/:org/i18n/:locale` → `{ locale, texts, places }`; `PUT /api/o/:org/language` `{ language }` (`null`: the organization's) → `{ locale, chosen }` |
 | `ModuleDataTable` | the module list, `GET /api/o/:org/m/:module?q=&f.<field>=&sort=&dir=&page=&pageSize=` |

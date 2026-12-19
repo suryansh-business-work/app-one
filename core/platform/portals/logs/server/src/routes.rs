@@ -3,6 +3,7 @@
 //! kept, make keys and send a test alert. DashApp's own errors are for platform admins.
 
 use crate::alerts;
+use crate::blocked;
 use crate::figures::{self, Period};
 use crate::find::{self, LOGS, Search, Wipe};
 use crate::groups::{self, BugAsk, Decision, OWN, Wanted};
@@ -36,6 +37,7 @@ pub fn router() -> Router<AppState> {
         )
         .route("/o/{org}/log-keys", get(list_keys).post(make_key))
         .route("/o/{org}/log-keys/{id}", delete(revoke_key))
+        .route("/o/{org}/blocked-stats", get(blocked_stats))
         .route("/o/{org}/alerts/now", get(alerts_now))
         .route("/o/{org}/alerts/{id}/test", post(test_alert))
         .route("/o/{org}/error-groups", get(list_groups))
@@ -201,6 +203,15 @@ async fn group_bug(
     let (user, _) = state.org(&headers, &org).await?;
     let done = groups::ask_for_bug(&state.records, (&org, &org), &id, &ask, &user.email).await?;
     Ok(Json(done))
+}
+
+async fn blocked_stats(
+    State(state): State<AppState>,
+    Path(org): Path<String>,
+    headers: HeaderMap,
+) -> Answer {
+    state.org(&headers, &org).await?;
+    Ok(Json(blocked::stats(&state.records, &org).await?))
 }
 
 async fn list_own(

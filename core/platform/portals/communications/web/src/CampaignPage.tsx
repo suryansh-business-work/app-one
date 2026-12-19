@@ -3,15 +3,14 @@
  * test; while it runs, how far it is, with pause and cancel; afterwards how it went, and every message of it.
  */
 import {
-  Card, errorMessage, formatDateTime, formatMoney, FormDialog, KeyValues, notify, notifyError, SectionHeader, Stat, StatusChip, useApi, useConfirm, usePolling, usePortal,
-  type Tone,
+  Card, errorMessage, formatDateTime, formatMoney, FormDialog, FormText, KeyValues, notify, notifyError, rules, SectionHeader, Stat, StatusChip, type Tone, useApi, useConfirm,
+  usePolling, usePortal, useSchemaForm, y,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import LinearProgress from '@mui/material/LinearProgress';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { actOnCampaign, campaignPath, deleteCampaign, testCampaign, type CampaignAction, type CampaignCheck, type CampaignDetail, type CampaignStatus, type ListPerson } from './campaignApi.ts';
@@ -78,17 +77,17 @@ function PeopleTable({ list, columns, total }: Readonly<{ list: ListPerson[]; co
 
 /** Sends what one person of the list would get to the writer. */
 function TestDialog({ org, id, email, onClose }: Readonly<{ org: string; id: string; email: boolean; onClose: () => void }>) {
-  const [to, setTo] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const submit = async () => {
-    setErrors({});
-    const r = await testCampaign(org, id, to);
-    notify(r.error ? `The test waits or was not sent: ${r.error}` : 'The test is on its way.', r.error ? 'warning' : 'success');
-    onClose();
-  };
+  const form = useSchemaForm(y.object({ to: rules.text().required() }), {
+    defaultValues: { to: '' },
+    onSubmit: async ({ to }) => {
+      const r = await testCampaign(org, id, to);
+      notify(r.error ? `The test waits or was not sent: ${r.error}` : 'The test is on its way.', r.error ? 'warning' : 'success');
+      onClose();
+    },
+  });
   return (
-    <FormDialog title="Send a test" submitLabel="Send" busyLabel="Sending…" onSubmit={submit} onFieldErrors={setErrors} onClose={onClose} description="You get the message of the first person on the list who has every value.">
-      <TextField autoFocus label={email ? 'Your address' : 'Your number, with the country code'} value={to} onChange={(e) => setTo(e.target.value)} error={!!errors.to} helperText={errors.to} />
+    <FormDialog title="Send a test" submitLabel="Send" busyLabel="Sending…" form={form} onClose={onClose} description="You get the message of the first person on the list who has every value.">
+      <FormText autoFocus name="to" label={email ? 'Your address' : 'Your number, with the country code'} />
     </FormDialog>
   );
 }

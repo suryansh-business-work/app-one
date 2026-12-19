@@ -1,4 +1,5 @@
 import Add from '@mui/icons-material/Add';
+import Checklist from '@mui/icons-material/ChecklistOutlined';
 import Search from '@mui/icons-material/Search';
 import TableRows from '@mui/icons-material/TableRowsOutlined';
 import ViewKanban from '@mui/icons-material/ViewKanbanOutlined';
@@ -14,6 +15,7 @@ import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Tooltip from '@mui/material/Tooltip';
 import { t } from '../i18n/texts.ts';
 import type { Field, Module } from '../types.ts';
+import { ChangeLogButton } from './ChangeLog.tsx';
 
 export type ModuleView = 'table' | 'board';
 
@@ -24,6 +26,10 @@ type Props = Readonly<{
   deleted: boolean; onDeleted: (value: boolean) => void;
   view: ModuleView; onView: (view: ModuleView) => void;
   onCreate?: () => void;
+  /** Starts choosing several records. */
+  onSelect?: () => void;
+  /** The list's query, for the button of its change log. */
+  listed?: string;
 }>;
 
 /** Fields offered as filters: select, multiselect and boolean fields marked `filter`. */
@@ -32,7 +38,7 @@ export function filterFields(module: Module): Field[] {
 }
 
 /** Search, one filter per filterable field, "Show deleted", table/board toggle and "New". */
-export function ModuleToolbar({ module, query, onQuery, filters, onFilter, deleted, onDeleted, view, onView, onCreate }: Props) {
+export function ModuleToolbar({ module, query, onQuery, filters, onFilter, deleted, onDeleted, view, onView, onCreate, onSelect, listed }: Props) {
   const searchable = module.fields.some((field) => field.search);
   return (
     <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 1, alignItems: 'center' }}>
@@ -62,6 +68,8 @@ export function ModuleToolbar({ module, query, onQuery, filters, onFilter, delet
           <ToggleButton value="board" aria-label={t('Board view')}><Tooltip title={t('Board')}><ViewKanban fontSize="small" /></Tooltip></ToggleButton>
         </ToggleButtonGroup>
       )}
+      {listed !== undefined && <ChangeLogButton module={module} view={listed} />}
+      {onSelect && <Button color="inherit" startIcon={<Checklist />} onClick={onSelect}>{t('Select')}</Button>}
       {onCreate && <Button variant="contained" color="inherit" startIcon={<Add />} onClick={onCreate} disabled={deleted}>{t('New {{record}}', { record: module.singular.toLowerCase() })}</Button>}
     </Stack>
   );

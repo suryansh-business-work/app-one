@@ -556,6 +556,30 @@ pub async fn member_may_read(
     Ok(!held_by_others)
 }
 
+/// Does a record of one of `modules` hold file `id`?
+async fn held_in(
+    records: &crate::records::Records,
+    org: &str,
+    id: &str,
+    modules: &[String],
+) -> Result<bool, mongodb::error::Error> {
+    let all = records
+        .def
+        .modules
+        .iter()
+        .filter(|m| modules.contains(&m.id));
+    for m in all {
+        let files = m.fields.iter();
+        for f in files.filter(|f| f.kind == crate::def::FieldType::File) {
+            let holds = doc! { "orgId": org, format!("values.{}.id", f.key): id };
+            if records.coll(&m.id).find_one(holds).await?.is_some() {
+                return Ok(true);
+            }
+        }
+    }
+    crate::media::held_in(&records.db, org, id, modules).await
+}
+
 /// `GET /api/o/:org/files/:id`: the file, to members of the organization it belongs to; a file on records of an
 /// owned module only to those records' owners, the organization's owners and admins, and platform admins.
 pub async fn download(
@@ -570,6 +594,11 @@ pub async fn download(
     }
     if crate::http::limited(&user, &access)
         && !member_may_read(&s.records, &org, &id, &user.email).await?
+    {
+        return Err(missing());
+    }
+    if let Some(open) = crate::access::modules(&s.records, &user, &org).await?
+        && !held_in(&s.records, &org, &id, &open).await?
     {
         return Err(missing());
     }

@@ -47,6 +47,7 @@ pub fn defaults() -> Map<String, Value> {
             "logBlocks": true,
             "logDays": 30,
             "alertAfter": 10,
+            "portals": false,
         }),
     );
     m.insert(
@@ -235,6 +236,7 @@ pub fn check(section: &str, input: &Value) -> Result<Value, FieldErrors> {
                 "logBlocks": boolean(o, "logBlocks", &mut e),
                 "logDays": whole(o, "logDays", 1, 365, "Use a whole number of days from 1 to 365.", &mut e),
                 "alertAfter": whole(o, "alertAfter", 1, 100_000, "Use a whole number from 1 to 100000.", &mut e),
+                "portals": boolean(o, "portals", &mut e),
             })
         }
         "authentication" => {
@@ -365,6 +367,8 @@ pub struct Limits {
     pub log_days: i64,
     /// Refusals of one rule in an hour before the team hears of it.
     pub alert_after: u64,
+    /// The rules count for DashApp's own portals too.
+    pub portals: bool,
 }
 
 pub fn limits(all: &Map<String, Value>) -> Limits {
@@ -374,6 +378,7 @@ pub fn limits(all: &Map<String, Value>) -> Limits {
         log: crate::clock::flag(s, "logBlocks"),
         log_days: int(s, "logDays", 30),
         alert_after: int(s, "alertAfter", 10).unsigned_abs(),
+        portals: crate::clock::flag(s, "portals"),
     }
 }
 

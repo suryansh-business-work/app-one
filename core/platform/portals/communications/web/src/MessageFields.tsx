@@ -2,7 +2,7 @@
  * The fields of one message, shared by New message and Campaigns: how it is sent, where its text comes from (typed,
  * one of the organization's templates, or one the WhatsApp provider approved), the values it needs and its files.
  */
-import { FieldInput, HtmlPreview, useApi, usePortal, type Field, type FileValue } from '@dashapp/platform-ui';
+import { type AnyForm, type FileValue, FormField, FormRecordInput, FormSelect, FormText, HtmlPreview, type InferType, rules, useApi, usePortal, y } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import FormHelperText from '@mui/material/FormHelperText';
 import MenuItem from '@mui/material/MenuItem';
@@ -14,6 +14,7 @@ import Typography from '@mui/material/Typography';
 import type { ReactNode } from 'react';
 import { categoryLabel } from './common.tsx';
 import { cataloguePath, composePath, type Catalogue, type Channel, type ChatLook, type ComposeBody, type ComposeOptions, type EmailLook, type ProviderTemplate, type TemplateOffer } from './deskApi.ts';
+import { LONG_MAX } from './schemas.ts';
 import { WhatsappBubble } from './WhatsappBubble.tsx';
 
 const CHANNELS: Array<[Channel, string]> = [['email', 'Email'], ['whatsapp', 'WhatsApp'], ['sms', 'SMS']];
@@ -21,67 +22,89 @@ const CATEGORIES = ['transactional', 'service', 'notification', 'support', 'bill
 /** Where the text comes from: typed here, `own:<id>` (our template) or `approved:<id>` (the provider's). */
 export const TYPED = 'typed';
 
-const TEXTS = { to: '', category: 'transactional', subject: '', body: '', fragment: '', cc: '', bcc: '', replyTo: '', mediaUrl: '', sendAt: '' };
-export type Texts = typeof TEXTS;
-/** A message while someone writes it. */
-export type Draft = { channel: Channel; start: string; texts: Texts; vars: Record<string, string>; files: FileValue[] };
-export const emptyDraft = (texts: Partial<Texts> = {}): Draft => ({ channel: 'email', start: TYPED, texts: { ...TEXTS, ...texts }, vars: {}, files: [] });
+/** A message while someone writes it: every text of it, and the values of the template it starts from. */
+export const messageSchema = y.object({
+  channel: y.string<Channel>().defined(),
+  start: y.string().defined(),
+  to: rules.text(LONG_MAX),
+  category: y.string().defined(),
+  subject: rules.text(),
+  body: y.string().default('').max(LONG_MAX),
+  fragment: y.string().default(''),
+  cc: rules.text(LONG_MAX),
+  bcc: rules.text(LONG_MAX),
+  replyTo: rules.text(),
+  mediaUrl: rules.text(2000),
+  sendAt: y.string().default(''),
+  vars: y.mixed<Record<string, string>>().defined(),
+  files: y.array(y.mixed<FileValue>().defined()).defined(),
+});
+export type Draft = InferType<typeof messageSchema>;
+export const emptyDraft = (more: Partial<Draft> = {}): Draft => ({
+  channel: 'email', start: TYPED, to: '', category: 'transactional', subject: '', body: '', fragment: '', cc: '', bcc: '', replyTo: '', mediaUrl: '', sendAt: '', vars: {}, files: [], ...more,
+});
 
 /** A saved message as the form writes it. */
-export function draftOf(b: ComposeBody): Draft {
-  const start = b.approved ? `approved:${b.approved}` : b.template ? `own:${b.template}` : TYPED;
-  const texts = Object.fromEntries(Object.keys(TEXTS).map((k) => [k, b[k as keyof Texts] ?? ''])) as Texts;
-  return { channel: b.channel, start, texts, vars: b.vars ?? {}, files: b.files ?? [] };
+export function draftOf({ approved, template, ...message }: ComposeBody): Draft {
+  const start = approved ? `approved:${approved}` : template ? `own:${template}` : TYPED;
+  return emptyDraft({ ...message, start });
+}
+
+/** The server's messages at the fields of the form: what is chosen to start from, and each value that is empty. */
+export function atFields({ template, approved, vars, ...errors }: Record<string, string>, values: Record<string, string>, { variables }: ReturnType<typeof useSources>): Record<string, string> {
+  const empty = vars ? variables.filter((v) => !values[v.key]?.trim()) : [];
+  const start = template ?? approved;
+  return { ...errors, ...(start && { start }), ...(empty.length ? Object.fromEntries(empty.map((v) => [`vars.${v.key}`, vars!])) : vars && { vars }) };
 }
 
 /** What a message can start from on this channel, and the template that is chosen. */
-export function useSources(org: string, draft: Draft) {
+export function useSources(org: string, draft: Pick<Draft, 'channel' | 'start'>) {
   const options = useApi<ComposeOptions>(composePath(org));
   const catalogue = useApi<Catalogue>(draft.channel === 'whatsapp' ? cataloguePath(org, 'approved', '') : null);
   const own = (options.data?.templates ?? []).filter((t) => t.channel === draft.channel);
   const approved = draft.channel === 'whatsapp' ? (catalogue.data?.items ?? []) : [];
+  const ownPicked = own.find((t) => draft.start === `own:${t.id}`);
+  const approvedPicked = approved.find((t) => draft.start === `approved:${t.id}`);
   return {
     error: options.error ?? catalogue.error,
     retry: options.error ? options.reload : catalogue.reload,
     ready: Boolean(options.data) && (draft.channel !== 'whatsapp' || Boolean(catalogue.data)),
     own,
     approved,
-    ownPicked: own.find((t) => draft.start === `own:${t.id}`),
-    approvedPicked: approved.find((t) => draft.start === `approved:${t.id}`),
+    ownPicked,
+    approvedPicked,
+    variables: ownPicked?.variables ?? (approvedPicked?.variables ?? []).map((key) => ({ key, sample: '', description: '' })),
     fragments: options.data?.fragments ?? [],
   };
 }
 type Picked = Readonly<{ ownPicked?: TemplateOffer; approvedPicked?: ProviderTemplate }>;
 
-const needsMedia = (draft: Draft, { ownPicked, approvedPicked }: Picked) =>
-  draft.channel === 'whatsapp' && ['image', 'video', 'document'].includes((ownPicked ?? approvedPicked)?.header ?? '');
+const needsMedia = (channel: Channel, { ownPicked, approvedPicked }: Picked) =>
+  channel === 'whatsapp' && ['image', 'video', 'document'].includes((ownPicked ?? approvedPicked)?.header ?? '');
 
 /** The message as the server takes it. */
 export function bodyOf(draft: Draft, picked: Picked): ComposeBody {
-  const { channel, texts, vars, files } = draft;
+  const { channel, vars, files } = draft;
   const { ownPicked, approvedPicked } = picked;
   const typed = !ownPicked && !approvedPicked;
   const email = channel === 'email';
   return {
     channel,
-    to: texts.to,
-    sendAt: texts.sendAt && new Date(texts.sendAt).toISOString(),
+    to: draft.to,
+    sendAt: draft.sendAt && new Date(draft.sendAt).toISOString(),
     ...(ownPicked && { template: ownPicked.id }),
     ...(approvedPicked && { approved: approvedPicked.id }),
-    ...(typed ? { body: texts.body, category: texts.category } : { vars }),
-    ...(typed && email && { subject: texts.subject, fragment: texts.fragment }),
-    ...(email && { cc: texts.cc, bcc: texts.bcc, replyTo: texts.replyTo, files }),
-    ...(needsMedia(draft, picked) && { mediaUrl: texts.mediaUrl }),
+    ...(typed ? { body: draft.body, category: draft.category } : { vars }),
+    ...(typed && email && { subject: draft.subject, fragment: draft.fragment }),
+    ...(email && { cc: draft.cc, bcc: draft.bcc, replyTo: draft.replyTo, files }),
+    ...(needsMedia(channel, picked) && { mediaUrl: draft.mediaUrl }),
   };
 }
 
 type Props = Readonly<{
-  draft: Draft;
-  onChange: (next: Draft) => void;
+  /** Its values hold those of `messageSchema`. */
+  form: AnyForm;
   sources: ReturnType<typeof useSources>;
-  errors: Record<string, string>;
-  /** A template or channel was chosen: what was wrong before says nothing now. */
-  onPick?: () => void;
   /** Stands under the channel: who gets it. */
   children?: ReactNode;
   /** It goes to people by name, so others can get a copy. */
@@ -90,26 +113,22 @@ type Props = Readonly<{
   hint?: string;
 }>;
 
-export function MessageFields({ draft, onChange, sources, errors, onPick, children, copies, hint = '' }: Props) {
+export function MessageFields({ form, sources, children, copies, hint = '' }: Props) {
   const { definition } = usePortal();
-  const { channel, start, texts, vars, files } = draft;
-  const { own, approved, ownPicked, approvedPicked } = sources;
+  const [channel, start]: [Channel, string] = form.watch(['channel', 'start']);
+  const { own, approved, ownPicked, approvedPicked, variables } = sources;
   const picked = ownPicked ?? approvedPicked;
   const typed = !picked;
   const email = channel === 'email';
-  const variables = ownPicked?.variables ?? (approvedPicked?.variables ?? []).map((key) => ({ key, sample: '', description: '' }));
   const gone = !picked && start !== TYPED;
   const goneText = start.startsWith('approved:') ? 'That template is not approved any more. Choose another.' : 'That template is not in use any more. Choose another.';
 
+  /** What was wrong before says nothing about another channel or template. */
   const pick = (next: Partial<Draft>) => {
-    onPick?.();
-    onChange({ ...draft, vars: {}, ...next });
+    for (const [name, value] of Object.entries({ vars: {}, ...next })) form.setValue(name, value);
+    form.clearErrors();
   };
-  const set = (key: keyof Texts) => (e: { target: { value: string } }) => onChange({ ...draft, texts: { ...texts, [key]: e.target.value } });
-  const field = (key: keyof Texts, label: string, help = '', more: object = {}) => (
-    <TextField size="small" fullWidth label={label} value={texts[key]} onChange={set(key)} error={!!errors[key]} helperText={errors[key] ?? help} {...more} />
-  );
-  const filesField = definition.modules.find((m) => m.id === 'messages')!.fields.find((f) => f.key === 'files')! as Field;
+  const filesField = definition.modules.find((m) => m.id === 'messages')!.fields.find((f) => f.key === 'files')!;
   const textHelp = [email && 'Plain lines become paragraphs; HTML stays as it is.', hint].filter(Boolean).join(' ');
 
   return (
@@ -118,50 +137,39 @@ export function MessageFields({ draft, onChange, sources, errors, onPick, childr
         {CHANNELS.map(([id, label]) => <ToggleButton key={id} value={id}>{label}</ToggleButton>)}
       </ToggleButtonGroup>
       {children}
-      <TextField
-        select size="small" label="Start from" value={picked ? start : TYPED} onChange={(e) => pick({ start: e.target.value })}
-        error={Boolean(errors.template ?? errors.approved)} helperText={errors.template ?? errors.approved ?? (gone ? goneText : '')}
-      >
-        <MenuItem value={TYPED}>A text typed here</MenuItem>
-        {approved.map((t) => <MenuItem key={t.id} value={`approved:${t.id}`}>{t.name} ({t.language}, approved)</MenuItem>)}
-        {own.map((t) => <MenuItem key={t.id} value={`own:${t.id}`}>{t.name}</MenuItem>)}
-      </TextField>
+      <FormField<string> name="start">
+        {({ error, onChange: _, value, ...input }) => (
+          <TextField
+            {...input} select size="small" label="Start from" value={picked ? value : TYPED} onChange={(e) => pick({ start: e.target.value })}
+            error={Boolean(error)} helperText={error ?? (gone ? goneText : '')}
+          >
+            <MenuItem value={TYPED}>A text typed here</MenuItem>
+            {approved.map((t) => <MenuItem key={t.id} value={`approved:${t.id}`}>{t.name} ({t.language}, approved)</MenuItem>)}
+            {own.map((t) => <MenuItem key={t.id} value={`own:${t.id}`}>{t.name}</MenuItem>)}
+          </TextField>
+        )}
+      </FormField>
       {typed && (
         <>
-          {email && field('subject', 'Subject')}
-          {field('body', 'Text', textHelp, { multiline: true, minRows: 5, maxRows: 16 })}
-          <TextField select size="small" label="Kind of message" value={texts.category} onChange={set('category')} error={!!errors.category} helperText={errors.category ?? 'People who switched this kind off do not get it.'}>
-            {CATEGORIES.map((c) => <MenuItem key={c} value={c}>{categoryLabel(c)}</MenuItem>)}
-          </TextField>
-          {email && (
-            <TextField select size="small" label="Header and footer" value={texts.fragment} onChange={set('fragment')} error={!!errors.fragment} helperText={errors.fragment}>
-              <MenuItem value="">None</MenuItem>
-              {sources.fragments.map((f) => <MenuItem key={f.id} value={f.id}>{f.name}</MenuItem>)}
-            </TextField>
-          )}
+          {email && <FormText size="small" name="subject" label="Subject" />}
+          <FormText size="small" name="body" label="Text" hint={textHelp} multiline minRows={5} maxRows={16} />
+          <FormSelect size="small" name="category" label="Kind of message" hint="People who switched this kind off do not get it." options={CATEGORIES.map((value) => ({ value, label: categoryLabel(value) }))} />
+          {email && <FormSelect size="small" name="fragment" label="Header and footer" none="None" options={sources.fragments.map((f) => ({ value: f.id, label: f.name }))} />}
         </>
       )}
       {variables.length > 0 && (
         <Stack spacing={1.5} role="group" aria-label="Values">
-          {variables.map((v) => (
-            <TextField
-              key={v.key} size="small" label={`Value of ${v.key}`} value={vars[v.key] ?? ''} error={!!errors.vars && !vars[v.key]?.trim()}
-              helperText={v.description || (v.sample && `For example ${v.sample}`)}
-              onChange={(e) => onChange({ ...draft, vars: { ...vars, [v.key]: e.target.value } })}
-            />
-          ))}
+          {variables.map((v) => <FormText key={v.key} size="small" name={`vars.${v.key}`} label={`Value of ${v.key}`} hint={v.description || (v.sample && `For example ${v.sample}`)} />)}
           {hint && <FormHelperText>{hint} A value left empty takes the column with its name.</FormHelperText>}
         </Stack>
       )}
-      {/* Wrong text or values of a template have no field of their own. */}
-      {!typed && (errors.vars ?? errors.body) && <FormHelperText error>{errors.vars ?? errors.body}</FormHelperText>}
-      {needsMedia(draft, sources) && field('mediaUrl', `Address of the ${picked!.header}`, 'A public address that starts with https://')}
+      {needsMedia(channel, sources) && <FormText size="small" name="mediaUrl" label={`Address of the ${picked!.header}`} hint="A public address that starts with https://" />}
       {email && (
         <>
-          {copies && field('cc', 'Copy to (optional)', 'Only for an email to one person.')}
-          {copies && field('bcc', 'Hidden copy to (optional)')}
-          {field('replyTo', 'Answers go to (optional)', 'Leave it empty to use the address it is sent from.')}
-          <FieldInput field={filesField} value={files} onChange={(v) => onChange({ ...draft, files: v as FileValue[] })} error={errors.files} module="messages" />
+          {copies && <FormText size="small" name="cc" label="Copy to (optional)" hint="Only for an email to one person." />}
+          {copies && <FormText size="small" name="bcc" label="Hidden copy to (optional)" />}
+          <FormText size="small" name="replyTo" label="Answers go to (optional)" hint="Leave it empty to use the address it is sent from." />
+          <FormRecordInput field={filesField} module="messages" />
         </>
       )}
     </>

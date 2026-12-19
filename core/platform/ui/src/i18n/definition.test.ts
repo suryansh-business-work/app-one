@@ -41,6 +41,8 @@ describe('translateDefinition', () => {
     expect(got.widgets[0]!.title).toBe('चरण के अनुसार');
     expect(got.sections.map((s) => [s.label, s.group])).toEqual([['सारांश', undefined], ['सौदे', 'बिक्री']]);
     expect(translateDefinition({ ...definition, optionLists: undefined }).optionLists).toBeUndefined();
+    const tours = [{ id: 'first', title: 'Deals', steps: [{ section: 'deals', title: 'Overview', text: 'Steps of a deal' }] }];
+    expect(translateDefinition({ ...definition, tours }).tours).toEqual([{ id: 'first', title: 'सौदे', steps: [{ section: 'deals', title: 'सारांश', text: 'सौदे के चरण' }] }]);
   });
 });
 

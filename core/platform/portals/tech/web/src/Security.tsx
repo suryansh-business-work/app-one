@@ -1,5 +1,5 @@
 /** Security: sign-in exceptions waiting for a decision, and database backups against their schedule. */
-import { Card, check, FormDialog, formatDateTime, KeyValues, ScrollBox, SectionHeader, useApi, usePortal } from '@dashapp/platform-ui';
+import { Card, formatDateTime, FormDialog, FormText, KeyValues, ScrollBox, SectionHeader, useApi, usePortal, useSchemaForm } from '@dashapp/platform-ui';
 import type { PortalRecord } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
@@ -9,7 +9,6 @@ import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import {
@@ -98,24 +97,23 @@ export function VerificationRequests({ title }: Readonly<{ title: string }>) {
 
 function DecideDialog({ record, approve, onClose, onDone }: Readonly<{ record: PortalRecord; approve: boolean; onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
-  const [note, setNote] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(decideSchema, {
+    defaultValues: { note: '' },
+    onSubmit: async ({ note }) => {
+      await decideVerification(org.slug, record.id, { approve, note });
+      onDone();
+    },
+  });
   return (
     <FormDialog
+      form={form}
       title={approve ? 'Approve the exception' : 'Reject the exception'}
       description={`${str(record.values.email)} asked: ${str(record.values.exceptionReason) || 'no reason given'}`}
       submitLabel={approve ? 'Approve' : 'Reject'}
       danger={!approve}
       onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(decideSchema, { approve, note });
-        if (!checked.ok) return { fields: checked.errors };
-        await decideVerification(org.slug, record.id, checked.value);
-        onDone();
-      }}
     >
-      <TextField label="Note" value={note} onChange={(e) => setNote(e.target.value)} error={Boolean(errors.note)} helperText={errors.note ?? 'The person sees this with the decision.'} multiline minRows={2} size="small" fullWidth />
+      <FormText name="note" label="Note" hint="The person sees this with the decision." multiline minRows={2} />
     </FormDialog>
   );
 }

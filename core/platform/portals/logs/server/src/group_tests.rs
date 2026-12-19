@@ -35,6 +35,68 @@ fn id(list: &Value, i: usize) -> String {
     list["items"][i]["id"].as_str().unwrap().to_owned()
 }
 
+/// What the limiter of a portal says when somebody goes over a limit.
+fn over(source: &str, mode: &str, client: &str, at: i64) -> Envelope {
+    let kind = format!("{source}.blocked-requests.created");
+    let values = json!({ "ruleId": "r1", "rule": "Burst", "mode": mode, "keyBy": "user", "client": client, "surface": "portal", "app": source,
+        "method": "GET", "path": "/api/o/acme/m/deals", "hits": 11, "limit": 10, "retryAfter": 60, "ip": "1.1.1.1", "userEmail": client, "at": at });
+    let data = json!({ "id": "b", "title": "x", "values": values });
+    Envelope::new(&kind, source, ORG, portal_engine::limits::ACTOR, 0, data)
+}
+
+#[tokio::test]
+async fn blocked_requests_come_from_the_portals_only() {
+    let w = world().await;
+    let first = over("crm", "enforce", "max@acme.com", now_ms());
+    w.h.send(first.clone()).await;
+    let mut again = first.clone();
+    again.id.clone_from(&first.id);
+    w.h.send(again).await;
+    w.h.send(over("logs", "monitor", "9.9.9.9", now_ms())).await;
+    w.h.send(over("hr", "enforce", "max@acme.com", now_ms() - 2 * DAY))
+        .await;
+    // Anybody else's event of that name is not a block.
+    let mut other = over("crm", "enforce", "eve@acme.com", now_ms());
+    other.actor = "eve@acme.com".into();
+    w.h.send(other).await;
+
+    let list = w.ok(Method::GET, "/m/blocked-requests?q=max", None).await;
+    assert_eq!(list["total"], 2, "{list}");
+    let row = &list["items"][0]["values"];
+    assert_eq!(
+        (&row["surface"], &row["count"]),
+        (&json!("web"), &json!(11))
+    );
+    let made = json!({ "summary": "Mine", "mode": "enforce" });
+    let (s, _) = w
+        .call(&w.owner, Method::POST, "/m/blocked-requests", Some(made))
+        .await;
+    assert!(s.is_client_error(), "nobody writes one by hand: {s}");
+
+    let st = w.ok(Method::GET, "/blocked-stats", None).await;
+    assert_eq!(
+        (&st["refused"], &st["watched"]),
+        (&json!(1.0), &json!(1.0)),
+        "{st}"
+    );
+    assert_eq!(st["hours"].as_array().unwrap().len(), 24);
+    assert_eq!(st["rules"], json!([{ "name": "Burst", "count": 2.0 }]));
+    assert_eq!(
+        st["callers"][1],
+        json!({ "name": "max@acme.com", "count": 1.0 })
+    );
+    let (s, _) =
+        w.h.call(
+            Method::GET,
+            &format!("/api/o/{ORG}/blocked-stats"),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    w.h.drop().await;
+}
+
 #[tokio::test]
 async fn the_same_error_is_one_group() {
     let w = world().await;
@@ -406,6 +468,15 @@ async fn what_breaks_in_a_portal_is_for_platform_admins() {
         heard,
         say("tests", "crm.screen-errors.created"),
         say("tests", "tests.bugs.created"),
+        Envelope::new(
+            "hr.server-errors.created",
+            "hr",
+            "platform",
+            "platform",
+            0,
+            json!({ "values": { "errors": [
+            { "name": "Panic", "message": "index out of bounds", "component": "GET /api/o/{org}/m/{module}" }], "person": "" } }),
+        ),
     ] {
         w.h.send(ev).await;
     }
@@ -432,8 +503,14 @@ async fn what_breaks_in_a_portal_is_for_platform_admins() {
     );
     let admin = sso("root@dashapp.cloud", true);
     let (s, all) = w.call(&admin, Method::GET, OWN, None).await;
-    assert_eq!((s, &all["total"]), (StatusCode::OK, &json!(2)), "{all}");
-    assert_eq!(all["apps"], json!(["logs", "tests"]));
+    assert_eq!((s, &all["total"]), (StatusCode::OK, &json!(3)), "{all}");
+    assert_eq!(all["apps"], json!(["hr", "logs", "tests"]));
+    let server = all["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["app"] == "hr");
+    assert_eq!(server.unwrap()["platform"], "server");
     let mine = all["items"].as_array().unwrap().iter();
     let mut mine = mine.filter(|g| g["app"] == "tests");
     let mine = mine.next().unwrap();

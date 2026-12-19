@@ -3,17 +3,15 @@
  * person's own table API token. dashapp's platform team also gets what runs for everyone: rate limiting, how long
  * sign-in tokens last and the backup schedule; the server sends those sections to nobody else.
  */
-import { Card, check, formatDateTime, SectionHeader, useApi, usePortal, z } from '@dashapp/platform-ui';
+import {
+  type AnyForm, Card, Form, formatDateTime, FormNumber, FormSelect, FormSubmit, FormSwitch, FormText, notifySuccess, SectionHeader, useApi, usePortal, useSchemaForm,
+} from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import FormControlLabel from '@mui/material/FormControlLabel';
-import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState, type ReactNode } from 'react';
 import {
@@ -53,207 +51,136 @@ export function Settings({ title }: Readonly<{ title: string }>) {
   );
 }
 
-/** A settings card with a Save button: checks `draft` with `schema`, then saves `section`. */
-function SectionForm<K extends keyof All, D>({
-  section, title, draft, schema, disabled, onSaved, setErrors, children,
-}: Readonly<{
-  section: K;
-  title: string;
-  draft: D;
-  schema: z.ZodType<All[K]>;
-  disabled: boolean;
-  onSaved: () => void;
-  setErrors: (e: Record<string, string>) => void;
-  children: ReactNode;
-}>) {
+/** The form of one settings section, which saves by itself. `bodyOf` makes what is saved from what was checked. */
+function useSection<V extends Record<string, unknown>>(section: keyof All, schema: Parameters<typeof useSchemaForm>[0], defaultValues: V, onSaved: () => void, bodyOf = (checked: object) => checked) {
   const { org } = usePortal();
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
-  const save = async () => {
-    const checked = check(schema, draft);
-    if (!checked.ok) {
-      setErrors(checked.errors);
-      return;
-    }
-    setErrors({});
-    setBusy(true);
-    try {
-      await saveSettings(org.slug, section, checked.value);
-      setNotice({ tone: 'success', text: 'Settings saved.' });
+  return useSchemaForm(schema, {
+    defaultValues,
+    onSubmit: async (checked) => {
+      await saveSettings(org.slug, section, bodyOf(checked) as All[typeof section]);
+      notifySuccess('Settings saved.');
       onSaved();
-    } catch (e) {
-      setNotice({ tone: 'error', text: message(e) });
-    } finally {
-      setBusy(false);
-    }
-  };
+    },
+  });
+}
+
+function Section({ title, form, disabled, children }: Readonly<{ title: string; form: AnyForm; disabled: boolean; children: ReactNode }>) {
   return (
     <Card title={title}>
-      <Stack spacing={1.5} sx={{ maxWidth: 560 }}>
+      <Form form={form} spacing={1.5} sx={{ maxWidth: 560 }}>
         {children}
-        {notice && <Alert severity={notice.tone} onClose={() => setNotice(null)}>{notice.text}</Alert>}
-        <Box>
-          <Button variant="contained" color="inherit" disabled={disabled || busy} onClick={() => void save()}>{busy ? 'Saving…' : 'Save'}</Button>
-        </Box>
-      </Stack>
+        <Box><FormSubmit disabled={disabled} /></Box>
+      </Form>
     </Card>
   );
 }
 
-function RateLimitForm({ initial, disabled, onSaved }: Readonly<{ initial: RateLimitSettings; disabled: boolean; onSaved: () => void }>) {
-  const [draft, setDraft] = useState({ ...initial, exemptRoles: initial.exemptRoles.join(', '), logDays: String(initial.logDays), alertAfter: String(initial.alertAfter) });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const body = { ...draft, exemptRoles: draft.exemptRoles.split(',').map((r) => r.trim()).filter(Boolean) };
-  const text = (key: 'allowIps' | 'blockIps' | 'defaultMessage' | 'exemptRoles' | 'logDays' | 'alertAfter', label: string, help: string, multiline = false, type = 'text') => (
-    <TextField label={label} type={type} value={draft[key]} onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))} error={Boolean(errors[key])} helperText={errors[key] ?? help} multiline={multiline} minRows={multiline ? 2 : undefined} disabled={disabled} size="small" fullWidth />
-  );
+type SectionProps<T> = Readonly<{ initial: T; disabled: boolean; onSaved: () => void }>;
+
+function RateLimitForm({ initial, disabled, onSaved }: SectionProps<RateLimitSettings>) {
+  const form = useSection('rate-limits', rateLimitSettingsSchema, { ...initial, exemptRoles: initial.exemptRoles.join(', ') }, onSaved);
   return (
-    <SectionForm section="rate-limits" title="Rate limiting" draft={body} schema={rateLimitSettingsSchema} disabled={disabled} onSaved={onSaved} setErrors={setErrors}>
-      <FormControlLabel control={<Switch checked={draft.enabled} disabled={disabled} onChange={(_, v) => setDraft((d) => ({ ...d, enabled: v }))} />} label="Rate limiting on" />
-      <FormControlLabel control={<Switch checked={draft.monitorOnly} disabled={disabled} onChange={(_, v) => setDraft((d) => ({ ...d, monitorOnly: v }))} />} label="Monitor only: count, but block nobody" />
-      {text('exemptRoles', 'Exempt roles', 'Roles no rule ever limits, separated by commas.')}
-      {text('allowIps', 'Always allowed', 'IP addresses or ranges, one per line.', true)}
-      {text('blockIps', 'Always blocked', 'IP addresses or ranges, one per line.', true)}
-      {text('defaultMessage', 'Message', 'What a blocked caller is told when the rule has no message of its own.')}
-      <FormControlLabel control={<Switch checked={draft.headers} disabled={disabled} onChange={(_, v) => setDraft((d) => ({ ...d, headers: v }))} />} label="Tell callers how much is left (RateLimit headers)" />
-      <FormControlLabel control={<Switch checked={draft.logBlocks} disabled={disabled} onChange={(_, v) => setDraft((d) => ({ ...d, logBlocks: v }))} />} label="Write down who is blocked" />
-      {text('logDays', 'Days a finished block is kept', 'From 1 to 365.', false, 'number')}
-      {text('alertAfter', 'Refusals in an hour before the team hears', 'Only for rules that notify the team. The alert is an event that the alert rules in Logs can send on.', false, 'number')}
-    </SectionForm>
+    <Section title="Rate limiting" form={form} disabled={disabled}>
+      <FormSwitch name="enabled" label="Rate limiting on" disabled={disabled} />
+      <FormSwitch name="monitorOnly" label="Monitor only: count, but block nobody" disabled={disabled} />
+      <FormSwitch name="portals" label="These rules count for DashApp's own portals too" disabled={disabled} />
+      {form.watch('portals') && <Alert severity="info">Every portal asks these rules before it answers a request. Try a new rule as &quot;Monitor only&quot; first. Platform admins are never stopped in this portal, so a wrong rule can always be undone here.</Alert>}
+      <FormText name="exemptRoles" label="Exempt roles" hint="Roles no rule ever limits, separated by commas." disabled={disabled} />
+      <FormText name="allowIps" label="Always allowed" hint="IP addresses or ranges, one per line." multiline minRows={2} disabled={disabled} />
+      <FormText name="blockIps" label="Always blocked" hint="IP addresses or ranges, one per line." multiline minRows={2} disabled={disabled} />
+      <FormText name="defaultMessage" label="Message" hint="What a blocked caller is told when the rule has no message of its own." disabled={disabled} />
+      <FormSwitch name="headers" label="Tell callers how much is left (RateLimit headers)" disabled={disabled} />
+      <FormSwitch name="logBlocks" label="Write down who is blocked" disabled={disabled} />
+      <FormNumber name="logDays" label="Days a finished block is kept" hint="From 1 to 365." disabled={disabled} />
+      <FormNumber name="alertAfter" label="Refusals in an hour before the team hears" hint="Only for rules that notify the team. The alert is an event that the alert rules in Logs can send on." disabled={disabled} />
+    </Section>
   );
 }
 
-function StatusPageForm({ initial, disabled, onSaved }: Readonly<{ initial: StatusPageSettings; disabled: boolean; onSaved: () => void }>) {
-  const [draft, setDraft] = useState(initial);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const text = (key: 'title' | 'intro', label: string, help: string, minRows?: number) => (
-    <TextField label={label} value={draft[key]} onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))} error={Boolean(errors[key])} helperText={errors[key] ?? help} multiline={Boolean(minRows)} minRows={minRows} disabled={disabled} fullWidth />
-  );
+function StatusPageForm({ initial, disabled, onSaved }: SectionProps<StatusPageSettings>) {
+  const form = useSection('status-page', statusPageSettingsSchema, initial, onSaved);
   return (
-    <SectionForm section="status-page" title="Status page" draft={draft} schema={statusPageSettingsSchema} disabled={disabled} onSaved={onSaved} setErrors={setErrors}>
-      {text('title', 'Title', 'The heading of the page your customers open.')}
-      {text('intro', 'Introduction', 'A line or two under the title. Leave it empty for none.', 2)}
-      <FormControlLabel control={<Switch checked={draft.acceptReports} disabled={disabled} onChange={(_, v) => setDraft((d) => ({ ...d, acceptReports: v }))} />} label="Visitors can report a problem" />
-    </SectionForm>
+    <Section title="Status page" form={form} disabled={disabled}>
+      <FormText name="title" label="Title" hint="The heading of the page your customers open." disabled={disabled} />
+      <FormText name="intro" label="Introduction" hint="A line or two under the title. Leave it empty for none." multiline minRows={2} disabled={disabled} />
+      <FormSwitch name="acceptReports" label="Visitors can report a problem" disabled={disabled} />
+    </Section>
   );
 }
 
-type Unit = 'm' | 'h' | 'd';
-const UNITS: Array<[Unit, string]> = [['m', 'Minutes'], ['h', 'Hours'], ['d', 'Days']];
+const UNITS = [{ value: 'm', label: 'Minutes' }, { value: 'h', label: 'Hours' }, { value: 'd', label: 'Days' }];
 
 /** "7d" as 7 days; anything unreadable as the default, a week. */
-export function parseExpiry(raw: string | null): { value: number; unit: Unit } {
+export function parseExpiry(raw: string | null): { value: number; unit: string } {
   const m = /^(\d+)\s*([mhd])$/i.exec((raw ?? '').trim());
-  return m ? { value: Number(m[1]), unit: m[2]!.toLowerCase() as Unit } : { value: 7, unit: 'd' };
+  return m ? { value: Number(m[1]), unit: m[2]!.toLowerCase() } : { value: 7, unit: 'd' };
 }
 
-function AuthForm({ initial, disabled, onSaved }: Readonly<{ initial: AuthSettings; disabled: boolean; onSaved: () => void }>) {
-  const [draft, setDraft] = useState(() => ({ jwtNoExpiry: initial.jwtNoExpiry, ...parseExpiry(initial.jwtExpiresIn) }));
-  const [errors, setErrors] = useState<Record<string, string>>({});
+function AuthForm({ initial, disabled, onSaved }: SectionProps<AuthSettings>) {
+  const form = useSection('authentication', authSettingsSchema, { jwtNoExpiry: initial.jwtNoExpiry, ...parseExpiry(initial.jwtExpiresIn) }, onSaved, (checked) => {
+    const { jwtNoExpiry, value, unit } = checked as { jwtNoExpiry: boolean; value?: number; unit: string };
+    return { jwtNoExpiry, jwtExpiresIn: jwtNoExpiry ? null : `${value}${unit}` };
+  });
+  const unused = disabled || form.watch('jwtNoExpiry');
   return (
-    <SectionForm section="authentication" title="Sign-in tokens" draft={draft} schema={authSettingsSchema} disabled={disabled} onSaved={onSaved} setErrors={setErrors}>
-      <FormControlLabel
-        control={<Switch checked={draft.jwtNoExpiry} color="warning" disabled={disabled} onChange={(_, v) => setDraft((d) => ({ ...d, jwtNoExpiry: v }))} />}
+    <Section title="Sign-in tokens" form={form} disabled={disabled}>
+      <FormSwitch
+        name="jwtNoExpiry" disabled={disabled}
         label={<Box><Typography variant="body2" sx={{ fontWeight: 600 }}>Tokens never expire</Typography><Typography variant="caption" color="text.secondary">Not recommended for production.</Typography></Box>}
       />
       <Stack direction="row" spacing={1}>
-        <TextField
-          label="Duration"
-          type="number"
-          value={draft.value}
-          onChange={(e) => setDraft((d) => ({ ...d, value: Number(e.target.value) }))}
-          error={Boolean(errors.value)}
-          helperText={errors.value}
-          disabled={disabled || draft.jwtNoExpiry}
-          size="small"
-          sx={{ maxWidth: 160 }}
-        />
-        <TextField select label="Unit" value={draft.unit} onChange={(e) => setDraft((d) => ({ ...d, unit: e.target.value as Unit }))} disabled={disabled || draft.jwtNoExpiry} size="small" sx={{ minWidth: 160 }}>
-          {UNITS.map(([u, label]) => <MenuItem key={u} value={u}>{label}</MenuItem>)}
-        </TextField>
+        <FormNumber name="value" label="Duration" disabled={unused} sx={{ maxWidth: 160 }} />
+        <FormSelect name="unit" label="Unit" options={UNITS} disabled={unused} sx={{ maxWidth: 160 }} />
       </Stack>
       <Typography variant="caption" color="text.secondary">How long a sign-in lasts before the person signs in again.</Typography>
-    </SectionForm>
+    </Section>
   );
 }
 
-function DeletionForm({ initial, disabled, onSaved }: Readonly<{ initial: DeletionSettings; disabled: boolean; onSaved: () => void }>) {
-  const [days, setDays] = useState(String(initial.retentionDays));
-  const [places, setPlaces] = useState(initial.places.join('\n'));
-  const [autoComplete, setAutoComplete] = useState(initial.autoComplete);
-  const [errors, setErrors] = useState<Record<string, string>>({});
+function DeletionForm({ initial, disabled, onSaved }: SectionProps<DeletionSettings>) {
+  const form = useSection('deletions', deletionSettingsSchema, { ...initial, places: initial.places.join('\n') }, onSaved);
   return (
-    <SectionForm section="deletions" title="Account deletions" draft={{ retentionDays: days, places, autoComplete }} schema={deletionSettingsSchema} disabled={disabled} onSaved={onSaved} setErrors={setErrors}>
-      <TextField
-        label="Days before an account is deleted"
-        type="number"
-        value={days}
-        onChange={(e) => setDays(e.target.value)}
-        error={Boolean(errors.retentionDays)}
-        helperText={errors.retentionDays ?? 'From 1 to 365. Requests already waiting keep their date.'}
-        disabled={disabled}
-        size="small"
+    <Section title="Account deletions" form={form} disabled={disabled}>
+      <FormNumber
+        name="retentionDays" label="Days before an account is deleted" hint="From 1 to 365. Requests already waiting keep their date." disabled={disabled}
         slotProps={{ htmlInput: { min: 1, max: 365 } }}
       />
-      <TextField
-        label="Where customers are kept"
-        value={places}
-        onChange={(e) => setPlaces(e.target.value)}
-        error={Boolean(errors.places)}
-        helperText={errors.places ?? 'One per line, such as the shop, the newsletter or the CRM. Each is ticked once the person is gone from it.'}
-        disabled={disabled}
-        multiline
-        minRows={3}
+      <FormText
+        name="places" label="Where customers are kept" multiline minRows={3} disabled={disabled}
+        hint="One per line, such as the shop, the newsletter or the CRM. Each is ticked once the person is gone from it."
       />
-      <FormControlLabel control={<Switch checked={autoComplete} disabled={disabled} onChange={(_, v) => setAutoComplete(v)} />} label="Close a request by itself when its day has come and every place is ticked" />
-    </SectionForm>
+      <FormSwitch name="autoComplete" label="Close a request by itself when its day has come and every place is ticked" disabled={disabled} />
+    </Section>
   );
 }
 
-const SIGN_IN_FIELDS: Array<[keyof SignInSettings, string, string]> = [
-  ['keepDays', 'Days a sign-in is kept', 'From 7 to 730. Older ones are deleted every day.'],
-  ['logDays', 'Days the access log is kept', 'From 30 to 1825: who opened the sign-in log, and when.'],
-  ['exceptionHours', 'Hours an exception counts', 'From 1 to 720, from the moment it is approved.'],
-];
-
-function SignInForm({ initial, disabled, onSaved }: Readonly<{ initial: SignInSettings; disabled: boolean; onSaved: () => void }>) {
-  const [draft, setDraft] = useState<Record<keyof SignInSettings, string>>({ keepDays: String(initial.keepDays), logDays: String(initial.logDays), exceptionHours: String(initial.exceptionHours) });
-  const [errors, setErrors] = useState<Record<string, string>>({});
+function SignInForm({ initial, disabled, onSaved }: SectionProps<SignInSettings>) {
+  const form = useSection('sign-ins', signInSettingsSchema, initial, onSaved);
   return (
-    <SectionForm section="sign-ins" title="Sign-ins" draft={draft} schema={signInSettingsSchema} disabled={disabled} onSaved={onSaved} setErrors={setErrors}>
-      {SIGN_IN_FIELDS.map(([key, label, help]) => (
-        <TextField key={key} label={label} type="number" value={draft[key]} onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))} error={Boolean(errors[key])} helperText={errors[key] ?? help} disabled={disabled} />
-      ))}
-    </SectionForm>
+    <Section title="Sign-ins" form={form} disabled={disabled}>
+      <FormNumber name="keepDays" label="Days a sign-in is kept" hint="From 7 to 730. Older ones are deleted every day." disabled={disabled} />
+      <FormNumber name="logDays" label="Days the access log is kept" hint="From 30 to 1825: who opened the sign-in log, and when." disabled={disabled} />
+      <FormNumber name="exceptionHours" label="Hours an exception counts" hint="From 1 to 720, from the moment it is approved." disabled={disabled} />
+    </Section>
   );
 }
 
-const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const FREQUENCIES = [{ value: 'daily', label: 'Daily' }, { value: 'weekly', label: 'Weekly' }];
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map((label, i) => ({ value: String(i), label }));
 
-function BackupForm({ initial, disabled, onSaved }: Readonly<{ initial: BackupSettings; disabled: boolean; onSaved: () => void }>) {
-  const [draft, setDraft] = useState<Omit<BackupSettings, 'keepLast'> & { keepLast: string }>({ ...initial, keepLast: String(initial.keepLast) });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const text = (key: 'timeOfDay' | 'utcOffset' | 'keepLast', label: string, help: string) => (
-    <TextField label={label} value={draft[key]} onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))} error={Boolean(errors[key])} helperText={errors[key] ?? help} disabled={disabled} size="small" />
-  );
+function BackupForm({ initial, disabled, onSaved }: SectionProps<BackupSettings>) {
+  const form = useSection('backups', backupSettingsSchema, { ...initial, weekday: String(initial.weekday) }, onSaved);
   return (
-    <SectionForm section="backups" title="Backup schedule" draft={draft} schema={backupSettingsSchema} disabled={disabled} onSaved={onSaved} setErrors={setErrors}>
-      <FormControlLabel control={<Switch checked={draft.enabled} disabled={disabled} onChange={(_, v) => setDraft((d) => ({ ...d, enabled: v }))} />} label="Scheduled backups on" />
+    <Section title="Backup schedule" form={form} disabled={disabled}>
+      <FormSwitch name="enabled" label="Scheduled backups on" disabled={disabled} />
       <Stack direction="row" spacing={1}>
-        <TextField select label="How often" value={draft.frequency} onChange={(e) => setDraft((d) => ({ ...d, frequency: e.target.value as BackupSettings['frequency'] }))} disabled={disabled} size="small" sx={{ minWidth: 140 }}>
-          <MenuItem value="daily">Daily</MenuItem>
-          <MenuItem value="weekly">Weekly</MenuItem>
-        </TextField>
-        {draft.frequency === 'weekly' && (
-          <TextField select label="Day" value={draft.weekday} onChange={(e) => setDraft((d) => ({ ...d, weekday: Number(e.target.value) }))} disabled={disabled} size="small" sx={{ minWidth: 140 }}>
-            {WEEKDAYS.map((w, i) => <MenuItem key={w} value={i}>{w}</MenuItem>)}
-          </TextField>
-        )}
+        <FormSelect name="frequency" label="How often" options={FREQUENCIES} disabled={disabled} />
+        {form.watch('frequency') === 'weekly' && <FormSelect name="weekday" label="Day" options={WEEKDAYS} disabled={disabled} />}
       </Stack>
-      {text('timeOfDay', 'Time', '24-hour time, such as 03:00.')}
-      {text('utcOffset', 'UTC offset', 'The organization’s offset, such as +05:30: 03:00 there is the time used.')}
-      {text('keepLast', 'Keep', 'How many scheduled backups to keep, from 1 to 90.')}
-    </SectionForm>
+      <FormText name="timeOfDay" label="Time" hint="24-hour time, such as 03:00." disabled={disabled} />
+      <FormText name="utcOffset" label="UTC offset" hint="The organization’s offset, such as +05:30: 03:00 there is the time used." disabled={disabled} />
+      <FormText name="keepLast" label="Keep" hint="How many scheduled backups to keep, from 1 to 90." disabled={disabled} />
+    </Section>
   );
 }
 

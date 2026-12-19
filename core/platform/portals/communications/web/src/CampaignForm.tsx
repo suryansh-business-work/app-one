@@ -2,20 +2,20 @@
  * Writing a campaign: its name, the message (the same fields as New message), the people with their own values
  * (pasted, or read from a CSV), when it starts and whether it comes again. Saving keeps a draft; nothing is sent.
  */
-import { ApiError, Card, errorMessage, notify, SectionHeader, usePortal } from '@dashapp/platform-ui';
-import Alert from '@mui/material/Alert';
+import { ApiError, Card, Form, FormDateTime, FormSelect, FormSubmit, FormText, notify, rules, SectionHeader, usePortal, useSchemaForm, y } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
-import { useState } from 'react';
 import { saveCampaign, type CampaignDetail, type ListAnswer } from './campaignApi.ts';
 import { count, Loading, Problem } from './common.tsx';
 import { people } from './Compose.tsx';
-import { bodyOf, draftOf, emptyDraft, MessageFields, useSources } from './MessageFields.tsx';
+import { atFields, bodyOf, draftOf, emptyDraft, MessageFields, messageSchema, useSources } from './MessageFields.tsx';
 
-const REPEATS: Array<[number, string]> = [[0, 'Once'], [1, 'Every day'], [7, 'Every week'], [14, 'Every two weeks'], [30, 'Every 30 days'], [90, 'Every 90 days']];
+const REPEATS = [
+  { value: '0', label: 'Once' }, { value: '1', label: 'Every day' }, { value: '7', label: 'Every week' },
+  { value: '14', label: 'Every two weeks' }, { value: '30', label: 'Every 30 days' }, { value: '90', label: 'Every 90 days' },
+];
+const campaignSchema = messageSchema.shape({ name: rules.text(120).required('Give it a name'), people: y.string().default(''), mode: y.string().defined(), repeatDays: rules.whole(0, 90) });
 const HINT = 'Write {{city}} to fill in the column “city” of your list.';
 
 /** An instant as the date and time field shows it, in this browser's zone. */
@@ -36,45 +36,38 @@ export function listLine(list: ListAnswer): string {
 export function CampaignForm({ campaign, onSaved, onCancel }: Readonly<{ campaign?: CampaignDetail; onSaved: (c: CampaignDetail) => void; onCancel: () => void }>) {
   const { org } = usePortal();
   const was = campaign?.values;
-  const [draft, setDraft] = useState(() => (campaign ? draftOf(campaign.message) : emptyDraft({ category: 'marketing' })));
-  const [name, setName] = useState(was?.name ?? '');
-  const [list, setList] = useState('');
-  const [mode, setMode] = useState<'replace' | 'add'>('replace');
-  const [sendAt, setSendAt] = useState(was?.sendAt ? localInput(was.sendAt) : '');
-  const [repeat, setRepeat] = useState(was?.repeatDays ?? 0);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [problem, setProblem] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const form = useSchemaForm(campaignSchema, {
+    defaultValues: {
+      ...(campaign ? draftOf(campaign.message) : emptyDraft({ category: 'marketing' })),
+      name: was?.name ?? '', people: '', mode: 'replace', sendAt: was?.sendAt ? localInput(was.sendAt) : '', repeatDays: String(was?.repeatDays ?? 0),
+    },
+    onSubmit: async (values) => {
+      const { to: _, sendAt, ...message } = bodyOf(values, sources);
+      try {
+        const saved = await saveCampaign(
+          org.slug,
+          { name: values.name, message: { ...message, to: '' }, people: values.people, addPeople: values.mode === 'add', sendAt: sendAt!, repeatDays: values.repeatDays },
+          campaign && { id: campaign.id, version: campaign.version },
+        );
+        const line = listLine(saved.list!);
+        notify(line ? `Saved. ${line}` : 'Saved.', saved.list!.wrongCount ? 'warning' : 'success');
+        onSaved(saved);
+      } catch (e) {
+        throw e instanceof ApiError ? new ApiError(e.status, e.message, atFields(e.fields, values.vars, sources)) : e;
+      }
+    },
+  });
+  const draft = form.watch();
   const sources = useSources(org.slug, draft);
   const email = draft.channel === 'email';
   const there = campaign?.people.total ?? 0;
-  const repeats = REPEATS.some(([d]) => d === repeat) ? REPEATS : [...REPEATS, [repeat, `Every ${repeat} days`] as [number, string]];
-
-  const save = async () => {
-    setBusy(true);
-    setProblem(null);
-    setErrors({});
-    try {
-      const { to: _to, sendAt: _at, ...message } = bodyOf(draft, sources);
-      const saved = await saveCampaign(
-        org.slug,
-        { name, message: { ...message, to: '' }, people: list, addPeople: mode === 'add', sendAt: sendAt && new Date(sendAt).toISOString(), repeatDays: repeat },
-        campaign && { id: campaign.id, version: campaign.version },
-      );
-      const line = listLine(saved.list!);
-      notify(line ? `Saved. ${line}` : 'Saved.', saved.list!.wrongCount ? 'warning' : 'success');
-      onSaved(saved);
-    } catch (e) {
-      if (e instanceof ApiError) setErrors(e.fields);
-      setProblem(errorMessage(e));
-      setBusy(false);
-    }
-  };
+  const own = String(was?.repeatDays ?? 0);
+  const repeats = REPEATS.some((r) => r.value === own) ? REPEATS : [...REPEATS, { value: own, label: `Every ${own} days` }];
 
   if (sources.error) return <Problem error={sources.error} retry={sources.retry} />;
   if (!sources.ready) return <Loading />;
   return (
-    <Stack spacing={2}>
+    <Form form={form}>
       <SectionHeader
         title={campaign ? `Change ${was!.name}` : 'New campaign'} description="Saving keeps it as a draft. You see who gets it, and what it looks like, before you start it."
         actions={<Button onClick={onCancel}>Back</Button>}
@@ -82,23 +75,22 @@ export function CampaignForm({ campaign, onSaved, onCancel }: Readonly<{ campaig
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'repeat(2, minmax(0, 1fr))' }, gap: 2, alignItems: 'start' }}>
         <Card title="Message">
           <Stack spacing={2}>
-            <TextField size="small" label="Name" value={name} onChange={(e) => setName(e.target.value)} error={!!errors.name} helperText={errors.name ?? 'Only your team sees it.'} />
-            <MessageFields draft={draft} onChange={setDraft} sources={sources} errors={errors} onPick={() => setErrors({})} hint={HINT} />
+            <FormText size="small" name="name" label="Name" hint="Only your team sees it." />
+            <MessageFields form={form} sources={sources} hint={HINT} />
           </Stack>
         </Card>
         <Stack spacing={2}>
           <Card title="People">
             <Stack spacing={2}>
               {there > 0 && (
-                <TextField select size="small" label="The list below" value={mode} onChange={(e) => setMode(e.target.value as typeof mode)} helperText={`${people(there)} on the list now. Leave the field empty to keep them.`}>
-                  <MenuItem value="replace">Takes their place</MenuItem>
-                  <MenuItem value="add">Is added to them</MenuItem>
-                </TextField>
+                <FormSelect
+                  size="small" name="mode" label="The list below" hint={`${people(there)} on the list now. Leave the field empty to keep them.`}
+                  options={[{ value: 'replace', label: 'Takes their place' }, { value: 'add', label: 'Is added to them' }]}
+                />
               )}
-              <TextField
-                size="small" label="List" multiline minRows={6} maxRows={14} value={list} onChange={(e) => setList(e.target.value)} error={!!errors.people}
-                placeholder={email ? 'email,name,city\nasha@example.com,Asha,Pune' : 'phone,name,city\n+919876543210,Asha,Pune'}
-                helperText={errors.people ?? `${email ? 'Addresses' : 'Numbers with their country code'}, one per line, or a sheet with the column names in its first line. At most 10,000 people.`}
+              <FormText
+                size="small" name="people" label="List" multiline minRows={6} maxRows={14} placeholder={email ? 'email,name,city\nasha@example.com,Asha,Pune' : 'phone,name,city\n+919876543210,Asha,Pune'}
+                hint={`${email ? 'Addresses' : 'Numbers with their country code'}, one per line, or a sheet with the column names in its first line. At most 10,000 people.`}
               />
               <Button component="label" variant="outlined" sx={{ alignSelf: 'flex-start' }}>
                 Read a CSV file
@@ -107,7 +99,7 @@ export function CampaignForm({ campaign, onSaved, onCancel }: Readonly<{ campaig
                   onChange={(e) => {
                     const file = e.target.files?.[0];
                     e.target.value = '';
-                    void file?.text().then(setList);
+                    void file?.text().then((text) => form.setValue('people', text));
                   }}
                 />
               </Button>
@@ -115,19 +107,13 @@ export function CampaignForm({ campaign, onSaved, onCancel }: Readonly<{ campaig
           </Card>
           <Card title="When">
             <Stack spacing={2}>
-              <TextField
-                size="small" type="datetime-local" label="Starts at (optional)" value={sendAt} onChange={(e) => setSendAt(e.target.value)} error={!!errors.sendAt}
-                helperText={errors.sendAt ?? 'Leave it empty to send as soon as you start it.'} slotProps={{ inputLabel: { shrink: true } }}
-              />
-              <TextField select size="small" label="Again" value={String(repeat)} onChange={(e) => setRepeat(Number(e.target.value))} error={!!errors.repeatDays} helperText={errors.repeatDays ?? 'The same people get it every time, until you cancel it.'}>
-                {repeats.map(([d, label]) => <MenuItem key={d} value={String(d)}>{label}</MenuItem>)}
-              </TextField>
+              <FormDateTime size="small" name="sendAt" label="Starts at (optional)" hint="Leave it empty to send as soon as you start it." />
+              <FormSelect size="small" name="repeatDays" label="Again" hint="The same people get it every time, until you cancel it." options={repeats} />
             </Stack>
           </Card>
-          {problem && <Alert severity="error">{problem}</Alert>}
-          <Button variant="contained" onClick={() => void save()} disabled={busy} sx={{ alignSelf: 'flex-start' }}>{busy ? 'Saving…' : 'Save'}</Button>
+          <FormSubmit color="primary" sx={{ alignSelf: 'flex-start' }} />
         </Stack>
       </Box>
-    </Stack>
+    </Form>
   );
 }

@@ -20,8 +20,9 @@ use std::collections::{BTreeSet, HashMap};
 
 const MODULE: &str = "notice-rules";
 /// The events that become emails.
-pub const EVENTS: [&str; 8] = [
+pub const EVENTS: [&str; 9] = [
     "employee.notices.created",
+    "hr.candidates.updated",
     "admin.member-changes.created",
     "admin.member-changes.updated",
     "admin.approvals.updated",
@@ -38,6 +39,8 @@ struct Kind {
     label: &'static str,
     about: &'static str,
     template: &'static str,
+    /// Sent until the organization switches it off; the others only once it switches them on.
+    usual: bool,
 }
 
 const fn kind(
@@ -53,15 +56,31 @@ const fn kind(
         label,
         about,
         template,
+        usual: true,
+    }
+}
+
+/// A kind that goes to people outside the organization, so nobody sends it without deciding to.
+const fn asked_for(
+    id: &'static str,
+    group: &'static str,
+    label: &'static str,
+    about: &'static str,
+    template: &'static str,
+) -> Kind {
+    Kind {
+        usual: false,
+        ..kind(id, group, label, about, template)
     }
 }
 
 const STAFF: &str = "To employees";
+const APPLICANTS: &str = "To applicants";
 const ACCESS: &str = "To people whose access changes";
 const ASKED: &str = "To people who asked";
 const OWNERS: &str = "To owners and admins";
 
-const KINDS: [Kind; 17] = [
+const KINDS: [Kind; 25] = [
     kind(
         "employee-leave",
         STAFF,
@@ -96,6 +115,62 @@ const KINDS: [Kind; 17] = [
         "Expense decisions",
         "An expense claim was approved, rejected or paid.",
         "employee_notice",
+    ),
+    kind(
+        "employee-request",
+        STAFF,
+        "Requests to HR",
+        "A request was answered, or someone asks for a decision.",
+        "employee_update",
+    ),
+    kind(
+        "employee-growth",
+        STAFF,
+        "Goals, reviews and trainings",
+        "Something to do for a goal, a review or a training, and when it is due.",
+        "employee_update",
+    ),
+    kind(
+        "employee-record",
+        STAFF,
+        "Records and documents",
+        "A document, a benefit or a probation ends soon, or something was added.",
+        "employee_update",
+    ),
+    kind(
+        "employee-checklist",
+        STAFF,
+        "Checklist steps",
+        "A step of a joining or leaving checklist is due.",
+        "employee_update",
+    ),
+    kind(
+        "employee-news",
+        STAFF,
+        "Announcements",
+        "The organization has news for its people.",
+        "employee_update",
+    ),
+    asked_for(
+        "applicant-interview",
+        APPLICANTS,
+        "Interview",
+        "HR moved a candidate to the interview, or set another day.",
+        "applicant_interview",
+    ),
+    asked_for(
+        "applicant-offer",
+        APPLICANTS,
+        "Offer",
+        "HR is making a candidate an offer.",
+        "applicant_offer",
+    ),
+    asked_for(
+        "applicant-rejected",
+        APPLICANTS,
+        "Not this time",
+        "HR decided against a candidate. The note on why is never sent.",
+        "applicant_rejected",
     ),
     kind(
         "member-invited",
@@ -232,6 +307,38 @@ fn portal_names(values: &Map<String, Value>) -> String {
         .unwrap_or_else(|| "none yet".to_owned())
 }
 
+/// The notices of the Employee portal that only tell: they stay in that portal unless the person wants them by email too
+/// (the category "notification" of the mail preferences). The others are decisions, and go out whenever it asks.
+const TOLD: [&str; 5] = ["request", "growth", "record", "checklist", "news"];
+
+/// What a candidate hears when HR moves them on.
+fn applicant(ev: &Envelope, id: &str, values: &Map<String, Value>) -> Option<Notice> {
+    let t = |k: &str| text(values, k);
+    let created = ev.kind.ends_with(".created");
+    let changed = |k: &str| {
+        let all = ev.data["changed"].as_array();
+        all.is_some_and(|all| all.iter().any(|c| c == k))
+    };
+    let (stage, day) = (t("stage"), t("interviewDate"));
+    if created || !(changed("stage") || stage == "interview" && changed("interviewDate")) {
+        return None;
+    }
+    let when = if day.is_empty() {
+        "We will tell you the day soon.".to_owned()
+    } else {
+        format!("The interview is on {day}.")
+    };
+    Some(Notice {
+        kind: find(&format!("applicant-{stage}"))?,
+        to: To::Person(t("email")),
+        source: match stage.as_str() {
+            "interview" => format!("hr.candidates:{id}:interview:{day}"),
+            _ => format!("hr.candidates:{id}:{stage}"),
+        },
+        vars: vars([("name", t("name")), ("job", t("role")), ("when", when)]),
+    })
+}
+
 /// What an event says, or None when it is nothing to write about.
 fn read(ev: &Envelope) -> Option<Notice> {
     let values = ev.data["values"].as_object()?;
@@ -239,16 +346,21 @@ fn read(ev: &Envelope) -> Option<Notice> {
     let t = |k: &str| text(values, k);
     let or = |v: String, other: &str| if v.is_empty() { other.to_owned() } else { v };
     match ev.kind.as_str() {
-        "employee.notices.created" if t("channel") == "email" => Some(Notice {
-            kind: find(&format!("employee-{}", t("kind")))?,
-            to: To::Person(t("to")),
-            source: format!("employee.notices:{id}"),
-            vars: vars([
-                ("subject", t("subject")),
-                ("text", or(t("text"), &t("body"))),
-                ("link", link_or(&t("link"), "employee")),
-            ]),
-        }),
+        "employee.notices.created"
+            if t("channel") == "email" || TOLD.contains(&t("kind").as_str()) =>
+        {
+            Some(Notice {
+                kind: find(&format!("employee-{}", t("kind")))?,
+                to: To::Person(t("to")),
+                source: format!("employee.notices:{id}"),
+                vars: vars([
+                    ("subject", t("subject")),
+                    ("text", or(t("text"), &t("body"))),
+                    ("link", link_or(&t("link"), "employee")),
+                ]),
+            })
+        }
+        "hr.candidates.updated" => applicant(ev, id, values),
         "admin.member-changes.created" | "admin.member-changes.updated"
             if t("status") == "done" =>
         {
@@ -455,8 +567,9 @@ async fn rule(records: &Records, org: &str, kind: &str) -> ApiResult<Option<Reco
         .next())
 }
 
-fn on(rule: Option<&RecordView>) -> bool {
-    rule.is_none_or(|r| r.values.get("enabled").and_then(Value::as_bool) != Some(false))
+fn on(kind: &Kind, rule: Option<&RecordView>) -> bool {
+    let said = rule.and_then(|r| r.values.get("enabled")?.as_bool());
+    said.unwrap_or(kind.usual)
 }
 
 /// Was this written already? A row someone deleted from the log counts too.
@@ -478,7 +591,10 @@ pub async fn handle(records: &Records, ev: &Envelope) -> ApiResult<()> {
         return Ok(());
     };
     let org = &ev.org_id;
-    if !on(rule(records, org, notice.kind.id).await?.as_ref()) {
+    if !on(
+        notice.kind,
+        rule(records, org, notice.kind.id).await?.as_ref(),
+    ) {
         return Ok(());
     }
     let to: BTreeSet<String> = match &notice.to {
@@ -541,7 +657,7 @@ pub async fn list(records: &Records, org: &str) -> ApiResult<Value> {
             let r = rules_now.iter().find(|r| text(&r.values, "kind") == k.id);
             let mine = routes::pick_template(&templates, k.template, "en");
             json!({
-                "kind": k.id, "group": k.group, "label": k.label, "about": k.about, "enabled": on(r),
+                "kind": k.id, "group": k.group, "label": k.label, "about": k.about, "enabled": on(k, r),
                 "version": r.map_or(0, |r| r.version), "updatedBy": r.map(|r| r.updated_by.clone()),
                 "updatedAt": r.map(|r| r.updated_at.clone()),
                 "template": k.template, "templateId": mine.map(|t| t.id.clone()),

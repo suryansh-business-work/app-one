@@ -323,6 +323,30 @@ pub struct Section {
     /// A module all of whose sections are `admin` is refused to everyone else by the API too ([`PortalDef::admin_only`]).
     #[serde(default)]
     pub admin: bool,
+    /// `custom` sections: the portal's own routes the page needs, without the organization (`error-groups`); `POST …`
+    /// for one that only asks. With them (`[]` when the records of `module` are enough) an owner can give a member this
+    /// page alone (`access`).
+    pub paths: Option<Vec<String>>,
+}
+
+/// A guided tour through the portal (`tours`).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tour {
+    pub id: String,
+    pub title: String,
+    pub steps: Vec<TourStep>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TourStep {
+    /// The page to open for this step.
+    pub section: Option<String>,
+    /// The part of the screen it is about: an element with this `data-tour`.
+    pub target: Option<String>,
+    pub title: String,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -386,6 +410,8 @@ pub struct PortalDef {
     pub store: Option<Store>,
     #[serde(default)]
     pub reactions: Vec<Reaction>,
+    #[serde(default)]
+    pub tours: Vec<Tour>,
     /// The organization's currency, in the definition made for it ([`PortalDef::for_org`]).
     #[serde(skip)]
     pub currency: Option<String>,
@@ -602,6 +628,29 @@ impl PortalDef {
                 || (matches!(s.kind, SectionKind::Module | SectionKind::Custom) && points_nowhere)
             {
                 p.push(format!("section {}: unknown module", s.id));
+            }
+            if s.paths.is_some() && s.kind != SectionKind::Custom {
+                p.push(format!("section {}: only custom sections have paths", s.id));
+            }
+        }
+        for (i, t) in self.tours.iter().enumerate() {
+            let place = |s: &TourStep| {
+                s.section
+                    .as_ref()
+                    .is_none_or(|id| self.sections.iter().any(|s| s.id == *id))
+            };
+            let said = |s: &TourStep| !s.title.trim().is_empty() && !s.text.trim().is_empty();
+            if !slug_ok(&t.id)
+                || t.id == crate::tours::START
+                || self.tours[..i].iter().any(|o| o.id == t.id)
+                || t.title.trim().is_empty()
+                || t.steps.is_empty()
+                || !t.steps.iter().all(|s| place(s) && said(s))
+            {
+                p.push(format!(
+                    "tour {}: a kebab id of its own (not \"start\"), a title, and steps with a title, a text and known sections",
+                    t.id
+                ));
             }
         }
         for r in &self.reactions {

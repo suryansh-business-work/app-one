@@ -93,7 +93,13 @@ impl Extension for Tech {
     }
 
     fn bindings(&self) -> Vec<String> {
-        vec![errors::HEARD.to_owned()]
+        let any = |what: &str| format!("*.{what}");
+        vec![
+            errors::HEARD.to_owned(),
+            portal_engine::setup::SNAPSHOT_REQUEST.to_owned(),
+            any(&format!("{}.created", portal_engine::limits::BLOCKED)),
+            any(portal_engine::limits::COUNTS),
+        ]
     }
 
     fn on_event<'a>(
@@ -105,6 +111,7 @@ impl Extension for Tech {
             if ev.kind == errors::HEARD {
                 errors::heard(records, ev).await.map_err(|e| e.message)?;
             }
+            limits::on_event(records, ev).await.map_err(|e| e.message)?;
             Ok(())
         })
     }

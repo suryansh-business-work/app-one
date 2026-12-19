@@ -1,6 +1,6 @@
 /**
  * Errors of the portal's own pages, told to the portal's own server (`PortalApp errorsTo`): a page that crashed, an error
- * nobody caught. Off until an address is set. Each different error goes once, a page sends a few at most, and nothing
+ * nobody caught. Each different error goes once, a page sends a few at most, and nothing
  * personal leaves the browser: no typed values, emails, long numbers, ids or queries of addresses.
  */
 import { useEffect } from 'react';

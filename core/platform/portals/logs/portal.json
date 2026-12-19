@@ -254,6 +254,7 @@
       "description": "Requests a rate limit refused, and the ones a monitoring rule would have refused.",
       "titleField": "summary",
       "boardField": "mode",
+      "writes": "extension",
       "defaultSort": {
         "field": "createdAt",
         "dir": "desc"
@@ -301,6 +302,13 @@
           "list": true,
           "search": true,
           "help": "The IP address, person or API key the limit counts."
+        },
+        {
+          "key": "app",
+          "label": "Portal",
+          "type": "text",
+          "list": true,
+          "search": true
         },
         {
           "key": "surface",
@@ -1408,46 +1416,70 @@
       "label": "Logs explorer",
       "kind": "custom",
       "module": "telemetry",
-      "group": "Telemetry"
+      "group": "Telemetry",
+      "paths": [
+        "POST logs/{module}/search",
+        "telemetry"
+      ]
     },
     {
       "id": "error-groups",
       "label": "Error groups",
       "kind": "custom",
-      "group": "Telemetry"
+      "group": "Telemetry",
+      "paths": [
+        "error-groups"
+      ]
     },
     {
       "id": "error-logs",
       "label": "Error logs",
       "kind": "custom",
-      "group": "Telemetry"
+      "group": "Telemetry",
+      "module": "telemetry",
+      "paths": [
+        "POST logs/{module}/search"
+      ]
     },
     {
       "id": "monitoring",
       "label": "Monitoring",
       "kind": "custom",
-      "group": "Telemetry"
+      "group": "Telemetry",
+      "paths": [
+        "monitoring"
+      ]
     },
     {
       "id": "blocked-requests",
       "label": "Blocked requests",
-      "kind": "module",
+      "kind": "custom",
       "module": "blocked-requests",
-      "group": "Traffic"
+      "group": "Traffic",
+      "paths": [
+        "POST logs/{module}/search",
+        "blocked-stats"
+      ]
     },
     {
       "id": "message-logs",
       "label": "Message logs",
       "kind": "custom",
       "module": "message-logs",
-      "group": "Messages and payments"
+      "group": "Messages and payments",
+      "paths": [
+        "POST logs/{module}/search"
+      ]
     },
     {
       "id": "payment-logs",
       "label": "Payment logs",
       "kind": "custom",
       "module": "payment-logs",
-      "group": "Messages and payments"
+      "group": "Messages and payments",
+      "paths": [
+        "POST logs/{module}/search"
+      ]
     },
     {
       "id": "events",
@@ -1460,7 +1492,10 @@
       "label": "Alerts",
       "kind": "custom",
       "module": "alert-rules",
-      "group": "Audit"
+      "group": "Audit",
+      "paths": [
+        "alerts"
+      ]
     },
     {
       "id": "alert-messages",
@@ -1637,6 +1672,32 @@
         "sentAt": "$values.sentAt",
         "error": "$values.error"
       }
+    }
+  ],
+  "tours": [
+    {
+      "id": "find-a-problem",
+      "title": "Find a problem",
+      "steps": [
+        {
+          "section": "explorer",
+          "target": "page",
+          "title": "Search every log",
+          "text": "Choose a time, search the text, and filter by level or app. Open a line to see all of it."
+        },
+        {
+          "section": "error-groups",
+          "target": "page",
+          "title": "The same error once",
+          "text": "Errors that are alike stand together, with how often and since when. Mark one as fixed, or report it as a bug."
+        },
+        {
+          "section": "alert-rules",
+          "target": "page",
+          "title": "Hear about it first",
+          "text": "A rule watches the logs and tells your team when something happens too often."
+        }
+      ]
     }
   ]
 }

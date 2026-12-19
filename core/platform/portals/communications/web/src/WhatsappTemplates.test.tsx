@@ -118,7 +118,7 @@ describe('WhatsApp templates', () => {
     const dialog = screen.getByRole('dialog');
     await userEvent.type(within(dialog).getByLabelText(/WhatsApp number/), '98');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Send test' }));
-    expect(await within(dialog).findByText('Fill in the value of 2')).toBeInTheDocument();
+    expect(await within(dialog).findByText(/Fill in the value of 2$/)).toBeInTheDocument();
     expect(within(dialog).getByText('Enter one number with its country code')).toBeInTheDocument();
     await userEvent.type(within(dialog).getByLabelText('{{2}}'), '#42');
     api.set(TEST, { record: record({ status: 'held', error: 'WhatsApp sending is paused' }, { id: 'm1' }) });
@@ -129,6 +129,7 @@ describe('WhatsApp templates', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     api.set(TEST, { record: record({ status: 'queued' }, { id: 'm1' }) });
     await userEvent.click(screen.getByRole('button', { name: 'Send test' }));
+    await userEvent.type(within(screen.getByRole('dialog')).getByLabelText(/WhatsApp number/), '98');
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Send test' }));
     expect(await screen.findByText(/Test queued/)).toBeInTheDocument();
   });

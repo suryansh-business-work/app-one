@@ -208,12 +208,15 @@ async fn each_kind_has_a_switch_and_a_template_of_its_own() {
     let (s, r) = w.get("/notices").await;
     assert_eq!(s, StatusCode::OK, "{r}");
     let items = r["items"].as_array().unwrap();
-    assert_eq!(items.len(), 17);
+    assert_eq!(items.len(), 25);
+    let (outside, usual): (Vec<&Value>, Vec<&Value>) =
+        items.iter().partition(|i| i["group"] == "To applicants");
     assert!(
-        items
+        usual
             .iter()
             .all(|i| i["enabled"] == true && i["version"] == 0 && i["templateId"].is_null())
     );
+    assert!(outside.len() == 3 && outside.iter().all(|i| i["enabled"] == false));
 
     // Only an owner or admin decides.
     let off = json!({ "version": 0, "enabled": false });
@@ -356,7 +359,9 @@ async fn the_tools_read_and_switch_notices() {
     let mut sure = change;
     sure["confirm"] = json!(true);
     let r = mcp.call("update_notice_rule", sure).await.unwrap();
-    assert_eq!(r["items"][5]["enabled"], false);
+    let items = r["items"].as_array().unwrap();
+    let invited = items.iter().find(|i| i["kind"] == "member-invited");
+    assert_eq!(invited.unwrap()["enabled"], false);
     w.h.drop().await;
 }
 
@@ -414,5 +419,89 @@ async fn the_website_emails_go_out_under_their_own_category() {
         all.iter()
             .all(|m| m["status"] == "queued" && m["body"].as_str().unwrap().contains("Thank you"))
     );
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn what_only_tells_an_employee_obeys_their_preferences() {
+    let (w, _, _) = world().await;
+    let told = |kind: &str| {
+        let mut v = leave("The office is closed on Friday.");
+        (v["kind"], v["channel"], v["status"]) = (json!(kind), json!("none"), json!("none"));
+        v
+    };
+    for (i, kind) in ["request", "growth", "record", "checklist", "news"]
+        .iter()
+        .enumerate()
+    {
+        w.hear("employee.notices.created", &format!("t{i}"), told(kind))
+            .await;
+    }
+    let all = w.written().await;
+    assert_eq!(all.len(), 5);
+    assert!(
+        all.iter()
+            .all(|m| m["category"] == "notification" && m["status"] == "queued")
+    );
+    let body = all[0]["body"].as_str().unwrap();
+    assert!(
+        body.contains("closed on Friday") && !body.contains("{{"),
+        "{body}"
+    );
+    // Ravi does not want them: the next one is not sent, a decision on his leave is.
+    let no = json!({ "email": "ravi@acme.com", "category": "notification", "subscribed": false });
+    let (s, r) = w.post("/preferences", no).await;
+    assert!(s.is_success(), "{r}");
+    w.hear("employee.notices.created", "t9", told("news")).await;
+    w.hear("employee.notices.created", "t10", leave("Approved"))
+        .await;
+    let by = |status: &str, all: &[Value]| all.iter().filter(|m| m["status"] == status).count();
+    let all = w.written().await;
+    assert_eq!((by("queued", &all), by("skipped", &all)), (6, 1));
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn applicants_hear_from_hr_once_it_is_switched_on() {
+    let (w, _, _) = world().await;
+    let moved = async |id: &str, stage: &str, day: &str, changed: &[&str]| {
+        let values = json!({ "name": "Meera", "email": "meera@mail.com", "role": "Designer", "stage": stage, "interviewDate": day,
+            "stageNote": "Private remark", "notes": "Private remark" });
+        let data = json!({ "id": id, "title": "Meera", "values": values, "changed": changed });
+        let kind = "hr.candidates.updated";
+        w.h.send(Envelope::new(kind, "hr", ORG, "boss@acme.com", 0, data))
+            .await;
+    };
+    moved("c1", "interview", "2027-01-14", &["stage"]).await;
+    assert!(w.written().await.is_empty(), "off until someone decides");
+    for kind in ["interview", "offer", "rejected"] {
+        let on = json!({ "version": 0, "enabled": true });
+        let path = format!("/notices/applicant-{kind}");
+        let (s, r) = w.boss(Method::PUT, &path, Some(on)).await;
+        assert_eq!(s, StatusCode::OK, "{r}");
+    }
+    for _ in 0..2 {
+        moved("c1", "interview", "2027-01-14", &["stage", "interviewDate"]).await;
+    }
+    moved("c1", "interview", "2027-01-20", &["interviewDate"]).await;
+    moved("c1", "interview", "2027-01-20", &["notes"]).await;
+    moved("c1", "offer", "", &["stage"]).await;
+    moved("c1", "screening", "", &["stage"]).await;
+    moved("c2", "rejected", "", &["stage"]).await;
+    moved("c2", "interview", "", &["stage"]).await;
+    let all = w.written().await;
+    let said = |words: &str| {
+        all.iter()
+            .filter(|m| m["body"].to_string().contains(words))
+            .count()
+    };
+    assert_eq!(all.len(), 5);
+    assert_eq!((said("on 2027-01-14"), said("on 2027-01-20")), (1, 1));
+    assert_eq!((said("the day soon"), said("other applicants")), (1, 1));
+    assert!(
+        all.iter()
+            .any(|m| m["subject"] == "Designer at Acme: we would like you to join")
+    );
+    assert_eq!(said("Private remark"), 0);
     w.h.drop().await;
 }

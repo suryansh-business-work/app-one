@@ -101,7 +101,10 @@ export type Widget = {
 export type SectionKind = 'overview' | 'module' | 'members' | 'events' | 'activity' | 'lists' | 'custom';
 /** `group`: the navigation heading the section sits under. */
 /** `admin`: shown only to platform admins (the DashApp team). */
-export type Section = { id: string; label: string; kind: SectionKind; module?: string; group?: string; admin?: boolean };
+export type Section = { id: string; label: string; kind: SectionKind; module?: string; group?: string; admin?: boolean; /** The routes a custom page needs, so it can be given to a member alone. */ paths?: string[] };
+/** A guided tour (README "Guided tours"): `section` opens a page, `target` is the `data-tour` of the part a step is about. */
+export type TourStep = { section?: string; target?: string; title: string; text: string };
+export type Tour = { id: string; title: string; steps: TourStep[] };
 
 export type PortalDefinition = {
   id: string;
@@ -115,6 +118,7 @@ export type PortalDefinition = {
   subscribe?: string[];
   store?: 'audit' | 'stats';
   reactions?: unknown[];
+  tours?: Tour[];
 };
 
 // ---- HTTP API ----
@@ -135,7 +139,11 @@ export type SessionLanguages = {
 /** `setup`: null when the organization uses everything as defined. `i18n`: null while it set no language and no date format. */
 export type SessionOrg = {
   slug: string; name: string; logo: string | null; role: OrgRole; portals: string[]; setup?: OrgSetup | null; i18n?: SessionLanguages | null;
+  /** How far a member may go here; null for everyone without limits. */
+  limits?: MemberLimits | null;
 };
+/** `pages`: the ids of the sections they may open, null for all of them. */
+export type MemberLimits = { readOnly: boolean; pages: string[] | null };
 export type SessionApp = { id: string; name: string; group: string; summary: string; url: string };
 
 export type Session = {
@@ -146,6 +154,8 @@ export type Session = {
   superadmin: { name: string; url: string };
   website: string;
   logout: string;
+  /** The tours this person took or put away. */
+  tours?: string[];
 };
 
 export type RecordValues = { [key: string]: unknown };

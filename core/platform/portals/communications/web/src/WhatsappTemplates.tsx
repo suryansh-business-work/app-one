@@ -4,8 +4,8 @@
  * at the provider; the status here says where it stands.
  */
 import {
-  ApiError, canManage, check, errorMessage, FormDialog, notifySuccess, notifyWarning, RepeatingRows, SectionHeader, StatusChip, useApi, useConfirm, usePortal, z,
-  type PortalRecord, type RecordPage, type Tone,
+  canManage, errorMessage, FormDialog, FormProblem, FormRows, FormScope, FormSelect, FormSubmit, FormText, type InferType, notifySuccess, notifyWarning, type PortalRecord,
+  type RecordPage, rules, SectionHeader, StatusChip, type Tone, useApi, useConfirm, usePortal, useSchemaForm, y,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -14,19 +14,18 @@ import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
 import ListItemButton from '@mui/material/ListItemButton';
 import ListItemText from '@mui/material/ListItemText';
-import MenuItem from '@mui/material/MenuItem';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { createRecord, detectVariables, listPath, str, updateRecord, variablesOf } from './api.ts';
 import { categoryLabel, Empty, Loading, Problem } from './common.tsx';
 import { onItsWay, removeRecord, sendTestMessage } from './deskApi.ts';
 import { useRecords } from './records.ts';
-import { templateSchema } from './schemas.ts';
+import { whatsappTemplateSchema } from './schemas.ts';
 import { buttonsOf, fillText, safeUrl, WhatsappBubble, type WaButton } from './WhatsappBubble.tsx';
 
 const CATEGORIES = ['utility', 'marketing', 'authentication', 'service'];
@@ -35,76 +34,71 @@ const HEADERS: Array<[string, string]> = [['none', 'None'], ['text', 'Text'], ['
 const BUTTONS: Array<[WaButton['kind'], string, string]> = [['reply', 'Quick reply', ''], ['url', 'Open a website', 'Web address'], ['phone', 'Call a number', 'Phone number']];
 const MEDIA = ['image', 'video', 'document'];
 
-type Draft = { category: string; language: string; status: string; header: string; headerText: string; mediaUrl: string; body: string; footerNote: string; buttons: WaButton[]; samples: Record<string, string> };
-const draftOf = (t: PortalRecord): Draft => ({
-  category: str(t.values.category), language: str(t.values.language) || 'en', status: str(t.values.status) || 'draft',
-  header: str(t.values.header) || 'none', headerText: str(t.values.headerText), mediaUrl: str(t.values.mediaUrl),
-  body: str(t.values.body), footerNote: str(t.values.footerNote), buttons: buttonsOf(t.values.buttons),
-  samples: Object.fromEntries(variablesOf(t.values.variables).map((v) => [v.key, v.sample ?? ''])),
-});
-
 /** The `{{n}}` parts, in the order of their numbers. */
 export const placeholders = (body: string) => detectVariables(body).sort((a, b) => Number(a) - Number(b));
 
 /** What WhatsApp itself refuses, said before the provider does. */
-const schema = z
-  .object({
-    header: z.string(), headerText: z.string().trim().max(60, 'At most 60 characters'), mediaUrl: z.string().trim(),
-    body: z.string().trim().min(1, 'Write the message').max(1024, 'WhatsApp allows at most 1024 characters'),
-    footerNote: z.string().trim().max(60, 'At most 60 characters'),
-    buttons: z.array(z.object({ text: z.string().trim().min(1, 'Write what the button says').max(25, 'At most 25 characters'), kind: z.enum(['reply', 'url', 'phone']), value: z.string().trim() })).max(10),
-  })
-  .superRefine((v, ctx) => {
-    const wrong = (path: Array<string | number>, message: string) => ctx.addIssue({ code: 'custom', path, message });
-    if (v.header === 'text' && !v.headerText) wrong(['headerText'], 'Write the header line');
-    if (MEDIA.includes(v.header) && !/^https:\/\/\S+$/i.test(v.mediaUrl)) wrong(['mediaUrl'], 'Enter the https address of the file');
-    if (placeholders(v.body).some((k, i) => k !== String(i + 1))) wrong(['body'], 'Number the parts in order: {{1}}, {{2}}, {{3}} …');
-    v.buttons.forEach((b, i) => {
-      if (b.kind === 'url' && !safeUrl(b.value)) wrong(['buttons', i, 'value'], 'Enter a web address that starts with https://');
-      if (b.kind === 'phone' && !/^\+?[\d\s-]{8,20}$/.test(b.value)) wrong(['buttons', i, 'value'], 'Enter the number with its country code');
-    });
-  });
+const button = y.object({
+  text: rules.text(25).required('Write what the button says'),
+  kind: y.string<WaButton['kind']>().defined(),
+  value: rules.text().when('kind', ([kind], s) => {
+    if (kind === 'url') return s.test('url', 'Enter a web address that starts with https://', (v) => Boolean(safeUrl(v)));
+    return kind === 'phone' ? s.matches(/^\+?[\d\s-]{8,20}$/, 'Enter the number with its country code') : s;
+  }),
+});
+const schema = y.object({
+  category: y.string().defined(), language: y.string().defined(), status: y.string().defined(),
+  header: y.string().defined(),
+  headerText: rules.text(60).when('header', { is: 'text', then: (s) => s.required('Write the header line') }),
+  mediaUrl: y.string().trim().default('').when('header', ([header], s) => (MEDIA.includes(header) ? s.matches(/^https:\/\/\S+$/i, 'Enter the https address of the file') : s)),
+  body: y.string().trim().default('').required('Write the message').max(1024, 'WhatsApp allows at most 1024 characters')
+    .test('order', 'Number the parts in order: {{1}}, {{2}}, {{3}} …', (body) => placeholders(body).every((k, i) => k === String(i + 1))),
+  footerNote: rules.text(60),
+  buttons: y.array(button).defined().max(10),
+  samples: y.mixed<Record<string, string>>().defined(),
+});
+type Draft = InferType<typeof schema>;
+const draftOf = (t: PortalRecord): Draft => {
+  const samples = Object.fromEntries(variablesOf(t.values.variables).map((v) => [v.key, v.sample ?? '']));
+  return {
+    category: str(t.values.category), language: str(t.values.language) || 'en', status: str(t.values.status) || 'draft',
+    header: str(t.values.header) || 'none', headerText: str(t.values.headerText), mediaUrl: str(t.values.mediaUrl),
+    body: str(t.values.body), footerNote: str(t.values.footerNote), buttons: buttonsOf(t.values.buttons),
+    samples: samplesOf(str(t.values.body), samples),
+  };
+};
+/** A sample for every part of the text ('' for a new one). */
+const samplesOf = (body: string, samples: Record<string, string>) => Object.fromEntries(placeholders(body).map((k) => [k, samples[k] ?? '']));
 
 function CreateDialog({ org, onClose, onCreated }: Readonly<{ org: string; onClose: () => void; onCreated: (r: PortalRecord) => void }>) {
-  const [draft, setDraft] = useState({ name: '', category: 'utility', description: '' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const set = (k: keyof typeof draft) => (e: { target: { value: string } }) => setDraft((d) => ({ ...d, [k]: e.target.value }));
-  const submit = async () => {
-    // The subject rule is for email only.
-    const c = check(templateSchema, { ...draft, subject: draft.name.padEnd(2, '_') });
-    setErrors(c.errors);
-    if (!c.ok) return;
-    const { name, category, description } = c.value;
-    onCreated(await createRecord(org, 'templates', { name, category, description, channel: 'whatsapp', language: 'en', body: 'Hello {{1}}, ', variables: JSON.stringify([{ key: '1', sample: 'Asha' }]), status: 'draft', active: true }));
-  };
+  const form = useSchemaForm(whatsappTemplateSchema, {
+    defaultValues: { name: '', category: 'utility', description: '' },
+    onSubmit: async (values) => onCreated(await createRecord(org, 'templates', { ...values, channel: 'whatsapp', language: 'en', body: 'Hello {{1}}, ', variables: JSON.stringify([{ key: '1', sample: 'Asha' }]), status: 'draft', active: true })),
+  });
   return (
-    <FormDialog title="New WhatsApp template" submitLabel="Create" onSubmit={submit} onFieldErrors={setErrors} onClose={onClose}>
-      <TextField label="Name" value={draft.name} onChange={set('name')} required error={!!errors.name} helperText={errors.name ?? 'The same name as at your WhatsApp provider, e.g. order_update.'} />
-      <TextField select label="Category" value={draft.category} onChange={set('category')}>
-        {CATEGORIES.map((c) => <MenuItem key={c} value={c}>{categoryLabel(c)}</MenuItem>)}
-      </TextField>
-      <TextField label="Description" value={draft.description} onChange={set('description')} error={!!errors.description} helperText={errors.description ?? 'When it is sent.'} />
+    <FormDialog title="New WhatsApp template" submitLabel="Create" form={form} onClose={onClose}>
+      <FormText name="name" label="Name" required hint="The same name as at your WhatsApp provider, e.g. order_update." />
+      <FormSelect name="category" label="Category" options={CATEGORIES.map((value) => ({ value, label: categoryLabel(value) }))} />
+      <FormText name="description" label="Description" hint="When it is sent." />
     </FormDialog>
   );
 }
 
 function TestDialog({ org, template, samples, onClose }: Readonly<{ org: string; template: PortalRecord; samples: Record<string, string>; onClose: () => void }>) {
-  const [to, setTo] = useState('');
-  const [vars, setVars] = useState(samples);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const submit = async () => {
-    setErrors({});
-    const { record } = await sendTestMessage(org, template.id, { to, vars });
-    const status = str(record.values.status);
-    if (onItsWay(status)) notifySuccess('Test queued; see WhatsApp logs for what became of it.');
-    else notifyWarning(`Not sent yet: ${str(record.values.error)}`);
-    onClose();
-  };
+  const form = useSchemaForm(y.object({ to: rules.text().required(), vars: y.mixed<Record<string, string>>().defined() }), {
+    defaultValues: { to: '', vars: samples },
+    onSubmit: async (values) => {
+      const { record } = await sendTestMessage(org, template.id, values);
+      const status = str(record.values.status);
+      if (onItsWay(status)) notifySuccess('Test queued; see WhatsApp logs for what became of it.');
+      else notifyWarning(`Not sent yet: ${str(record.values.error)}`);
+      onClose();
+    },
+  });
   return (
-    <FormDialog title="Send a test message" description="Sends the saved template to one number. WhatsApp delivers it only when the template is approved." submitLabel="Send test" busyLabel="Sending…" onSubmit={submit} onFieldErrors={setErrors} onClose={onClose}>
-      <TextField label="WhatsApp number" type="tel" value={to} onChange={(e) => setTo(e.target.value)} required error={!!errors.to} helperText={errors.to ?? 'With the country code, e.g. +91 98765 43210.'} />
-      {Object.keys(samples).map((k) => <TextField key={k} label={`{{${k}}}`} value={vars[k]} onChange={(e) => setVars((v) => ({ ...v, [k]: e.target.value }))} />)}
-      {errors.vars && <Alert severity="error">{errors.vars}</Alert>}
+    <FormDialog title="Send a test message" description="Sends the saved template to one number. WhatsApp delivers it only when the template is approved." submitLabel="Send test" busyLabel="Sending…" form={form} onClose={onClose}>
+      <FormText name="to" label="WhatsApp number" type="tel" required hint="With the country code, e.g. +91 98765 43210." />
+      {Object.keys(samples).map((k) => <FormText key={k} name={`vars.${k}`} label={`{{${k}}}`} />)}
     </FormDialog>
   );
 }
@@ -127,101 +121,75 @@ function Preview({ draft }: Readonly<{ draft: Draft }>) {
 
 function Editor({ org, template, languages, manager, onSaved, onDeleted }: Readonly<{ org: string; template: PortalRecord; languages: Array<{ value: string; label: string }>; manager: boolean; onSaved: (r: PortalRecord) => void; onDeleted: () => void }>) {
   const confirm = useConfirm();
-  const saved = useMemo(() => draftOf(template), [template]);
-  const [draft, setDraft] = useState(saved);
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const saved = draftOf(template);
+  const form = useSchemaForm(schema, {
+    defaultValues: saved,
+    onSubmit: async ({ samples, buttons, ...v }) => onSaved(await updateRecord(org, 'templates', template, {
+      ...v,
+      headerText: v.header === 'image' || v.header === 'video' ? '' : v.headerText, mediaUrl: MEDIA.includes(v.header) ? v.mediaUrl : '',
+      buttons: buttons.length ? JSON.stringify(buttons) : '',
+      variables: JSON.stringify(Object.entries(samplesOf(v.body, samples)).map(([key, sample]) => ({ key, sample }))),
+    })),
+  });
+  const draft = form.watch();
+  const samples = samplesOf(draft.body, draft.samples);
   const [problem, setProblem] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const [testing, setTesting] = useState(false);
-  const dirty = JSON.stringify(saved) !== JSON.stringify(draft);
-  const keys = placeholders(draft.body);
-  const samples = Object.fromEntries(keys.map((k) => [k, draft.samples[k] ?? '']));
-  type TextKey = Exclude<keyof Draft, 'buttons' | 'samples'>;
-  const set = (k: TextKey) => (e: { target: { value: string } }) => setDraft((d) => ({ ...d, [k]: e.target.value }));
-  const run = async (work: () => Promise<void>) => {
-    setBusy(true);
-    setProblem(null);
-    try {
-      await work();
-    } catch (e) {
-      if (e instanceof ApiError) setErrors(e.fields);
-      setProblem(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const save = async () => {
-    const c = check(schema, draft);
-    setErrors(c.errors);
-    if (!c.ok) return;
-    const v = c.value;
-    await run(async () => {
-      onSaved(await updateRecord(org, 'templates', template, {
-        category: draft.category, language: draft.language, status: draft.status,
-        header: v.header, headerText: v.header === 'image' || v.header === 'video' ? '' : v.headerText, mediaUrl: MEDIA.includes(v.header) ? v.mediaUrl : '',
-        body: draft.body.trim(), footerNote: v.footerNote, buttons: v.buttons.length ? JSON.stringify(v.buttons) : '',
-        variables: JSON.stringify(keys.map((key) => ({ key, sample: samples[key] }))),
-      }));
-    });
-  };
   const remove = async () => {
     if (!(await confirm({ title: `Delete ${str(template.values.name)}?`, message: 'It is deleted here, not at your WhatsApp provider.', destructive: true, confirmLabel: 'Delete' }))) return;
-    await run(async () => {
+    setProblem(null);
+    try {
       await removeRecord(org, 'templates', template);
       onDeleted();
-    });
+    } catch (e) {
+      setProblem(errorMessage(e));
+    }
   };
-  const text = (k: TextKey, label: string, hint?: string, more = {}) => <TextField label={label} value={draft[k]} onChange={set(k)} error={!!errors[k]} helperText={errors[k] ?? hint} {...more} />;
-  const pick = (k: TextKey, label: string, options: Array<[string, string]>, hint?: string) => (
-    <TextField select label={label} value={draft[k]} onChange={set(k)} helperText={hint}>
-      {options.map(([v, l]) => <MenuItem key={v} value={v}>{l}</MenuItem>)}
-    </TextField>
-  );
+  const pick = (name: string, label: string, options: Array<[string, string]>) => <FormSelect name={name} label={label} options={options.map(([value, l]) => ({ value, label: l }))} />;
   const approved = saved.status === 'approved' && (saved.body !== draft.body || saved.footerNote !== draft.footerNote || saved.header !== draft.header);
   return (
-    <Stack spacing={1.5}>
-      <Stack direction="row" sx={{ alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-        <Typography variant="h2" component="h2" sx={{ flexGrow: 1 }}>{str(template.values.name)}</Typography>
-        <Typography variant="caption" color="text.secondary">{dirty ? 'Unsaved changes' : 'All changes saved'}</Typography>
-        {manager && <Button color="error" onClick={() => void remove()} disabled={busy}>Delete</Button>}
-        <Button onClick={() => setTesting(true)} disabled={dirty}>Send test</Button>
-        <Button variant="contained" onClick={() => void save()} disabled={!dirty || busy}>{busy ? 'Saving…' : 'Save'}</Button>
-      </Stack>
-      {problem && <Alert severity="error">{problem}</Alert>}
-      {approved && <Alert severity="warning">This template is approved. Change it at your WhatsApp provider too: it sends the text that was approved there.</Alert>}
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1fr 360px' }, gap: 2 }}>
-        <Stack spacing={1.5}>
-          <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 1 }}>
-            {pick('category', 'Category', [...new Set([...CATEGORIES, saved.category])].map((c) => [c, categoryLabel(c)]))}
-            {pick('language', 'Language', languages.map((l) => [l.value, l.label]))}
-            {pick('status', 'Status', Object.entries(STATUS).map(([v, [l]]) => [v, l]))}
-          </Box>
-          {pick('header', 'Header', HEADERS)}
-          {(draft.header === 'text' || draft.header === 'document') && text('headerText', draft.header === 'text' ? 'Header text' : 'File name')}
-          {MEDIA.includes(draft.header) && text('mediaUrl', 'Address of the file', 'A public https address; WhatsApp fetches the file from there.')}
-          {text('body', 'Message', 'Use {{1}}, {{2}} for what changes; *bold*, _italic_ and ~struck~ as in WhatsApp.', { multiline: true, minRows: 5, required: true })}
-          {keys.map((k) => (
-            <TextField key={k} size="small" label={`Sample for {{${k}}}`} value={samples[k]} onChange={(e) => setDraft((d) => ({ ...d, samples: { ...d.samples, [k]: e.target.value } }))} />
-          ))}
-          {text('footerNote', 'Footer', 'The small line under the message.')}
-          <RepeatingRows<WaButton>
-            label="Buttons" prefix="buttons" rows={draft.buttons} errors={errors} max={10} addLabel="Add a button"
-            onChange={(buttons) => setDraft((d) => ({ ...d, buttons }))} newRow={() => ({ text: '', kind: 'reply', value: '' })}
-            renderRow={(row, { set: put, update, errors: wrong }) => (
-              <Stack spacing={1}>
-                <TextField size="small" label="Button text" value={row.text} onChange={(e) => put('text', e.target.value)} error={!!wrong.text} helperText={wrong.text} />
-                <TextField size="small" select label="What it does" value={row.kind} onChange={(e) => update({ ...row, kind: e.target.value as WaButton['kind'], value: '' })}>
-                  {BUTTONS.map(([v, l]) => <MenuItem key={v} value={v}>{l}</MenuItem>)}
-                </TextField>
-                {row.kind !== 'reply' && <TextField size="small" label={BUTTONS.find(([v]) => v === row.kind)![2]} value={row.value} onChange={(e) => put('value', e.target.value)} error={!!wrong.value} helperText={wrong.value} />}
-              </Stack>
-            )}
-          />
+    <FormScope value={form}>
+      <Stack spacing={1.5}>
+        <Stack direction="row" sx={{ alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+          <Typography variant="h2" component="h2" sx={{ flexGrow: 1 }}>{str(template.values.name)}</Typography>
+          <Typography variant="caption" color="text.secondary">{form.changed ? 'Unsaved changes' : 'All changes saved'}</Typography>
+          {manager && <Button color="error" onClick={() => void remove()} disabled={form.busy}>Delete</Button>}
+          <Button onClick={() => setTesting(true)} disabled={form.changed}>Send test</Button>
+          <FormSubmit color="primary" type="button" onClick={() => void form.submit()} disabled={!form.changed} />
         </Stack>
-        <Preview draft={draft} />
-      </Box>
-      {testing && <TestDialog org={org} template={template} samples={samples} onClose={() => setTesting(false)} />}
-    </Stack>
+        <FormProblem problem={problem ?? form.problem} />
+        {approved && <Alert severity="warning">This template is approved. Change it at your WhatsApp provider too: it sends the text that was approved there.</Alert>}
+        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1fr 360px' }, gap: 2 }}>
+          <Stack spacing={1.5}>
+            <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 1 }}>
+              {pick('category', 'Category', [...new Set([...CATEGORIES, saved.category])].map((c) => [c, categoryLabel(c)]))}
+              {pick('language', 'Language', languages.map((l) => [l.value, l.label]))}
+              {pick('status', 'Status', Object.entries(STATUS).map(([v, [l]]) => [v, l]))}
+            </Box>
+            {pick('header', 'Header', HEADERS)}
+            {(draft.header === 'text' || draft.header === 'document') && <FormText name="headerText" label={draft.header === 'text' ? 'Header text' : 'File name'} />}
+            {MEDIA.includes(draft.header) && <FormText name="mediaUrl" label="Address of the file" hint="A public https address; WhatsApp fetches the file from there." />}
+            <FormText name="body" label="Message" hint="Use {{1}}, {{2}} for what changes; *bold*, _italic_ and ~struck~ as in WhatsApp." multiline minRows={5} required />
+            {Object.keys(samples).map((k) => <FormText key={k} name={`samples.${k}`} label={`Sample for {{${k}}}`} size="small" />)}
+            <FormText name="footerNote" label="Footer" hint="The small line under the message." />
+            <FormRows<WaButton> name="buttons" label="Buttons" max={10} addLabel="Add a button" newRow={() => ({ text: '', kind: 'reply', value: '' })}>
+              {(nameOf, index) => {
+                const kind = draft.buttons[index]?.kind;
+                return (
+                  <Stack spacing={1}>
+                    <FormText name={nameOf('text')} label="Button text" size="small" />
+                    <FormSelect name={nameOf('kind')} label="What it does" size="small" onChange={() => form.setValue(`buttons.${index}.value`, '')} options={BUTTONS.map(([value, label]) => ({ value, label }))} />
+                    {kind && kind !== 'reply' && <FormText name={nameOf('value')} label={BUTTONS.find(([v]) => v === kind)![2]} size="small" />}
+                  </Stack>
+                );
+              }}
+            </FormRows>
+          </Stack>
+          <Preview draft={draft} />
+        </Box>
+        {testing && <TestDialog org={org} template={template} samples={samples} onClose={() => setTesting(false)} />}
+      </Stack>
+    </FormScope>
   );
 }
 

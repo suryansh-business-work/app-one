@@ -6,6 +6,7 @@ import Menu from '@mui/icons-material/Menu';
 import Search from '@mui/icons-material/Search';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import Chip from '@mui/material/Chip';
 import ButtonBase from '@mui/material/ButtonBase';
 import Divider from '@mui/material/Divider';
 import Drawer from '@mui/material/Drawer';
@@ -26,8 +27,11 @@ import { Link as RouterLink } from 'react-router-dom';
 import { t } from '../i18n/texts.ts';
 import { canManage, sectionPath } from '../context.ts';
 import { useScrollStop } from '../kit/ScrollBox.tsx';
+import { HeaderJobs } from '../jobs/HeaderJobs.tsx';
 import { TOUCH, tokens } from '../theme.ts';
-import type { PortalDefinition, Section, Session, SessionOrg } from '../types.ts';
+import { Tours } from '../tours/Tours.tsx';
+import { toursOf } from '../tours/tours.ts';
+import type { PortalDefinition, Section, Session, SessionOrg, Tour } from '../types.ts';
 import { AppLauncher } from './AppLauncher.tsx';
 import { Footer } from './Footer.tsx';
 import { OrgAvatar } from './OrgAvatar.tsx';
@@ -54,25 +58,27 @@ function SkipLink() {
 
 /** Sections this person sees: the members section only for organization owners and admins. */
 export function visibleSections(definition: PortalDefinition, session: Session, org: SessionOrg): Section[] {
-  return definition.sections.filter((section) => (!['members', 'lists'].includes(section.kind) || canManage(session, org)) && (!section.admin || session.user.admin));
+  return definition.sections.filter((section) => (!['members', 'lists'].includes(section.kind) || canManage(session, org)) && (!section.admin || session.user.admin) && (!org.limits?.pages || org.limits.pages.includes(section.id)));
 }
 
 type HeaderProps = Readonly<{
   session: Session; org: SessionOrg | null; portalName: string; section?: string; onMenu?: () => void;
   /** What the portal puts in the header itself (its bell). */
   extra?: ReactNode;
+  /** The tours the account menu plays again. */
+  tours?: readonly Tour[];
 }>;
 
 /** The header: organization (switcher), portal name, the portal's own part, app launcher and account menu. */
-export function Header({ session, org, portalName, section, onMenu, extra }: HeaderProps) {
+export function Header({ session, org, portalName, section, onMenu, extra, tours }: HeaderProps) {
   return (
     <Box
       component="header"
       sx={{ position: 'sticky', top: 0, zIndex: 'appBar', height: tokens.header, flexShrink: 0, display: 'flex', alignItems: 'center', gap: { xs: 0, sm: 0.5 }, px: { xs: 0.5, sm: 1.5 }, bgcolor: 'background.paper', borderBottom: 1, borderColor: 'divider', minWidth: 0 }}
     >
-      {onMenu && <IconButton aria-label={t('Open navigation')} onClick={onMenu}><Menu fontSize="small" /></IconButton>}
+      {onMenu && <IconButton aria-label={t('Open navigation')} data-tour="menu" onClick={onMenu}><Menu fontSize="small" /></IconButton>}
       {org && <Box sx={{ display: { xs: 'none', sm: 'block' }, mr: 0.5 }}><OrgAvatar org={org} size={32} /></Box>}
-      <Box sx={{ display: 'flex', alignItems: 'center', minWidth: 0, flexGrow: 1 }}>
+      <Box data-tour="organization" sx={{ display: 'flex', alignItems: 'center', minWidth: 0, flexGrow: 1 }}>
         <OrgSwitcher orgs={session.orgs} current={org} section={section}>
           <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: { xs: 110, sm: 240 } }}>{org?.name ?? t('Organizations')}</Box>
         </OrgSwitcher>
@@ -80,17 +86,19 @@ export function Header({ session, org, portalName, section, onMenu, extra }: Hea
           <Box component="span" sx={{ color: tokens.borderStrong, mr: 0.75 }} aria-hidden>·</Box>{portalName}
         </Typography>
       </Box>
+      {org?.limits?.readOnly && <Chip size="small" label={t('Read only')} sx={{ display: { xs: 'none', sm: 'inline-flex' } }} />}
+      {org && <HeaderJobs key={org.slug} />}
       {extra}
-      {org && <AppLauncher apps={session.apps} org={org} currentId={session.portal.id} />}
+      {org && <Box data-tour="apps" sx={{ display: 'flex' }}><AppLauncher apps={session.apps} org={org} currentId={session.portal.id} /></Box>}
       <ThemeToggle />
-      <UserMenu session={session} org={org} />
+      <Box data-tour="account" sx={{ display: 'flex' }}><UserMenu session={session} org={org} tours={tours} /></Box>
     </Box>
   );
 }
 
 const PAGE_ID = 'page';
 /** The page itself can be focused (by the skip link) but is no tab stop, so it shows no ring around the whole page. */
-const PAGE = { component: 'main', id: PAGE_ID } as const;
+const PAGE = { component: 'main', id: PAGE_ID, 'data-tour': 'page' } as const;
 
 /** The scrolling page. A long page with nothing to tab to is a tab stop itself, so the arrow keys scroll it. */
 function Page({ sx, children }: Readonly<{ sx: object; children: ReactNode }>) {
@@ -254,6 +262,7 @@ export function Shell({ definition, session, org, section, header, children }: S
   const [open, setOpen] = useState(false);
   const nav = useNavState();
   const sections = visibleSections(definition, session, org);
+  const tours = toursOf(definition, sections);
   const list = (mode: NavMode, onMode?: (mode: NavMode) => void) => (
     <NavList sections={sections} org={org.slug} active={section} mode={mode} closed={nav.closed} onToggleGroup={nav.toggleGroup} onMode={onMode} onNavigate={() => setOpen(false)} />
   );
@@ -261,11 +270,11 @@ export function Shell({ definition, session, org, section, header, children }: S
   return (
     <Box sx={FRAME}>
       <SkipLink />
-      <Header session={session} org={org} portalName={definition.name} section={section} onMenu={wide ? undefined : () => setOpen(true)} extra={header} />
+      <Header session={session} org={org} portalName={definition.name} section={section} onMenu={wide ? undefined : () => setOpen(true)} extra={header} tours={tours} />
       <Box sx={{ display: 'flex', flexGrow: 1, minWidth: 0, minHeight: 0 }}>
         {wide ? (
           <Box
-            component="aside" aria-label={t('Menu')}
+            component="aside" aria-label={t('Menu')} data-tour="menu"
             sx={{ width: nav.mode === 'full' ? tokens.nav : tokens.navIcons, flexShrink: 0, borderRight: 1, borderColor: 'divider', bgcolor: 'background.paper', transition: 'width 200ms ease', '@media (prefers-reduced-motion: reduce)': { transition: 'none' } }}
           >
             <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
@@ -281,6 +290,7 @@ export function Shell({ definition, session, org, section, header, children }: S
         <Page sx={{ overflowX: 'hidden', p: { xs: 2, md: tokens.pagePadding }, ...SECTIONS }}>{children}</Page>
       </Box>
       <Footer website={session.website} />
+      <Tours tours={tours} section={section} />
     </Box>
   );
 }

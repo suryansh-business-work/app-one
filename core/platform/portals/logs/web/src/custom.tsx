@@ -1,5 +1,6 @@
 import type { CustomSections } from '@dashapp/platform-ui';
 import { Alerts } from './Alerts.tsx';
+import { BlockedRequests } from './Blocked.tsx';
 import { ErrorLogs, LogsExplorer } from './Explorer.tsx';
 import { ErrorGroups, OwnErrors } from './Groups.tsx';
 import { Keys } from './Keys.tsx';
@@ -13,6 +14,7 @@ export const custom: CustomSections = {
   'error-groups': ErrorGroups,
   'error-logs': ErrorLogs,
   monitoring: Monitoring,
+  'blocked-requests': BlockedRequests,
   'message-logs': MessageLogs,
   'payment-logs': PaymentLogs,
   'alert-rules': Alerts,

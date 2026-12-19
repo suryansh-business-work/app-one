@@ -64,6 +64,8 @@ pub struct Person {
     pub read_only: bool,
     /// Tools the organization switched off here ([`OrgSettings::blocks`]).
     pub blocked: Vec<String>,
+    /// How far the person may go in this portal at all ([`crate::access`]).
+    pub limits: crate::access::Limits,
     /// Calls the person may make here per hour.
     pub per_hour: u32,
     /// Id of the connection or personal token.
@@ -583,10 +585,13 @@ pub async fn person(state: &AppState, grant: &Grant) -> Result<Person, Denied> {
     if let Some(why) = settings.problem(portal, &access, user.admin) {
         return Err(Denied::Refused(why));
     }
+    let limits = crate::access::of(&state.records, &user, &access.slug).await?;
+    let limits = limits.unwrap_or_default();
     Ok(Person {
         user,
         access,
-        write: grant.write && !settings.read_only,
+        write: grant.write && !settings.read_only && !limits.read_only,
+        limits,
         read_only: settings.read_only,
         blocked: settings.blocks(portal),
         per_hour: settings.per_hour,

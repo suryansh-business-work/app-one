@@ -3,19 +3,21 @@
  * or one the WhatsApp provider approved), now or at a set time. "Check and preview" asks the server who gets it, what
  * is wrong and what it looks like; only a checked message can be sent.
  */
-import { ApiError, Card, errorMessage, formatDateTime, formatMoney, notifySuccess, SectionHeader, sectionPath, useConfirm, usePortal } from '@dashapp/platform-ui';
+import {
+  ApiError, Card, Form, formatDateTime, formatMoney, FormDateTime, FormSubmit, FormText, notifySuccess, rules, SectionHeader, sectionPath, useConfirm, usePortal, useSchemaForm, y,
+} from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import { categoryLabel, count, Loading, Problem } from './common.tsx';
 import { checkMessage, sendMessage, type Channel, type ComposeCheck } from './deskApi.ts';
-import { bodyOf, emptyDraft, MessageFields, Preview, useSources, type Draft, type Texts } from './MessageFields.tsx';
+import { atFields, bodyOf, emptyDraft, MessageFields, messageSchema, Preview, TYPED, useSources } from './MessageFields.tsx';
+import { LONG_MAX } from './schemas.ts';
 
 const LOGS: Record<Channel, string> = { email: 'email-logs', whatsapp: 'whatsapp-logs', sms: 'messages' };
 
@@ -29,7 +31,6 @@ function Result({ result, channel }: Readonly<{ result: ComposeCheck; channel: C
   const left = result.optedOut.length;
   return (
     <Stack spacing={1.5}>
-      {!result.ready && <Alert severity="error">Not ready yet. What is wrong is written under the fields.</Alert>}
       {result.ready && (
         <Alert severity={result.reach ? 'success' : 'warning'}>
           {result.reach ? `Ready for ${people(result.reach)}` : 'Nobody would get this'}
@@ -49,60 +50,49 @@ function Result({ result, channel }: Readonly<{ result: ComposeCheck; channel: C
   );
 }
 
+const composeSchema = messageSchema.shape({
+  to: rules.text(LONG_MAX).required('Say who gets it'),
+  subject: rules.text().when(['channel', 'start'], { is: (channel: string, start: string) => channel === 'email' && start === TYPED, then: (s) => s.required('Write a subject') }),
+  body: y.string().default('').max(LONG_MAX).when('start', { is: TYPED, then: (s) => s.required('Write a message') }),
+});
+
 export function Compose({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
   const confirm = useConfirm();
   const [params] = useSearchParams();
   const asked = params.get('approved');
-  const [draft, setDraft] = useState<Draft>(() => ({ ...emptyDraft(), ...(asked && { channel: 'whatsapp', start: `approved:${asked}` }) }));
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [result, setResult] = useState<ComposeCheck | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const sources = useSources(org.slug, draft);
-  const { channel, texts } = draft;
-  const email = channel === 'email';
-  const body = () => bodyOf(draft, sources);
-
-  /** A change makes the last check worthless. */
-  const change = (next: Draft) => {
-    setResult(null);
-    setProblem(null);
-    setDraft(next);
-  };
-  const set = (key: keyof Texts) => (e: { target: { value: string } }) => change({ ...draft, texts: { ...texts, [key]: e.target.value } });
-  const run = async (work: () => Promise<void>) => {
-    setBusy(true);
-    setProblem(null);
-    try {
-      await work();
-    } catch (e) {
-      if (e instanceof ApiError) setErrors(e.fields);
-      setProblem(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const check = () => run(async () => {
-    const r = await checkMessage(org.slug, body());
-    setErrors(r.errors);
-    setResult(r);
+  const [checked, setChecked] = useState<{ of: string; result: ComposeCheck } | null>(null);
+  const form = useSchemaForm(composeSchema, {
+    defaultValues: emptyDraft(asked ? { channel: 'whatsapp', start: `approved:${asked}` } : {}),
+    // The other button, after the check, sends it.
+    onSubmit: async (values, intent) => {
+      const body = bodyOf(values, sources);
+      try {
+        if (intent === 'continue') {
+          const { counts } = await sendMessage(org.slug, body);
+          notifySuccess(`${sentLine(counts)}.`);
+          form.reset(emptyDraft({ channel: values.channel }));
+          return;
+        }
+        const of = JSON.stringify(form.getValues());
+        const result = await checkMessage(org.slug, body);
+        setChecked({ of, result });
+        if (!result.ready) throw new ApiError(422, 'Not ready yet. What is wrong is written under the fields.', result.errors);
+      } catch (e) {
+        throw e instanceof ApiError ? new ApiError(e.status, e.message, atFields(e.fields, values.vars, sources)) : e;
+      }
+    },
   });
+  const draft = form.watch();
+  const sources = useSources(org.slug, draft);
+  const { channel } = draft;
+  const email = channel === 'email';
+  // A change makes the last check worthless.
+  const result = checked?.of === JSON.stringify(draft) ? checked.result : null;
   const send = async (r: ComposeCheck) => {
     const when = r.sendAt ? `It goes out on ${formatDateTime(r.sendAt)}. You can cancel it before that.` : 'It goes out now and cannot be taken back.';
-    const sure = await confirm({ title: `Send to ${people(r.reach)}?`, message: when, confirmLabel: r.sendAt ? 'Schedule' : 'Send' });
-    if (!sure) return;
-    await run(async () => {
-      const { counts } = await sendMessage(org.slug, body());
-      notifySuccess(`${sentLine(counts)}.`);
-      setErrors({});
-      change({ ...emptyDraft(), channel });
-    });
+    if (await confirm({ title: `Send to ${people(r.reach)}?`, message: when, confirmLabel: r.sendAt ? 'Schedule' : 'Send' })) await form.submit(undefined, 'continue');
   };
-
-  const field = (key: keyof Texts, label: string, help = '', more: object = {}) => (
-    <TextField size="small" fullWidth label={label} value={texts[key]} onChange={set(key)} error={!!errors[key]} helperText={errors[key] ?? help} {...more} />
-  );
 
   if (sources.error) return <Problem error={sources.error} retry={sources.retry} />;
   if (!sources.ready) return <Loading />;
@@ -114,21 +104,20 @@ export function Compose({ title }: Readonly<{ title: string }>) {
       />
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'repeat(2, minmax(0, 1fr))' }, gap: 2, alignItems: 'start' }}>
         <Card title="Message">
-          <Stack spacing={2}>
-            <MessageFields draft={draft} onChange={change} sources={sources} errors={errors} onPick={() => setErrors({})} copies>
-              {field('to', 'To', email ? 'Addresses, separated by commas or lines; at most 200.' : 'Numbers with their country code, separated by commas or lines; at most 200.', { multiline: true, maxRows: 6 })}
+          <Form form={form}>
+            <MessageFields form={form} sources={sources} copies>
+              <FormText size="small" name="to" label="To" hint={email ? 'Addresses, separated by commas or lines; at most 200.' : 'Numbers with their country code, separated by commas or lines; at most 200.'} multiline maxRows={6} />
             </MessageFields>
-            {field('sendAt', 'Send at (optional)', 'Leave it empty to send now.', { type: 'datetime-local', slotProps: { inputLabel: { shrink: true } } })}
-            {problem && <Alert severity="error">{problem}</Alert>}
-            <Button variant={result?.ready ? 'outlined' : 'contained'} onClick={() => void check()} disabled={busy} sx={{ alignSelf: 'flex-start' }}>{busy ? 'One moment…' : 'Check and preview'}</Button>
-          </Stack>
+            <FormDateTime size="small" name="sendAt" label="Send at (optional)" hint="Leave it empty to send now." />
+            <FormSubmit color="primary" variant={result?.ready ? 'outlined' : 'contained'} busyLabel="One moment…" sx={{ alignSelf: 'flex-start' }}>Check and preview</FormSubmit>
+          </Form>
         </Card>
         <Card title="Preview">
           {result ? (
             <Stack spacing={2}>
               <Result result={result} channel={channel} />
               {result.ready && result.reach > 0 && (
-                <Button variant="contained" onClick={() => void send(result)} disabled={busy} sx={{ alignSelf: 'flex-start' }}>
+                <Button variant="contained" onClick={() => void send(result)} disabled={form.busy} sx={{ alignSelf: 'flex-start' }}>
                   {result.sendAt ? 'Schedule for' : 'Send to'} {people(result.reach)}
                 </Button>
               )}

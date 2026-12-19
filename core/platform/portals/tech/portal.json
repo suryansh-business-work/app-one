@@ -3289,5 +3289,31 @@
         "description": "$values.description"
       }
     }
+  ],
+  "tours": [
+    {
+      "id": "keep-it-running",
+      "title": "Keep it running",
+      "steps": [
+        {
+          "section": "monitors",
+          "target": "page",
+          "title": "Watch your sites",
+          "text": "A monitor opens an address every few minutes and says when it is slow or down."
+        },
+        {
+          "section": "incidents",
+          "target": "page",
+          "title": "When something is down",
+          "text": "Every incident with what happened when. Write updates for the people who wait."
+        },
+        {
+          "section": "rate-limits",
+          "target": "page",
+          "title": "Hold back too many requests",
+          "text": "Rules say how many requests one visitor may make. Settings decides whether they count for DashApp's own portals too."
+        }
+      ]
+    }
   ]
 }

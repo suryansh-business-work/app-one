@@ -86,7 +86,7 @@ function LevelBars({ label, bars }: Readonly<{ label: string; bars: Day[] }>) {
   );
 }
 
-function SimpleTable({ label, head, rows, empty }: Readonly<{ label: string; head: string[]; rows: ReactNode[][]; empty: string }>) {
+export function SimpleTable({ label, head, rows, empty }: Readonly<{ label: string; head: string[]; rows: ReactNode[][]; empty: string }>) {
   if (rows.length === 0) return <Typography variant="body2" color="text.secondary">{empty}</Typography>;
   return (
     <ScrollBox label={label}>

@@ -1,12 +1,15 @@
 //! `portal-engine`: everything a dashapp.cloud organization portal runs on. A portal crate only supplies its
 //! definition: `fn main() -> ExitCode { portal_engine::run(include_str!("../../portal.json")) }`.
 
+pub mod access;
 pub mod aggregate;
 pub mod ai;
 pub mod auth;
+pub mod bulk;
 pub mod cache;
 pub mod calendar;
 pub mod catalog;
+pub mod changes;
 pub mod config;
 pub mod def;
 pub mod definitions;
@@ -21,6 +24,7 @@ pub mod i18n;
 #[cfg(test)]
 mod it;
 pub mod jobs;
+pub mod limits;
 pub mod links;
 pub mod live;
 pub mod lookups;
@@ -37,6 +41,7 @@ pub mod reactions;
 mod record_actions;
 pub mod records;
 pub mod schedule;
+pub mod screen_errors;
 pub mod seal;
 pub mod sender;
 pub mod setup;
@@ -47,6 +52,7 @@ pub mod tenancy;
 pub(crate) mod testdata;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+mod tours;
 pub mod values;
 pub mod vault;
 pub mod views;
@@ -172,6 +178,7 @@ pub async fn serve(
     tokio::spawn(schedule::run(records.clone()));
     tokio::spawn(setup::watch(records.clone()));
     tokio::spawn(live::relay(records.live.clone()));
+    tokio::spawn(limits::run(records.clone()));
     tokio::spawn(records.cache.clone().run());
     tokio::spawn(tell_texts(records.clone(), cfg.static_dir.clone()));
     let app = router(records, Arc::new(cfg.clone()), auth, status);
@@ -274,6 +281,8 @@ pub(crate) async fn connect_with(
         lookup_state: Arc::default(),
         cache,
         shelf: Arc::default(),
+        faults: Arc::default(),
+        traffic: Arc::default(),
     };
     let mut attempt = 0_u32;
     loop {
@@ -283,6 +292,8 @@ pub(crate) async fn connect_with(
             events::ensure_indexes(&db).await?;
             files::ensure_indexes(&db).await?;
             jobs::ensure_indexes(&db).await?;
+            changes::ensure_indexes(&db).await?;
+            bulk::ensure_indexes(&db).await?;
             ai::ensure_indexes(&db).await?;
             lookups::ensure_indexes(&db).await?;
             views::ensure_indexes(&db).await?;
@@ -294,6 +305,7 @@ pub(crate) async fn connect_with(
             schedule::ensure(&records).await?;
             setup::load(&records).await?;
             definitions::load(&records).await?;
+            limits::load(&records).await?;
             Ok::<bool, mongodb::error::Error>(hello.get_str("setName").is_ok())
         };
         match ready.await {
@@ -344,8 +356,9 @@ pub fn router(
 /// [`router`] from a ready state, which the API, the extension's routes and its MCP tools all share.
 pub fn app(state: http::AppState) -> axum::Router {
     let cfg = state.cfg.clone();
+    let guard = middleware::from_fn_with_state(state.clone(), limits::guard);
     let app = http::router(state.clone());
-    match mcp::service(state.clone(), &cfg.public_host()) {
+    let app = match mcp::service(state.clone(), &cfg.public_host()) {
         Ok(service) => axum::Router::new()
             .nest_service("/mcp", service)
             .layer(middleware::from_fn_with_state(state, mcp_access::gate))
@@ -355,7 +368,8 @@ pub fn app(state: http::AppState) -> axum::Router {
             tracing::error!(error = %e, "MCP is off: the extension's tools are not valid");
             app
         }
-    }
+    };
+    app.layer(guard)
 }
 
 /// Constant-time bearer-token check (over fixed-length hashes).

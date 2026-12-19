@@ -4,15 +4,18 @@ import LinearProgress from '@mui/material/LinearProgress';
 import Skeleton from '@mui/material/Skeleton';
 import Snackbar from '@mui/material/Snackbar';
 import Stack from '@mui/material/Stack';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { t } from '../i18n/texts.ts';
 import { ApiError, boardQuery, errorMessage, listQuery, moduleApi, recordApi, request, useApi, withQuery } from '../api.ts';
 import { usePortal } from '../context.ts';
+import { useBulkDelete } from '../engine/bulk.ts';
+import { onRecordsChanged } from '../engine/happened.ts';
 import { recordTitle } from '../fields.ts';
 import { ModuleToolbar, type ModuleView } from '../records/ModuleToolbar.tsx';
 import { RecordBoard } from '../records/RecordBoard.tsx';
 import { RecordDialog } from '../records/RecordDialog.tsx';
 import { RecordTable } from '../records/RecordTable.tsx';
+import { ModuleDataTable } from '../table/moduleTable.tsx';
 import type { Board, Module, PortalRecord, RecordPage, Sort } from '../types.ts';
 import { useDebounced } from '../hooks.ts';
 import { SectionHeader } from './SectionHeader.tsx';
@@ -41,11 +44,15 @@ export function ModuleSection({ module, title, createUrl, level = 2 }: Readonly<
   const [notice, setNotice] = useState<Notice | null>(null);
   const search = useDebounced(query, 300);
 
+  const [selecting, setSelecting] = useState(false);
+  const bulkActions = useBulkDelete(module);
   const board = view === 'board' && !!module.boardField && !deleted;
-  const table = useApi<RecordPage>(board ? null : withQuery(base, listQuery({ q: search, filters, sort, page: paging.page, pageSize: paging.pageSize, deleted })));
+  const listed = listQuery({ q: search, filters, sort, page: paging.page, pageSize: paging.pageSize, deleted });
+  const table = useApi<RecordPage>(board || selecting ? null : withQuery(base, listed));
   const columns = useApi<Board>(board ? withQuery(`${base}/board`, boardQuery(search, filters)) : null);
   const active = board ? columns : table;
   const reload = active.reload;
+  useEffect(() => onRecordsChanged(module.id, reload), [module.id, reload]);
   const firstPage = () => setPaging((current) => ({ ...current, page: 1 }));
   const writable = module.writes !== 'extension';
   const name = (record: PortalRecord) => recordTitle(module.titleField, record, module.singular);
@@ -78,13 +85,18 @@ export function ModuleSection({ module, title, createUrl, level = 2 }: Readonly<
   return (
     <Stack spacing={1.5}>
       <SectionHeader title={title} description={module.description} level={level} />
-      <ModuleToolbar
-        module={module}
+      {selecting ? (
+        <ModuleDataTable
+          module={module} tableId={`select.${module.id}`} bulkActions={bulkActions} savedViews={false} onRowClick={setEditing}
+          toolbarActions={<Button variant="contained" color="inherit" onClick={() => { setSelecting(false); reload(); }}>{t('Done')}</Button>}
+        />
+      ) : <ModuleToolbar
+        module={module} listed={listed} onSelect={writable && !board && !deleted ? () => setSelecting(true) : undefined}
         query={query} onQuery={(value) => { setQuery(value); firstPage(); }}
         filters={filters} onFilter={(key, value) => { setFilters((current) => ({ ...current, [key]: value })); firstPage(); }}
         deleted={deleted} onDeleted={(value) => { setDeleted(value); firstPage(); }}
-        view={view} onView={setView} onCreate={writable || createUrl ? () => setEditing('new') : undefined}
-      />
+        view={view} onView={setView} onCreate={writable || (createUrl && !org.limits?.readOnly) ? () => setEditing('new') : undefined}
+      />}
       {problem && (
         <Alert severity={problem.conflict ? 'warning' : 'error'} onClose={() => setProblem(null)} action={problem.conflict ? <Button color="inherit" onClick={() => { setProblem(null); reload(); }}>{t('Reload')}</Button> : undefined}>
           {problem.conflict ? t('Someone else changed this record. Reload to see the latest version.') : problem.message}
@@ -92,8 +104,8 @@ export function ModuleSection({ module, title, createUrl, level = 2 }: Readonly<
       )}
       {active.error && <Alert severity="error" action={<Button color="inherit" onClick={reload}>{t('Retry')}</Button>}>{active.error.message}</Alert>}
       {active.loading && active.data && <LinearProgress aria-label={t('Loading {{module}}', { module: module.name })} sx={{ height: 2 }} />}
-      {!active.data && !active.error && <Skeleton variant="rounded" height={280} />}
-      {!board && table.data && (
+      {!selecting && !active.data && !active.error && <Skeleton variant="rounded" height={280} />}
+      {!board && !selecting && table.data && (
         <RecordTable
           module={module} page={table.data} apps={session.apps} deleted={deleted}
           sort={sort} onSort={(next) => { setSort(next); firstPage(); }}

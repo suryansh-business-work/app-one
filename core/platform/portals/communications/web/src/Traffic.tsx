@@ -3,7 +3,10 @@
  * them, messages per day, delivery by channel and category, templates, why messages failed and what to do about it,
  * the month's targets, and warnings when a channel is stuck or keeps failing. Each person can arrange the widgets.
  */
-import { check, Card, DashboardGrid, dates, formatDateTime, formatMoney, ScrollBox, SectionHeader, Stat, TrendChart, useApi, usePortal, z, type DashboardWidget } from '@dashapp/platform-ui';
+import {
+  Card, DashboardGrid, type DashboardWidget, dates, formatDateTime, formatMoney, FormDate, FormScope, ScrollBox, SectionHeader, Stat, TrendChart, useApi, usePortal, useSchemaForm,
+  y,
+} from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import AlertTitle from '@mui/material/AlertTitle';
 import Box from '@mui/material/Box';
@@ -14,7 +17,6 @@ import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { categoryLabel, count, DaysPicker, Empty, Loading, Problem } from './common.tsx';
@@ -157,37 +159,33 @@ function widgets(t: Traffic): DashboardWidget[] {
 
 const MAX_DAYS = 366;
 const windowSchema = (today: string) =>
-  z.object({ from: z.string(), to: z.string() }).superRefine((v, ctx) => {
-    const wrong = (message: string) => ctx.addIssue({ code: 'custom', path: ['from'], message });
-    if (!dates.isDay(v.from) || !dates.isDay(v.to)) wrong('Choose the first and the last day');
-    else if (v.to < v.from) wrong('The first day must be on or before the last');
-    else if (v.to > today) wrong('The last day cannot be in the future');
-    else if (dates.calendarDays(v.from, v.to) > MAX_DAYS) wrong(`Choose at most ${MAX_DAYS} days`);
+  y.object({
+    from: y.string().default('').when('to', ([to], s) => s
+      .test('days', 'Choose the first and the last day', (from) => dates.isDay(from) && dates.isDay(to))
+      .test('order', 'The first day must be on or before the last', (from) => from <= to)
+      .test('future', 'The last day cannot be in the future', () => to <= today)
+      .test('width', `Choose at most ${MAX_DAYS} days`, (from) => !dates.isDay(from) || !dates.isDay(to) || dates.calendarDays(from, to) <= MAX_DAYS)),
+    to: y.string().default(''),
   });
 
 function TrafficBoard({ title, description, channel, board }: Readonly<{ title: string; description: string; channel: string; board: string }>) {
   const { org } = usePortal();
   const today = dates.todayKey();
   const [range, setRange] = useState({ from: dates.addDays(today, -29), to: today });
-  const [draft, setDraft] = useState(range);
-  const problem = check(windowSchema(today), draft).errors.from;
+  const form = useSchemaForm(windowSchema(today), { defaultValues: range });
   const { data, error, loading, reload } = useApi<Traffic>(trafficPath(org.slug, channel, range.from, range.to));
-  const choose = (next: typeof draft) => {
-    setDraft(next);
-    if (check(windowSchema(today), next).ok) setRange(next);
-  };
+  const look = async () => { if (await form.trigger()) setRange({ ...form.getValues() }); };
+  const draft = form.watch();
   const days = draft.to === today ? dates.calendarDays(draft.from, draft.to) : 0;
   return (
     <Stack spacing={2}>
-      <SectionHeader title={title} description={description} actions={<DaysPicker value={days} options={[7, 30, 90]} onChange={(d) => choose({ from: dates.addDays(today, 1 - d), to: today })} />} />
-      <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-        {(['from', 'to'] as const).map((k) => (
-          <TextField
-            key={k} size="small" type="date" label={k === 'from' ? 'From' : 'To'} value={draft[k]} onChange={(e) => choose({ ...draft, [k]: e.target.value })}
-            error={k === 'from' && !!problem} helperText={k === 'from' ? problem : undefined} slotProps={{ inputLabel: { shrink: true } }}
-          />
-        ))}
-      </Stack>
+      <SectionHeader title={title} description={description} actions={<DaysPicker value={days} options={[7, 30, 90]} onChange={(d) => { form.reset({ from: dates.addDays(today, 1 - d), to: today }); void look(); }} />} />
+      <FormScope value={form}>
+        <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+          <FormDate name="from" label="From" size="small" fullWidth={false} onChange={() => void look()} />
+          <FormDate name="to" label="To" size="small" fullWidth={false} onChange={() => void look()} />
+        </Stack>
+      </FormScope>
       {error && <Problem error={error} retry={reload} />}
       {loading && !data && <Loading />}
       {data && (

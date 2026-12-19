@@ -67,7 +67,8 @@ describe('the template list', () => {
     expect(within(dialog).getByRole('checkbox', { name: /reset.*Added\./ })).toBeChecked();
     await userEvent.click(within(dialog).getByRole('checkbox', { name: /visit \(WhatsApp\)/ }));
     await userEvent.click(within(dialog).getByRole('checkbox', { name: /invoice/ }));
-    expect(within(dialog).getByRole('button', { name: 'Add' })).toBeDisabled();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Add' }));
+    expect(await within(dialog).findByText('Choose a template to add')).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('checkbox', { name: /visit/ }));
     await answer('Add');
     expect(screen.getByText('1 template added.')).toBeInTheDocument();
@@ -102,6 +103,10 @@ describe('the template editor', () => {
     await new Promise((r) => setTimeout(r, 1500));
     expect(api.to(SAVE)).toHaveLength(2);
     expect((api.to(SAVE)[1]!.body as { version: number }).version).toBe(4);
+    fireEvent.change(body, { target: { value: ' ' } });
+    expect(await screen.findByText('Write the email body', {}, { timeout: 3000 })).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(api.to(SAVE)).toHaveLength(2);
   });
 
   it('puts the AI’s text in the editor and saves nothing by itself', async () => {

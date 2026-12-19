@@ -3,15 +3,12 @@
  * work and what is over. Visitors read it at `/s/<token>` without sign-in and may report a problem; the Status page
  * section shows the same board as a preview.
  */
-import { ApiError, Card, check, ColorModeProvider, errorMessage, formatDateTime, request, useApi } from '@dashapp/platform-ui';
+import { ApiError, Card, ColorModeProvider, Form, formatDateTime, FormSelect, FormSubmit, FormText, request, useApi, useSchemaForm } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
-import Button from '@mui/material/Button';
-import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { useState, type FormEvent } from 'react';
+import { useState } from 'react';
 import type { PageIncident, PublicStatus } from './api.ts';
 import { Loading, percent, Status, UptimeBars } from './common.tsx';
 import { PictureField, type Sent } from './pictures.tsx';
@@ -97,54 +94,29 @@ export function StatusBoard({ page }: Readonly<{ page: PublicStatus }>) {
   );
 }
 
-const EMPTY = { summary: '', details: '', email: '', service: '', website: '' };
-
 /** "Something is wrong?": what a visitor saw. `website` is a field people never see; only robots fill it in. */
 function ReportForm({ token, path, services }: Readonly<{ token: string; path: string; services: string[] }>) {
-  const [draft, setDraft] = useState(EMPTY);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [state, setState] = useState<'open' | 'busy' | 'sent'>('open');
-  const [problem, setProblem] = useState('');
+  const [sent, setSent] = useState(false);
   const [pictures, setPictures] = useState<Sent[]>([]);
-  const field = (key: keyof typeof EMPTY, label: string) => ({
-    label, value: draft[key], onChange: (e: { target: { value: string } }) => setDraft((d) => ({ ...d, [key]: e.target.value })), error: Boolean(errors[key]), helperText: errors[key], fullWidth: true,
+  const form = useSchemaForm(reportSchema, {
+    defaultValues: { summary: '', details: '', email: '', service: '', website: '' },
+    onSubmit: async (report) => {
+      await request(path, { method: 'POST', body: { ...report, screenshots: pictures.map((p) => p.id) } });
+      setSent(true);
+    },
   });
-  const send = async (event: FormEvent) => {
-    event.preventDefault();
-    const checked = check(reportSchema, draft);
-    setErrors(checked.ok ? {} : checked.errors);
-    setProblem('');
-    if (!checked.ok) return;
-    setState('busy');
-    try {
-      await request(path, { method: 'POST', body: { ...checked.value, screenshots: pictures.map((p) => p.id) } });
-      setState('sent');
-    } catch (e) {
-      if (e instanceof ApiError) setErrors(e.fields);
-      setProblem(errorMessage(e));
-      setState('open');
-    }
-  };
   return (
     <Card title="Something is wrong?">
-      {state === 'sent' ? <Alert severity="success">Thank you. The team has your report.</Alert> : (
-        <Stack component="form" noValidate spacing={2} onSubmit={(e: FormEvent) => void send(e)}>
-          <TextField {...field('summary', 'What went wrong')} required />
-          {services.length > 0 && (
-            <TextField {...field('service', 'Where')} select>
-              <MenuItem value="">I am not sure</MenuItem>
-              {services.map((s) => <MenuItem key={s} value={s}>{s}</MenuItem>)}
-            </TextField>
-          )}
-          <TextField {...field('details', 'What were you doing?')} multiline minRows={3} />
+      {sent ? <Alert severity="success">Thank you. The team has your report.</Alert> : (
+        <Form form={form}>
+          <FormText name="summary" label="What went wrong" required />
+          {services.length > 0 && <FormSelect name="service" label="Where" none="I am not sure" options={services.map((s) => ({ value: s, label: s }))} />}
+          <FormText name="details" label="What were you doing?" multiline minRows={3} />
           <PictureField token={token} sent={pictures} onChange={setPictures} />
-          <TextField {...field('email', 'Your email (optional)')} type="email" autoComplete="email" />
-          <Box aria-hidden sx={{ position: 'absolute', left: -9999 }}>
-            <input name="website" tabIndex={-1} autoComplete="off" value={draft.website} onChange={field('website', '').onChange} />
-          </Box>
-          {problem && <Alert severity="error">{problem}</Alert>}
-          <Button type="submit" variant="contained" color="inherit" disabled={state === 'busy'} sx={{ alignSelf: 'flex-start' }}>{state === 'busy' ? 'Sending…' : 'Send report'}</Button>
-        </Stack>
+          <FormText name="email" label="Your email (optional)" type="email" autoComplete="email" />
+          <Box aria-hidden sx={{ position: 'absolute', left: -9999 }}><input {...form.register('website')} tabIndex={-1} autoComplete="off" /></Box>
+          <FormSubmit busyLabel="Sending…" sx={{ alignSelf: 'flex-start' }}>Send report</FormSubmit>
+        </Form>
       )}
     </Card>
   );

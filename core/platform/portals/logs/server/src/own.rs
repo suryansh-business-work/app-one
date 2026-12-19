@@ -1,6 +1,7 @@
-//! DashApp's own errors: what went wrong in the browser pages of the portals themselves. A portal's page sends them to
-//! its own server with the signed-in session, and its server tells this portal by `<portal>.screen-errors.created`;
-//! this portal's pages send them here directly ([`report`]).
+//! DashApp's own errors: what went wrong in the pages and servers of the portals themselves. A portal's page sends them
+//! to its own server with the signed-in session, and its server tells this portal by `<portal>.screen-errors.created`,
+//! and of its own failures by `<portal>.server-errors.created` (`portal_engine::screen_errors`); this portal's pages
+//! send them here directly ([`report`]).
 //!
 //! They are about the software, not about an organization: they sit in a place of their own (`groups::OWN`), only
 //! platform admins see them, and of the person behind one nothing but a hash is kept.
@@ -21,14 +22,13 @@ use portal_engine::http::AppState;
 use portal_engine::links::token_hash;
 use portal_engine::ratelimit::{Limit, client_ip};
 use portal_engine::records::Records;
+use portal_engine::screen_errors;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
 const HEARD: &str = "logs_own_heard";
-/// The end of the event's name, after the portal's id.
-const KIND: &str = ".screen-errors.created";
 /// Errors of one page in one call.
 const MOST: usize = 10;
 /// Days an error stays after it was last seen.
@@ -66,7 +66,7 @@ pub async fn ensure_indexes(records: &Records) -> mongodb::error::Result<()> {
 }
 
 /// An error as a log without secrets. The page's address keeps its pattern only: ids in it are of no use here.
-fn log(portal: &str, e: PageError, person: &str) -> Option<Kept> {
+fn log(portal: &str, e: PageError, person: &str, platform: &str) -> Option<Kept> {
     let cut = |s: String, max: usize| -> String { s.trim().chars().take(max).collect() };
     let message = cut(e.message, 1000);
     let name = cut(e.name, 120);
@@ -77,7 +77,7 @@ fn log(portal: &str, e: PageError, person: &str) -> Option<Kept> {
     let title: Vec<&str> = title.into_iter().filter(|s| !s.is_empty()).collect();
     let values = json!({
         "summary": cut(title.join(": "), 160), "errorName": name, "message": message, "stack": cut(e.stack, 8000), "component": cut(e.component, 200),
-        "page": cut(e.page, 300), "appVersion": cut(e.release, 80), "level": "error", "platform": "web", "app": portal, "deviceId": person,
+        "page": cut(e.page, 300), "appVersion": cut(e.release, 80), "level": "error", "platform": platform, "app": portal, "deviceId": person,
     });
     let mut values: Map<String, Value> = values.as_object().cloned().unwrap_or_default();
     mask::log(&mut values);
@@ -89,11 +89,12 @@ async fn keep(
     portal: &str,
     errors: Vec<PageError>,
     person: &str,
+    platform: &str,
 ) -> ApiResult<usize> {
     let logs: Vec<Kept> = errors
         .into_iter()
         .take(MOST)
-        .filter_map(|e| log(portal, e, person))
+        .filter_map(|e| log(portal, e, person, platform))
         .collect();
     let mut same: BTreeMap<String, Vec<&Kept>> = BTreeMap::new();
     for one in &logs {
@@ -122,14 +123,15 @@ pub async fn report(
         "logs",
         sent.errors,
         &token_hash(&user.email),
+        "web",
     )
     .await?;
     Ok((StatusCode::ACCEPTED, Json(json!({ "saved": saved }))))
 }
 
-/// Errors another portal's pages reported, by event; the same event twice counts once.
+/// Errors another portal reported, of its pages or its server, by event; the same event twice counts once.
 pub async fn on_event(records: &Records, ev: &Envelope) -> ApiResult<()> {
-    if ev.kind != format!("{}{KIND}", ev.source) {
+    if !screen_errors::is_report(&ev.kind, &ev.source) {
         return Ok(());
     }
     let heard = records.db.collection::<Document>(HEARD);
@@ -143,7 +145,10 @@ pub async fn on_event(records: &Records, ev: &Envelope) -> ApiResult<()> {
     let errors: Vec<PageError> =
         serde_json::from_value(values["errors"].clone()).unwrap_or_default();
     let person = values["person"].as_str().unwrap_or_default();
-    keep(records, &ev.source, errors, person).await.map(|_| ())
+    let server = ev.kind.ends_with(".server-errors.created");
+    let platform = if server { "server" } else { "web" };
+    let kept = keep(records, &ev.source, errors, person, platform).await;
+    kept.map(|_| ())
 }
 
 /// The platform's errors are for platform admins; nobody else learns that they exist.

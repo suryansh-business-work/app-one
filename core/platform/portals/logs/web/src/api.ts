@@ -24,6 +24,12 @@ export type Monitoring = {
   targets: Targets;
 };
 
+/** What the rate limits did in the last 24 hours. */
+export type BlockedStats = {
+  at: string; refused: number; watched: number; hours: Array<{ at: string; refused: number; watched: number }>;
+  rules: Named[]; callers: Named[]; portals: Named[];
+};
+
 /** What the organization aims for; null where it has no target. */
 export type Targets = { errorsPerDay: number | null; deliveryRate: number | null; paymentSuccess: number | null; blockedPerDay: number | null };
 export type LogSettings = { levels: Record<string, { on: boolean; days: number }>; messageDays: number; targets: Targets };
@@ -74,6 +80,7 @@ export const deleteLogs = (org: string, module: string, body: object) =>
 
 export const settingsPath = (org: string) => `${orgApi(org)}/log-settings`;
 export const saveSettings = (org: string, body: LogSettings) => request<LogSettings>(settingsPath(org), { method: 'PUT', body });
+export const blockedPath = (org: string) => `${orgApi(org)}/blocked-stats`;
 export const keysPath = (org: string) => `${orgApi(org)}/log-keys`;
 export const makeKey = (org: string, body: { name: string; may: string; sites: string[] }) => request<LogKey & { key: string }>(keysPath(org), { method: 'POST', body });
 export const revokeKey = (org: string, id: string) => request(`${keysPath(org)}/${id}`, { method: 'DELETE' });

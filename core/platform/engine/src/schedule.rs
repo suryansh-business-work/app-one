@@ -176,6 +176,7 @@ async fn run_one(records: &Records, s: &Schedule) {
     };
     if let Err(e) = &outcome {
         tracing::warn!(schedule = %s.name, error = %e, "a scheduled run failed");
+        crate::screen_errors::server(records, "ScheduleError", &s.name, e).await;
     }
     let next = at(s.every.saturating_sub(started.elapsed()));
     let booked = records

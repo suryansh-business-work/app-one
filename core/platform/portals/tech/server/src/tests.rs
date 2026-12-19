@@ -50,7 +50,12 @@ async fn world() -> World {
 }
 
 pub async fn world_of(tech: Tech) -> World {
-    let h = Harness::with_ext(DEFINITION, true, false, Some(Arc::new(tech))).await;
+    world_with(tech, false).await
+}
+
+/// The same, with events to the other portals on or off.
+pub async fn world_with(tech: Tech, events: bool) -> World {
+    let h = Harness::with_ext(DEFINITION, true, events, Some(Arc::new(tech))).await;
     h.send(org_event(ORG, 1, "Acme")).await;
     h.send(member_event(ORG, "olga@acme.com", "owner", &["tech"], 1))
         .await;

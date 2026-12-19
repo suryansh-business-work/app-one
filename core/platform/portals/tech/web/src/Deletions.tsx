@@ -2,7 +2,9 @@
  * Account deletions: who asked, how many days are left, and for one request the places the person must be removed
  * from, what Tech itself still knows about them, and every step so far.
  */
-import { Card, check, DetailDrawer, FormDialog, formatDate, formatDateTime, KeyValues, PanelSection, SectionHeader, useParam, usePortal, type z } from '@dashapp/platform-ui';
+import {
+  Card, DetailDrawer, formatDate, formatDateTime, FormDate, FormDialog, FormSelect, FormText, KeyValues, PanelSection, SectionHeader, useParam, usePortal, useSchemaForm,
+} from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
@@ -18,7 +20,7 @@ import { cancelSchema, completeSchema, deletionRequestSchema, moveSchema, reject
 
 const LIVE = ['deletion-requests'];
 const FILTERS = [['', 'All requests'], ['pending', 'Waiting'], ['completed', 'Deleted'], ['rejected', 'Rejected'], ['cancelled', 'Cancelled']] as const;
-const CHANNELS = [['app', 'App'], ['website', 'Website'], ['email', 'Email'], ['support', 'Support']] as const;
+const CHANNELS = [['app', 'App'], ['website', 'Website'], ['email', 'Email'], ['support', 'Support']].map(([value, label]) => ({ value: value!, label: label! }));
 
 const left = (d: DeletionRow) => (d.daysRemaining === null ? '—' : d.daysRemaining === 0 ? 'Due now' : `${d.daysRemaining} days`);
 const day = (v: unknown) => (str(v) ? formatDate(str(v)) : '—');
@@ -132,7 +134,7 @@ function Request({ detail: { request: r, places, traces, history, canManage: man
         <KeyValues
           items={[
             ['Status', <Status key="s" value={v.status} />], ['Days left', left(r)],
-            ['Name', str(v.name)], ['Asked through', CHANNELS.find(([c]) => c === v.channel)?.[1]],
+            ['Name', str(v.name)], ['Asked through', CHANNELS.find((c) => c.value === v.channel)?.label],
             ['Requested', day(v.requestedAt)], ['Deletes on', day(v.scheduledDeleteAt)],
             ['Closed', day(v.completedAt)], ['Closed by', str(v.decidedBy)],
             ['Reason', str(v.reason)], ['Note', str(v.note)],
@@ -146,15 +148,15 @@ function Request({ detail: { request: r, places, traces, history, canManage: man
   );
 }
 
-type Ask = { key: string; label: string; help?: string; rows?: number; type?: string };
-const STEPS: Record<DeletionStep, { title: string; submit: string; schema: z.ZodType<object>; asks: Ask[] }> = {
+type Ask = { key: string; label: string; help?: string; rows?: number };
+const STEPS: Record<DeletionStep, { title: string; submit: string; schema: Parameters<typeof useSchemaForm>[0]; asks: Ask[] }> = {
   complete: {
     title: 'Mark the account deleted', submit: 'Mark deleted', schema: completeSchema,
     asks: [{ key: 'note', label: 'Note', rows: 2 }, { key: 'purgeLog', label: 'What else was removed', rows: 3, help: 'The places and what Tech removes are listed by themselves.' }],
   },
   schedule: {
     title: 'Move the day', submit: 'Move', schema: moveSchema,
-    asks: [{ key: 'date', label: 'Delete on', type: 'date' }, { key: 'reason', label: 'Why', rows: 2 }],
+    asks: [{ key: 'date', label: 'Delete on' }, { key: 'reason', label: 'Why', rows: 2 }],
   },
   cancel: { title: 'Keep the account', submit: 'Keep the account', schema: cancelSchema, asks: [{ key: 'note', label: 'Note', rows: 2, help: 'The request is cancelled; nothing is deleted.' }] },
   reject: { title: 'Reject the request', submit: 'Reject', schema: rejectSchema, asks: [{ key: 'note', label: 'Why it is rejected', rows: 2 }] },
@@ -163,52 +165,37 @@ const STEPS: Record<DeletionStep, { title: string; submit: string; schema: z.Zod
 function StepDialog({ row, step, onClose, onDone }: Readonly<{ row: DeletionRow; step: DeletionStep; onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
   const { title, submit, schema, asks } = STEPS[step];
-  const [draft, setDraft] = useState<Record<string, string>>({ note: '', purgeLog: '', reason: '', date: str(row.values.scheduledDeleteAt) });
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(schema, {
+    defaultValues: { note: '', purgeLog: '', reason: '', date: str(row.values.scheduledDeleteAt) },
+    onSubmit: async (said) => {
+      await stepDeletion(org.slug, row.id, step, said);
+      onDone();
+    },
+  });
   return (
-    <FormDialog
-      title={title} description={str(row.values.email)} submitLabel={submit} danger={step === 'reject' || step === 'complete'} onClose={onClose} onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(schema, Object.fromEntries(asks.map((a) => [a.key, draft[a.key]])));
-        if (!checked.ok) return { fields: checked.errors };
-        await stepDeletion(org.slug, row.id, step, checked.value);
-        onDone();
-      }}
-    >
-      {asks.map((a) => (
-        <TextField
-          key={a.key} label={a.label} type={a.type} value={draft[a.key]} onChange={(e) => setDraft((d) => ({ ...d, [a.key]: e.target.value }))}
-          error={Boolean(errors[a.key])} helperText={errors[a.key] ?? a.help} multiline={Boolean(a.rows)} minRows={a.rows} fullWidth
-          slotProps={a.type ? { inputLabel: { shrink: true } } : undefined}
-        />
-      ))}
+    <FormDialog form={form} title={title} description={str(row.values.email)} submitLabel={submit} danger={step === 'reject' || step === 'complete'} onClose={onClose}>
+      {asks.map((a) => (a.rows
+        ? <FormText key={a.key} name={a.key} label={a.label} hint={a.help} multiline minRows={a.rows} />
+        : <FormDate key={a.key} name={a.key} label={a.label} />))}
     </FormDialog>
   );
 }
 
 function NewDeletion({ onClose, onDone }: Readonly<{ onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
-  const [draft, setDraft] = useState({ email: '', name: '', reason: '', channel: 'app' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const field = (key: keyof typeof draft, label: string) => ({
-    label, value: draft[key], onChange: (e: { target: { value: string } }) => setDraft((d) => ({ ...d, [key]: e.target.value })), error: Boolean(errors[key]), helperText: errors[key], fullWidth: true,
+  const form = useSchemaForm(deletionRequestSchema, {
+    defaultValues: { email: '', name: '', reason: '', channel: 'app' },
+    onSubmit: async (asked) => {
+      await requestDeletion(org.slug, asked);
+      onDone();
+    },
   });
   return (
-    <FormDialog
-      title="Record a deletion request" submitLabel="Record" onClose={onClose} onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(deletionRequestSchema, draft);
-        if (!checked.ok) return { fields: checked.errors };
-        await requestDeletion(org.slug, checked.value);
-        onDone();
-      }}
-    >
-      <TextField {...field('email', 'Email')} type="email" />
-      <TextField {...field('name', 'Name')} />
-      <TextField {...field('channel', 'Asked through')} select>
-        {CHANNELS.map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
-      </TextField>
-      <TextField {...field('reason', 'Reason')} multiline minRows={2} />
+    <FormDialog form={form} title="Record a deletion request" submitLabel="Record" onClose={onClose}>
+      <FormText name="email" label="Email" type="email" />
+      <FormText name="name" label="Name" />
+      <FormSelect name="channel" label="Asked through" options={CHANNELS} />
+      <FormText name="reason" label="Reason" multiline minRows={2} />
     </FormDialog>
   );
 }

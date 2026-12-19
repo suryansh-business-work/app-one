@@ -58,14 +58,14 @@ describe('the sending dashboards', () => {
     const from = screen.getByLabelText('From');
     const to = screen.getByLabelText('To');
     fireEvent.change(from, { target: { value: dates.addDays(today, 1) } });
-    expect(screen.getByText('The first day must be on or before the last')).toBeInTheDocument();
+    expect(await screen.findByText('The first day must be on or before the last')).toBeInTheDocument();
     fireEvent.change(to, { target: { value: dates.addDays(today, 2) } });
-    expect(screen.getByText('The last day cannot be in the future')).toBeInTheDocument();
+    expect(await screen.findByText('The last day cannot be in the future')).toBeInTheDocument();
     fireEvent.change(to, { target: { value: '' } });
-    expect(screen.getByText('Choose the first and the last day')).toBeInTheDocument();
+    expect(await screen.findByText('Choose the first and the last day')).toBeInTheDocument();
     fireEvent.change(to, { target: { value: dates.addDays(today, -1) } });
     fireEvent.change(from, { target: { value: dates.addDays(today, -500) } });
-    expect(screen.getByText('Choose at most 366 days')).toBeInTheDocument();
+    expect(await screen.findByText('Choose at most 366 days')).toBeInTheDocument();
     expect(api.to(PATH)).toHaveLength(asked);
     fireEvent.change(from, { target: { value: dates.addDays(today, -1) } });
     await waitFor(() => expect(api.to(PATH).length).toBe(asked + 1));

@@ -4,6 +4,7 @@
 //! cleaned up, errors that are the same one are kept together, alert rules watch them, and the Monitoring page counts them.
 
 mod alerts;
+mod blocked;
 mod figures;
 mod find;
 #[cfg(test)]
@@ -66,7 +67,13 @@ impl Extension for Logs {
         records: &'a Records,
         ev: &'a Envelope,
     ) -> BoxFuture<'a, Result<(), String>> {
-        Box::pin(async move { own::on_event(records, ev).await.map_err(|e| e.message) })
+        Box::pin(async move {
+            let done = async {
+                own::on_event(records, ev).await?;
+                blocked::on_event(records, ev).await
+            };
+            done.await.map_err(|e| e.message)
+        })
     }
 
     fn routes(self: Arc<Self>) -> Router<AppState> {

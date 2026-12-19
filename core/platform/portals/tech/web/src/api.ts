@@ -145,7 +145,7 @@ export const liftBlock = (org: string, clientId: string) => request<{ client: Po
 
 // ---- Settings ----
 
-export type RateLimitSettings = { enabled: boolean; monitorOnly: boolean; exemptRoles: string[]; allowIps: string; blockIps: string; defaultMessage: string; headers: boolean; logBlocks: boolean; logDays: number; alertAfter: number };
+export type RateLimitSettings = { enabled: boolean; monitorOnly: boolean; exemptRoles: string[]; allowIps: string; blockIps: string; defaultMessage: string; headers: boolean; logBlocks: boolean; logDays: number; alertAfter: number; portals: boolean };
 export type AuthSettings = { jwtExpiresIn: string | null; jwtNoExpiry: boolean };
 export type DeletionSettings = { retentionDays: number; places: string[]; autoComplete: boolean };
 export type SignInSettings = { keepDays: number; logDays: number; exceptionHours: number };

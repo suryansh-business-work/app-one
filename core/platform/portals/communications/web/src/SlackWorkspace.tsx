@@ -3,11 +3,12 @@
  * composer on the right. A message is queued here and posted by the organization's Slack connection in
  * Integrations, which writes back whether Slack took it and the link to it.
  */
-import { check, errorMessage, FormDialog, formatDateTime, SectionHeader, Stat, StatusChip, useApi, usePortal, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
+import {
+  Form, formatDateTime, FormDialog, FormSubmit, FormSwitch, FormText, type PortalRecord, type RecordPage, SectionHeader, Stat, StatusChip, useApi, usePortal, useSchemaForm,
+} from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import Link from '@mui/material/Link';
 import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
@@ -15,10 +16,8 @@ import ListItemButton from '@mui/material/ListItemButton';
 import ListItemText from '@mui/material/ListItemText';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { useState, type FormEvent } from 'react';
+import { useState } from 'react';
 import { createRecord, listPath, slackSummaryPath, str, type SlackSummary } from './api.ts';
 import { count, Empty, Loading, Problem, statusTone } from './common.tsx';
 import { slackMessagesPath, type LogPage } from './deskApi.ts';
@@ -34,20 +33,16 @@ export function titleOf(text: string): string {
 }
 
 function AddChannel({ org, onClose, onAdded }: Readonly<{ org: string; onClose: () => void; onAdded: (r: PortalRecord) => void }>) {
-  const [draft, setDraft] = useState({ name: '', channelId: '', purpose: '', private: false });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const submit = async () => {
-    const c = check(slackChannelSchema, draft);
-    setErrors(c.errors);
-    if (!c.ok) return;
-    onAdded(await createRecord(org, 'slack-channels', { ...c.value, private: draft.private, active: true }));
-  };
+  const form = useSchemaForm(slackChannelSchema, {
+    defaultValues: { name: '', channelId: '', purpose: '', private: false },
+    onSubmit: async (values) => onAdded(await createRecord(org, 'slack-channels', { ...values, active: true })),
+  });
   return (
-    <FormDialog title="Add a channel" description="Invite the bot to the channel in Slack first (/invite), or it cannot post there." submitLabel="Add" onSubmit={submit} onFieldErrors={setErrors} onClose={onClose}>
-      <TextField label="Channel name" value={draft.name} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value.replace(/^#/, '') }))} required error={!!errors.name} helperText={errors.name ?? 'Without the #, e.g. support-alerts'} />
-      <TextField label="Channel ID" value={draft.channelId} onChange={(e) => setDraft((d) => ({ ...d, channelId: e.target.value }))} error={!!errors.channelId} helperText={errors.channelId ?? 'Optional: Slack → channel details → C0123…'} />
-      <TextField label="Purpose" value={draft.purpose} onChange={(e) => setDraft((d) => ({ ...d, purpose: e.target.value }))} error={!!errors.purpose} helperText={errors.purpose} />
-      <FormControlLabel control={<Switch checked={draft.private} onChange={(e) => setDraft((d) => ({ ...d, private: e.target.checked }))} />} label="Private channel" />
+    <FormDialog title="Add a channel" description="Invite the bot to the channel in Slack first (/invite), or it cannot post there." submitLabel="Add" form={form} onClose={onClose}>
+      <FormText name="name" label="Channel name" required hint="Without the #, e.g. support-alerts" />
+      <FormText name="channelId" label="Channel ID" hint="Optional: Slack → channel details → C0123…" />
+      <FormText name="purpose" label="Purpose" />
+      <FormSwitch name="private" label="Private channel" />
     </FormDialog>
   );
 }
@@ -55,28 +50,15 @@ function AddChannel({ org, onClose, onAdded }: Readonly<{ org: string; onClose: 
 function Conversation({ org, channel }: Readonly<{ org: string; channel: PortalRecord }>) {
   const target = channelTarget(channel);
   const log = useApi<LogPage>(slackMessagesPath(org, target));
-  const [text, setText] = useState('');
-  const [error, setError] = useState<string | undefined>();
-  const [problem, setProblem] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const messages = [...(log.data?.items ?? [])].reverse();
-  const send = async (e: FormEvent) => {
-    e.preventDefault();
-    const c = check(slackMessageSchema, { text });
-    setError(c.errors.text);
-    if (!c.ok) return;
-    setBusy(true);
-    setProblem(null);
-    try {
-      await createRecord(org, 'slack-messages', { title: titleOf(c.value.text), channel: target, text: c.value.text, origin: 'manual', status: 'queued' });
-      setText('');
+  const form = useSchemaForm(slackMessageSchema, {
+    defaultValues: { text: '' },
+    onSubmit: async ({ text }) => {
+      await createRecord(org, 'slack-messages', { title: titleOf(text), channel: target, text, origin: 'manual', status: 'queued' });
+      form.reset();
       log.reload();
-    } catch (err) {
-      setProblem(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
-  };
+    },
+  });
+  const messages = [...(log.data?.items ?? [])].reverse();
   return (
     <Stack spacing={1.5}>
       <Box>
@@ -100,11 +82,10 @@ function Conversation({ org, channel }: Readonly<{ org: string; channel: PortalR
           </Paper>
         ))}
       </Stack>
-      <Stack component="form" spacing={1} onSubmit={send} noValidate>
-        <TextField label={`Message #${str(channel.values.name)}`} value={text} onChange={(e) => setText(e.target.value)} multiline minRows={2} error={!!error} helperText={error} />
-        {problem && <Alert severity="error">{problem}</Alert>}
-        <Box><Button type="submit" variant="contained" disabled={busy}>{busy ? 'Queuing…' : 'Post'}</Button></Box>
-      </Stack>
+      <Form form={form} spacing={1}>
+        <FormText name="text" label={`Message #${str(channel.values.name)}`} multiline minRows={2} />
+        <FormSubmit color="primary" busyLabel="Queuing…" sx={{ alignSelf: 'flex-start' }}>Post</FormSubmit>
+      </Form>
     </Stack>
   );
 }

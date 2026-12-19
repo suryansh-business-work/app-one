@@ -106,7 +106,7 @@ fn signer() -> Signer {
 }
 
 /// `mcp.access.snapshot` as the MCP portal sends it.
-fn access(data: Value) -> Envelope {
+pub(super) fn access(data: Value) -> Envelope {
     Envelope::new(mcp_access::EVENT, "mcp", "", "", 0, data)
 }
 

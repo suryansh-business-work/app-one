@@ -1,24 +1,22 @@
 /** API keys of the logs: one kind sends them from an app, the other reads them from another tool. A key shows once. */
 import {
-  canManage, Card, CodeBlock, Empty, errorMessage, FormDialog, formatDateTime, formatValue, Loading, notifyError, notifySuccess, OpenRow, Problem,
-  SectionHeader, StatusChip, useApi, useConfirm, usePortal, DetailDrawer, KeyValues,
+  canManage, Card, CodeBlock, DetailDrawer, Empty, errorMessage, formatDateTime, formatValue, FormDialog, FormRadio, FormText, KeyValues, Loading, notifyError, notifySuccess,
+  OpenRow, Problem, SectionHeader, StatusChip, useApi, useConfirm, usePortal, useSchemaForm,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
-import FormControlLabel from '@mui/material/FormControlLabel';
-import Radio from '@mui/material/Radio';
-import RadioGroup from '@mui/material/RadioGroup';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
 import { useState } from 'react';
 import { keysPath, makeKey, revokeKey, type LogKey } from './api.ts';
+import { keySchema } from './schemas.ts';
 
 const MAY = { write: 'Send logs', read: 'Read logs' };
+const MAYS = Object.entries(MAY).map(([value, label]) => ({ value, label }));
 
 /** What to paste into an app: send an error the moment it happens. */
 const sendExample = () => `await fetch('${window.location.origin}/api/logs/v1/ingest', {
@@ -125,27 +123,16 @@ function KeyPanel({ shown: k, onRevoked }: Readonly<{ shown: LogKey; onRevoked: 
 
 function NewKey({ onClose, onMade }: Readonly<{ onClose: () => void; onMade: (key: string) => void }>) {
   const { org } = usePortal();
-  const [name, setName] = useState('');
-  const [may, setMay] = useState('write');
-  const [sites, setSites] = useState('');
-  const [wrong, setWrong] = useState<Record<string, string>>({});
+  const form = useSchemaForm(keySchema, {
+    defaultValues: { name: '', may: 'write', sites: '' },
+    onSubmit: async ({ sites, ...key }) => onMade((await makeKey(org.slug, { ...key, sites: key.may === 'write' ? sites : [] })).key),
+  });
   return (
-    <FormDialog
-      title="New key" submitLabel="Make the key" onClose={onClose} onFieldErrors={setWrong}
-      onSubmit={async () => {
-        if (!name.trim()) return { fields: { name: 'Say what uses it.' } };
-        onMade((await makeKey(org.slug, { name: name.trim(), may, sites: may === 'write' ? sites.split(/\s+/).filter(Boolean) : [] })).key);
-      }}
-    >
-      <TextField label="What uses it" value={name} onChange={(e) => setName(e.target.value)} error={Boolean(wrong.name)} helperText={wrong.name ?? 'Such as "Web shop". Logs without an app get this name.'} slotProps={{ htmlInput: { maxLength: 80 } }} fullWidth autoFocus />
-      <RadioGroup aria-label="What it may do" value={may} onChange={(e) => setMay(e.target.value)}>
-        {Object.entries(MAY).map(([value, label]) => <FormControlLabel key={value} value={value} control={<Radio />} label={label} />)}
-      </RadioGroup>
-      {may === 'write' && (
-        <TextField
-          label="Websites it works on (optional)" value={sites} onChange={(e) => setSites(e.target.value)} multiline minRows={2} fullWidth
-          error={Boolean(wrong.sites)} helperText={wrong.sites ?? 'One on each line, such as https://shop.example. Leave it empty for an app or a server.'}
-        />
+    <FormDialog form={form} title="New key" submitLabel="Make the key" onClose={onClose}>
+      <FormText name="name" label="What uses it" hint='Such as "Web shop". Logs without an app get this name.' slotProps={{ htmlInput: { maxLength: 80 } }} autoFocus />
+      <FormRadio name="may" label="What it may do" options={MAYS} />
+      {form.watch('may') === 'write' && (
+        <FormText name="sites" label="Websites it works on (optional)" multiline minRows={2} hint="One on each line, such as https://shop.example. Leave it empty for an app or a server." />
       )}
     </FormDialog>
   );

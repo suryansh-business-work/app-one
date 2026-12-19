@@ -4,6 +4,7 @@ import Alert from '@mui/material/Alert';
 import Badge from '@mui/material/Badge';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import CircularProgress from '@mui/material/CircularProgress';
 import Drawer from '@mui/material/Drawer';
 import IconButton from '@mui/material/IconButton';
 import LinearProgress from '@mui/material/LinearProgress';
@@ -16,7 +17,8 @@ import { Link as RouterLink } from 'react-router-dom';
 import { numberText } from '../i18n/formats.ts';
 import { msg, t, tn } from '../i18n/texts.ts';
 import { canManage, usePortal } from '../context.ts';
-import { isJobActive, jobProcessed, useJobs, type Job, type JobStatus } from '../engine/jobs.ts';
+import { canUndo } from '../engine/bulk.ts';
+import { isJobActive, jobProcessed, useJobs, type Job, type JobsState, type JobStatus } from '../engine/jobs.ts';
 import { notifyError, notifySuccess } from '../feedback/notify.tsx';
 import { StatusChip, type Tone } from '../kit/display.tsx';
 
@@ -46,10 +48,12 @@ type CardProps = Readonly<{
   onRetry?: (id: string) => Promise<unknown>;
   /** Hides a finished job. */
   onDismiss?: (id: string) => Promise<unknown>;
+  /** Brings back what a delete of many records took, while it can still be undone. */
+  onUndo?: (id: string) => Promise<unknown>;
 }>;
 
-/** One background job: label, status, progress bar, counts, the kind's counters, failures, and Cancel / Retry / Dismiss. */
-export function JobProgressCard({ job, onCancel, onRetry, onDismiss }: CardProps) {
+/** One background job: label, status, progress bar, counts, the kind's counters, failures, and Cancel / Retry / Undo / Dismiss. */
+export function JobProgressCard({ job, onCancel, onRetry, onDismiss, onUndo }: CardProps) {
   const [busy, setBusy] = useState(false);
   const active = isJobActive(job);
   const status = STATUS[job.status];
@@ -87,6 +91,7 @@ export function JobProgressCard({ job, onCancel, onRetry, onDismiss }: CardProps
         {job.url && <Button size="small" color="inherit" component={RouterLink} to={job.url}>{t('Open')}</Button>}
         {job.canCancel && onCancel && <Button size="small" color="inherit" disabled={busy} onClick={() => void run(onCancel, msg('Could not cancel the job: {{message}}'))}>{t('Cancel')}</Button>}
         {!active && onDismiss && <Button size="small" color="inherit" disabled={busy} onClick={() => void run(onDismiss, msg('Could not dismiss the job: {{message}}'))}>{t('Dismiss')}</Button>}
+        {onUndo && canUndo(job) && <Button size="small" disabled={busy} onClick={() => void run(onUndo, msg('Could not undo it: {{message}}'))}>{t('Undo')}</Button>}
         {retryable && onRetry && (
           <Button size="small" disabled={busy} onClick={() => void run(onRetry, msg('Could not retry the job: {{message}}'))}>{job.status === 'completed' ? t('Run again') : t('Retry')}</Button>
         )}
@@ -100,10 +105,16 @@ export function JobProgressCard({ job, onCancel, onRetry, onDismiss }: CardProps
  * progress, failures, Cancel, Retry and Dismiss. Needs an open organization.
  */
 export function JobsDrawer({ kind, title = t('Background jobs') }: Readonly<{ kind?: string; title?: string }>) {
+  return <JobsButton jobs={useJobs({ kind })} title={title} />;
+}
+
+/** The button and the drawer of jobs that were read already; a ring around the button says how far the running ones are. */
+export function JobsButton({ jobs, title, onUndo }: Readonly<{ jobs: JobsState; title: string; onUndo?: (id: string) => Promise<unknown> }>) {
   const { session, org } = usePortal();
   const admin = canManage(session, org);
   const [open, setOpen] = useState(false);
-  const jobs = useJobs({ kind });
+  const total = jobs.active.reduce((all, job) => all + job.total, 0);
+  const done = jobs.active.reduce((all, job) => all + (job.total && jobProcessed(job)), 0);
   const finishedMine = jobs.items.some((job) => job.mine && !isJobActive(job));
   const clearFinished = async () => {
     try {
@@ -118,6 +129,7 @@ export function JobsDrawer({ kind, title = t('Background jobs') }: Readonly<{ ki
       <Tooltip title={title}>
         <IconButton aria-label={t('{{title}} ({{count}} running)', { title, count: jobs.active.length })} onClick={() => setOpen(true)}>
           <Badge badgeContent={jobs.active.length || null} color="primary"><WorkHistory fontSize="small" /></Badge>
+          {total > 0 && <CircularProgress variant="determinate" value={(done / total) * 100} size={34} thickness={3} aria-hidden sx={{ position: 'absolute' }} />}
         </IconButton>
       </Tooltip>
       <Drawer anchor="right" open={open} onClose={() => setOpen(false)} slotProps={{ paper: { sx: { width: { xs: '100%', sm: 420 } }, role: 'dialog', 'aria-label': title } }}>
@@ -132,7 +144,7 @@ export function JobsDrawer({ kind, title = t('Background jobs') }: Readonly<{ ki
           {jobs.error && <Alert severity="error">{jobs.error.message}</Alert>}
           {!jobs.loading && !jobs.error && jobs.items.length === 0 && <Typography variant="body2" color="text.secondary">{t('No background jobs yet.')}</Typography>}
           {jobs.items.map((job) => (
-            <JobProgressCard key={job.id} job={job} onCancel={jobs.cancel} onRetry={jobs.retry} onDismiss={job.mine || admin ? jobs.dismiss : undefined} />
+            <JobProgressCard key={job.id} job={job} onCancel={jobs.cancel} onRetry={jobs.retry} onDismiss={job.mine || admin ? jobs.dismiss : undefined} onUndo={onUndo} />
           ))}
         </Stack>
       </Drawer>

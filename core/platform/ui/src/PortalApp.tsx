@@ -119,7 +119,12 @@ function OrgPage({ definition, session, custom, reload }: SessionProps) {
 /** The open organization: the portal as it set it up, in the language of the person. */
 function OpenOrg({ org, wanted, definition: shared, session, custom, reload }: SessionProps & Readonly<{ org: SessionOrg; wanted: string | undefined }>) {
   const { setup, i18n } = org;
-  const definition = useMemo(() => translateDefinition(withSetup(shared, setup)), [shared, setup, i18n]);
+  const readOnly = org.limits?.readOnly;
+  const definition = useMemo(() => {
+    const mine = translateDefinition(withSetup(shared, setup));
+    // Who may only read sees every record as one that changes elsewhere; the server refuses the rest anyway.
+    return readOnly ? { ...mine, modules: mine.modules.map((module) => ({ ...module, writes: 'extension' as const })) } : mine;
+  }, [shared, setup, i18n, readOnly]);
   applySetup(setup);
   const sections = visibleSections(definition, session, org);
   const section = wanted ? sections.find((s) => s.id === wanted) : sections[0];
@@ -174,9 +179,10 @@ function SessionGate({ definition, custom }: DefinitionProps) {
 
 /**
  * A whole portal web app, built from its definition (portal.json). `errorsTo` is the address under the organization's
- * API that takes errors of the pages (`feedback/errorReports.ts`); without it none are sent.
+ * API that takes errors of the pages (`feedback/errorReports.ts`): the engine's own, from where the Logs portal hears of
+ * them, unless the portal has another.
  */
-export function PortalApp({ definition, custom, errorsTo }: DefinitionProps & Readonly<{ errorsTo?: string }>) {
+export function PortalApp({ definition, custom, errorsTo = 'screen-errors' }: DefinitionProps & Readonly<{ errorsTo?: string }>) {
   useErrorReports(errorsTo);
   return (
     <ColorModeProvider>

@@ -1,6 +1,6 @@
 /** Incidents: one incident's updates, newest first, the form that posts the next one, and all the records. */
 import {
-  Card, check, FormDialog, formatDateTime, listQuery, moduleApi, SectionHeader, useConfirm, usePortal, withQuery, type PortalRecord, type RecordPage,
+  Card, formatDateTime, FormDialog, FormSelect, FormText, listQuery, moduleApi, type PortalRecord, type RecordPage, SectionHeader, useConfirm, usePortal, useSchemaForm, withQuery,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -74,29 +74,22 @@ function Updates({ timeline: { incident, updates }, reload }: Readonly<{ timelin
 
 function UpdateDialog({ incident, update, onClose, onDone }: Readonly<{ incident: PortalRecord; update: Update | null; onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
-  const [status, setStatus] = useState(str(incident.values.status));
-  const [message, setMessage] = useState(update ? update.message : '');
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(updateSchema, {
+    defaultValues: { status: str(incident.values.status), message: update?.message ?? '' },
+    onSubmit: async (news) => {
+      if (update) await rewordUpdate(org.slug, incident.id, update.id!, news.message);
+      else await postUpdate(org.slug, incident.id, news);
+      onDone();
+    },
+  });
   return (
-    <FormDialog
-      title={update ? 'Edit the update' : 'Post an update'}
-      submitLabel={update ? 'Save' : 'Post'}
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(updateSchema, { status, message });
-        if (!checked.ok) return { fields: checked.errors };
-        if (update) await rewordUpdate(org.slug, incident.id, update.id!, checked.value.message);
-        else await postUpdate(org.slug, incident.id, checked.value);
-        onDone();
-      }}
-    >
+    <FormDialog form={form} title={update ? 'Edit the update' : 'Post an update'} submitLabel={update ? 'Save' : 'Post'} onClose={onClose}>
       {!update && (
-        <TextField select label="The incident is now" value={status} onChange={(e) => setStatus(e.target.value)} fullWidth>
+        <FormSelect name="status" label="The incident is now">
           {INCIDENT_STEPS.map((s) => <MenuItem key={s} value={s}><Status value={s} /></MenuItem>)}
-        </TextField>
+        </FormSelect>
       )}
-      <TextField label="What to tell people" value={message} onChange={(e) => setMessage(e.target.value)} error={Boolean(errors.message)} helperText={errors.message ?? 'Plain words: what is wrong, what you do about it, when you write again.'} multiline minRows={4} fullWidth />
+      <FormText name="message" label="What to tell people" hint="Plain words: what is wrong, what you do about it, when you write again." multiline minRows={4} />
     </FormDialog>
   );
 }

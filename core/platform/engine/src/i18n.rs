@@ -165,7 +165,7 @@ async fn keep(
     }
 }
 
-async fn queue(records: &Records, ev: &Envelope) -> Result<(), Error> {
+pub(crate) async fn queue(records: &Records, ev: &Envelope) -> Result<(), Error> {
     let sent = records
         .db
         .collection::<Document>(OUTBOX)
@@ -629,6 +629,13 @@ pub fn screen_texts(def: Option<&PortalDef>, code: &CodeTexts) -> Vec<ScreenText
         for l in &def.option_lists {
             all.add("", "list", &l.name, None);
             all.add("", "help", &l.description, None);
+        }
+        for t in &def.tours {
+            all.add("", "menu", &t.title, None);
+            for s in &t.steps {
+                all.add("", "help", &s.title, None);
+                all.add("", "help", &s.text, None);
+            }
         }
     }
     for (kind, texts) in [("screen", &code.screen), ("message", &code.message)] {

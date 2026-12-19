@@ -137,6 +137,10 @@ pub struct Records {
     pub(crate) cache: crate::cache::Cache,
     /// What the other portals said they are made of (`definitions.rs`).
     pub(crate) shelf: Arc<crate::definitions::Shelf>,
+    /// How often this server told the Logs portal about its own errors (`screen_errors`).
+    pub(crate) faults: Arc<crate::ratelimit::RateLimiter>,
+    /// The rate limits on this portal's own requests (`limits`).
+    pub(crate) traffic: Arc<crate::limits::Traffic>,
 }
 
 /// Runs a MongoDB action inside the session when there is one.
@@ -270,6 +274,21 @@ impl Records {
         self.cache.flush().await;
         if self.events {
             self.outbox_ready.notify_one();
+        }
+        Ok(())
+    }
+
+    /// What a write leaves next to the record: its event for the other portals, and its row in the change log.
+    async fn told(
+        &self,
+        tx: &mut Option<ClientSession>,
+        event: Option<Document>,
+        log: Option<Document>,
+    ) -> ApiResult<()> {
+        for (name, row) in [(OUTBOX, event), (crate::changes::CHANGES, log)] {
+            if let Some(row) = row {
+                in_tx!(tx, self.db.collection::<Document>(name).insert_one(row))?;
+            }
         }
         Ok(())
     }
@@ -831,11 +850,10 @@ impl Records {
             .map(|(k, _)| k.clone())
             .collect();
         let event = self.event_doc(org, module, "created", &view, changed, actor);
+        let log = crate::changes::row(module, org, "created", None, &view);
         let mut tx = self.begin().await?;
         in_tx!(tx, self.coll(module_id).insert_one(&record))?;
-        if let Some(e) = event {
-            in_tx!(tx, self.db.collection::<Document>(OUTBOX).insert_one(e))?;
-        }
+        self.told(&mut tx, event, log).await?;
         self.commit(tx).await?;
         self.push_change(org, module, &view, None, "created", actor)
             .await;
@@ -886,6 +904,7 @@ impl Records {
         view.updated_by.clone_from(&actor.email);
         view.updated_at = stamp(now);
         let event = self.event_doc(org, module, "updated", &view, changed, actor);
+        let log = crate::changes::row(module, org, "updated", Some(&current), &view);
         let mut tx = self.begin().await?;
         let res = in_tx!(
             tx,
@@ -901,9 +920,7 @@ impl Records {
                 _ => Outcome::NotFound,
             });
         }
-        if let Some(e) = event {
-            in_tx!(tx, self.db.collection::<Document>(OUTBOX).insert_one(e))?;
-        }
+        self.told(&mut tx, event, log).await?;
         self.commit(tx).await?;
         self.push_change(org, module, &view, Some(&current), "updated", actor)
             .await;
@@ -944,14 +961,9 @@ impl Records {
         view.updated_by.clone_from(&actor.email);
         view.updated_at = stamp(now);
         view.deleted_at = deleted.then(|| view.updated_at.clone());
-        let event = self.event_doc(
-            org,
-            module,
-            if deleted { "deleted" } else { "restored" },
-            &view,
-            vec![],
-            actor,
-        );
+        let action = if deleted { "deleted" } else { "restored" };
+        let event = self.event_doc(org, module, action, &view, vec![], actor);
+        let log = crate::changes::row(module, org, action, Some(&current), &view);
         let mut tx = self.begin().await?;
         let set = doc! { "deletedAt": if deleted { Bson::DateTime(now) } else { Bson::Null }, "updatedAt": now, "updatedBy": &actor.email, "version": version + 1 };
         let res = in_tx!(
@@ -968,11 +980,8 @@ impl Records {
                 None => Outcome::NotFound,
             });
         }
-        if let Some(e) = event {
-            in_tx!(tx, self.db.collection::<Document>(OUTBOX).insert_one(e))?;
-        }
+        self.told(&mut tx, event, log).await?;
         self.commit(tx).await?;
-        let action = if deleted { "deleted" } else { "restored" };
         self.push_change(org, module, &view, None, action, actor)
             .await;
         Ok(Outcome::Done(view))

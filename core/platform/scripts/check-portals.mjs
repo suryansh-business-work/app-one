@@ -207,14 +207,24 @@ export function checkPortal(portal, app) {
     if (!['module', 'custom'].includes(s.kind) && s.module !== undefined) fail(where, `section ${s.id}: only module and custom sections name a module`);
     if (s.group !== undefined && (typeof s.group !== 'string' || !s.group.trim())) fail(where, `section ${s.id}: group must be a label`);
     if (s.admin !== undefined && typeof s.admin !== 'boolean') fail(where, `section ${s.id}: admin must be true or false`);
-    for (const k of Object.keys(s)) if (!['id', 'label', 'kind', 'module', 'group', 'admin'].includes(k)) fail(where, `section ${s.id}: unknown property ${k}`);
+    if (s.paths !== undefined && (s.kind !== 'custom' || !Array.isArray(s.paths) || s.paths.some((p) => !/^(POST )?[a-z][\w{}/-]*$/.test(p)))) fail(where, `section ${s.id}: paths are the routes of a custom page, without /o/{org}/`);
+    for (const k of Object.keys(s)) if (!['id', 'label', 'kind', 'module', 'group', 'admin', 'paths'].includes(k)) fail(where, `section ${s.id}: unknown property ${k}`);
     if (!SLUG.test(s.id ?? '') || !s.label) fail(where, `section ${s.id} needs a kebab id and a label`);
   }
   for (const m of portal.modules ?? []) if (!sections.some((s) => ['module', 'custom'].includes(s.kind) && s.module === m.id)) fail(where, `module ${m.id} has no section`);
   if (sections.some((s) => s.kind === 'events') !== (portal.store === 'audit')) fail(where, 'an events section goes with store "audit"');
   if (sections.some((s) => s.kind === 'activity') !== (portal.store === 'stats')) fail(where, 'an activity section goes with store "stats"');
   if (sections.some((s) => s.kind === 'members') && portal.id !== 'admin') fail(where, 'only the admin portal has a members section');
-  for (const k of Object.keys(portal)) if (!['id', 'name', 'description', 'modules', 'optionLists', 'kpis', 'widgets', 'sections', 'subscribe', 'store', 'reactions'].includes(k)) fail(where, `unknown property ${k}`);
+  for (const k of Object.keys(portal)) if (!['id', 'name', 'description', 'modules', 'optionLists', 'kpis', 'widgets', 'sections', 'subscribe', 'store', 'reactions', 'tours'].includes(k)) fail(where, `unknown property ${k}`);
+  for (const [i, tour] of (portal.tours ?? []).entries()) {
+    const tw = `${where} tour ${tour.id ?? i + 1}`;
+    if (!SLUG.test(tour.id ?? '') || tour.id === 'start' || portal.tours.findIndex((o) => o.id === tour.id) !== i) fail(tw, 'needs a kebab id of its own (not "start")');
+    if (!tour.title || !tour.steps?.length) fail(tw, 'needs a title and steps');
+    for (const step of tour.steps ?? []) {
+      if (!step.title || !step.text) fail(tw, 'every step needs a title and a text');
+      if (step.section !== undefined && !sections.some((s) => s.id === step.section)) fail(tw, `unknown section ${step.section}`);
+    }
+  }
 }
 
 function sourceModule(portals, on) {

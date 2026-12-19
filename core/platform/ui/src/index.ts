@@ -106,3 +106,8 @@ export {
   createEmailStatusStore, EMAIL_STATUS_LABEL, EmailStatusBadge, EmailStatusProvider, useEmailStatus, type EmailState, type EmailStatus, type EmailStatusStore,
 } from './email/EmailStatus.tsx';
 export { JobProgressCard, JobsDrawer, jobCounts, jobStats } from './jobs/JobsDrawer.tsx';
+// Deleting many records and the change log (core/platform/README.md).
+export { canUndo, undoBulkDelete, useBulkDelete, whichRecords } from './engine/bulk.ts';
+export { playTour } from './tours/tours.ts';
+export { jobStarted, onRecordsChanged, recordsChanged } from './engine/happened.ts';
+export { ChangeLogButton, ChangeLogDrawer, type FieldChange, type RecordChange } from './records/ChangeLog.tsx';

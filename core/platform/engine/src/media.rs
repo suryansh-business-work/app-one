@@ -477,6 +477,18 @@ pub(crate) async fn used(
         .collect())
 }
 
+/// Is file `id` a picture of a record of one of `modules`?
+pub(crate) async fn held_in(
+    db: &mongodb::Database,
+    org: &str,
+    id: &str,
+    modules: &[String],
+) -> Result<bool, mongodb::error::Error> {
+    let mine = doc! { "orgId": org, "fileId": id, "module": { "$in": modules } };
+    let found = db.collection::<Document>(MEDIA).find_one(mine).await?;
+    Ok(found.is_some())
+}
+
 // HTTP routes
 
 pub(crate) fn routes() -> Router<AppState> {

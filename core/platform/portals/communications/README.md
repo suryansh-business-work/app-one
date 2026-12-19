@@ -106,14 +106,15 @@ record with status `queued`; Integrations sends it, and the source portal's own 
 
 | Event | Emailed to | Kinds |
 | --- | --- | --- |
-| `employee.notices.created` | the employee | leave, salary, bank, target, expense |
+| `employee.notices.created` | the employee | leave, salary, bank, target, expense; and what only tells (request, growth, record, checklist, news), unless the person switched notifications off |
+| `hr.candidates.updated` | the applicant | interview (and another day for it), offer, not this time; each off until an admin switches it on, the note on why never sent |
 | `admin.member-changes.created`, `.updated` | the person it is about | invited, access changed, suspended, restored, removed |
 | `admin.approvals.updated` | who asked (not when they decided it themselves) | approved or denied |
 | `tech.login-verifications.updated` | who could not sign in | an exception was approved (until when) or rejected, with the note |
 | `tech.deletion-requests.created`, `.updated` | whose account it is | the request came in, was done, refused or taken back |
 | `integrations.alerts.created` | every owner and admin | a connection stopped, works again, has a low balance or expires soon |
 
-Each is sent once. The email uses the organization's template with the kind's name (`employee_notice`, `member_invited`,
+Each is sent once. The email uses the organization's template with the kind's name (`employee_notice`, `employee_update`, `applicant_interview`, `applicant_offer`, `applicant_rejected`, `member_invited`,
 `member_access`, `member_suspended`, `member_restored`, `member_removed`, `approval_decided`, `sign_in_exception`, `account_deletion`,
 `connection_alert`) when it has one, else the ready-made text; a template switched off stops it. Reasons and review notes are never in the email, nor any
 amount the notice itself does not show.

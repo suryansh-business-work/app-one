@@ -32,11 +32,12 @@ struct Starter {
 
 const COMPANY: (&str, &str) = ("company", "Your company");
 const NAME: (&str, &str) = ("name", "Asha");
+const JOB: (&str, &str) = ("job", "Designer");
 const ROLE: (&str, &str) = ("role", "admin");
 const PORTALS: (&str, &str) = ("portals", "Finance, HR");
 
 /// What any business sends. WhatsApp and SMS variables are numbered, the way the providers want them.
-const STARTERS: [Starter; 20] = [
+const STARTERS: [Starter; 24] = [
     Starter {
         name: "welcome",
         channel: "email",
@@ -163,6 +164,54 @@ const STARTERS: [Starter; 20] = [
             ("text", "Your leave from 12 to 14 January was approved."),
             ("link", "https://example.com"),
         ],
+    },
+    Starter {
+        name: "employee_update",
+        channel: "email",
+        category: "notification",
+        description: "Something an employee can read in the portal too: requests, goals, records, checklists, news.",
+        subject: "{{subject}}",
+        body: "<p>{{text}}</p>\n<p><a href=\"{{link}}\">Open it</a></p>\n<p style=\"font-size:12px;color:#6b7280\">You can read this in the Employee portal too. <a href=\"{{unsubscribe_url}}\">Choose which emails you get</a>.</p>",
+        vars: &[
+            ("subject", "Training: Fire safety"),
+            (
+                "text",
+                "Your training \"Fire safety\" is due on 14 January.",
+            ),
+            ("link", "https://example.com"),
+        ],
+    },
+    Starter {
+        name: "applicant_interview",
+        channel: "email",
+        category: "transactional",
+        description: "An applicant is invited to an interview.",
+        subject: "{{job}} at {{company}}: your interview",
+        body: "<p>Hello {{name}},</p>\n<p>We would like to talk with you about the job {{job}}. {{when}}</p>\n<p>If the day does not suit you, answer this email.</p>",
+        vars: &[
+            NAME,
+            JOB,
+            COMPANY,
+            ("when", "The interview is on 2027-01-14."),
+        ],
+    },
+    Starter {
+        name: "applicant_offer",
+        channel: "email",
+        category: "transactional",
+        description: "An applicant gets an offer.",
+        subject: "{{job}} at {{company}}: we would like you to join",
+        body: "<p>Hello {{name}},</p>\n<p>We would like you to join {{company}} as {{job}}. We will send you the details of our offer soon.</p>",
+        vars: &[NAME, JOB, COMPANY],
+    },
+    Starter {
+        name: "applicant_rejected",
+        channel: "email",
+        category: "transactional",
+        description: "An applicant is not chosen.",
+        subject: "{{job}} at {{company}}",
+        body: "<p>Hello {{name}},</p>\n<p>Thank you for your time and your interest in the job {{job}}. We decided to go on with other applicants. We wish you all the best.</p>",
+        vars: &[NAME, JOB, COMPANY],
     },
     Starter {
         name: "member_invited",

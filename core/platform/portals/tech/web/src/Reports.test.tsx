@@ -72,7 +72,7 @@ describe('Problem reports', () => {
   }, 20_000);
 
   it('takes a report of a colleague', async () => {
-    const api = mockApi({ ...routes, [`GET ${TECH}/reports/summary`]: { ...summary, services: [] }, [`GET ${LIST}`]: emptyPage, [`POST ${LIST}`]: { status: 422, body: { error: 'Check the form.', fields: { summary: 'Summary is required' } } } });
+    const api = mockApi({ ...routes, [`GET ${TECH}/reports/summary`]: { ...summary, services: [] }, [`GET ${LIST}`]: emptyPage, [`POST ${LIST}`]: { status: 201, body: report } });
     page();
     expect(await screen.findByText('Nobody reported a problem.')).toBeInTheDocument();
     await press(document.body, 'Report a problem');
@@ -83,9 +83,8 @@ describe('Problem reports', () => {
     await press(dialog, 'Report');
     expect(await within(dialog).findByText('Summary is required')).toBeInTheDocument();
     await userEvent.type(within(dialog).getByRole('textbox', { name: /^Summary/ }), 'Slow');
-    api.set(`POST ${LIST}`, { status: 201, body: report });
     await press(dialog, 'Report');
     await gone();
-    expect(api.to(`POST ${LIST}`)[1]?.body).toEqual({ values: { summary: 'Slow', severity: 'medium', screenshots: [], reportedBy: 'olga@acme.com' } });
+    expect(api.to(`POST ${LIST}`)[0]?.body).toEqual({ values: { summary: 'Slow', severity: 'medium', reportedBy: 'olga@acme.com' } });
   });
 });

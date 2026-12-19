@@ -37,7 +37,7 @@ const AT_ONCE: usize = 10;
 /// Who a check writes as.
 pub const SYSTEM: &str = "monitors@tech";
 
-fn table(records: &Records, name: &str) -> Collection<Document> {
+pub fn table(records: &Records, name: &str) -> Collection<Document> {
     records.db.collection(name)
 }
 

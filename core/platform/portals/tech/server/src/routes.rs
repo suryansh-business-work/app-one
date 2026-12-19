@@ -6,7 +6,7 @@ use crate::clock::{flag, format, now_ms, parse, text, today};
 use crate::dns::{self, CERTIFICATE, DOMAIN, Pair, PairState, Rec};
 use crate::domains;
 use crate::flags::{self, Flag, FlagInput, Subject};
-use crate::limits::{Live, RULES};
+use crate::limits::{self, Live, RULES};
 use crate::packages;
 use crate::ratelimit::{self, Request, Rule, RuleInput};
 use crate::runtime::{self, Event};
@@ -809,7 +809,7 @@ async fn create_rule(
         .records
         .create(&org, RULES, &values, None, &Actor::person(&user.email))
         .await?;
-    live.forget(&org);
+    limits::changed(&state.records, &live, &org).await;
     Ok(created("rule", &made))
 }
 
@@ -833,7 +833,7 @@ async fn update_rule(
         &user.email,
     )
     .await?;
-    live.forget(&org);
+    limits::changed(&state.records, &live, &org).await;
     Ok(Json(json!({ "rule": view(&saved) })))
 }
 
@@ -938,7 +938,7 @@ async fn put_settings(
     }
     let value = settings::check(&section, &input).map_err(ApiError::invalid)?;
     store::save_section(&state.records.db, &org, &section, &value, &user.email).await?;
-    live.forget(&org);
+    limits::changed(&state.records, &live, &org).await;
     Ok(Json(
         json!({ "settings": shown_settings(&state, &org, &user).await? }),
     ))

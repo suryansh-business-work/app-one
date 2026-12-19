@@ -1,5 +1,5 @@
 import { dates } from '@dashapp/platform-ui';
-import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
+import { checkForm, mockApi, renderPage } from '@dashapp/platform-ui/testing';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -68,14 +68,11 @@ describe('OTP analytics', () => {
   });
 
   it('matches the server on the window rules', () => {
-    const rule = otpWindowSchema('2026-12-12');
-    expect(rule.safeParse({ start: '2026-11-11', end: '2026-12-12' }).success).toBe(true);
-    const wide = rule.safeParse({ start: '2026-11-10', end: '2026-12-12' });
-    expect(wide.success ? '' : wide.error.issues[0]?.message).toBe('Choose a window of at most 31 days');
-    const future = rule.safeParse({ start: '2026-12-12', end: '2026-12-13' });
-    expect(future.success ? '' : future.error.issues[0]?.message).toBe('The last day cannot be in the future');
-    expect(rule.safeParse({ start: '', end: '2026-12-12' }).success).toBe(false);
-    const noEnd = rule.safeParse({ start: '2026-12-01', end: '' });
-    expect(noEnd.success ? [] : noEnd.error.issues.map((i) => i.message)).toEqual(['Choose the last day']);
+    const check = (start: string, end: string) => checkForm(otpWindowSchema('2026-12-12'), { start, end }).errors;
+    expect(check('2026-11-11', '2026-12-12')).toEqual({});
+    expect(check('2026-11-10', '2026-12-12')).toEqual({ start: 'Choose a window of at most 31 days' });
+    expect(check('2026-12-12', '2026-12-13')).toEqual({ end: 'The last day cannot be in the future' });
+    expect(check('', '2026-12-12')).toEqual({ start: 'Choose the first day' });
+    expect(check('2026-12-01', '')).toEqual({ end: 'Choose the last day' });
   });
 });

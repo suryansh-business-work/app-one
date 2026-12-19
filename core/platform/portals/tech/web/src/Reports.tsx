@@ -3,17 +3,16 @@
  * the like reports, moves it along with what helped, and makes an incident or an issue from it.
  */
 import {
-  check, DetailDrawer, FieldInput, fileUrl, FormDialog, formatDateTime, KeyValues, moduleApi, ModuleDataTable, PanelSection, recordApi, request, SectionHeader, useConfirm, useParam,
-  usePortal, type FileValue, type Module,
+  DetailDrawer, fileUrl, type FileValue, Form, formatDateTime, FormDialog, FormRecordInput, FormSelect, FormSubmit, FormText, KeyValues, type Module, moduleApi, ModuleDataTable,
+  notifySuccess, PanelSection, recordApi, recordSchema, request, SectionHeader, useConfirm, useParam, usePortal, useSchemaForm,
 } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Link from '@mui/material/Link';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { useRef, useState, type ComponentProps } from 'react';
+import { useRef, useState } from 'react';
 import { makeFromReport, moveReport, reportPath, reportSummaryPath, str, type ReportDetail, type ReportSummary } from './api.ts';
 import { Empty, History, Loaded, Stats, Status, useAct } from './common.tsx';
 import { REPORT_STATES, reportMoveSchema, SEVERITIES } from './schemas.ts';
@@ -65,16 +64,14 @@ function Report({ detail: { report: r, similar, history }, open, reload, gone }:
   const { busy, act } = useAct();
   const confirm = useConfirm();
   const v = r.values;
-  const [draft, setDraft] = useState({ status: str(v.status), severity: str(v.severity), resolution: str(v.resolution) });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const field = (key: keyof typeof draft, label: string) => ({
-    label, value: draft[key], onChange: (e: { target: { value: string } }) => setDraft((d) => ({ ...d, [key]: e.target.value })), error: Boolean(errors[key]), helperText: errors[key], fullWidth: true,
+  const form = useSchemaForm(reportMoveSchema, {
+    defaultValues: { status: str(v.status), severity: str(v.severity), resolution: str(v.resolution) },
+    onSubmit: async (move) => {
+      await moveReport(org.slug, r.id, { ...move, version: r.version });
+      notifySuccess('Saved.');
+      reload();
+    },
   });
-  const save = () => {
-    const checked = check(reportMoveSchema, draft);
-    setErrors(checked.ok ? {} : checked.errors);
-    if (checked.ok) void act(() => moveReport(org.slug, r.id, { ...checked.value, version: r.version }).then(reload), 'Saved.');
-  };
   const remove = async () => {
     const sure = await confirm({ title: 'Delete this report?', message: 'Use this for spam. A report that is solved is better closed, so others find what helped.', confirmLabel: 'Delete', destructive: true });
     if (sure) await act(() => request(`${recordApi(org.slug, 'status-reports', r.id)}?version=${r.version}`, { method: 'DELETE' }).then(gone), 'Deleted.');
@@ -95,19 +92,19 @@ function Report({ detail: { report: r, similar, history }, open, reload, gone }:
         </Stack>
       </PanelSection>
       <PanelSection title="What to do">
-        <Stack spacing={1.5}>
+        <Form form={form} spacing={1.5}>
           <Stack direction="row" spacing={1}>
-            <TextField {...field('status', 'State')} select>{REPORT_STATES.map((s) => <MenuItem key={s} value={s}><Status value={s} /></MenuItem>)}</TextField>
-            <TextField {...field('severity', 'Severity')} select>{SEVERITIES.map((s) => <MenuItem key={s} value={s}><Status value={s === 'critical' ? 'urgent' : s} /></MenuItem>)}</TextField>
+            <FormSelect name="status" label="State">{REPORT_STATES.map((s) => <MenuItem key={s} value={s}><Status value={s} /></MenuItem>)}</FormSelect>
+            <FormSelect name="severity" label="Severity">{SEVERITIES.map((s) => <MenuItem key={s} value={s}><Status value={s === 'critical' ? 'urgent' : s} /></MenuItem>)}</FormSelect>
           </Stack>
-          <TextField {...field('resolution', 'What helped, or why nothing is done')} multiline minRows={2} />
+          <FormText name="resolution" label="What helped, or why nothing is done" multiline minRows={2} />
           <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 1 }}>
-            <Button variant="contained" color="inherit" disabled={busy} onClick={save}>Save</Button>
+            <FormSubmit disabled={busy} />
             {make('incident', 'Make an incident')}
             {make('issue', 'Make an issue')}
             <Button color="error" disabled={busy} onClick={() => void remove()}>Delete</Button>
           </Stack>
-        </Stack>
+        </Form>
       </PanelSection>
       <PanelSection title="Details">
         <KeyValues
@@ -126,24 +123,20 @@ function Report({ detail: { report: r, similar, history }, open, reload, gone }:
   );
 }
 
-type Value = ComponentProps<typeof FieldInput>['value'];
-
 function NewReport({ module, onClose, onDone }: Readonly<{ module: Module; onClose: () => void; onDone: () => void }>) {
   const { org, session } = usePortal();
-  const [draft, setDraft] = useState<Record<string, Value>>({ summary: '', severity: 'medium', service: '', page: '', details: '', screenshots: [] });
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const fields = module.fields.filter((f) => ASKED.includes(f.key));
+  const form = useSchemaForm(recordSchema(fields), {
+    defaultValues: { summary: '', severity: 'medium', service: '', page: '', details: '', screenshots: [] },
+    onSubmit: async (said) => {
+      const values = Object.fromEntries(Object.entries(said).filter(([, v]) => v !== null));
+      await request(moduleApi(org.slug, module.id), { method: 'POST', body: { values: { ...values, reportedBy: session.user.email } } });
+      onDone();
+    },
+  });
   return (
-    <FormDialog
-      title="Report a problem" submitLabel="Report" onClose={onClose} onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const said = Object.entries(draft).filter(([, v]) => v !== '');
-        await request(moduleApi(org.slug, module.id), { method: 'POST', body: { values: { ...Object.fromEntries(said), reportedBy: session.user.email } } });
-        onDone();
-      }}
-    >
-      {module.fields.filter((f) => ASKED.includes(f.key)).map((f) => (
-        <FieldInput key={f.key} field={f} module={module.id} value={draft[f.key]!} onChange={(v) => setDraft((d) => ({ ...d, [f.key]: v }))} error={errors[f.key]} />
-      ))}
+    <FormDialog form={form} title="Report a problem" submitLabel="Report" onClose={onClose}>
+      {fields.map((f) => <FormRecordInput key={f.key} field={f} module={module.id} />)}
     </FormDialog>
   );
 }

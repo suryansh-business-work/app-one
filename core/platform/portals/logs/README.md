@@ -3,12 +3,13 @@
 An audit trail of every change in every portal, the apps' telemetry and errors, blocked requests, message and payment logs, and alerts when something happens too often (logs.dashapp.cloud).
 
 - `portal.json`: the records. It subscribes to every event (`subscribe: ["#"]`, `store: "audit"`), so the Events page shows every change in every portal. Modules: telemetry logs, blocked requests, message logs, payment logs, alert rules and raised alerts.
-- `server/`: the `portal-logs` crate. The engine plus an extension: `find.rs` (search and delete), `intake.rs` (keys and the public API), `mask.rs` (what must not be kept), `groups.rs` (errors that are the same one), `own.rs` (DashApp's own errors), `settings.rs` (what is kept, the daily clean-up), `alerts.rs` (the rules, every minute), `figures.rs` and `monitor.rs` (Monitoring), `import.rs` (a logs file), `mcp.rs` (tools).
+- `server/`: the `portal-logs` crate. The engine plus an extension: `find.rs` (search and delete), `intake.rs` (keys and the public API), `mask.rs` (what must not be kept), `groups.rs` (errors that are the same one), `own.rs` (DashApp's own errors), `blocked.rs` (blocked requests), `settings.rs` (what is kept, the daily clean-up), `alerts.rs` (the rules, every minute), `figures.rs` and `monitor.rs` (Monitoring), `import.rs` (a logs file), `mcp.rs` (tools).
 - `web/`: the portal's pages. The custom sections are in `web/src/`; every list of logs is one table, `LogsTable.tsx`.
 
 ## Reactions
 
 - `integrations.deliveries.created` / `.updated` (email, SMS, WhatsApp): a message log row, kept up to date with the delivery's status.
+- `<portal>.blocked-requests.created` from the rate limiter in every portal ("Rate limits" in `core/platform/README.md`): a blocked request, in the organization whose rules they are. Nobody writes one by hand.
 - `finance.invoices.updated` to `paid`: a payment log row.
 - Communications: what became of a raised alert's message (its status, when it was sent, the error).
 
@@ -26,6 +27,7 @@ An audit trail of every change in every portal, the apps' telemetry and errors, 
 | `PUT error-groups/{id}` `{ status, note }`, `POST error-groups/{id}/bug` `{ title, severity, description }` | Resolve, ignore or open again; ask the Tests portal for a bug, once until it is resolved and comes back (409). Any member. |
 | `POST own-errors` | What broke on a page of this portal, from its own web app. Any member, 20 calls a minute. |
 | `GET own-errors`, `GET`, `PUT own-errors/{id}`, `POST own-errors/{id}/bug` | DashApp's own errors, like error groups. Platform admins only. |
+| `GET blocked-stats` | What the rate limits refused and what watching rules would have refused in the last 24 hours: per hour, by rule, caller and portal. Any member. |
 | `GET alerts/now` | Every rule with what it counts now, what is usual and when it last told somebody. Any member. |
 | `POST alerts/{id}/test` | Sends one rule's message now, marked as a test. Owners and admins. |
 
@@ -46,7 +48,7 @@ Before a log is stored, also from an imported file, `mask.rs` strikes out: value
 
 Every error an app sends gets a fingerprint of its app, name, component and message without numbers, and is counted on its group: times, people (only a hash of each), releases, environments, first and last. A group is `open`, `resolved` or `ignored`. A resolved one that happens after it was resolved opens again by itself; an ignored one keeps counting, but no rule minds it. Groups go when their last error is older than errors are kept. Imported files make no groups.
 
-DashApp's own errors are groups too, in a place of their own that only platform admins see. They come from this portal's pages (`POST own-errors`) and from `<portal>.screen-errors.created` events of other portals: `{ values: { errors: [{ name, message, stack, component, page, release }], person } }`, where `person` is a hash and the event's organization is `platform`. They stay 90 days.
+DashApp's own errors are groups too, in a place of their own that only platform admins see. They come from this portal's pages (`POST own-errors`), from `<portal>.screen-errors.created` events of other portals, and from `<portal>.server-errors.created` when a portal's server answered 500, panicked, or could not handle an event, job or schedule (see "DashApp's own errors" in `core/platform/README.md`): `{ values: { errors: [{ name, message, stack, component, page, release }], person } }`, where `person` is a hash and the event's organization is `platform`. They stay 90 days.
 
 ## What is kept
 
@@ -73,6 +75,10 @@ A rule watches events that fit a pattern, logs of the apps (by level, environmen
 | `search_logs`, `log_figures`, `alerts_now`, `log_settings`, `error_groups`, `error_group`, `decide_error_group`, `open_error_bug` | Every member |
 | `send_test_alert`, `log_keys`, `make_log_key` | Owners and admins |
 | `delete_logs`, `save_log_settings`, `revoke_log_key` | Owners and admins, with `confirm: true` |
+
+## Who may read what
+
+Owners and admins can let a member only read here, or open only some pages ("Who may do what" in the account menu, or `set_member_access` over MCP). Every page may be given alone except API keys and Settings; the routes each page needs are its `paths` in `portal.json`. Someone who only reads can still search: `POST logs/{module}/search` only asks.
 
 ## Who writes what
 

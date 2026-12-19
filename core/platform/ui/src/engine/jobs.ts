@@ -130,7 +130,7 @@ export function useJobs(query: JobsQuery & { org?: string; pollMs?: number; enab
     const controller = new AbortController();
     setLoading(true);
     listJobs(org, { mine, kind, status, pageSize }, controller.signal)
-      .then((page) => { setItems(page.items); setError(null); })
+      .then((page) => { setItems(page.items ?? []); setError(null); })
       .catch((err: unknown) => { if (!controller.signal.aborted) setError(asError(err)); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();

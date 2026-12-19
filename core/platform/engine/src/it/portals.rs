@@ -182,6 +182,10 @@ fn text_value(f: &Field, n: usize) -> String {
         format!("27AAPFU0939F1Z{}", n % 10),
         format!("ITEM{n}"),
         format!("x{n}"),
+        // A time of the day.
+        format!("{:02}:{:02}", n / 60 % 24, n % 60),
+        // A colour.
+        format!("#{n:06x}"),
         // Capital letters only (code prefixes, currency codes).
         format!("AB{}", char::from(b'A' + u8::try_from(n % 26).unwrap_or(0))),
         // A language code.

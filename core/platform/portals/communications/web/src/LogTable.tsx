@@ -4,8 +4,8 @@
  * once (queue again, delete).
  */
 import {
-  canManage, dates, DataTable, DetailDrawer, FormDialog, LogDetail, moduleColumns, notify, notifySuccess, request, StatusChip, usePortal,
-  type BulkAction, type ColumnFilter, type DataColumn, type FetchRows, type Module, type PortalRecord, type TableSelection,
+  type BulkAction, canManage, type ColumnFilter, type DataColumn, DataTable, dates, DetailDrawer, type FetchRows, FormDialog, FormSelect, LogDetail, type Module, moduleColumns,
+  notify, notifySuccess, type PortalRecord, request, rules, StatusChip, type TableSelection, usePortal, useSchemaForm, y,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -63,12 +63,12 @@ function TextCell({ record: r, field }: Readonly<{ record: PortalRecord; field: 
   );
 }
 
-const AGES: Array<[number, string]> = [[30, '30 days'], [90, '90 days'], [180, '6 months'], [365, 'One year']];
+const AGES = [{ value: '30', label: '30 days' }, { value: '90', label: '90 days' }, { value: '180', label: '6 months' }, { value: '365', label: 'One year' }];
+const AGE = y.object({ days: rules.whole(1, 365) });
 
 /** Deletes everything finished that is older than an age, batch after batch. */
 function CleanUpDialog({ org, module, channel, onClose, onDone }: Readonly<{ org: string; module: Module; channel?: string; onClose: () => void; onDone: () => void }>) {
-  const [days, setDays] = useState(90);
-  const submit = async () => {
+  const submit = async ({ days }: { days: number }) => {
     const before = new Date(Date.now() - days * 86_400_000).toISOString();
     let deleted = 0;
     for (let left = 1; left > 0;) {
@@ -80,11 +80,10 @@ function CleanUpDialog({ org, module, channel, onClose, onDone }: Readonly<{ org
     notifySuccess(`${count(deleted)} rows deleted.`);
     onDone();
   };
+  const form = useSchemaForm(AGE, { defaultValues: { days: '90' }, onSubmit: submit });
   return (
-    <FormDialog title="Delete old rows" submitLabel="Delete" busyLabel="Deleting…" danger onSubmit={submit} onClose={onClose} description="Rows that are still on their way always stay.">
-      <TextField select label="Older than" value={String(days)} onChange={(e) => setDays(Number(e.target.value))}>
-        {AGES.map(([d, l]) => <MenuItem key={d} value={String(d)}>{l}</MenuItem>)}
-      </TextField>
+    <FormDialog title="Delete old rows" submitLabel="Delete" busyLabel="Deleting…" danger form={form} onClose={onClose} description="Rows that are still on their way always stay.">
+      <FormSelect name="days" label="Older than" options={AGES} />
     </FormDialog>
   );
 }

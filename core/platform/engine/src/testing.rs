@@ -13,8 +13,10 @@ use crate::records::Records;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
+use futures::TryStreamExt;
 use http_body_util::BodyExt;
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
+use mongodb::bson::{Document, doc};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use tokio::io::{
@@ -296,6 +298,25 @@ impl Harness {
         self.call(Method::PUT, path, Some(body), None).await
     }
 
+    /// The values of every event of `kind` this portal queued, oldest first.
+    pub async fn told(&self, kind: &str) -> Vec<Value> {
+        let outbox = self.records.db.collection::<Document>(events::OUTBOX);
+        let found = outbox
+            .find(doc! { "routingKey": kind })
+            .sort(doc! { "createdAt": 1 });
+        let rows: Vec<Document> = found
+            .await
+            .expect("the outbox")
+            .try_collect()
+            .await
+            .expect("the outbox");
+        let bodies = rows.iter().map(|d| d.get_str("body").unwrap_or_default());
+        bodies
+            .map(|b| serde_json::from_str::<Value>(b).expect("an event"))
+            .map(|e| e["data"]["values"].clone())
+            .collect()
+    }
+
     /// Delivers an event as the queue would.
     pub async fn send(&self, ev: Envelope) {
         events::handle(&self.records, &ev).await.expect("event");
@@ -385,7 +406,6 @@ impl Harness {
     /// Answers the newest waiting AI request of `org` as Integrations would: `Ok(text)` with
     /// `tokens` used, or `Err(why)` as a failure. Waits up to two minutes for the request (a busy machine is slow); its id.
     pub async fn ai_reply(&self, org: &str, answer: Result<&str, &str>, tokens: u64) -> String {
-        use mongodb::bson::{Document, doc};
         let coll = self.records.db.collection::<Document>(crate::ai::REQUESTS);
         let mut row = None;
         for _ in 0..2400 {
@@ -434,7 +454,6 @@ impl Harness {
     /// Answers the newest waiting lookup of `org` as Integrations would: `Ok(data)`, or `Err((http status, why))`.
     /// Waits up to five seconds for one; its values as Integrations saw them.
     pub async fn lookup_reply(&self, org: &str, answer: Result<Value, (u16, &str)>) -> Value {
-        use mongodb::bson::{Document, doc};
         let coll = self
             .records
             .db

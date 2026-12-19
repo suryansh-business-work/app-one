@@ -48,6 +48,8 @@ pub struct PortalMcp {
     state: AppState,
     /// The extension's tools, for describe_portal (they are also in `tool_router`).
     ext_tools: Arc<[McpTool]>,
+    /// How many of them, from the first, are the portal's own.
+    own: usize,
     tool_router: ToolRouter<Self>,
     /// Who calls; over HTTP the gate says it for each request ([`mcp_access::gate`]), so here it is `None`.
     caller: Option<Caller>,
@@ -292,9 +294,13 @@ impl Rule {
         Self {
             writes: matches!(
                 name,
-                "create_record" | "update_record" | "delete_record" | "save_org_list"
+                "create_record"
+                    | "update_record"
+                    | "delete_record"
+                    | "delete_records"
+                    | "save_org_list"
             ),
-            confirm: name == "delete_record",
+            confirm: matches!(name, "delete_record" | "delete_records"),
             managers: matches!(name, "get_org_lists" | "save_org_list"),
         }
     }
@@ -320,12 +326,17 @@ impl Rule {
 /// Tools without an `org` argument.
 const WITHOUT_ORG: [&str; 2] = ["list_organizations", "whoami"];
 
+/// The engine's tools that are made like an extension's: the same in every portal.
+fn every_portals() -> Vec<McpTool> {
+    let mut all = crate::jobs::mcp_tools();
+    all.extend(crate::access::mcp_tools());
+    all
+}
+
 /// Every tool of this portal, for the MCP portal's catalogue.
 pub(crate) fn catalogue(records: &crate::records::Records) -> Result<Value, String> {
     let mut ext_tools = extension_tools(records.ext.as_ref())?;
-    if !records.hooks.jobs.is_empty() {
-        ext_tools.extend(crate::jobs::mcp_tools());
-    }
+    ext_tools.extend(every_portals());
     let row = |name: &str, about: &str, schema: &Map<String, Value>, rule: Rule, generic: bool| {
         json!({ "name": name, "description": about, "inputSchema": schema, "kind": rule.kind(),
             "managers": rule.managers, "generic": generic })
@@ -473,6 +484,35 @@ pub struct DeleteArgs {
     pub reason: String,
     /// true only after the user said yes to deleting this exact record. Ask first, every time.
     pub confirm: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeleteManyArgs {
+    pub org: String,
+    pub module: String,
+    /// Ids of the records, from list_records: at most 100 in one call.
+    pub ids: Vec<String>,
+    pub reason: String,
+    /// true only after the user said yes to deleting exactly these records. Ask first, every time.
+    pub confirm: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChangesArgs {
+    pub org: String,
+    pub module: String,
+    /// Only this record's changes.
+    pub id: Option<String>,
+    /// Only changes of this field.
+    pub field: Option<String>,
+    /// created, updated, deleted or restored.
+    pub action: Option<String>,
+    /// Part of the email of who changed it.
+    pub by: Option<String>,
+    /// Page, from 1; 25 changes each.
+    pub page: Option<u64>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -628,10 +668,8 @@ impl PortalMcp {
     /// The engine's tools and the extension's ([`extension_tools`], an error when they are not valid), as the operator.
     pub fn new(state: AppState) -> Result<Self, String> {
         let mut ext_tools = extension_tools(state.records.ext.as_ref())?;
-        // A portal with background jobs gets the engine's job tools next to its own.
-        if !state.records.hooks.jobs.is_empty() {
-            ext_tools.extend(crate::jobs::mcp_tools());
-        }
+        let own = ext_tools.len();
+        ext_tools.extend(every_portals());
         let mut tool_router = Self::tool_router();
         for t in &ext_tools {
             tool_router.add_route(t.route()?);
@@ -639,6 +677,7 @@ impl PortalMcp {
         Ok(Self {
             state,
             ext_tools: ext_tools.into(),
+            own,
             tool_router,
             caller: Some(Caller::Operator),
         })
@@ -671,6 +710,10 @@ impl PortalMcp {
         }
     }
 
+    fn own_tools(&self) -> &[McpTool] {
+        &self.ext_tools[..self.own]
+    }
+
     /// The rule of tool `name`, if this portal has it.
     fn rule(&self, name: &str) -> Option<Rule> {
         if let Some(t) = self.ext_tools.iter().find(|t| t.name == name) {
@@ -690,8 +733,19 @@ impl PortalMcp {
                 p.access.name
             ));
         }
+        // A portal's own tools say nothing of the pages they belong to, so someone limited to pages gets none.
+        if p.limits.pages.is_some()
+            && (self.own_tools().iter().any(|t| t.name == name)
+                || (name == "summary" && !p.limits.overview(&self.state.records.def)))
+        {
+            return Some(format!(
+                "You can open only some pages here, and {name} is not for them."
+            ));
+        }
         if rule.writes && !p.write {
-            return Some(if p.read_only {
+            return Some(if p.limits.read_only {
+                "You can only read in this portal. Nothing was changed.".into()
+            } else if p.read_only {
                 format!(
                     "{} lets AI apps only read. Nothing was changed.",
                     p.access.name
@@ -755,6 +809,9 @@ impl PortalMcp {
     /// The email the caller's view of `module` is limited to; an error when they may not open it at all.
     fn owner(&self, module: &str) -> Result<Option<String>, McpError> {
         match self.person() {
+            Some(p) if !p.limits.opens(&self.state.records.def, module) => {
+                Err(invalid("You cannot open these records."))
+            }
             Some(p) => crate::http::module_owner(&self.state.records, &p.user, &p.access, module)
                 .map_err(api),
             None => Ok(None),
@@ -981,7 +1038,7 @@ impl PortalMcp {
             })
             .collect();
         let tools: Vec<Value> = self
-            .ext_tools
+            .own_tools()
             .iter()
             .filter(|t| self.refusal(&t.name, t.rule()).is_none())
             .map(|t| {
@@ -1231,6 +1288,65 @@ impl PortalMcp {
         )
         .await;
         json_result(&json!({ "deleted": a.id }))
+    }
+
+    #[tool(
+        description = "Delete several records as a background job (get_job_status shows how far it is; each can be restored in the portal). Needs a reason. Show the user which records and ask first."
+    )]
+    async fn delete_records(
+        &self,
+        Parameters(a): Parameters<DeleteManyArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let why = reason(&a.reason)?.to_owned();
+        if a.confirm != Some(true) {
+            return Err(invalid(ASK_FIRST));
+        }
+        if a.ids.len() > 100 {
+            return Err(invalid("At most 100 records in one call."));
+        }
+        self.known_org(&a.org).await?;
+        let owner = self.owner(&a.module)?;
+        let which = crate::bulk::Which {
+            count: Some(a.ids.len() as u64),
+            ids: a.ids,
+            ..Default::default()
+        };
+        let by = self.actor().email;
+        let job = crate::bulk::delete(&self.state.records, &a.org, &a.module, owner, &which, &by)
+            .await
+            .map_err(api)?;
+        self.audit(
+            "delete_records",
+            json!({ "org": a.org, "module": a.module, "ids": which.ids, "job": job.id, "reason": why }),
+            "started",
+        )
+        .await;
+        json_result(&json!({ "job": job.id, "status": job.status, "total": job.total }))
+    }
+
+    #[tool(
+        description = "The change log of a module: who created, changed, deleted or restored a record and when, with the old and new value of each field, newest first."
+    )]
+    async fn record_changes(
+        &self,
+        Parameters(a): Parameters<ChangesArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        self.known_org(&a.org).await?;
+        let owner = self.owner(&a.module)?;
+        let wanted = crate::changes::Wanted {
+            view: ListQuery {
+                owner,
+                ..Default::default()
+            },
+            record: a.id,
+            field: a.field,
+            action: a.action,
+            by: a.by,
+            page: a.page.unwrap_or(1),
+            page_size: 25,
+        };
+        let found = self.state.records.changes(&a.org, &a.module, &wanted).await;
+        json_result(&found.map_err(api)?)
     }
 
     #[tool(

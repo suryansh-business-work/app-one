@@ -11,7 +11,7 @@ const PATH = `${API}/sending-rules`;
 const item = (channel: string, name: string, more: Partial<ChannelRules> = {}): ChannelRules => ({ channel, name, version: 0, updatedBy: null, updatedAt: null, rules: {}, held: 0, sentToday: 0, ...more });
 const items = [item('email', 'Email', { rules: { dailyCap: 100, rateMarketing: 0.5 }, version: 2, sentToday: 12 }), item('whatsapp', 'WhatsApp', { version: 4, held: 3, updatedAt: '2026-12-10T10:00:00Z', updatedBy: 'asha@acme.com', rules: { paused: true, pauseReason: 'Wrong text' } }), item('sms', 'SMS', { updatedAt: '2026-12-10T10:00:00Z' })];
 const open = (session = admin) => renderPage(<SendingRules title="Sending rules" />, { definition, session });
-const card = async (name: string) => within(await screen.findByRole('group', { name }));
+const card = async (name: string) => within(await screen.findByRole('form', { name }));
 
 describe('Sending rules', () => {
   it('shows everyone the rules, but only admins may change them', async () => {

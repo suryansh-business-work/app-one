@@ -3,9 +3,8 @@
  * on its own page (`?error=<id>`). The same pages show DashApp's own errors to platform admins.
  */
 import {
-  Card, CodeBlock, DetailHero, DetailPage, Empty, FormDialog, formatDateTime, formatValue, KeyValues, Loading, notifySuccess, OpenRow, orgApi,
-  Problem, relativeText, request, ScrollBox, SectionHeader, sectionPath, StatTile, StatusChip, TrendChart, useApi, useDebounced, useParam, usePortal,
-  withQuery, type Tone,
+  Card, CodeBlock, DetailHero, DetailPage, Empty, formatDateTime, formatValue, FormDialog, FormSelect, FormText, KeyValues, Loading, notifySuccess, OpenRow, orgApi, Problem,
+  relativeText, request, ScrollBox, SectionHeader, sectionPath, StatTile, StatusChip, type Tone, TrendChart, useApi, useDebounced, useParam, usePortal, useSchemaForm, withQuery,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -23,6 +22,7 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import type { ErrorDetail, ErrorGroup, ErrorList, ErrorState } from './api.ts';
+import { bugSchema, noteSchema } from './schemas.ts';
 
 const STATE: Record<ErrorState, { label: string; tone: Tone }> = {
   open: { label: 'Open', tone: 'bad' }, resolved: { label: 'Resolved', tone: 'good' }, ignored: { label: 'Ignored', tone: 'neutral' },
@@ -30,7 +30,7 @@ const STATE: Record<ErrorState, { label: string; tone: Tone }> = {
 const STATES = Object.keys(STATE) as ErrorState[];
 const ENVIRONMENTS = [['production', 'Production'], ['staging', 'Staging'], ['development', 'Development']] as const;
 const ORDERS = [['last', 'Seen last'], ['count', 'Most often'], ['people', 'Most people'], ['first', 'Newest errors']] as const;
-const SEVERITIES = [['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['critical', 'Critical']] as const;
+const SEVERITIES = [{ value: 'low', label: 'Low' }, { value: 'medium', label: 'Medium' }, { value: 'high', label: 'High' }, { value: 'critical', label: 'Critical' }];
 /** What each step says in its dialog and on its button. */
 const STEP: Record<ErrorState, { button: string; title: string; about: string; done: string }> = {
   resolved: { button: 'Resolve', title: 'Resolve this error?', about: 'It opens again by itself when it happens again.', done: 'Resolved.' },
@@ -109,42 +109,41 @@ function List({ api, view, show, onOpen }: Readonly<{ api: string; view: View; s
 
 /** Asks for a note and sets where the error stands. */
 function StepDialog({ path, to, onDone, onClose }: Readonly<{ path: string; to: ErrorState; onDone: () => void; onClose: () => void }>) {
-  const [note, setNote] = useState('');
-  const [wrong, setWrong] = useState<Record<string, string>>({});
   const step = STEP[to];
+  const form = useSchemaForm(noteSchema, {
+    defaultValues: { note: '' },
+    onSubmit: async ({ note }) => {
+      await request(path, { method: 'PUT', body: { status: to, note } });
+      notifySuccess(step.done);
+      onDone();
+      onClose();
+    },
+  });
   return (
-    <FormDialog
-      title={step.title} description={step.about} submitLabel={step.button} onClose={onClose} onFieldErrors={setWrong}
-      onSubmit={async () => {
-        await request(path, { method: 'PUT', body: { status: to, note } });
-        notifySuccess(step.done);
-        onDone();
-        onClose();
-      }}
-    >
-      <TextField size="small" label="Note (optional)" multiline minRows={2} value={note} onChange={(e) => setNote(e.target.value)} error={Boolean(wrong.note)} helperText={wrong.note ?? 'Why, or what fixed it.'} />
+    <FormDialog form={form} title={step.title} description={step.about} submitLabel={step.button} onClose={onClose}>
+      <FormText name="note" label="Note (optional)" size="small" multiline minRows={2} hint="Why, or what fixed it." />
     </FormDialog>
   );
 }
 
 function BugDialog({ path, group, onDone, onClose }: Readonly<{ path: string; group: ErrorGroup; onDone: () => void; onClose: () => void }>) {
-  const [form, setForm] = useState({ title: nameOf(group).slice(0, 180), severity: 'medium', description: '' });
-  const [wrong, setWrong] = useState<Record<string, string>>({});
-  const set = (next: Partial<typeof form>) => setForm((now) => ({ ...now, ...next }));
+  const form = useSchemaForm(bugSchema, {
+    defaultValues: { title: nameOf(group).slice(0, 180), severity: 'medium', description: '' },
+    onSubmit: async (bug) => {
+      await request(`${path}/bug`, { method: 'POST', body: bug });
+      notifySuccess('The Tests portal opens the bug.');
+      onDone();
+      onClose();
+    },
+  });
   return (
     <FormDialog
-      title="Open a bug" submitLabel="Open bug" onClose={onClose} onFieldErrors={setWrong}
+      form={form} title="Open a bug" submitLabel="Open bug" onClose={onClose}
       description="It appears in the Tests portal with the page, the release and the stack trace. Later errors of this kind are counted on it."
-      onSubmit={async () => {
-        await request(`${path}/bug`, { method: 'POST', body: form });
-        notifySuccess('The Tests portal opens the bug.');
-        onDone();
-        onClose();
-      }}
     >
-      <TextField size="small" label="Title" value={form.title} onChange={(e) => set({ title: e.target.value })} error={Boolean(wrong.title)} helperText={wrong.title} />
-      <Pick label="Severity" choices={SEVERITIES} value={form.severity} onChange={(severity) => set({ severity })} />
-      <TextField size="small" label="What happens (optional)" multiline minRows={3} value={form.description} onChange={(e) => set({ description: e.target.value })} error={Boolean(wrong.description)} helperText={wrong.description} />
+      <FormText name="title" label="Title" size="small" />
+      <FormSelect name="severity" label="Severity" size="small" options={SEVERITIES} />
+      <FormText name="description" label="What happens (optional)" size="small" multiline minRows={3} />
     </FormDialog>
   );
 }

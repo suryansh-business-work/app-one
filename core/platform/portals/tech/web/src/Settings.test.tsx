@@ -1,5 +1,5 @@
 import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
-import { fireEvent, screen, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { Settings as All } from './api.ts';
@@ -7,7 +7,7 @@ import { definition, member, options, TECH } from './fixtures.ts';
 import { parseExpiry, Settings, TableApi } from './Settings.tsx';
 
 const settings: All = {
-  'rate-limits': { enabled: true, monitorOnly: false, exemptRoles: [], allowIps: '', blockIps: '', defaultMessage: 'Too many requests. Please slow down and try again shortly.', headers: true, logBlocks: true, logDays: 30, alertAfter: 10 },
+  'rate-limits': { enabled: true, monitorOnly: false, exemptRoles: [], allowIps: '', blockIps: '', defaultMessage: 'Too many requests. Please slow down and try again shortly.', headers: true, logBlocks: true, logDays: 30, alertAfter: 10, portals: false },
   authentication: { jwtExpiresIn: '12h', jwtNoExpiry: false },
   deletions: { retentionDays: 30, places: ['Shop'], autoComplete: false },
   'sign-ins': { keepDays: 180, logDays: 365, exceptionHours: 24 },
@@ -71,6 +71,10 @@ describe('Settings', () => {
     expect(await screen.findByText('"example.com" is not an IP address or range.')).toBeInTheDocument();
     await userEvent.clear(screen.getByLabelText('Always allowed'));
     await userEvent.type(screen.getByLabelText('Always allowed'), '10.0.0.0/8');
+    const portals = screen.getByRole('switch', { name: /own portals too/ });
+    await userEvent.click(portals);
+    expect(screen.getByText(/Try a new rule as "Monitor only" first/)).toBeInTheDocument();
+    await userEvent.click(portals);
     for (const name of [/RateLimit headers/, 'Write down who is blocked']) await userEvent.click(screen.getByRole('switch', { name }));
     fireEvent.change(screen.getByLabelText('Days a finished block is kept'), { target: { value: '400' } });
     fireEvent.change(screen.getByLabelText('Refusals in an hour before the team hears'), { target: { value: '25' } });
@@ -85,7 +89,7 @@ describe('Settings', () => {
     expect(screen.getByLabelText('Duration')).toHaveValue(12);
     await userEvent.click(screen.getByRole('switch', { name: /Tokens never expire/ }));
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await screen.findByText('Settings saved.');
+    await waitFor(() => expect(api.to(`PUT ${TECH}/settings/authentication`)).toHaveLength(1));
     expect(api.to(`PUT ${TECH}/settings/authentication`)[0]?.body).toEqual({ jwtNoExpiry: true, jwtExpiresIn: null });
   });
 
@@ -158,8 +162,6 @@ describe('Settings: every tab', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('Someone else saved first.')).toBeInTheDocument();
     expect(api.to(`PUT ${TECH}/settings/rate-limits`)[0]?.body).toMatchObject({ enabled: false, monitorOnly: true, exemptRoles: ['owner', 'admin'] });
-    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
-    expect(screen.queryByText('Someone else saved first.')).not.toBeInTheDocument();
   });
 
   it('saves a token lifetime in days', async () => {

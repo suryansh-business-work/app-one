@@ -43,6 +43,7 @@ export function translateDefinition(definition: PortalDefinition): PortalDefinit
     optionLists: definition.optionLists?.map((list) => ({ ...list, name: t(list.name), description: t(list.description) })),
     kpis: definition.kpis.map((kpi) => ({ ...kpi, label: t(kpi.label, undefined, kpi.module), hint: t(kpi.hint, undefined, kpi.module) })),
     widgets: definition.widgets.map((w) => ({ ...w, title: t(w.title, undefined, w.module), description: t(w.description, undefined, w.module) })),
+    tours: definition.tours?.map((tour) => ({ ...tour, title: t(tour.title), steps: tour.steps.map((step) => ({ ...step, title: t(step.title), text: t(step.text) })) })),
     sections: definition.sections.map((section) => ({ ...section, label: t(section.label, undefined, section.module), group: section.group && t(section.group) })),
   };
 }

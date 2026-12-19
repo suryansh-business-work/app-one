@@ -204,6 +204,8 @@ pub trait Extension: Send + Sync + 'static {
 #[derive(Default)]
 pub struct Hooks {
     pub(crate) jobs: Vec<JobKind>,
+    /// The kinds every portal has (`bulk`).
+    own_jobs: Vec<JobKind>,
     pub(crate) schedules: Vec<Schedule>,
     pub(crate) prompts: Vec<PromptDef>,
     pub(crate) mail: Option<MailOutbox>,
@@ -251,10 +253,14 @@ impl Hooks {
     /// Reads and checks every building block the extension turns on; the error names the one that is wrong.
     pub fn build(def: &PortalDef, ext: Option<&Arc<dyn Extension>>) -> Result<Self, String> {
         let Some(ext) = ext else {
-            return Ok(Self::default());
+            return Ok(Self {
+                own_jobs: crate::bulk::kinds(),
+                ..Self::default()
+            });
         };
         let mut hooks = Self {
             jobs: ext.clone().jobs(),
+            own_jobs: crate::bulk::kinds(),
             schedules: ext.clone().schedules(),
             prompts: ext.ai_prompts(),
             mail: ext.mail_outbox(),
@@ -265,7 +271,8 @@ impl Hooks {
             lookups: ext.lookups(),
             definitions: ext.definitions(),
         };
-        crate::jobs::check(&hooks.jobs)?;
+        let all: Vec<JobKind> = hooks.all_jobs().cloned().collect();
+        crate::jobs::check(&all)?;
         crate::schedule::check(&hooks.schedules)?;
         crate::ai::check(&hooks.prompts)?;
         if let Some(m) = &hooks.mail {
@@ -281,9 +288,14 @@ impl Hooks {
         Ok(hooks)
     }
 
+    /// The portal's own job kinds and the ones every portal has.
+    pub(crate) fn all_jobs(&self) -> impl Iterator<Item = &JobKind> {
+        self.jobs.iter().chain(&self.own_jobs)
+    }
+
     /// The job kind named `kind`, if this portal runs it.
     pub fn job(&self, kind: &str) -> Option<&JobKind> {
-        self.jobs.iter().find(|j| j.kind == kind)
+        self.all_jobs().find(|j| j.kind == kind)
     }
 
     /// The AI prompt of `key`, if this portal has it.

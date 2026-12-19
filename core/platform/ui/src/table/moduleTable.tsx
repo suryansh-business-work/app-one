@@ -1,8 +1,10 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { t } from '../i18n/texts.ts';
 import { listQuery, moduleApi, request, withQuery } from '../api.ts';
 import { usePortal } from '../context.ts';
+import { onRecordsChanged } from '../engine/happened.ts';
 import { isNumericField } from '../fields.ts';
+import { ChangeLogButton } from '../records/ChangeLog.tsx';
 import { FieldValue } from '../records/FieldValue.tsx';
 import type { Field, Module, PortalRecord, RecordPage } from '../types.ts';
 import { DataTable, type DataTableProps } from './DataTable.tsx';
@@ -66,15 +68,21 @@ export function useModuleRows(module: Module): FetchRows<PortalRecord> {
 type ModuleTableProps = Omit<DataTableProps<PortalRecord>, 'columns' | 'rows' | 'fetchRows' | 'getRowId' | 'ariaLabel'> & {
   module: Module;
   ariaLabel?: string;
+  /** The button that opens the change log of the rows on screen (default on). */
+  changeLog?: boolean;
   /** Changes the generated columns (add a computed column, replace a cell). */
   columns?: (columns: DataColumn<PortalRecord>[]) => DataColumn<PortalRecord>[];
 };
 
 /**
  * A module's records in a DataTable (saved views, chooser, selection, export) instead of the plain `RecordTable`.
- * Filters the engine cannot answer are not offered.
+ * Filters the engine cannot answer are not offered. `bulkActions={useBulkDelete(module)}` lets people delete many rows.
  */
-export function ModuleDataTable({ module, ariaLabel, columns: change, ...rest }: Readonly<ModuleTableProps>) {
+export function ModuleDataTable({ module, ariaLabel, changeLog = true, columns: change, ...rest }: Readonly<ModuleTableProps>) {
+  const [view, setView] = useState('');
+  const inner = useRef<(() => void) | null>(null);
+  const refetchRef = rest.refetchRef ?? inner;
+  useEffect(() => onRecordsChanged(module.id, () => refetchRef.current!()), [module.id, refetchRef]);
   const fetchRows = useModuleRows(module);
   const columns = useMemo(() => (change ? change(moduleColumns(module)) : moduleColumns(module)), [module, change]);
   return (
@@ -85,6 +93,9 @@ export function ModuleDataTable({ module, ariaLabel, columns: change, ...rest }:
       getRowId={(record) => record.id}
       rowLabel={(record) => String(record.values[module.titleField] ?? record.id)}
       {...rest}
+      refetchRef={refetchRef}
+      onQueryChange={(query, total) => { setView(moduleListQuery(query)); rest.onQueryChange?.(query, total); }}
+      toolbarActions={<>{changeLog && <ChangeLogButton module={module} view={view} />}{rest.toolbarActions}</>}
       defaultSort={rest.defaultSort ?? module.defaultSort}
     />
   );

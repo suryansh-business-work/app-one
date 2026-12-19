@@ -1,10 +1,8 @@
 /** API keys: what an app uses to ask for its feature flags, and a build server to add releases. A key shows once. */
-import { Card, CodeBlock, check, FormDialog, formatDateTime, SectionHeader, StatusChip, useConfirm, usePortal } from '@dashapp/platform-ui';
+import { Card, CodeBlock, formatDateTime, FormDialog, FormSelect, FormText, SectionHeader, StatusChip, useConfirm, usePortal, useSchemaForm } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
-import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import { useState } from 'react';
 import { createKey, keysPath, revokeKey, type ApiKey } from './api.ts';
 import { copy, Loaded, Rows, useAct } from './common.tsx';
@@ -74,21 +72,14 @@ function NewKey({ onClose, onDone }: Readonly<{ onClose: () => void; onDone: (ke
   const { org, session } = usePortal();
   // Only the platform team's servers ask the limiter.
   const uses = Object.entries(KEY_USES).filter(([use]) => use !== 'limits' || session.user.admin);
-  const [draft, setDraft] = useState({ name: '', use: 'flags' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(keySchema, {
+    defaultValues: { name: '', use: 'flags' },
+    onSubmit: async (key) => onDone((await createKey(org.slug, key)).key),
+  });
   return (
-    <FormDialog
-      title="New API key" submitLabel="Make key" onClose={onClose} onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(keySchema, draft);
-        if (!checked.ok) return { fields: checked.errors };
-        onDone((await createKey(org.slug, checked.value)).key);
-      }}
-    >
-      <TextField label="What it is for" value={draft.name} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} error={Boolean(errors.name)} helperText={errors.name ?? 'Such as "Web shop" or "Build server".'} fullWidth />
-      <TextField select label="It may" value={draft.use} onChange={(e) => setDraft((d) => ({ ...d, use: e.target.value }))} fullWidth>
-        {uses.map(([use, label]) => <MenuItem key={use} value={use}>{label}</MenuItem>)}
-      </TextField>
+    <FormDialog form={form} title="New API key" submitLabel="Make key" onClose={onClose}>
+      <FormText name="name" label="What it is for" hint='Such as "Web shop" or "Build server".' />
+      <FormSelect name="use" label="It may" options={uses.map(([value, label]) => ({ value, label }))} />
     </FormDialog>
   );
 }

@@ -106,7 +106,9 @@ pub fn bindings(records: &Records) -> Vec<String> {
     keys.extend(crate::file_events::bindings(records));
     keys.extend(crate::mcp_access::bindings(records));
     keys.extend(crate::i18n::bindings(records));
+    keys.push(crate::tours::SEEN.to_owned());
     keys.extend(crate::definitions::bindings(records));
+    keys.push(crate::limits::RULES.to_owned());
     // What an organization made its own (`setup`): its currency, and the lists this portal shares with others.
     keys.push("admin.app-settings.*".to_owned());
     if !records.def.option_lists.is_empty() {
@@ -357,6 +359,7 @@ async fn session(records: &Records, url: &str, status: &EventStatus) -> Result<(
                     Ok(()) => delivery.acker.ack(BasicAckOptions::default()).await.map_err(|e| e.to_string())?,
                     Err(e) => {
                         tracing::error!(error = %e, key = %delivery.routing_key, "event failed; sent to the dead-letter queue");
+                        crate::screen_errors::event(records, delivery.routing_key.as_str(), &e).await;
                         delivery.acker.nack(BasicNackOptions { requeue: false, ..Default::default() }).await.map_err(|e| e.to_string())?
                     }
                 };
@@ -497,7 +500,9 @@ pub async fn handle(records: &Records, ev: &Envelope) -> Result<(), String> {
     crate::file_events::on_event(records, ev).await?;
     crate::mcp_access::on_event(records, ev).await?;
     crate::i18n::on_event(records, ev).await?;
+    crate::tours::on_event(records, ev).await?;
     crate::definitions::on_event(records, ev).await?;
+    crate::limits::on_event(records, ev).await?;
     if let Some(ext) = &records.ext {
         ext.on_event(records, ev).await?;
     }

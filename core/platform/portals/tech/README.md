@@ -102,6 +102,12 @@ A server that gets no answer should let the request through.
 and deletes old ones after `logDays`. A rule with "Notify the team" publishes `tech.rate-limit-alerts.created` once an
 hour when it refused `alertAfter` requests; an alert rule in Logs sends that on.
 
+DashApp's own portals ask nobody: with "These rules count for DashApp's own portals too" on (settings, rate limits), the
+rules, settings and blocks go to every portal with `tech.traffic-rules.snapshot`, after each change and when a portal
+starts, and each portal counts in its own memory ("Rate limits" in `core/platform/README.md`). What they refuse comes back
+as `<portal>.blocked-requests.created` (a record of `blocked-clients` here, a blocked request in Logs) and
+`<portal>.traffic.snapshot` (the counts of a minute).
+
 ## Lists that fill themselves
 
 `tech.upkeep` runs daily. It opens every host with a certificate record (wildcards are kept by hand) and writes down the

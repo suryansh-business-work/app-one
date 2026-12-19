@@ -181,12 +181,17 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::jobs::routes())
         .merge(crate::ai::routes())
         .merge(crate::views::routes())
+        .merge(crate::changes::routes())
+        .merge(crate::access::routes())
+        .merge(crate::tours::routes())
+        .merge(crate::bulk::routes())
         .merge(crate::geo::routes())
         .merge(crate::sheets::routes())
         .merge(crate::sender::routes())
         .merge(crate::links::routes())
         .merge(crate::media::routes())
         .merge(crate::setup::routes())
+        .merge(crate::screen_errors::routes())
         .merge(crate::i18n::routes());
     let csp = state
         .records
@@ -217,10 +222,15 @@ pub fn router(state: AppState) -> Router {
         .layer(RequestBodyLimitLayer::new(BODY_LIMIT))
         .merge(uploads)
         .fallback(|| async { ApiError::not_found("No such API route.") })
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            crate::access::guard,
+        ))
         .layer(middleware::from_fn_with_state(state.clone(), write_guard))
         .merge(public);
     let dir = state.cfg.static_dir.clone();
     let web = ServeDir::new(&dir).fallback(ServeFile::new(dir.join("index.html")));
+    let errors = middleware::from_fn_with_state(state.clone(), crate::screen_errors::watch);
     Router::new()
         .route("/health", get(health))
         .merge(crate::mcp_access::routes())
@@ -228,6 +238,7 @@ pub fn router(state: AppState) -> Router {
         .nest("/api", api)
         .with_state(state)
         .fallback_service(web)
+        .layer(errors)
         .layer(SetResponseHeaderLayer::if_not_present(
             header::CONTENT_SECURITY_POLICY,
             HeaderValue::from_static(csp),
@@ -324,10 +335,17 @@ async fn session(State(s): State<AppState>, headers: HeaderMap) -> ApiResult<Jso
     let orgs = tenancy::orgs_for(&s.records.db, &user, &s.records.def.id, &s.portals()).await?;
     let slugs: Vec<String> = orgs.iter().map(|o| o.slug.clone()).collect();
     let languages = crate::i18n::for_session(&s.records, &user, &slugs).await?;
+    let mut limits = HashMap::new();
+    for slug in &slugs {
+        if let Some(l) = crate::access::of(&s.records, &user, slug).await? {
+            limits.insert(slug.clone(), l);
+        }
+    }
     let orgs: Vec<Value> = orgs
         .iter()
         .map(|o| {
             let mut v = json!(o);
+            v["limits"] = json!(limits.get(&o.slug));
             v["setup"] = crate::setup::for_session(&s.records, &o.slug);
             v["i18n"] = json!(languages.get(&o.slug));
             v
@@ -345,6 +363,7 @@ async fn session(State(s): State<AppState>, headers: HeaderMap) -> ApiResult<Jso
         "apps": apps,
         "superadmin": { "name": catalog().superadmin.name, "url": s.cfg.superadmin_url },
         "website": s.cfg.website_url,
+        "tours": crate::tours::seen(&s.records, &user).await?,
         "logout": format!("{}/signout", s.cfg.superadmin_url),
     })))
 }
@@ -393,7 +412,7 @@ async fn summary(
     ))
 }
 
-fn page_of(q: &HashMap<String, String>) -> ApiResult<(u64, i64)> {
+pub(crate) fn page_of(q: &HashMap<String, String>) -> ApiResult<(u64, i64)> {
     let page = q
         .get("page")
         .map_or(Ok(1), |p| p.parse::<u64>())
